@@ -30,6 +30,15 @@ age.key
 *.safetensors
 *.gguf
 models/
+# Local personal
+/narasimha/
+
+# OCR lab: the bake-off scripts and README are tracked; its 7.8 GB of weights,
+# model caches, page renders and run logs are not.
+backend/src/utinix/lens/ocr_lab/logs/
+backend/src/utinix/lens/ocr_lab/tests/cache/
+backend/src/utinix/lens/ocr_lab/tests/output/
+
 # Editors and OS
 .idea/
 .vscode/*

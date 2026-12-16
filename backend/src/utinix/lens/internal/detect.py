@@ -15,7 +15,12 @@ from typing import Literal
 
 UNKNOWN_MEDIA_TYPE = "application/octet-stream"
 
-DetectionSource = Literal["magic", "extension", "unknown"]
+DetectionSource = Literal["magic", "extension", "content", "unknown"]
+
+# A byte is "text-like" if it is printable ASCII, common whitespace, or part of a valid
+# multi-byte UTF-8 sequence. Control bytes outside that set mark a binary file.
+_TEXTUAL_CONTROL = frozenset({0x09, 0x0A, 0x0D, 0x0C, 0x1B})
+_TEXT_RATIO_THRESHOLD = 0.9
 
 # Checked in order. Longer, more specific signatures come first.
 _SIGNATURES: tuple[tuple[bytes, str], ...] = (
@@ -76,4 +81,19 @@ def detect_type(head: bytes, filename: str | None) -> DetectedType:
             if media_type is not None:
                 return DetectedType(media_type=media_type, source="extension")
 
+    # Last resort: plain text carries no signature at all, and neither do Markdown, CSV or
+    # HTML. Without this, a caller who omits the filename gets every text document
+    # quarantined as unsupported. Ranked below the extension so a .csv still reaches the
+    # tabular handler rather than being flattened into prose.
+    if _looks_textual(head):
+        return DetectedType(media_type="text/plain", source="content")
+
     return DetectedType(media_type=UNKNOWN_MEDIA_TYPE, source="unknown")
+
+
+def _looks_textual(head: bytes) -> bool:
+    """True when `head` is overwhelmingly printable, so treating it as text is safe."""
+    if not head:
+        return False
+    textual = sum(1 for byte in head if byte >= 0x20 or byte in _TEXTUAL_CONTROL)
+    return textual / len(head) >= _TEXT_RATIO_THRESHOLD

@@ -23,6 +23,101 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Health"
+  /admin/v1/ingestions:
+    post:
+      operationId: createIngestion
+      summary: Ingest one stored object into a collection
+      description: |
+        Accepts a reference to an object Relay has already stored and returns a job id.
+        Ingestion is asynchronous: poll the job for progress. Audience groups are inherited
+        from the collection, so this request never carries permissions. Identity comes from
+        the session cookie; no request carries a user id (invariant I-2).
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Retrying with the same key and the same body is a no-op.
+          schema:
+            type: string
+            minLength: 8
+            maxLength: 255
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/IngestionRequest"
+      responses:
+        "202":
+          description: The job was accepted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IngestionAccepted"
+        "400":
+          description: The Idempotency-Key header is missing
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: The Idempotency-Key was reused with a different body
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "422":
+          description: The request body is not valid
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /admin/v1/ingestions/quarantine:
+    get:
+      operationId: listQuarantinedIngestions
+      summary: Documents that could not be ingested and await human review
+      description: |
+        Carries typed reasons only. A quarantine listing never includes document text,
+        filenames or identifier values (invariant I-1).
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+      responses:
+        "200":
+          description: The quarantined jobs
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QuarantineList"
+  /admin/v1/ingestions/{job_id}:
+    get:
+      operationId: getIngestion
+      summary: Progress of one ingestion job
+      parameters:
+        - name: job_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The job
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IngestionStatus"
+        "404":
+          description: No such job
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
 components:
   securitySchemes:
     session:
@@ -51,5 +146,92 @@ components:
         status: { type: integer }
         detail: { type: string }
         code: { type: string }
+    IngestionRequest:
+      type: object
+      additionalProperties: false
+      required: [collection_id, object_ref]
+      properties:
+        collection_id:
+          type: string
+          description: The collection to ingest into. Audience groups are inherited from it.
+          minLength: 1
+        object_ref:
+          type: string
+          description: The stored object Relay produced. Not the bytes themselves.
+          minLength: 1
+        doc_family_id:
+          type: [string, "null"]
+          description: |
+            The logical document this is a new version of. Absent, a stable family is derived
+            from the collection and the source path, so re-ingesting supersedes rather than
+            duplicates.
+        filename:
+          type: [string, "null"]
+          description: The original filename, used only as a tiebreak when sniffing the type.
+        effective_from:
+          type: [string, "null"]
+          format: date
+          description: Overrides the date extracted from the document.
+        effective_to:
+          type: [string, "null"]
+          format: date
+    IngestionAccepted:
+      type: object
+      additionalProperties: false
+      required: [job_id, state]
+      properties:
+        job_id: { type: string }
+        state:
+          $ref: "#/components/schemas/IngestionState"
+    IngestionState:
+      type: string
+      description: |
+        failed is retryable (a dependency was down); quarantined is terminal and awaits a
+        human. Keeping them apart stops one model-server outage from burying good documents.
+      enum: [pending, running, succeeded, failed, quarantined]
+    IngestionFailure:
+      type: object
+      additionalProperties: false
+      required: [reason, retryable]
+      properties:
+        reason:
+          type: string
+          enum:
+            - unsupported_type
+            - empty_document
+            - corrupt
+            - encrypted
+            - too_large
+            - undecodable
+            - injection_suspected
+            - extraction_failed
+            - dependency_unavailable
+        detail_code:
+          type: string
+          description: A short stable slug. Never document content.
+        retryable: { type: boolean }
+    IngestionStatus:
+      type: object
+      additionalProperties: false
+      required: [job_id, collection_id, state, chunk_count, failures]
+      properties:
+        job_id: { type: string }
+        collection_id: { type: string }
+        state:
+          $ref: "#/components/schemas/IngestionState"
+        chunk_count: { type: integer }
+        failures:
+          type: array
+          items:
+            $ref: "#/components/schemas/IngestionFailure"
+    QuarantineList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/IngestionStatus"
 security:
   - session: []

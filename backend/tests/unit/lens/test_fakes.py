@@ -1,0 +1,146 @@
+"""The fakes carry production semantics, or the unit suite proves nothing."""
+
+from __future__ import annotations
+
+import pytest
+
+from utinix.lens.fakes import (
+    FakeAudit,
+    FakeChunkStore,
+    FakeEmbedder,
+    FakeJobStore,
+    FakeMask,
+    FakeObjectStore,
+)
+from utinix.lens.internal.failures import FailureReason, FailureRecord
+from utinix.lens.internal.model import DocumentMeta
+from utinix.lens.ports import AuditEntry, IngestionJob, JobState
+
+
+def _meta() -> DocumentMeta:
+    return DocumentMeta(title="t", media_type="text/plain")
+
+
+def _job(job_id: str = "j1") -> IngestionJob:
+    return IngestionJob(
+        job_id=job_id,
+        collection_id="c1",
+        object_ref="o1",
+        doc_family_id=None,
+        state=JobState.PENDING,
+    )
+
+
+async def test_fake_object_store_returns_what_was_put_there() -> None:
+    store = FakeObjectStore({"o1": b"payload"})
+    assert await store.fetch("o1") == b"payload"
+
+
+async def test_fake_object_store_raises_for_a_missing_object() -> None:
+    with pytest.raises(KeyError):
+        await FakeObjectStore({}).fetch("missing")
+
+
+async def test_fake_mask_redacts_and_counts() -> None:
+    masked, count = await FakeMask().mask("call 9876543210 now")
+    assert "9876543210" not in masked
+    assert count == 1
+
+
+async def test_fake_mask_redacts_a_grouped_aadhaar() -> None:
+    masked, count = await FakeMask().mask("UID 1234 5678 9012 on file")
+    assert "1234 5678 9012" not in masked
+    assert count == 1
+
+
+async def test_fake_mask_leaves_ordinary_numbers_alone() -> None:
+    masked, count = await FakeMask().mask("clause 3.2 of the 2026 order, 15 units")
+    assert masked == "clause 3.2 of the 2026 order, 15 units"
+    assert count == 0
+
+
+async def test_fake_embedder_is_deterministic_and_discriminating() -> None:
+    embedder = FakeEmbedder()
+    first = await embedder.embed(["a"])
+    again = await embedder.embed(["a"])
+    other = await embedder.embed(["b"])
+    assert first[0] == again[0]
+    assert first[0] != other[0]
+
+
+async def test_fake_embedder_returns_one_embedding_per_text() -> None:
+    assert len(await FakeEmbedder().embed(["a", "b", "c"])) == 3
+
+
+async def test_fake_embedder_produces_both_dense_and_sparse() -> None:
+    (embedding,) = await FakeEmbedder().embed(["tariff schedule"])
+    assert len(embedding.dense) > 0
+    assert len(embedding.sparse) > 0
+
+
+async def test_fake_job_store_is_idempotent_per_key() -> None:
+    store = FakeJobStore()
+    first = await store.create(_job("j1"), idempotency_key="k")
+    assert await store.find_by_key("k") == first
+
+
+async def test_fake_job_store_returns_none_for_an_unknown_key() -> None:
+    assert await FakeJobStore().find_by_key("nope") is None
+
+
+async def test_fake_chunk_store_reports_known_content() -> None:
+    store = FakeChunkStore()
+    await store.write(
+        collection_id="c", doc_family_id="d", meta=_meta(), chunks=(), content_sha256="abc"
+    )
+    assert await store.has_content(collection_id="c", content_sha256="abc")
+    assert not await store.has_content(collection_id="other", content_sha256="abc")
+
+
+async def test_claim_pending_returns_each_job_once() -> None:
+    store = FakeJobStore()
+    await store.create(_job("j1"), idempotency_key="k1")
+    claimed = await store.claim_pending()
+    assert claimed is not None
+    assert claimed.job_id == "j1"
+    assert claimed.state is JobState.RUNNING
+    assert await store.claim_pending() is None
+
+
+async def test_quarantined_jobs_are_listed_and_others_are_not() -> None:
+    store = FakeJobStore()
+    await store.create(_job("good"), idempotency_key="k1")
+    await store.create(_job("bad"), idempotency_key="k2")
+    await store.update(
+        IngestionJob(
+            job_id="bad",
+            collection_id="c1",
+            object_ref="o1",
+            doc_family_id=None,
+            state=JobState.QUARANTINED,
+            failure=FailureRecord(reason=FailureReason.CORRUPT),
+        )
+    )
+    listed = await store.list_quarantined(limit=10)
+    assert [job.job_id for job in listed] == ["bad"]
+
+
+async def test_fake_audit_records_counts_without_text() -> None:
+    audit = FakeAudit()
+    await audit.record(
+        AuditEntry(
+            event="ingested",
+            collection_id="c1",
+            doc_family_id="d1",
+            chunk_count=3,
+            redaction_count=1,
+        )
+    )
+    assert audit.events[0].chunk_count == 3
+    assert audit.events[0].failure is None
+
+
+def test_an_audit_entry_has_no_field_that_could_carry_text() -> None:
+    """I-1: the audit surface is a closed type precisely so content cannot slip in."""
+    text_bearing = {"text", "title", "filename", "content", "snippet", "detail"}
+    assert not text_bearing & set(AuditEntry.__dataclass_fields__)

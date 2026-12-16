@@ -14,6 +14,7 @@ from utinix.lens.internal.model import (
     MaskedDocument,
     ParsedDocument,
     Span,
+    as_masked,
 )
 
 
@@ -57,11 +58,21 @@ def test_span_allows_an_empty_range() -> None:
 
 
 def test_masked_document_carries_its_redaction_count_and_text() -> None:
-    masked = MaskedDocument(
+    masked = as_masked(
         meta=_meta(), blocks=(_para("alpha"), _para("[REDACTED]")), redaction_count=1
     )
     assert masked.text() == "alpha\n\n[REDACTED]"
     assert masked.redaction_count == 1
+
+
+def test_a_masked_document_cannot_be_built_without_going_through_as_masked() -> None:
+    """The provenance guard is what makes "did this go through Shield?" a type/runtime fact.
+
+    Construct it the way an unmasked document would be cast into the masked type - directly,
+    with no provenance token - and it must refuse (invariant I-6).
+    """
+    with pytest.raises(TypeError, match="as_masked"):
+        MaskedDocument(meta=_meta(), blocks=(_para("1234 5678 9012"),), redaction_count=0)
 
 
 def test_ingestion_error_carries_a_reason_and_no_document_text() -> None:

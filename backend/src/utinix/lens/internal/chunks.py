@@ -1,10 +1,11 @@
 """Turn a masked document into citable chunks.
 
-Chunks are built as character ranges over `MaskedDocument.text()` and the text is then sliced
-out of it, so `document.text()[chunk.span.start:chunk.span.end] == chunk.text` holds for every
-chunk without exception, overlap included. That identity is what answer-time quote
-verification depends on (invariant I-4): a citation shows a quote, and the quote has to be
-recoverable from the stored span rather than approximately reconstructed.
+Each chunk carries a `Span`: the half-open character range `[start, end)` of the masked
+document text that the chunk was sliced from, so `document.text()[start:end] == chunk.text`
+by construction. The span records *where in the document* the quote came from - the page and
+breadcrumb that make a citation locatable (invariant I-4). It does not re-derive the quote:
+the quote is `chunk.text`, which is what is stored and what a citation shows; the joined
+document text the offsets index into is not itself persisted.
 
 The input is a `MaskedDocument` and never a `ParsedDocument`, which is how the type system
 enforces that masking ran first. Masking after chunking would let an identifier split across a
@@ -13,7 +14,7 @@ boundary match no pattern in either chunk and reach the store intact.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from utinix.lens.internal.model import Block, BlockKind, MaskedDocument, Span
 
@@ -158,9 +159,18 @@ def chunk_document(
     overlap_chars: int = DEFAULT_OVERLAP_CHARS,
 ) -> tuple[Chunk, ...]:
     """Chunk an already-masked document, preserving structure and exact provenance."""
+    if target_chars < 1:
+        msg = f"target_chars must be at least 1, got {target_chars}"
+        raise ValueError(msg)
+    if overlap_chars < 0:
+        msg = f"overlap_chars must not be negative, got {overlap_chars}"
+        raise ValueError(msg)
+    # A non-positive target made `_split_long` advance its cursor by zero and loop forever on
+    # any oversized block; guard the input rather than the loop so the fault is a clear error
+    # at the call site, not a hang in a worker.
     text = document.text()
     regions = _regions(_place(document), target_chars, overlap_chars)
-    return tuple(
+    chunks = [
         Chunk(
             ordinal=ordinal,
             text=text[region.start : region.end],
@@ -169,4 +179,9 @@ def chunk_document(
             span=Span(start=region.start, end=region.end),
         )
         for ordinal, region in enumerate(regions)
-    )
+    ]
+    # A region that is only whitespace (an overlap window that reached back across a block
+    # separator into blank space) carries nothing to retrieve and would embed as noise; its
+    # ordinal would also leave a gap. Drop it and renumber so ordinals stay contiguous.
+    kept = [chunk for chunk in chunks if chunk.text.strip()]
+    return tuple(replace(chunk, ordinal=ordinal) for ordinal, chunk in enumerate(kept))

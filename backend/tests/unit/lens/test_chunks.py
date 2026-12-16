@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from utinix.lens.internal.chunks import chunk_document
-from utinix.lens.internal.model import Block, BlockKind, DocumentMeta, MaskedDocument
+from utinix.lens.internal.model import Block, BlockKind, DocumentMeta, MaskedDocument, as_masked
 
 
 def _para(text: str, path: tuple[str, ...] = ()) -> Block:
@@ -15,7 +15,9 @@ def _table(text: str) -> Block:
 
 
 def _masked(*blocks: Block) -> MaskedDocument:
-    return MaskedDocument(meta=DocumentMeta(title="t", media_type="text/plain"), blocks=blocks)
+    return as_masked(
+        meta=DocumentMeta(title="t", media_type="text/plain"), blocks=blocks, redaction_count=0
+    )
 
 
 def test_short_blocks_pack_into_one_chunk() -> None:
@@ -104,8 +106,9 @@ def test_a_whitespace_only_block_yields_no_chunk() -> None:
 
 
 def test_the_page_of_a_block_reaches_its_chunk() -> None:
-    doc = MaskedDocument(
+    doc = as_masked(
         meta=DocumentMeta(title="t", media_type="application/pdf"),
         blocks=(Block(kind=BlockKind.PARAGRAPH, text="body", page=7),),
+        redaction_count=0,
     )
     assert chunk_document(doc)[0].page == 7

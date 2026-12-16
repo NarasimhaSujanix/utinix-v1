@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import random
+
 import pytest
 
 from utinix.lens.internal.detect import DetectedType, detect_type
@@ -85,3 +87,135 @@ def test_an_extensionless_text_file_still_resolves_by_content() -> None:
 
 def test_an_extensionless_binary_file_is_unknown() -> None:
     assert detect_type(bytes(range(32)) * 8, "blob").source == "unknown"
+
+
+# --- Binary payloads must never reach the text handler -----------------------------------
+
+
+def test_a_nul_byte_means_binary_however_much_ascii_surrounds_it() -> None:
+    """A NUL never appears in text; one is enough to disqualify the whole payload."""
+    assert detect_type(b"README: generated report\n" * 20 + b"\x00\x01\x02\x03", None) == (
+        DetectedType(media_type="application/octet-stream", source="unknown")
+    )
+
+
+def test_an_ascii_preamble_does_not_rescue_a_binary_payload() -> None:
+    """The reported case: a prose preamble filled the sniff window, so the tail rode in free.
+
+    The slice mirrors `pipeline._SNIFF_BYTES`: detection sees 512 bytes while the extractor
+    gets the whole payload, which is what made the preamble so effective a disguise.
+    """
+    payload = b"README: generated report\n" * 20 + b"\x01\x02\x03\x7f\xfe" * 2000
+    assert detect_type(payload[:512], None).source == "unknown"
+
+
+def test_a_few_stray_control_bytes_in_otherwise_clean_prose_are_still_binary() -> None:
+    """No NUL and a 99% printable ratio, yet C0 bytes do not occur in text of any encoding."""
+    assert detect_type(b"tariff report " * 30 + b"\x01\x02\x03\x04", None).source == "unknown"
+
+
+def test_a_run_of_high_bytes_is_not_text_even_though_cp1252_decodes_it() -> None:
+    """cp1252 maps nearly every byte, so a bare decode proves nothing: 600 * 0x92 is binary."""
+    assert detect_type(b"\x92" * 600, None).source == "unknown"
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        "विद्युत शुल्क".encode(),
+        "विद्युत शुल्क अनुसूची प्रभावी तिथि".encode(),
+        "Tarif: ₹4.50 per unit\n".encode(),
+    ],
+)
+def test_valid_utf8_multibyte_text_is_text(payload: bytes) -> None:
+    """Non-Latin scripts are the normal case here, not an edge case."""
+    assert detect_type(payload, None) == DetectedType(media_type="text/plain", source="content")
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [b"caf\xe9 tariff", b"caf\xe9 tariff schedule for the quarter\r\n"],
+)
+def test_cp1252_text_is_text(payload: bytes) -> None:
+    """Windows-authored text decodes via the same cp1252 fallback the extractor uses."""
+    assert detect_type(payload, None) == DetectedType(media_type="text/plain", source="content")
+
+
+def test_utf8_text_truncated_mid_character_is_still_text() -> None:
+    """The caller passes a fixed sniff window, which can cut a multi-byte character in half."""
+    payload = "विद्युत शुल्क अनुसूची".encode()[:20]
+    assert detect_type(payload, None).media_type == "text/plain"
+
+
+def test_an_empty_payload_is_not_text() -> None:
+    assert detect_type(b"", None).source == "unknown"
+
+
+def test_random_buffers_are_almost_never_mistaken_for_text() -> None:
+    """Guards the false-positive rate of the content fallback, the measure of defect 1."""
+    rng = random.Random(20251216)  # noqa: S311 - sampling the predicate, not generating secrets
+    trials = 2000
+    passed = sum(
+        1
+        for _ in range(trials)
+        if detect_type(bytes(rng.randrange(256) for _ in range(512)), None).media_type
+        == "text/plain"
+    )
+    assert passed / trials <= 0.001
+
+
+# --- Routing a signature that is not at offset 0, and binary extensions ---------------------
+
+
+def test_a_pdf_with_leading_junk_is_still_a_pdf() -> None:
+    """Readers accept junk before `%PDF-`, and such files exist; flattening one loses the scan."""
+    payload = b"\n\n%PDF-1.7\n1 0 obj\n<<>>\nendobj\n" + b"x" * 400
+    assert detect_type(payload, "order.pdf") == DetectedType(
+        media_type="application/pdf", source="magic"
+    )
+
+
+def test_a_junk_prefixed_pdf_beats_a_lying_extension() -> None:
+    payload = b"junk" * 50 + b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n"
+    assert detect_type(payload, "quarterly.csv").media_type == "application/pdf"
+
+
+def test_prose_naming_the_pdf_signature_is_not_a_pdf() -> None:
+    """A doc that mentions `%PDF-` must not be routed to the PDF parser; a version is required."""
+    payload = b"Magic bytes: a PDF starts with %PDF- within the first kilobyte.\n"
+    assert detect_type(payload, None) == DetectedType(media_type="text/plain", source="content")
+
+
+@pytest.mark.parametrize(
+    ("filename", "expected"),
+    [
+        ("scan.pdf", "application/pdf"),
+        ("logo.PNG", "image/png"),
+        ("photo.jpg", "image/jpeg"),
+        ("photo.jpeg", "image/jpeg"),
+        ("anim.gif", "image/gif"),
+        ("page.tiff", "image/tiff"),
+        ("page.tif", "image/tiff"),
+        ("bundle.zip", "application/zip"),
+        ("order.docx", "application/zip"),
+        ("deck.pptx", "application/zip"),
+        ("sheet.xlsx", "application/zip"),
+        ("letter.rtf", "application/rtf"),
+        ("thread.msg", "application/x-ole-storage"),
+    ],
+)
+def test_a_binary_extension_is_a_tiebreak_when_the_magic_is_missed(
+    filename: str, expected: str
+) -> None:
+    """Without these the printable-ratio guess decided, and a scanned PDF became prose."""
+    assert detect_type(b"plain content", filename) == DetectedType(
+        media_type=expected, source="extension"
+    )
+
+
+@pytest.mark.parametrize("head", [b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08"])
+def test_every_zip_local_header_variant_is_a_zip(head: bytes) -> None:
+    """An empty or spanned archive is still a ZIP and must not fall through to the guess."""
+    assert detect_type(head + b"\x00" * 20, None) == DetectedType(
+        media_type="application/zip", source="magic"
+    )

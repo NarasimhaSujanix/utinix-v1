@@ -12,6 +12,8 @@ comes from the verified session, never from a body or a query (invariant I-2), w
 
 from __future__ import annotations
 
+import hashlib
+import json
 import uuid
 from datetime import date
 from typing import Annotated
@@ -20,10 +22,16 @@ from fastapi import APIRouter, Header, Query, Response, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from utinix.lens.api import IngestionDeps, IngestionJob, JobState
+from utinix.lens.api import FailureReason, IngestionDeps, IngestionJob, JobState
 
 PROBLEM_MEDIA_TYPE = "application/problem+json"
+PROBLEM_TYPE_BASE = "https://utinix.invalid/problems"
 QUARANTINE_PATH = "/admin/v1/ingestions/quarantine"
+
+# admin.yaml constrains the Idempotency-Key header; the bounds live here so the 400 can say
+# which rule was broken instead of collapsing into FastAPI's 422 body-validation bucket.
+IDEMPOTENCY_KEY_MIN = 8
+IDEMPOTENCY_KEY_MAX = 255
 
 
 class IngestionRequest(BaseModel):
@@ -44,8 +52,12 @@ class IngestionFailure(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    reason: str
-    detail_code: str = ""
+    # The enum, not `str`: a bare `str` would let response_model serialise any value and the
+    # generated client's switch over the nine declared reasons would gain a silent default.
+    reason: FailureReason
+    # Optional in the contract and described as "a short stable slug", so an absent one is
+    # omitted rather than emitted as "". The routes serialise with exclude_none for this.
+    detail_code: str | None = None
     retryable: bool = False
 
 
@@ -72,19 +84,51 @@ class QuarantineList(BaseModel):
     items: list[IngestionStatus]
 
 
-def _problem(*, status_code: int, title: str, code: str, detail: str) -> JSONResponse:
-    """RFC 9457 problem details with a stable machine-readable code."""
+class Problem(BaseModel):
+    """RFC 9457 problem details. `code` is the stable key clients branch on, not `title`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: str
+    title: str
+    status: int
+    detail: str | None = None
+    code: str
+
+
+def problem_response(*, status_code: int, title: str, code: str, detail: str) -> JSONResponse:
+    """RFC 9457 problem details with a stable machine-readable code.
+
+    Shared with the app-wide exception handlers so that a hand-written refusal and a framework
+    rejection are the same shape on the wire. `detail` is written by the caller of this
+    function and must never contain request content (invariant I-1).
+    """
+    body = Problem(
+        type=f"{PROBLEM_TYPE_BASE}/{code}",
+        title=title,
+        status=status_code,
+        detail=detail,
+        code=code,
+    )
     return JSONResponse(
         status_code=status_code,
         media_type=PROBLEM_MEDIA_TYPE,
-        content={
-            "type": f"https://utinix.invalid/problems/{code}",
-            "title": title,
-            "status": status_code,
-            "detail": detail,
-            "code": code,
-        },
+        content=body.model_dump(exclude_none=True),
     )
+
+
+def request_fingerprint(request: IngestionRequest) -> str:
+    """A stable hash of the whole request body, for comparing two uses of one key.
+
+    Canonical JSON (sorted keys, no spaces, dates as ISO strings) so that re-sending the same
+    body with its keys in another order is still the same request. Comparing a subset of the
+    fields would let a second request's supersession target and validity window be discarded
+    behind a 202.
+    """
+    canonical = json.dumps(
+        request.model_dump(mode="json"), sort_keys=True, separators=(",", ":"), ensure_ascii=True
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def _to_status(job: IngestionJob) -> IngestionStatus:
@@ -93,8 +137,8 @@ def _to_status(job: IngestionJob) -> IngestionStatus:
         if job.failure is None
         else [
             IngestionFailure(
-                reason=job.failure.reason.value,
-                detail_code=job.failure.detail_code,
+                reason=job.failure.reason,
+                detail_code=job.failure.detail_code or None,
                 retryable=job.failure.retryable,
             )
         ]
@@ -123,23 +167,32 @@ def build_router(deps: IngestionDeps) -> APIRouter:
         response: Response,
         idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
     ) -> IngestionAccepted | JSONResponse:
-        if not idempotency_key:
-            return _problem(
+        if idempotency_key is None:
+            return problem_response(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 title="Idempotency-Key is required",
                 code="idempotency_key_required",
                 detail="Mutating admin calls must carry an Idempotency-Key header.",
             )
+        if not IDEMPOTENCY_KEY_MIN <= len(idempotency_key) <= IDEMPOTENCY_KEY_MAX:
+            # Present but unusable, including the empty string: malformed, not missing. A
+            # caller told "it is missing" would retry with the same broken key forever.
+            return problem_response(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                title="Idempotency-Key is malformed",
+                code="idempotency_key_malformed",
+                detail=(
+                    f"Idempotency-Key must be {IDEMPOTENCY_KEY_MIN} to "
+                    f"{IDEMPOTENCY_KEY_MAX} characters long."
+                ),
+            )
 
+        fingerprint = request_fingerprint(request)
         existing = await deps.jobs.find_by_key(idempotency_key)
         if existing is not None:
-            same_request = (
-                existing.collection_id == request.collection_id
-                and existing.object_ref == request.object_ref
-            )
-            if not same_request:
+            if existing.request_fingerprint != fingerprint:
                 # Returning the first job here would silently drop this document.
-                return _problem(
+                return problem_response(
                     status_code=status.HTTP_409_CONFLICT,
                     title="Idempotency-Key reused",
                     code="idempotency_key_reused",
@@ -155,6 +208,9 @@ def build_router(deps: IngestionDeps) -> APIRouter:
             doc_family_id=request.doc_family_id,
             state=JobState.PENDING,
             filename=request.filename,
+            effective_from=request.effective_from,
+            effective_to=request.effective_to,
+            request_fingerprint=fingerprint,
         )
         created = await deps.jobs.create(job, idempotency_key=idempotency_key)
         return IngestionAccepted(job_id=created.job_id, state=created.state)
@@ -163,6 +219,8 @@ def build_router(deps: IngestionDeps) -> APIRouter:
         QUARANTINE_PATH,
         operation_id="listQuarantinedIngestions",
         response_model=QuarantineList,
+        # Only `detail_code` is nullable under here; absent, the contract wants it absent.
+        response_model_exclude_none=True,
     )
     async def list_quarantined(
         limit: Annotated[int, Query(ge=1, le=200)] = 50,
@@ -174,11 +232,12 @@ def build_router(deps: IngestionDeps) -> APIRouter:
         "/admin/v1/ingestions/{job_id}",
         operation_id="getIngestion",
         response_model=IngestionStatus,
+        response_model_exclude_none=True,
     )
     async def get_ingestion(job_id: str) -> IngestionStatus | JSONResponse:
         job = await deps.jobs.get(job_id)
         if job is None:
-            return _problem(
+            return problem_response(
                 status_code=status.HTTP_404_NOT_FOUND,
                 title="No such ingestion job",
                 code="job_not_found",
@@ -194,6 +253,9 @@ __all__ = [
     "IngestionFailure",
     "IngestionRequest",
     "IngestionStatus",
+    "Problem",
     "QuarantineList",
     "build_router",
+    "problem_response",
+    "request_fingerprint",
 ]

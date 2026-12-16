@@ -22,6 +22,7 @@ from utinix.lens.internal.model import (
 from utinix.lens.internal.pipeline import IngestionDeps, ingest_object, run_pending_job
 from utinix.lens.internal.registry import ExtractorRegistry
 from utinix.lens.ports import (
+    MAX_ATTEMPTS,
     AuditEntry,
     AuditPort,
     ChunkStorePort,
@@ -48,6 +49,7 @@ def default_registry() -> ExtractorRegistry:
 
 
 __all__ = [
+    "MAX_ATTEMPTS",
     "AuditEntry",
     "AuditPort",
     "Block",

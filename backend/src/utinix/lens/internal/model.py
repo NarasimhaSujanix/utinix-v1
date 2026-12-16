@@ -11,11 +11,14 @@ by reading the call site (invariant I-6).
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import date
 from enum import StrEnum
+from typing import Final
 
 BLOCK_SEPARATOR = "\n\n"
+_INTERIOR_SEPARATOR = re.compile(r"\n{2,}")
 
 
 class BlockKind(StrEnum):
@@ -89,16 +92,66 @@ class ParsedDocument:
         return not any(block.text.strip() for block in self.blocks)
 
 
+# Construction token. `MaskedDocument` is structurally identical to `ParsedDocument`, so
+# without this any caller could cast an unmasked document into the "masked" type and the
+# type checker would wave it through — and the type is re-exported publicly. Requiring a
+# module-private token turns that from a review finding into a runtime error.
+_MASK_PROVENANCE: Final = object()
+
+
 @dataclass(frozen=True, slots=True)
 class MaskedDocument:
-    """A document whose every block has been through the masking port.
+    """A document whose text has been through the masking port.
 
-    Only this type may be chunked and stored.
+    Only this type may be chunked and stored. Build it with `as_masked()`; direct
+    construction from outside this module raises.
+
+    `structure_degraded` records that an identifier straddled a block boundary, so the
+    document was flattened to keep the masking safe at the cost of its breadcrumbs. Callers
+    that care about citation quality can surface it.
     """
 
     meta: DocumentMeta
     blocks: tuple[Block, ...] = field(default_factory=tuple)
     redaction_count: int = 0
+    structure_degraded: bool = False
+    provenance: object = None
+
+    def __post_init__(self) -> None:
+        if self.provenance is not _MASK_PROVENANCE:
+            msg = (
+                "MaskedDocument must be built by utinix.lens.internal.model.as_masked, "
+                "which only the masking stage calls; a document that did not go through "
+                "MaskPort must never be chunked or stored (invariant I-6)"
+            )
+            raise TypeError(msg)
 
     def text(self) -> str:
         return _join(self.blocks)
+
+
+def as_masked(
+    *,
+    meta: DocumentMeta,
+    blocks: tuple[Block, ...],
+    redaction_count: int,
+    structure_degraded: bool = False,
+) -> MaskedDocument:
+    """The only sanctioned way to build a `MaskedDocument`. Call it from the masking stage."""
+    return MaskedDocument(
+        meta=meta,
+        blocks=blocks,
+        redaction_count=redaction_count,
+        structure_degraded=structure_degraded,
+        provenance=_MASK_PROVENANCE,
+    )
+
+
+def collapse_block_separators(text: str) -> str:
+    """Remove the block separator from inside a block's own text.
+
+    Masking joins blocks and splits the result back, which is only lossless when no block
+    contains the separator itself. Extractors that collapse whitespace never produce one; a
+    future PDF or OCR handler easily could.
+    """
+    return _INTERIOR_SEPARATOR.sub("\n", text)

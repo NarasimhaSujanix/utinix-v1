@@ -10,11 +10,17 @@ cleanly, and is only discovered when someone reads an answer quoting garbage.
 
 Headings build a breadcrumb stack, so every body block knows the section it came from. That
 breadcrumb is what makes a retrieved chunk citable without re-reading the source document.
+
+HTML tables stay tables. A `<tr>` becomes one `BlockKind.TABLE` block rendered as
+`header: value` pairs, the same shape the tabular extractor produces, because a cell emitted
+as its own paragraph is packed into the surrounding prose by the chunker and a rate loses the
+row it belonged to. HTML circulars are a primary source for this corpus.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from html.parser import HTMLParser
 
 from utinix.lens.internal.failures import FailureReason, IngestionError
@@ -24,11 +30,12 @@ _HTML_TYPES = frozenset({"text/html", "application/xml"})
 _MARKDOWN_TYPES = frozenset({"text/markdown"})
 _CLAIMED = frozenset({"text/plain", "text/markdown", "text/html", "application/xml"})
 
-_BLOCK_TAGS = frozenset(
-    {"p", "div", "li", "tr", "td", "th", "section", "article", "blockquote", "pre", "br"}
-)
+_BLOCK_TAGS = frozenset({"p", "div", "li", "section", "article", "blockquote", "pre", "br"})
 _HEADING_TAGS = frozenset({"h1", "h2", "h3", "h4", "h5", "h6"})
 _DROPPED_TAGS = frozenset({"script", "style"})
+_CELL_TAGS = frozenset({"td", "th"})
+
+_UTF8_BOM = b"\xef\xbb\xbf"
 
 _MARKDOWN_HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
 _WHITESPACE = re.compile(r"\s+")
@@ -41,19 +48,28 @@ def _collapse(text: str) -> str:
     return _WHITESPACE.sub(" ", text).strip()
 
 
-def decode(payload: bytes) -> str:
-    """Decode `payload` to text, or raise `IngestionError(UNDECODABLE)`.
+def render_row(headers: Sequence[str], row: Sequence[str]) -> str:
+    """Render one table row as `header: value` pairs, skipping blanks.
 
-    Never lossy: a failure to decode is a typed failure the caller can quarantine, not a
-    string full of replacement characters that looks like a successful parse.
+    Shared with the tabular extractor so an HTML table and a CSV of the same data produce
+    comparable chunks: "4.5" means nothing without "rate", whichever format it arrived in.
+
+    A blank cell is omitted rather than rendered as `header: `, so an empty column does not
+    become noise in every chunk derived from the table. Blank cells still occupy their index,
+    so a value is never published under a neighbour's column name.
     """
-    if payload.startswith(b"\xef\xbb\xbf"):
-        return payload[3:].decode("utf-8")
-    if payload.startswith((b"\xff\xfe", b"\xfe\xff")):
-        try:
-            return payload.decode("utf-16")
-        except UnicodeDecodeError as error:
-            raise IngestionError(FailureReason.UNDECODABLE, "utf16_bom_invalid") from error
+    pairs: list[str] = []
+    for index, cell in enumerate(row):
+        value = cell.strip()
+        if not value:
+            continue
+        header = headers[index].strip() if index < len(headers) else f"column_{index + 1}"
+        pairs.append(f"{header or f'column_{index + 1}'}: {value}")
+    return " | ".join(pairs)
+
+
+def _decode_ladder(payload: bytes) -> str:
+    """UTF-8 strict, then cp1252, then a typed failure. Never lossy."""
     for encoding in ("utf-8", "cp1252"):
         try:
             return payload.decode(encoding)
@@ -62,8 +78,47 @@ def decode(payload: bytes) -> str:
     raise IngestionError(FailureReason.UNDECODABLE, "no_candidate_encoding")
 
 
+def decode(payload: bytes) -> str:
+    """Decode `payload` to text, or raise `IngestionError(UNDECODABLE)`.
+
+    Never lossy: a failure to decode is a typed failure the caller can quarantine, not a
+    string full of replacement characters that looks like a successful parse.
+    """
+    if payload.startswith(_UTF8_BOM):
+        # A UTF-8 BOM followed by bytes that are not UTF-8 falls through to the ladder rather
+        # than raising UNDECODABLE outright. The BOM states the author's intent, not a fact
+        # about the bytes: Windows editors routinely write it ahead of a cp1252 body, and such
+        # a file is fully recoverable. The fallback is still strict, so a genuinely undecodable
+        # body reaches the ladder's typed failure instead of becoming mojibake - and a raw
+        # UnicodeDecodeError can no longer escape past the orchestrator, which catches only
+        # IngestionError and would otherwise lose the job unpersisted and unaudited.
+        return _decode_ladder(payload[len(_UTF8_BOM) :])
+    # The 4-byte UTF-32 BOMs are tested first: b"\xff\xfe\x00\x00" is UTF-32LE and also
+    # prefixes the 2-byte UTF-16LE BOM, so checking UTF-16 first silently decodes a UTF-32
+    # file as UTF-16 and yields text riddled with NULs. Decoded properly rather than refused,
+    # because a BOM-marked UTF-32 file is unambiguous and the stdlib reads it exactly;
+    # quarantining a file we can read without guessing would lose a document for nothing.
+    if payload.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
+        try:
+            return payload.decode("utf-32")
+        except UnicodeDecodeError as error:
+            raise IngestionError(FailureReason.UNDECODABLE, "utf32_bom_invalid") from error
+    if payload.startswith((b"\xff\xfe", b"\xfe\xff")):
+        try:
+            return payload.decode("utf-16")
+        except UnicodeDecodeError as error:
+            raise IngestionError(FailureReason.UNDECODABLE, "utf16_bom_invalid") from error
+    return _decode_ladder(payload)
+
+
 class _HtmlCollector(HTMLParser):
-    """Collects block-level text, dropping script and style contents entirely."""
+    """Collects block-level text, dropping script and style contents entirely.
+
+    A `<tr>` becomes one `BlockKind.TABLE` block, not one block per cell. Only TABLE blocks
+    are kept whole by the chunker; cells emitted as loose paragraphs are packed into whatever
+    prose surrounds them, which is how "4.50" ends up adrift from "rate". Nested tables are
+    not modelled: the inner rows are emitted and the enclosing cell's own text is dropped.
+    """
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
@@ -72,23 +127,62 @@ class _HtmlCollector(HTMLParser):
         self._skip_depth = 0
         self._kind = BlockKind.PARAGRAPH
         self._level = 0
+        self._headers: list[str] = []
+        self._cells: list[str] | None = None
+        self._in_cell = False
+        self._row_is_header = False
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         del attrs
         if tag in _DROPPED_TAGS:
+            # Flushed on entry, not just on exit: otherwise the text before the dropped
+            # element and the text after it concatenate with no separator. Within a cell,
+            # separate instead: flushing would scatter part of the row into prose again.
+            if self._in_cell:
+                self._separate()
+            else:
+                self._flush()
             self._skip_depth += 1
             return
-        if tag in _BLOCK_TAGS or tag in _HEADING_TAGS:
+        if self._skip_depth:
+            return
+        if tag == "table":
+            self._end_row()
             self._flush()
-        if tag in _HEADING_TAGS:
-            self._kind = BlockKind.HEADING
-            self._level = int(tag[1])
+            self._headers = []
+        elif tag == "tr":
+            self._flush()
+            self._cells = []
+            self._in_cell = False
+            self._row_is_header = True
+        elif tag in _CELL_TAGS:
+            self._start_cell(header=tag == "th")
+        elif self._cells is not None:
+            if tag in _BLOCK_TAGS or tag in _HEADING_TAGS:
+                self._separate()
+        elif tag in _BLOCK_TAGS or tag in _HEADING_TAGS:
+            self._flush()
+            if tag in _HEADING_TAGS:
+                self._kind = BlockKind.HEADING
+                self._level = int(tag[1])
 
     def handle_endtag(self, tag: str) -> None:
         if tag in _DROPPED_TAGS:
             self._skip_depth = max(0, self._skip_depth - 1)
             return
-        if tag in _BLOCK_TAGS or tag in _HEADING_TAGS:
+        if self._skip_depth:
+            return
+        if tag in _CELL_TAGS:
+            self._take_cell()
+        elif tag == "tr":
+            self._end_row()
+        elif tag == "table":
+            self._end_row()
+            self._headers = []
+        elif self._cells is not None:
+            if tag in _BLOCK_TAGS or tag in _HEADING_TAGS:
+                self._separate()
+        elif tag in _BLOCK_TAGS or tag in _HEADING_TAGS:
             self._flush()
 
     def handle_data(self, data: str) -> None:
@@ -97,7 +191,56 @@ class _HtmlCollector(HTMLParser):
 
     def close(self) -> None:
         super().close()
+        self._end_row()
         self._flush()
+
+    def _separate(self) -> None:
+        """Separate block markup or dropped content without ending the cell.
+
+        Inline markup must not add spaces: `4.<b>50</b>` is still the value `4.50`.
+        """
+        if self._in_cell:
+            self._buffer.append(" ")
+
+    def _start_cell(self, *, header: bool) -> None:
+        if self._cells is None:
+            self._cells = []
+            self._row_is_header = True
+        if self._in_cell:
+            self._take_cell()
+        else:
+            # Whitespace and stray text between cells belong to no column.
+            self._buffer.clear()
+        self._in_cell = True
+        # A row header (<th> beside <td>) labels data, not the table's columns.
+        # Only an all-th row may be consumed as column headers.
+        self._row_is_header = self._row_is_header and header
+
+    def _take_cell(self) -> None:
+        text = _collapse("".join(self._buffer))
+        self._buffer.clear()
+        if self._cells is None or not self._in_cell:
+            return
+        # Appended even when blank, so every value keeps the index of its own column.
+        self._cells.append(text)
+        self._in_cell = False
+
+    def _end_row(self) -> None:
+        if self._cells is None:
+            return
+        self._take_cell()
+        cells = self._cells
+        self._cells = None
+        self._in_cell = False
+        self._buffer.clear()
+        if self._row_is_header and not self._headers:
+            # The header row names the columns instead of becoming a block of its own,
+            # exactly as the first line of a CSV does.
+            self._headers = cells
+            return
+        rendered = render_row(self._headers, cells)
+        if rendered:
+            self.items.append((BlockKind.TABLE, rendered, 0))
 
     def _flush(self) -> None:
         text = _collapse("".join(self._buffer))

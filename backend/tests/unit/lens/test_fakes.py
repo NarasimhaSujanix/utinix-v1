@@ -93,8 +93,13 @@ async def test_fake_chunk_store_reports_known_content() -> None:
     await store.write(
         collection_id="c", doc_family_id="d", meta=_meta(), chunks=(), content_sha256="abc"
     )
-    assert await store.has_content(collection_id="c", content_sha256="abc")
-    assert not await store.has_content(collection_id="other", content_sha256="abc")
+    assert await store.has_content(collection_id="c", doc_family_id="d", content_sha256="abc")
+    assert not await store.has_content(
+        collection_id="other", doc_family_id="d", content_sha256="abc"
+    )
+    assert not await store.has_content(
+        collection_id="c", doc_family_id="other", content_sha256="abc"
+    )
 
 
 async def test_claim_pending_returns_each_job_once() -> None:

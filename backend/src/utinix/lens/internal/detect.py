@@ -10,6 +10,8 @@ router handles. `python-magic` would add a native libmagic build to every image 
 
 from __future__ import annotations
 
+import codecs
+import re
 from dataclasses import dataclass
 from typing import Literal
 
@@ -17,12 +19,27 @@ UNKNOWN_MEDIA_TYPE = "application/octet-stream"
 
 DetectionSource = Literal["magic", "extension", "content", "unknown"]
 
-# A byte is "text-like" if it is printable ASCII, common whitespace, or part of a valid
-# multi-byte UTF-8 sequence. Control bytes outside that set mark a binary file.
-_TEXTUAL_CONTROL = frozenset({0x09, 0x0A, 0x0D, 0x0C, 0x1B})
-_TEXT_RATIO_THRESHOLD = 0.9
+# The only control characters that occur in real text. Every other character below U+0020,
+# plus DEL and the C1 block, marks a binary file: see `_looks_textual`.
+_TEXTUAL_CONTROL = frozenset("\t\n\r\f\x1b")
 
-# Checked in order. Longer, more specific signatures come first.
+# How much of a cp1252 decode must be ASCII before we believe it. cp1252 maps all but five
+# bytes, so a successful decode is almost no evidence on its own.
+_ASCII_TEXT_RATIO_THRESHOLD = 0.9
+
+# Real PDF readers accept up to about a kilobyte of junk before `%PDF-`, and files with a
+# mail header or a stray blank line in front of the signature exist in the wild. Searching
+# instead of anchoring is safe here and only here, for two reasons: the token is long enough
+# to be unlikely by accident, and requiring the version digits (`%PDF-1.7`) keeps prose that
+# merely names the signature out. Misrouting prose to the PDF parser costs a typed failure;
+# misrouting a scanned PDF to the text guess costs a document silently flattened into prose.
+# No other signature is searched: `PK\x03\x04` or `\x1f\x8b` can appear in a sentence, and a
+# ZIP's own central directory sits at the end of the file, not inside the sniff window.
+_PDF_SCAN_LIMIT = 1024
+_VERSIONED_PDF = re.compile(rb"%PDF-\d\.\d")
+
+# Order carries no meaning: each entry is matched at offset 0 and no signature is a prefix of
+# another, so at most one can ever match. The grouping below is for a human reader.
 _SIGNATURES: tuple[tuple[bytes, str], ...] = (
     (b"%PDF-", "application/pdf"),
     (b"\x89PNG\r\n\x1a\n", "image/png"),
@@ -37,8 +54,12 @@ _SIGNATURES: tuple[tuple[bytes, str], ...] = (
     (b"BZh", "application/x-bzip2"),
     (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", "application/x-ole-storage"),  # legacy .doc/.xls/.msg
     # ZIP last among containers: DOCX, PPTX, XLSX and ODF are all ZIPs, so a handler that
-    # claims application/zip must look inside to tell them apart.
+    # claims application/zip must look inside to tell them apart. All three local-header
+    # variants count: an empty archive starts `PK\x05\x06` and a spanned one `PK\x07\x08`,
+    # and without them those files fell through to the printable-ratio guess.
     (b"PK\x03\x04", "application/zip"),
+    (b"PK\x05\x06", "application/zip"),
+    (b"PK\x07\x08", "application/zip"),
 )
 
 _EXTENSIONS: dict[str, str] = {
@@ -53,6 +74,30 @@ _EXTENSIONS: dict[str, str] = {
     ".tsv": "text/tab-separated-values",
     ".json": "application/json",
     ".eml": "message/rfc822",
+    # Binary formats belong here too. The extension is only a tiebreak, reached when no
+    # signature matched, but without these entries a truncated or corrupt binary could not be
+    # rescued by its name at all: the printable-ratio guess decided instead and a PDF became
+    # prose. Each maps to the media type its signature already uses, so a handler sees the
+    # same type whichever path found it. The ZIP-based Office formats map to application/zip
+    # for that reason: a handler claiming it must look inside regardless.
+    ".pdf": "application/pdf",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".tiff": "image/tiff",
+    ".tif": "image/tiff",
+    ".zip": "application/zip",
+    ".docx": "application/zip",
+    ".pptx": "application/zip",
+    ".xlsx": "application/zip",
+    ".rtf": "application/rtf",
+    ".ps": "application/postscript",
+    ".gz": "application/gzip",
+    ".bz2": "application/x-bzip2",
+    ".doc": "application/x-ole-storage",
+    ".xls": "application/x-ole-storage",
+    ".msg": "application/x-ole-storage",
 }
 
 
@@ -74,6 +119,9 @@ def detect_type(head: bytes, filename: str | None) -> DetectedType:
         if head.startswith(signature):
             return DetectedType(media_type=media_type, source="magic")
 
+    if _VERSIONED_PDF.search(head[:_PDF_SCAN_LIMIT]) is not None:
+        return DetectedType(media_type="application/pdf", source="magic")
+
     if filename:
         _, dot, suffix = filename.rpartition(".")
         if dot:
@@ -92,8 +140,62 @@ def detect_type(head: bytes, filename: str | None) -> DetectedType:
 
 
 def _looks_textual(head: bytes) -> bool:
-    """True when `head` is overwhelmingly printable, so treating it as text is safe."""
-    if not head:
+    """True when `head` really decodes as text, so routing it to the text handler is safe.
+
+    Counting printable bytes is not enough: it accepts DEL and all of 0x80-0xFF with no
+    validation, which let a binary payload behind a prose preamble reach the text extractor,
+    keep its control characters verbatim and be indexed as a successful ingest. The test here
+    is the decode the extractor will itself attempt, applied to the sniff window:
+
+    1. A NUL anywhere is decisive. No text encoding this pipeline accepts produces one.
+    2. UTF-8 strict (incremental, so the window may cut a character in half) is tried first.
+       Random bytes effectively never form valid UTF-8, so a clean decode is strong evidence;
+       all that remains is to reject control characters.
+    3. Only if that fails do we try cp1252, the same last resort `extractors.text.decode`
+       uses. cp1252 maps all but five bytes, so success proves almost nothing on its own and
+       the payload must also be at least 90% ASCII - enough for Windows-authored prose with
+       accents or smart quotes, not enough for a run of high bytes that happens to map.
+
+    Control characters are rejected outright rather than tolerated up to a ratio: they do not
+    occur in text of any encoding, so even a handful mean the file is binary, and tolerating
+    any fraction is precisely what let an ASCII preamble carry a binary tail. A file wrongly
+    quarantined here is recoverable - give it an extension or a declared type - while a binary
+    indexed as prose is discovered only when someone reads an answer quoting garbage.
+    """
+    if not head or b"\x00" in head:
         return False
-    textual = sum(1 for byte in head if byte >= 0x20 or byte in _TEXTUAL_CONTROL)
-    return textual / len(head) >= _TEXT_RATIO_THRESHOLD
+    text = _decode_utf8_window(head)
+    if text:
+        return not any(_is_control(char) for char in text)
+    return _plausible_cp1252(head)
+
+
+def _decode_utf8_window(head: bytes) -> str | None:
+    """Strict UTF-8 decode of a sniff window, tolerating a character cut in half at the end.
+
+    Returns None when the bytes are not UTF-8, and "" when the window holds nothing but an
+    incomplete sequence - too little evidence either way, so the caller falls through.
+    """
+    decoder = codecs.getincrementaldecoder("utf-8")()
+    try:
+        return decoder.decode(head, final=False)
+    except UnicodeDecodeError:
+        return None
+
+
+def _plausible_cp1252(head: bytes) -> bool:
+    """True when `head` reads as Windows-authored text: decodable, clean and mostly ASCII."""
+    try:
+        text = head.decode("cp1252")
+    except UnicodeDecodeError:
+        return False
+    if any(_is_control(char) for char in text):
+        return False
+    ascii_text = sum(1 for char in text if char.isascii())
+    return ascii_text / len(text) >= _ASCII_TEXT_RATIO_THRESHOLD
+
+
+def _is_control(char: str) -> bool:
+    """True for a control character that no text file of ours contains."""
+    code = ord(char)
+    return (code < 0x20 or 0x7F <= code <= 0x9F) and char not in _TEXTUAL_CONTROL

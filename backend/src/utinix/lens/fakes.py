@@ -15,10 +15,17 @@ from __future__ import annotations
 import hashlib
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from utinix.lens.internal.model import DocumentMeta
-from utinix.lens.ports import AuditEntry, Embedding, IngestionJob, JobState, StoredChunk
+from utinix.lens.ports import (
+    MAX_ATTEMPTS,
+    AuditEntry,
+    Embedding,
+    IngestionJob,
+    JobState,
+    StoredChunk,
+)
 
 _DENSE_DIMENSIONS = 8
 
@@ -98,7 +105,7 @@ class FakeChunkStore:
 
     def __init__(self) -> None:
         self.writes: list[ChunkWrite] = []
-        self._seen: set[tuple[str, str]] = set()
+        self._seen: set[tuple[str, str, str]] = set()
 
     async def write(
         self,
@@ -118,13 +125,35 @@ class FakeChunkStore:
                 content_sha256=content_sha256,
             )
         )
-        self._seen.add((collection_id, content_sha256))
+        self._seen.add((collection_id, doc_family_id, content_sha256))
 
-    async def has_content(self, *, collection_id: str, content_sha256: str) -> bool:
-        return (collection_id, content_sha256) in self._seen
+    async def has_content(
+        self, *, collection_id: str, doc_family_id: str, content_sha256: str
+    ) -> bool:
+        # Keyed on the family as well as the content: the same bytes under a second family
+        # are a genuinely new document for that family and must be stored, not deduplicated
+        # away against a write that only ever happened under the first family.
+        return (collection_id, doc_family_id, content_sha256) in self._seen
 
     def stored_chunks(self) -> tuple[StoredChunk, ...]:
         return tuple(chunk for write in self.writes for chunk in write.chunks)
+
+
+def _is_claimable(job: IngestionJob) -> bool:
+    """A job a worker may pick up now.
+
+    A pending job always, and a retryable failure while its attempts are within the cap. The
+    `attempts <= MAX_ATTEMPTS` bound (rather than `<`) lets the attempt that will tip it over
+    run and quarantine it on failure, so a job cannot be stuck `FAILED` with no further claim.
+    """
+    if job.state is JobState.PENDING:
+        return True
+    return (
+        job.state is JobState.FAILED
+        and job.failure is not None
+        and job.failure.retryable
+        and job.attempts <= MAX_ATTEMPTS
+    )
 
 
 class FakeJobStore:
@@ -153,17 +182,19 @@ class FakeJobStore:
         self._jobs[job.job_id] = job
 
     async def claim_pending(self) -> IngestionJob | None:
+        """Hand out the next runnable job: a pending one, or a retryable failure under its cap.
+
+        Built with `dataclasses.replace` so every field - the effective dates, the request
+        fingerprint, the attempt count - carries through untouched; rebuilding the job field
+        by field silently dropped whichever field was added most recently. Re-claiming a
+        retryable `FAILED` job (not a `QUARANTINED` one, which is terminal) is what gives the
+        transient/terminal split any operational effect: without it one embedding outage would
+        leave a document `FAILED` forever, in a state `list_quarantined` does not show.
+        """
         for job_id, job in self._jobs.items():
-            if job.state is JobState.PENDING:
-                claimed = IngestionJob(
-                    job_id=job.job_id,
-                    collection_id=job.collection_id,
-                    object_ref=job.object_ref,
-                    doc_family_id=job.doc_family_id,
-                    state=JobState.RUNNING,
-                    chunk_count=job.chunk_count,
-                    failure=job.failure,
-                    filename=job.filename,
+            if _is_claimable(job):
+                claimed = replace(
+                    job, state=JobState.RUNNING, attempts=job.attempts + 1, failure=None
                 )
                 self._jobs[job_id] = claimed
                 return claimed

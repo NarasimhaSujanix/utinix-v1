@@ -1,15 +1,114 @@
-"""Composition root for the api deployable: wires adapters to ports, holds no logic."""
+"""Composition root for the api deployable: wires adapters to ports, holds no logic.
+
+Every error leaves here as application/problem+json with a stable `code`, because that is what
+the contracts declare and what the generated client is typed for. FastAPI's own 422 and 404/405
+envelopes (`{"detail": ...}`) carry no `code`, so a client branching on one would fall through
+every case silently.
+"""
 
 from __future__ import annotations
 
-from fastapi import APIRouter, FastAPI
+import re
+from collections.abc import Mapping, Sequence
+from typing import Final, cast
+
+from fastapi import APIRouter, FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from utinix import __version__
 from utinix.api.ingestion import build_router as build_ingestion_router
+from utinix.api.ingestion import problem_response
 from utinix.api.wiring import build_ingestion_deps
 from utinix.lens.api import IngestionDeps
 
 health = APIRouter()
+
+# Stable codes per status. Anything not listed gets `http_error`, so a new status cannot
+# reach a client as an untyped envelope.
+_HTTP_CODES: Final[dict[int, str]] = {
+    400: "bad_request",
+    401: "unauthenticated",
+    403: "forbidden",
+    404: "not_found",
+    405: "method_not_allowed",
+    409: "conflict",
+    415: "unsupported_media_type",
+    429: "rate_limited",
+}
+_HTTP_TITLES: Final[dict[int, str]] = {
+    404: "No such resource",
+    405: "Method not allowed",
+}
+# Field locations may be reported; submitted values may not (invariant I-1). A location is
+# still caller-controlled for an unexpected key, so it is reduced to this safe alphabet.
+_SAFE_LOCATION = re.compile(r"[^A-Za-z0-9_.\[\]-]")
+_MAX_LOCATION = 64
+_MAX_LOCATIONS = 10
+
+
+def _safe_location(error: Mapping[str, object]) -> str:
+    """`body.effective_from (date_from_datetime_parsing)` - where and what kind, never what."""
+    loc: object = error.get("loc")
+    # Pydantic types `loc` as a tuple of untyped parts; narrow it to something printable.
+    parts = cast("Sequence[object]", loc) if isinstance(loc, tuple | list) else ()
+    where = ".".join(str(part) for part in parts) or "body"
+    kind = str(error.get("type", "invalid"))
+    trimmed = _SAFE_LOCATION.sub("?", where)[:_MAX_LOCATION]
+    return f"{trimmed} ({_SAFE_LOCATION.sub('?', kind)[:_MAX_LOCATION]})"
+
+
+async def _on_validation_error(_: Request, exc: Exception) -> JSONResponse:
+    """422 as Problem. Pydantic's own errors carry `input`, i.e. the caller's text, so the
+    detail is rebuilt from locations and error kinds only."""
+    errors: Sequence[Mapping[str, object]] = (
+        exc.errors() if isinstance(exc, RequestValidationError) else []
+    )
+    locations = [_safe_location(error) for error in errors[:_MAX_LOCATIONS]]
+    detail = "The request is not valid at: " + ("; ".join(locations) or "an unnamed field")
+    return problem_response(
+        status_code=422,
+        title="The request is not valid",
+        code="validation_failed",
+        detail=detail,
+    )
+
+
+async def _on_http_error(_: Request, exc: Exception) -> JSONResponse:
+    """404, 405 and every routed HTTPException as Problem.
+
+    405 is deliberately not declared per-operation in the contract: it is produced by the
+    router for any method the document does not define, so declaring it would repeat on every
+    operation without giving a client a branch it could not already derive. What matters is
+    that the envelope is the declared one, which is what this handler guarantees.
+    """
+    status_code = exc.status_code if isinstance(exc, StarletteHTTPException) else 500
+    code = _HTTP_CODES.get(status_code, "http_error")
+    response = problem_response(
+        status_code=status_code,
+        title=_HTTP_TITLES.get(status_code, "Request failed"),
+        code=code,
+        # Never `exc.detail`: for a routed HTTPException that string is ours, but for 404 it
+        # would be derived from the path the caller asked for.
+        detail="The request could not be served at this path and method.",
+    )
+    # Keep protocol metadata such as Allow (required on 405), WWW-Authenticate and
+    # Retry-After when replacing the framework's error body.
+    if isinstance(exc, StarletteHTTPException) and exc.headers:
+        response.headers.update(exc.headers)
+    return response
+
+
+async def _on_unhandled_error(_: Request, exc: Exception) -> JSONResponse:
+    """A crash still leaves as Problem. Starlette re-raises afterwards, so the traceback
+    still reaches the logs and the test client; only the wire format is fixed here."""
+    return problem_response(
+        status_code=500,
+        title="Internal error",
+        code="internal_error",
+        detail="The request failed. The incident is logged; nothing is echoed back.",
+    )
 
 
 @health.get("/api/v1/healthz", operation_id="getHealth")
@@ -38,6 +137,9 @@ def create_app(ingestion_deps: IngestionDeps | None = None) -> FastAPI:
         docs_url=None,
         redoc_url=None,
     )
+    app.add_exception_handler(RequestValidationError, _on_validation_error)
+    app.add_exception_handler(StarletteHTTPException, _on_http_error)
+    app.add_exception_handler(Exception, _on_unhandled_error)
     app.include_router(health)
     app.include_router(build_ingestion_router(ingestion_deps or build_ingestion_deps()))
     return app

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from datetime import date
 from pathlib import Path
 from typing import Any, cast
 
@@ -10,10 +11,27 @@ import httpx
 import pytest
 import pytest_asyncio
 import yaml
+from pydantic import BaseModel
 
 from utinix.api.app import create_app
-from utinix.api.ingestion import IngestionRequest
-from utinix.lens.api import IngestionDeps, default_registry, run_pending_job
+from utinix.api.ingestion import (
+    IngestionAccepted,
+    IngestionFailure,
+    IngestionRequest,
+    IngestionStatus,
+    Problem,
+    QuarantineList,
+)
+from utinix.api.wiring import build_ingestion_deps
+from utinix.lens.api import (
+    FailureReason,
+    FailureRecord,
+    IngestionDeps,
+    IngestionJob,
+    JobState,
+    default_registry,
+    run_pending_job,
+)
 from utinix.lens.fakes import (
     FakeAudit,
     FakeChunkStore,
@@ -27,6 +45,9 @@ REPO = Path(__file__).resolve().parents[3]
 ADMIN = REPO / "contracts" / "openapi" / "admin.yaml"
 
 GOOD_BODY = {"collection_id": "c1", "object_ref": "o1"}
+# admin.yaml constrains Idempotency-Key to 8..255 characters; every test uses a legal one.
+KEY = "idem-key-0001"
+HEADERS = {"Idempotency-Key": KEY}
 
 
 def _spec() -> dict[str, Any]:
@@ -67,6 +88,37 @@ def test_the_request_model_matches_the_contract_schema() -> None:
     assert set(declared["properties"]) == set(IngestionRequest.model_fields)
 
 
+@pytest.mark.parametrize(
+    ("schema_name", "model"),
+    [
+        ("IngestionRequest", IngestionRequest),
+        ("IngestionAccepted", IngestionAccepted),
+        ("IngestionStatus", IngestionStatus),
+        ("IngestionFailure", IngestionFailure),
+        ("QuarantineList", QuarantineList),
+        ("Problem", Problem),
+    ],
+)
+def test_every_hand_written_model_matches_the_contract_schema(
+    schema_name: str, model: type[BaseModel]
+) -> None:
+    """Field-name drift gate for the whole surface, not just the request body."""
+    declared = _spec()["components"]["schemas"][schema_name]
+    assert set(declared["properties"]) == set(model.model_fields), schema_name
+
+
+def test_the_job_state_enum_matches_the_contract() -> None:
+    declared = _spec()["components"]["schemas"]["IngestionState"]["enum"]
+    assert {state.value for state in JobState} == set(declared)
+
+
+def test_the_failure_reason_enum_matches_the_contract() -> None:
+    declared = _spec()["components"]["schemas"]["IngestionFailure"]["properties"]["reason"]["enum"]
+    assert {reason.value for reason in FailureReason} == set(declared)
+    annotation = IngestionFailure.model_fields["reason"].annotation
+    assert annotation is FailureReason, "reason must be the enum, not a bare str"
+
+
 def test_no_request_schema_accepts_a_user_identifier() -> None:
     """I-2: identity comes from the verified session, never from a request."""
     for name, schema in _spec()["components"]["schemas"].items():
@@ -75,9 +127,7 @@ def test_no_request_schema_accepts_a_user_identifier() -> None:
 
 
 async def test_posting_an_ingestion_returns_202_and_a_job_id(client: httpx.AsyncClient) -> None:
-    response = await client.post(
-        "/admin/v1/ingestions", json=GOOD_BODY, headers={"Idempotency-Key": "k1"}
-    )
+    response = await client.post("/admin/v1/ingestions", json=GOOD_BODY, headers=HEADERS)
     assert response.status_code == 202
     assert response.json()["job_id"]
 
@@ -85,7 +135,7 @@ async def test_posting_an_ingestion_returns_202_and_a_job_id(client: httpx.Async
 async def test_a_repeated_key_with_the_same_body_returns_the_same_job(
     client: httpx.AsyncClient,
 ) -> None:
-    headers = {"Idempotency-Key": "k1"}
+    headers = dict(HEADERS)
     first = await client.post("/admin/v1/ingestions", json=GOOD_BODY, headers=headers)
     again = await client.post("/admin/v1/ingestions", json=GOOD_BODY, headers=headers)
     assert again.status_code == 202
@@ -96,7 +146,7 @@ async def test_a_reused_key_with_a_different_body_is_rejected(
     client: httpx.AsyncClient,
 ) -> None:
     """Review Focus 5: silently returning the first job would drop this document."""
-    headers = {"Idempotency-Key": "k1"}
+    headers = dict(HEADERS)
     await client.post("/admin/v1/ingestions", json=GOOD_BODY, headers=headers)
     clash = await client.post(
         "/admin/v1/ingestions",
@@ -118,15 +168,13 @@ async def test_an_unknown_collection_field_is_rejected(client: httpx.AsyncClient
     response = await client.post(
         "/admin/v1/ingestions",
         json={**GOOD_BODY, "user_id": "someone"},
-        headers={"Idempotency-Key": "k1"},
+        headers=HEADERS,
     )
     assert response.status_code == 422
 
 
 async def test_job_status_reports_state_and_chunk_count(client: httpx.AsyncClient) -> None:
-    created = await client.post(
-        "/admin/v1/ingestions", json=GOOD_BODY, headers={"Idempotency-Key": "k1"}
-    )
+    created = await client.post("/admin/v1/ingestions", json=GOOD_BODY, headers=HEADERS)
     job_id = created.json()["job_id"]
     body = (await client.get(f"/admin/v1/ingestions/{job_id}")).json()
     assert set(body) >= {"job_id", "state", "chunk_count", "failures"}
@@ -142,9 +190,7 @@ async def test_an_unknown_job_is_a_problem_response(client: httpx.AsyncClient) -
 async def test_a_completed_job_reports_its_chunk_count(
     client: httpx.AsyncClient, deps: IngestionDeps
 ) -> None:
-    created = await client.post(
-        "/admin/v1/ingestions", json=GOOD_BODY, headers={"Idempotency-Key": "k1"}
-    )
+    created = await client.post("/admin/v1/ingestions", json=GOOD_BODY, headers=HEADERS)
     await run_pending_job(deps)
     body = (await client.get(f"/admin/v1/ingestions/{created.json()['job_id']}")).json()
     assert body["state"] == "succeeded"
@@ -157,7 +203,7 @@ async def test_quarantine_lists_only_quarantined_jobs(
     await client.post(
         "/admin/v1/ingestions",
         json={"collection_id": "c1", "object_ref": "bad"},
-        headers={"Idempotency-Key": "k1"},
+        headers=HEADERS,
     )
     await run_pending_job(deps)
     body = (await client.get("/admin/v1/ingestions/quarantine")).json()
@@ -173,8 +219,208 @@ async def test_a_quarantine_listing_carries_no_document_text(
     await client.post(
         "/admin/v1/ingestions",
         json={"collection_id": "c1", "object_ref": "bad"},
-        headers={"Idempotency-Key": "k1"},
+        headers=HEADERS,
     )
     await run_pending_job(deps)
     body = (await client.get("/admin/v1/ingestions/quarantine")).json()
     assert "text" not in body["items"][0]
+
+
+# --------------------------------------------------------------- problem+json error envelope
+
+
+def _assert_problem(response: httpx.Response, *, status_code: int, code: str) -> None:
+    assert response.status_code == status_code
+    assert response.headers["content-type"].startswith("application/problem+json")
+    body = cast("dict[str, Any]", response.json())
+    assert set(body) >= {"type", "title", "status", "code"}
+    assert body["status"] == status_code
+    assert body["code"] == code
+
+
+async def test_a_rejected_body_is_a_problem_response(client: httpx.AsyncClient) -> None:
+    """422 is declared as application/problem+json, not FastAPI's {"detail": [...]} envelope."""
+    response = await client.post(
+        "/admin/v1/ingestions", json={**GOOD_BODY, "user_id": "someone"}, headers=HEADERS
+    )
+    _assert_problem(response, status_code=422, code="validation_failed")
+
+
+async def test_a_rejected_body_does_not_echo_submitted_values(client: httpx.AsyncClient) -> None:
+    """I-1: a validation problem names field locations, never what the caller typed."""
+    response = await client.post(
+        "/admin/v1/ingestions",
+        json={
+            "collection_id": "c1",
+            "object_ref": "o1",
+            "effective_from": "NOT-A-DATE-7c41f9",
+            "user_id": "secret-person-3b2d",
+        },
+        headers=HEADERS,
+    )
+    assert response.status_code == 422
+    assert "NOT-A-DATE-7c41f9" not in response.text
+    assert "secret-person-3b2d" not in response.text
+    assert "effective_from" in response.text
+
+
+async def test_an_out_of_range_quarantine_limit_is_a_problem_response(
+    client: httpx.AsyncClient,
+) -> None:
+    response = await client.get("/admin/v1/ingestions/quarantine", params={"limit": 0})
+    _assert_problem(response, status_code=422, code="validation_failed")
+
+
+def test_the_quarantine_path_declares_its_422() -> None:
+    responses = _spec()["paths"]["/admin/v1/ingestions/quarantine"]["get"]["responses"]
+    assert "422" in responses
+    assert "application/problem+json" in responses["422"]["content"]
+
+
+async def test_an_unsupported_method_is_a_problem_response(client: httpx.AsyncClient) -> None:
+    response = await client.put("/admin/v1/ingestions", json=GOOD_BODY, headers=HEADERS)
+    _assert_problem(response, status_code=405, code="method_not_allowed")
+
+
+async def test_a_method_problem_preserves_the_required_allow_header(
+    client: httpx.AsyncClient,
+) -> None:
+    response = await client.put("/admin/v1/ingestions", json=GOOD_BODY, headers=HEADERS)
+    _assert_problem(response, status_code=405, code="method_not_allowed")
+    assert response.headers.get("allow") == "POST"
+
+
+async def test_an_unknown_path_is_a_problem_response(client: httpx.AsyncClient) -> None:
+    response = await client.get("/admin/v1/nope")
+    _assert_problem(response, status_code=404, code="not_found")
+
+
+# --------------------------------------------------------------- idempotency
+
+
+async def test_a_reused_key_with_different_metadata_is_rejected(
+    client: httpx.AsyncClient,
+) -> None:
+    """doc_family_id decides what a new version supersedes; ignoring it drops the document."""
+    first_body = {
+        **GOOD_BODY,
+        "doc_family_id": "FAM-A",
+        "filename": "a.pdf",
+        "effective_from": "2024-01-01",
+    }
+    second_body = {
+        **GOOD_BODY,
+        "doc_family_id": "FAM-B",
+        "filename": "b.pdf",
+        "effective_from": "2099-12-31",
+    }
+    first = await client.post("/admin/v1/ingestions", json=first_body, headers=HEADERS)
+    assert first.status_code == 202
+    clash = await client.post("/admin/v1/ingestions", json=second_body, headers=HEADERS)
+    _assert_problem(clash, status_code=409, code="idempotency_key_reused")
+
+
+async def test_a_repeated_key_with_reordered_json_is_the_same_request(
+    client: httpx.AsyncClient,
+) -> None:
+    """The fingerprint is canonical: key order is not part of the body's identity."""
+    first = await client.post(
+        "/admin/v1/ingestions",
+        json={"object_ref": "o1", "collection_id": "c1", "doc_family_id": "FAM-A"},
+        headers=HEADERS,
+    )
+    again = await client.post(
+        "/admin/v1/ingestions",
+        json={"doc_family_id": "FAM-A", "collection_id": "c1", "object_ref": "o1"},
+        headers=HEADERS,
+    )
+    assert again.status_code == 202
+    assert first.json()["job_id"] == again.json()["job_id"]
+
+
+@pytest.mark.parametrize("key", ["k1", "x" * 256])
+async def test_an_illegal_length_idempotency_key_is_rejected(
+    client: httpx.AsyncClient, key: str
+) -> None:
+    """admin.yaml constrains the header to 8..255 characters."""
+    response = await client.post(
+        "/admin/v1/ingestions", json=GOOD_BODY, headers={"Idempotency-Key": key}
+    )
+    _assert_problem(response, status_code=400, code="idempotency_key_malformed")
+
+
+async def test_an_empty_idempotency_key_is_malformed_not_missing(
+    client: httpx.AsyncClient,
+) -> None:
+    """A present-but-empty header is malformed; reporting it as missing misleads the caller."""
+    response = await client.post(
+        "/admin/v1/ingestions", json=GOOD_BODY, headers={"Idempotency-Key": ""}
+    )
+    _assert_problem(response, status_code=400, code="idempotency_key_malformed")
+
+
+def test_the_contract_explains_both_400_codes() -> None:
+    description = _spec()["paths"]["/admin/v1/ingestions"]["post"]["responses"]["400"][
+        "description"
+    ]
+    assert "idempotency_key_required" in description
+    assert "idempotency_key_malformed" in description
+
+
+# --------------------------------------------------------------- effective dates
+
+
+async def test_the_effective_dates_reach_the_stored_job(
+    client: httpx.AsyncClient, deps: IngestionDeps
+) -> None:
+    """A caller correcting a mis-extracted date must not get a silent 202."""
+    created = await client.post(
+        "/admin/v1/ingestions",
+        json={**GOOD_BODY, "effective_from": "2024-04-01", "effective_to": "2025-03-31"},
+        headers=HEADERS,
+    )
+    assert created.status_code == 202
+    stored = await deps.jobs.get(created.json()["job_id"])
+    assert stored is not None
+    assert stored.effective_from == date(2024, 4, 1)
+    assert stored.effective_to == date(2025, 3, 31)
+
+
+# --------------------------------------------------------------- response shape
+
+
+async def test_a_failure_without_a_detail_code_omits_it(
+    client: httpx.AsyncClient, deps: IngestionDeps
+) -> None:
+    """The contract calls detail_code a short stable slug; "" is not a slug."""
+    job = IngestionJob(
+        job_id="job-without-detail",
+        collection_id="c1",
+        object_ref="o1",
+        state=JobState.QUARANTINED,
+        failure=FailureRecord(reason=FailureReason.CORRUPT),
+    )
+    await deps.jobs.create(job, idempotency_key="seeded-key-01")
+    body = (await client.get("/admin/v1/ingestions/job-without-detail")).json()
+    failure = body["failures"][0]
+    assert failure["reason"] == "corrupt"
+    assert "detail_code" not in failure
+
+
+# --------------------------------------------------------------- default wiring
+
+
+def test_the_default_wiring_refuses_a_production_profile(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The all-fakes wiring is per-process state; under >1 worker it loses jobs silently."""
+    monkeypatch.setenv("UTINIX_ENV", "production")
+    with pytest.raises(RuntimeError, match="UTINIX_ENV"):
+        build_ingestion_deps()
+
+
+def test_the_default_wiring_still_builds_without_a_profile(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("UTINIX_ENV", raising=False)
+    assert build_ingestion_deps().jobs is not None

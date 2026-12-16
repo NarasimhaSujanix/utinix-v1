@@ -3,10 +3,19 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import replace
 
 import pytest
 
-from utinix.lens.api import IngestionDeps, default_registry, ingest_object, run_pending_job
+from utinix.lens.api import (
+    MAX_ATTEMPTS,
+    DocumentMeta,
+    IngestionDeps,
+    ParsedDocument,
+    default_registry,
+    ingest_object,
+    run_pending_job,
+)
 from utinix.lens.fakes import (
     FakeAudit,
     FakeChunkStore,
@@ -97,6 +106,121 @@ async def test_no_unmasked_identifier_reaches_the_store() -> None:
     assert "1234 5678 9012" not in written
     assert "9876543210" not in written
     assert "[REDACTED]" in written
+
+
+async def test_an_identifier_split_across_two_blocks_is_masked() -> None:
+    """Masking per block only moved the boundary from chunk to block; it must span blocks.
+
+    <p>, <br>, <td> and <li> are all block tags, so this renders as one Aadhaar number.
+    """
+    deps = _deps(payload=b"<p>Aadhaar</p><p>1234 5678</p><p>9012</p>")
+    await ingest_object(deps, _job(filename="letter.html"))
+    written = " ".join(chunk.text for chunk in _written(deps))
+    assert "1234 5678" not in written
+    assert "9012" not in written
+
+
+async def test_an_identifier_split_by_a_blank_line_is_masked() -> None:
+    """A blank line is a block boundary too, common in OCR output and PDF-to-text spill.
+
+    The number is a grouped Aadhaar (4-4-4, as it is printed) whose groups land in separate
+    blocks; flattening adjacent blocks for the masker is what makes it visible as one number.
+    """
+    deps = _deps(payload=b"Aadhaar number\n\n1234 5678\n\n9012")
+    await ingest_object(deps, _job())
+    written = " ".join(chunk.text for chunk in _written(deps))
+    assert "1234 5678" not in written
+    assert "9012" not in written
+
+
+async def test_no_unmasked_identifier_reaches_a_breadcrumb() -> None:
+    """A breadcrumb is rendered with every citation, so an unmasked one is shown to users."""
+    deps = _deps(payload=b"# Consumer 1234 5678 9012 file\n\nThe rate is 4.5 per unit.")
+    await ingest_object(deps, _job(filename="order.md"))
+    breadcrumbs = " ".join(part for chunk in _written(deps) for part in chunk.breadcrumb)
+    assert "1234 5678 9012" not in breadcrumbs
+
+
+async def test_no_unmasked_identifier_reaches_the_stored_title() -> None:
+    deps = _deps(payload=b"# Consumer 1234 5678 9012 file\n\nThe rate is 4.5 per unit.")
+    await ingest_object(deps, _job(filename="order.md"))
+    store = deps.chunks
+    assert isinstance(store, FakeChunkStore)
+    assert "1234 5678 9012" not in store.writes[0].meta.title
+
+
+async def test_the_filename_never_reaches_the_audit_log() -> None:
+    """I-1, aggravated: doc_family_id is an indexed key in a log retained 180 days."""
+    deps = _deps(payload=b"The tariff rate is 4.5 per unit.")
+    await ingest_object(deps, _job(filename="aadhaar-1234 5678 9012-ramesh.txt"))
+    assert "1234 5678 9012" not in repr(_audit(deps).events)
+    assert "ramesh" not in repr(_audit(deps).events).lower()
+
+
+async def test_the_filename_never_reaches_the_chunk_store() -> None:
+    deps = _deps(payload=b"The tariff rate is 4.5 per unit.")
+    await ingest_object(deps, _job(filename="aadhaar-1234 5678 9012-ramesh.txt"))
+    store = deps.chunks
+    assert isinstance(store, FakeChunkStore)
+    assert "1234 5678 9012" not in repr(store.writes[0])
+
+
+async def test_an_untyped_handler_exception_is_quarantined_and_audited() -> None:
+    """Nothing may exit without a persisted outcome and an audit row."""
+
+    class _Boom:
+        @property
+        def media_types(self) -> frozenset[str]:
+            return frozenset({"text/plain"})
+
+        def parse(self, payload: bytes, meta: DocumentMeta) -> ParsedDocument:
+            del payload, meta
+            raise ValueError("a plain bug in a handler")
+
+    deps = _deps(payload=b"body text", registry=ExtractorRegistry((_Boom(),)))
+    job = _job()
+    await deps.jobs.create(job, idempotency_key="k1")
+    result = await ingest_object(deps, job)
+    assert result.state is JobState.QUARANTINED
+    assert result.failure is not None
+    assert result.failure.reason is FailureReason.EXTRACTION_FAILED
+    stored = await deps.jobs.get(job.job_id)
+    assert stored is not None
+    assert stored.state is JobState.QUARANTINED
+    assert len(_audit(deps).events) == 1
+
+
+async def test_the_same_bytes_under_a_second_family_are_actually_stored() -> None:
+    """Dedup is keyed on content but writes are keyed on family: a cross-family hit stored
+    nothing, reported succeeded, and recorded no failure anywhere."""
+    deps = _deps(payload=b"a body worth indexing")
+    await ingest_object(deps, replace(_job("j1"), doc_family_id="fam-A"))
+    second = await ingest_object(deps, replace(_job("j2"), doc_family_id="fam-B"))
+    store = deps.chunks
+    assert isinstance(store, FakeChunkStore)
+    assert second.state is JobState.SUCCEEDED
+    assert {write.doc_family_id for write in store.writes} == {"fam-A", "fam-B"}
+
+
+async def test_a_repeat_ingest_reports_the_chunk_count_it_already_has() -> None:
+    deps = _deps(payload=b"a body worth indexing")
+    first = await ingest_object(deps, replace(_job("j1"), doc_family_id="fam-A"))
+    repeat = await ingest_object(deps, replace(_job("j2"), doc_family_id="fam-A"))
+    assert repeat.chunk_count == first.chunk_count
+
+
+async def test_a_retryable_failure_is_reclaimed_and_bounded() -> None:
+    """Otherwise the transient/terminal split has no operational effect whatsoever."""
+    deps = _deps(payload=b"a body worth indexing", embedder=_RaisingEmbedder(ConnectionError))
+    await deps.jobs.create(_job(), idempotency_key="k1")
+    states: list[JobState] = []
+    for _ in range(MAX_ATTEMPTS + 2):
+        claimed = await run_pending_job(deps)
+        if claimed is None:
+            break
+        states.append(claimed.state)
+    assert states.count(JobState.FAILED) == MAX_ATTEMPTS
+    assert states[-1] is JobState.QUARANTINED
 
 
 async def test_an_empty_document_is_quarantined_not_stored() -> None:

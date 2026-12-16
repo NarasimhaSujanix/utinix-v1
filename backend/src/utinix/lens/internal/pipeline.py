@@ -3,9 +3,9 @@
 Stage order:
 
     fetch -> detect -> route -> extract -> reject-if-empty -> screen
-          -> mask -> chunk -> embed -> store -> audit
+          -> mask -> dedup -> chunk -> embed -> store -> audit
 
-Two orderings here are deliberate and differ from the design document.
+Four orderings here are deliberate and differ from the design document.
 
 **Masking precedes chunking.** The design chunks first. An Aadhaar or phone number split
 across a chunk boundary then matches no pattern in either chunk and reaches the store intact -
@@ -13,24 +13,46 @@ a silent breach of I-6, the one invariant with no unmask path to recover through
 document first also makes chunk spans index into masked text, which answer-time quote
 verification needs anyway.
 
+**Masking spans block boundaries, not just chunk boundaries.** Masking each block in isolation
+only moved the problem: `<p>`, `<br>`, `<td>` and `<li>` are all block tags, so a page
+rendering as `Aadhaar 1234 5678 9012` arrives as three blocks and a per-block masker never
+sees the number. `_mask_document` therefore also hands the masker a flattened view in which
+adjacent blocks are contiguous, compares the two passes, and - when the flattened one redacts
+more - keeps the safe text and drops the structure. Losing breadcrumbs on the rare document
+that splits an identifier is the right trade against indexing that identifier in the clear.
+
+**Breadcrumbs and the title are masked too.** Both are built from document content and both
+are persisted beside the chunk; the breadcrumb is rendered with every citation, so an
+unmasked one is not merely leakage at rest but something a user is shown.
+
 **Screening precedes masking.** Masking removes identifiers, not injection payloads, and
-screening early short-circuits the embedding spend on a document that is about to be
-quarantined.
+screening early short-circuits the embedding spend on a document about to be quarantined.
+
+**Dedup follows masking, and is keyed on the masked text.** A hash of the original stored
+beside the masked text is a confirmation oracle: for a one-row CSV, anyone with read access
+can enumerate candidate identifiers, rebuild the document and compare. Hashing after masking
+costs one extraction on a duplicate and removes the oracle. The key is also scoped to the
+document family, because a key scoped only to content meant the same bytes filed under a
+second family reported SUCCEEDED while nothing was stored for that family.
 
 Failure classification is the other load-bearing decision. A deterministic fault (corrupt,
 encrypted, unparseable, empty, injected) quarantines for human review; a dependency fault
-(object store or model server down) fails retryably. Collapsing the two would let one Cortex
-outage bury a day of good documents in a queue nobody re-runs.
+(object store or model server down) fails retryably, and `claim_pending` re-claims it up to
+`MAX_ATTEMPTS`, after which it quarantines so it becomes visible instead of sitting in a
+state nobody lists. Collapsing the two would let one Cortex outage bury a day of good
+documents in a queue nobody re-runs.
 
-Control flow: `_pipeline` raises on any failure and the single handler in `ingest_object`
-turns that into a typed outcome, so there is exactly one place where a job's state is
-persisted and audited. Every path through ingestion is recorded; none can exit silently.
+Control flow: `_pipeline` raises on any failure and the handlers in `ingest_object` turn that
+into a typed outcome, so there is exactly one place where a job's state is persisted and
+audited. Every path through ingestion is recorded - including an unexpected exception, which
+used to escape and leave the job in RUNNING with no audit row at all.
 """
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
-from collections.abc import Generator
+from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 
@@ -38,9 +60,19 @@ from utinix.lens.internal.chunks import Chunk, chunk_document
 from utinix.lens.internal.detect import detect_type
 from utinix.lens.internal.failures import FailureReason, FailureRecord, IngestionError
 from utinix.lens.internal.injection import scan_for_injection
-from utinix.lens.internal.model import Block, DocumentMeta, MaskedDocument, ParsedDocument
+from utinix.lens.internal.model import (
+    BLOCK_SEPARATOR,
+    Block,
+    BlockKind,
+    DocumentMeta,
+    MaskedDocument,
+    ParsedDocument,
+    as_masked,
+    collapse_block_separators,
+)
 from utinix.lens.internal.registry import ExtractorRegistry
 from utinix.lens.ports import (
+    MAX_ATTEMPTS,
     AuditEntry,
     AuditPort,
     ChunkStorePort,
@@ -63,7 +95,9 @@ _TRANSIENT_ERRORS: tuple[type[Exception], ...] = (ConnectionError, TimeoutError,
 # tolerated there.
 _FETCH_ERRORS: tuple[type[Exception], ...] = (*_TRANSIENT_ERRORS, KeyError)
 
-_SNIFF_BYTES = 512
+# Matches the window `detect_type` scans for a junk-prefixed PDF signature. A smaller slice
+# would make that scan dead code.
+_SNIFF_BYTES = 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,43 +145,113 @@ def _dependency(
 def _family(job: IngestionJob) -> str:
     """The logical document this version belongs to.
 
-    Absent an explicit family, derive a stable one from the source so re-ingesting the same
-    path supersedes rather than duplicates.
+    Absent an explicit family, derive a stable one by hashing the source rather than embedding
+    it. This value is an indexed key written to an append-only log retained 180 days (I-11),
+    and a filename such as `aadhaar-1234-5678-9012-ramesh.pdf` would otherwise put an
+    identifier and a person's name straight into it, against I-1 and I-6. Hashing keeps the
+    "same path supersedes rather than duplicates" property the derivation exists for.
     """
-    return job.doc_family_id or f"auto:{job.collection_id}:{job.filename or job.object_ref}"
+    if job.doc_family_id:
+        return job.doc_family_id
+    source = job.filename or job.object_ref
+    digest = hashlib.sha256(f"{job.collection_id}\x00{source}".encode()).hexdigest()
+    return f"auto:{digest[:32]}"
 
 
-def _seed_meta(job: IngestionJob, media_type: str) -> DocumentMeta:
-    return DocumentMeta(title=job.filename or job.object_ref, media_type=media_type)
+def _seed_meta(media_type: str) -> DocumentMeta:
+    """Seed metadata for an extractor.
+
+    The title is deliberately empty rather than the filename: the filename is caller-supplied,
+    routinely carries identifiers, and `meta` is persisted with the chunks. A real title comes
+    from the document's own first heading after extraction, and is masked with everything else.
+    """
+    return DocumentMeta(title="", media_type=media_type)
 
 
-def _extract(
+async def _extract(
     candidates: tuple[ExtractorPort, ...], payload: bytes, meta: DocumentMeta
 ) -> ParsedDocument:
-    """Try each candidate in order; the last typed failure becomes the document's failure."""
-    last: IngestionError | None = None
+    """Try each candidate in order, reporting the FIRST (most specific) typed failure.
+
+    Candidates are ordered most specific first, so the first failure is the informative one;
+    reporting the last meant a specific `encrypted` was overwritten by a generic
+    `unsupported_type` from a fallback handler that was never going to work.
+
+    Handlers run in a worker thread: `ExtractorPort.parse` is synchronous, and OCR at the
+    measured ~2 pages/s would otherwise block the event loop for ~25 s on a 50-page scan,
+    stalling every other request this worker is serving.
+    """
+    first: IngestionError | None = None
     for extractor in candidates:
         try:
-            return extractor.parse(payload, meta)
+            return await asyncio.to_thread(extractor.parse, payload, meta)
         except IngestionError as error:
-            last = error
-    raise last if last is not None else IngestionError(FailureReason.UNSUPPORTED_TYPE, "no_handler")
+            first = first if first is not None else error
+    raise (
+        first if first is not None else IngestionError(FailureReason.UNSUPPORTED_TYPE, "no_handler")
+    )
+
+
+def _first_heading(document: ParsedDocument) -> str:
+    """The document's own first heading, if it has one."""
+    for block in document.blocks:
+        if block.kind is BlockKind.HEADING and block.text.strip():
+            return block.text.strip()
+    return ""
+
+
+async def _mask_strings(mask: MaskPort, values: Sequence[str]) -> tuple[str, ...]:
+    """Mask several short strings in one call.
+
+    Used for the title and for breadcrumb segments. Every extractor collapses whitespace
+    inside a heading, so these are newline-free and a newline join round-trips exactly. One
+    call rather than one per segment keeps the Shield round-trips proportional to documents
+    rather than to headings.
+    """
+    if not values:
+        return ()
+    masked, _ = await mask.mask("\n".join(values))
+    parts = masked.split("\n")
+    if len(parts) != len(values):  # pragma: no cover - defensive
+        raise IngestionError(FailureReason.EXTRACTION_FAILED, "mask_reshaped_metadata")
+    return tuple(parts)
 
 
 async def _mask_document(mask: MaskPort, document: ParsedDocument) -> MaskedDocument:
-    """Mask every block, keeping structure intact.
+    """Mask a document's text, breadcrumbs and title, spanning block boundaries."""
+    texts = [collapse_block_separators(block.text) for block in document.blocks]
+    structural, structural_hits = await mask.mask(BLOCK_SEPARATOR.join(texts))
+    # The same text with adjacent blocks made contiguous, so an identifier split across a
+    # block boundary is visible to the masker at all.
+    flattened, flattened_hits = await mask.mask(" ".join(texts))
 
-    Per block rather than on the joined text so breadcrumbs and page numbers survive, and
-    still before any chunk boundary exists.
-    """
-    masked_blocks: list[Block] = []
-    redactions = 0
-    for block in document.blocks:
-        masked_text, hits = await mask.mask(block.text)
-        redactions += hits
-        masked_blocks.append(replace(block, text=masked_text))
-    return MaskedDocument(
-        meta=document.meta, blocks=tuple(masked_blocks), redaction_count=redactions
+    raw_title = document.meta.title or _first_heading(document)
+    title = (await _mask_strings(mask, (raw_title,)))[0] if raw_title else ""
+
+    if flattened_hits > structural_hits:
+        # An identifier straddles a block boundary. Keep the safe text and give up the
+        # structure: a degraded breadcrumb is recoverable, an indexed Aadhaar is not.
+        return as_masked(
+            meta=replace(document.meta, title=title),
+            blocks=(Block(kind=BlockKind.PARAGRAPH, text=flattened),),
+            redaction_count=flattened_hits,
+            structure_degraded=True,
+        )
+
+    parts = structural.split(BLOCK_SEPARATOR)
+    if len(parts) != len(texts):  # pragma: no cover - defensive
+        raise IngestionError(FailureReason.EXTRACTION_FAILED, "mask_reshaped_document")
+
+    segments = sorted({segment for block in document.blocks for segment in block.path})
+    masked_segments = dict(zip(segments, await _mask_strings(mask, segments), strict=True))
+    blocks = tuple(
+        replace(block, text=text, path=tuple(masked_segments[part] for part in block.path))
+        for block, text in zip(document.blocks, parts, strict=True)
+    )
+    return as_masked(
+        meta=replace(document.meta, title=title),
+        blocks=blocks,
+        redaction_count=structural_hits,
     )
 
 
@@ -174,7 +278,11 @@ async def _embed_and_store(
     await deps.chunks.write(
         collection_id=job.collection_id,
         doc_family_id=_family(job),
-        meta=document.meta,
+        meta=replace(
+            document.meta,
+            effective_from=job.effective_from or document.meta.effective_from,
+            effective_to=job.effective_to or document.meta.effective_to,
+        ),
         chunks=stored,
         content_sha256=content_sha256,
     )
@@ -185,20 +293,12 @@ async def _pipeline(deps: IngestionDeps, job: IngestionJob) -> _Outcome:
     with _dependency("object_fetch", errors=_FETCH_ERRORS):
         payload = await deps.objects.fetch(job.object_ref)
 
-    content_sha256 = hashlib.sha256(payload).hexdigest()
-    with _dependency("dedup_lookup"):
-        already_known = await deps.chunks.has_content(
-            collection_id=job.collection_id, content_sha256=content_sha256
-        )
-    if already_known:
-        return _Outcome(state=JobState.SUCCEEDED)
-
     detected = detect_type(payload[:_SNIFF_BYTES], job.filename)
     candidates = deps.registry.resolve(detected.media_type)
     if not candidates:
         raise IngestionError(FailureReason.UNSUPPORTED_TYPE, detected.media_type.replace("/", "_"))
 
-    document = _extract(candidates, payload, _seed_meta(job, detected.media_type))
+    document = await _extract(candidates, payload, _seed_meta(detected.media_type))
     if document.is_empty():
         raise IngestionError(FailureReason.EMPTY_DOCUMENT, "no_extractable_text")
 
@@ -209,9 +309,25 @@ async def _pipeline(deps: IngestionDeps, job: IngestionJob) -> _Outcome:
     with _dependency("mask"):
         masked = await _mask_document(deps.mask, document)
 
+    content_sha256 = hashlib.sha256(masked.text().encode("utf-8")).hexdigest()
     chunks = chunk_document(masked)
     if not chunks:
         raise IngestionError(FailureReason.EMPTY_DOCUMENT, "no_chunks")
+
+    with _dependency("dedup_lookup"):
+        already_known = await deps.chunks.has_content(
+            collection_id=job.collection_id,
+            doc_family_id=_family(job),
+            content_sha256=content_sha256,
+        )
+    if already_known:
+        # Report the count the family already holds rather than 0, which under-reported a
+        # document that is in fact fully indexed and made the API look like it lost it.
+        return _Outcome(
+            state=JobState.SUCCEEDED,
+            chunk_count=len(chunks),
+            redaction_count=masked.redaction_count,
+        )
 
     with _dependency("embed_or_store"):
         await _embed_and_store(deps, job, masked, chunks, content_sha256)
@@ -229,18 +345,19 @@ async def _finish(deps: IngestionDeps, job: IngestionJob, outcome: _Outcome) -> 
         job, state=outcome.state, chunk_count=outcome.chunk_count, failure=outcome.failure
     )
     await deps.jobs.update(finished)
-    await deps.audit.record(
-        AuditEntry(
-            event="document_ingested"
-            if outcome.state is JobState.SUCCEEDED
-            else "document_rejected",
-            collection_id=job.collection_id,
-            doc_family_id=_family(job),
-            chunk_count=outcome.chunk_count,
-            redaction_count=outcome.redaction_count,
-            failure=outcome.failure,
+    with _dependency("audit"):
+        await deps.audit.record(
+            AuditEntry(
+                event="document_ingested"
+                if outcome.state is JobState.SUCCEEDED
+                else "document_rejected",
+                collection_id=job.collection_id,
+                doc_family_id=_family(job),
+                chunk_count=outcome.chunk_count,
+                redaction_count=outcome.redaction_count,
+                failure=outcome.failure,
+            )
         )
-    )
     return finished
 
 
@@ -251,19 +368,37 @@ async def ingest_object(deps: IngestionDeps, job: IngestionJob) -> IngestionJob:
     except IngestionError as error:
         outcome = _Outcome(state=JobState.QUARANTINED, failure=error.as_record())
     except _DependencyDown as error:
+        # `>` not `>=`: a job accumulates exactly MAX_ATTEMPTS FAILED outcomes (claims increment
+        # attempts to 1..MAX) and the claim that pushes attempts past MAX is the one quarantined.
+        exhausted = job.attempts > MAX_ATTEMPTS
         outcome = _Outcome(
-            state=JobState.FAILED,
+            state=JobState.QUARANTINED if exhausted else JobState.FAILED,
             failure=FailureRecord(
                 reason=FailureReason.DEPENDENCY_UNAVAILABLE,
                 detail_code=error.stage,
-                retryable=True,
+                retryable=not exhausted,
+            ),
+        )
+    except Exception as error:  # noqa: BLE001 - converts, does not swallow; see below
+        # An ordinary bug in a handler used to escape here, skipping both the job update and
+        # the audit row: the job sat in RUNNING forever and nothing recorded that the document
+        # had been seen. This catch does not suppress the failure - it converts it into a
+        # typed, persisted, audited quarantine, which is strictly more visible than an
+        # unhandled traceback in a worker log. The exception type is the detail code; no
+        # message is recorded, because a message can quote document text (I-1).
+        outcome = _Outcome(
+            state=JobState.QUARANTINED,
+            failure=FailureRecord(
+                reason=FailureReason.EXTRACTION_FAILED,
+                detail_code=type(error).__name__,
+                retryable=False,
             ),
         )
     return await _finish(deps, job, outcome)
 
 
 async def run_pending_job(deps: IngestionDeps) -> IngestionJob | None:
-    """Claim one pending job and ingest it. Returns None when the queue is empty."""
+    """Claim one runnable job and ingest it. Returns None when the queue is empty."""
     job = await deps.jobs.claim_pending()
     if job is None:
         return None

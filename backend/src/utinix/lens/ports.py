@@ -14,11 +14,22 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date
 from enum import StrEnum
 from typing import Protocol, runtime_checkable
 
 from utinix.lens.internal.failures import FailureRecord
 from utinix.lens.internal.model import DocumentMeta, ParsedDocument, Span
+
+MAX_ATTEMPTS = 3
+"""How many retryable failures a job may accumulate before it is quarantined as visible.
+
+Shared by `JobStorePort.claim_pending` (which re-claims a retryable failure only while its
+`attempts` are within this bound) and by the pipeline (which quarantines once they exceed it),
+so the two halves of the transient/terminal split cannot drift apart. A job stops after this
+many `FAILED` outcomes rather than retrying forever against a dependency that is never coming
+back, while still surviving a brief outage.
+"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,7 +72,13 @@ class JobState(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class IngestionJob:
-    """One request to ingest one stored object."""
+    """One request to ingest one stored object.
+
+    `request_fingerprint` is a hash of the whole accepted request body. Idempotency has to
+    compare the entire body, not a subset: a key reused with a different `doc_family_id`
+    changes which document the new version supersedes, so replaying the first job would
+    silently discard the second request.
+    """
 
     job_id: str
     collection_id: str
@@ -71,6 +88,10 @@ class IngestionJob:
     chunk_count: int = 0
     failure: FailureRecord | None = None
     filename: str | None = None
+    effective_from: date | None = None
+    effective_to: date | None = None
+    request_fingerprint: str | None = None
+    attempts: int = 0
 
 
 @runtime_checkable
@@ -111,7 +132,17 @@ class ChunkStorePort(Protocol):
         content_sha256: str,
     ) -> None: ...
 
-    async def has_content(self, *, collection_id: str, content_sha256: str) -> bool: ...
+    async def has_content(
+        self, *, collection_id: str, doc_family_id: str, content_sha256: str
+    ) -> bool:
+        """Whether this family already holds exactly these bytes.
+
+        Scoped to the family, not only the collection: the write is keyed on the family, so a
+        lookup keyed only on content reported a hit for the same bytes under a different
+        family and then stored nothing for that family - the document silently vanished while
+        the job reported success.
+        """
+        ...
 
 
 @runtime_checkable
@@ -122,7 +153,16 @@ class JobStorePort(Protocol):
     async def get(self, job_id: str) -> IngestionJob | None: ...
     async def find_by_key(self, idempotency_key: str) -> IngestionJob | None: ...
     async def update(self, job: IngestionJob) -> None: ...
-    async def claim_pending(self) -> IngestionJob | None: ...
+
+    async def claim_pending(self) -> IngestionJob | None:
+        """Claim the next runnable job: a pending one, or a retryable failure under its cap.
+
+        Without re-claiming retryable failures the transient/terminal split has no
+        operational effect at all - one embedding-service outage would bury a document in a
+        state nobody retries and `list_quarantined` does not show.
+        """
+        ...
+
     async def list_quarantined(self, *, limit: int) -> tuple[IngestionJob, ...]: ...
 
 
@@ -154,9 +194,10 @@ class AuditPort(Protocol):
 class ExtractorPort(Protocol):
     """One format handler.
 
-    `parse` receives a seed `DocumentMeta` (media type, and a title derived from the object
-    ref) and may return a document whose meta is enriched from the file's own contents.
-    It raises `IngestionError` rather than returning a partial document.
+    `parse` receives a seed `DocumentMeta` (the media type, and an empty title - the title is
+    taken from the document's own first heading afterwards and masked, never from the
+    caller-supplied filename) and may return a document whose meta is enriched from the file's
+    own contents. It raises `IngestionError` rather than returning a partial document.
     """
 
     @property

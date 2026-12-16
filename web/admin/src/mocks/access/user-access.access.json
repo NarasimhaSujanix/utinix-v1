@@ -1,0 +1,917 @@
+{
+  "u7": {
+    "items": [
+      {
+        "id": "hr-policy-assistant",
+        "what": "HR Policy Assistant",
+        "access": "Can use",
+        "because": "Group Commercial-Div4 → assistant list"
+      },
+      {
+        "id": "work-order-insights",
+        "what": "Work-Order Insights",
+        "access": "Can use",
+        "because": "Group Commercial-Div4 → assistant list"
+      },
+      {
+        "id": "bill-explainer",
+        "what": "Bill Explainer",
+        "access": "Can use",
+        "because": "Group Commercial-Div4 → assistant list"
+      },
+      {
+        "id": "complaint-router",
+        "what": "Complaint Router",
+        "access": "Can use",
+        "because": "Group Commercial-Div4 → assistant list"
+      },
+      {
+        "id": "meeting-minutes",
+        "what": "Meeting Minutes",
+        "access": "Can use",
+        "because": "Group Commercial-Div4 → assistant list"
+      },
+      {
+        "id": "tender-bid-assistant",
+        "what": "Tender and Bid Assistant",
+        "access": "Can use",
+        "because": "Group Commercial-Div4 → assistant list"
+      },
+      {
+        "id": "upload-files-chats",
+        "what": "Upload files to chats",
+        "access": "Allowed",
+        "because": "Feature permissions · Commercial-Div4"
+      },
+      {
+        "id": "agents",
+        "what": "Agents",
+        "access": "Up to level 2",
+        "because": "Department policy · Commercial"
+      },
+      {
+        "id": "confidential-documents",
+        "what": "Confidential documents",
+        "access": "No",
+        "because": "Grade AE · access template"
+      },
+      {
+        "id": "create-servicenow-tickets",
+        "what": "Create ServiceNow tickets",
+        "access": "With approval",
+        "because": "Tool permissions"
+      }
+    ],
+    "total": 10
+  },
+  "u1": {
+    "items": [
+      {
+        "id": "hr-policy-assistant",
+        "what": "HR Policy Assistant",
+        "access": "Can use",
+        "because": "Group Commercial-CO → assistant list"
+      },
+      {
+        "id": "work-order-insights",
+        "what": "Work-Order Insights",
+        "access": "Can use",
+        "because": "Group Commercial-CO → assistant list"
+      },
+      {
+        "id": "bill-explainer",
+        "what": "Bill Explainer",
+        "access": "Can use",
+        "because": "Group Commercial-CO → assistant list"
+      },
+      {
+        "id": "complaint-router",
+        "what": "Complaint Router",
+        "access": "Can use",
+        "because": "Group Commercial-CO → assistant list"
+      },
+      {
+        "id": "meeting-minutes",
+        "what": "Meeting Minutes",
+        "access": "Can use",
+        "because": "Group Commercial-CO → assistant list"
+      },
+      {
+        "id": "tender-bid-assistant",
+        "what": "Tender and Bid Assistant",
+        "access": "Can use",
+        "because": "Group Commercial-CO → assistant list"
+      },
+      {
+        "id": "upload-files-chats",
+        "what": "Upload files to chats",
+        "access": "Allowed",
+        "because": "Feature permissions · Commercial-CO"
+      },
+      {
+        "id": "agents",
+        "what": "Agents",
+        "access": "Up to level 2",
+        "because": "Department policy · Commercial"
+      },
+      {
+        "id": "confidential-documents",
+        "what": "Confidential documents",
+        "access": "Own department",
+        "because": "Grade E5 · access template"
+      },
+      {
+        "id": "create-servicenow-tickets",
+        "what": "Create ServiceNow tickets",
+        "access": "With approval",
+        "because": "Tool permissions"
+      }
+    ],
+    "total": 10
+  },
+  "u13": {
+    "items": [
+      {
+        "id": "safety-sop-search",
+        "what": "Safety and SOP Search",
+        "access": "Can use",
+        "because": "Group Commercial-Div4 → assistant list"
+      },
+      {
+        "id": "regulatory-library",
+        "what": "Regulatory Library",
+        "access": "Can use",
+        "because": "Group Commercial-Div4 → assistant list"
+      },
+      {
+        "id": "bhasha-translator",
+        "what": "Bhasha Translator",
+        "access": "Can use",
+        "because": "Group Commercial-Div4 → assistant list"
+      },
+      {
+        "id": "letter-circular-drafter",
+        "what": "Letter and Circular Drafter",
+        "access": "Can use",
+        "because": "Group Commercial-Div4 → assistant list"
+      },
+      {
+        "id": "code-assistant",
+        "what": "Code Assistant",
+        "access": "Can use",
+        "because": "Group Commercial-Div4 → assistant list"
+      },
+      {
+        "id": "upload-files-chats",
+        "what": "Upload files to chats",
+        "access": "Allowed",
+        "because": "Feature permissions · Commercial-Div4"
+      },
+      {
+        "id": "agents",
+        "what": "Agents",
+        "access": "Not allowed",
+        "because": "Contract staff template"
+      },
+      {
+        "id": "confidential-documents",
+        "what": "Confidential documents",
+        "access": "No",
+        "because": "Grade Contract · access template"
+      },
+      {
+        "id": "create-servicenow-tickets",
+        "what": "Create ServiceNow tickets",
+        "access": "With approval",
+        "because": "Tool permissions"
+      }
+    ],
+    "total": 9
+  },
+  "u9": {
+    "items": [
+      {
+        "id": "hr-policy-assistant",
+        "what": "HR Policy Assistant",
+        "access": "Can use",
+        "because": "Group CC-Agents → assistant list"
+      },
+      {
+        "id": "work-order-insights",
+        "what": "Work-Order Insights",
+        "access": "Can use",
+        "because": "Group CC-Agents → assistant list"
+      },
+      {
+        "id": "bill-explainer",
+        "what": "Bill Explainer",
+        "access": "Can use",
+        "because": "Group CC-Agents → assistant list"
+      },
+      {
+        "id": "complaint-router",
+        "what": "Complaint Router",
+        "access": "Can use",
+        "because": "Group CC-Agents → assistant list"
+      },
+      {
+        "id": "meeting-minutes",
+        "what": "Meeting Minutes",
+        "access": "Can use",
+        "because": "Group CC-Agents → assistant list"
+      },
+      {
+        "id": "tender-bid-assistant",
+        "what": "Tender and Bid Assistant",
+        "access": "Can use",
+        "because": "Group CC-Agents → assistant list"
+      },
+      {
+        "id": "upload-files-chats",
+        "what": "Upload files to chats",
+        "access": "Allowed",
+        "because": "Feature permissions · CC-Agents"
+      },
+      {
+        "id": "agents",
+        "what": "Agents",
+        "access": "Up to level 2",
+        "because": "Department policy · Customer Care"
+      },
+      {
+        "id": "confidential-documents",
+        "what": "Confidential documents",
+        "access": "No",
+        "because": "Grade E3 · access template"
+      },
+      {
+        "id": "create-servicenow-tickets",
+        "what": "Create ServiceNow tickets",
+        "access": "With approval",
+        "because": "Tool permissions"
+      }
+    ],
+    "total": 10
+  },
+  "u14": {
+    "items": [
+      {
+        "id": "outage-notices",
+        "what": "Outage Notices",
+        "access": "Can use",
+        "because": "Group Regulatory-CO → assistant list"
+      },
+      {
+        "id": "contract-ppa-summaries",
+        "what": "Contract and PPA Summaries",
+        "access": "Can use",
+        "because": "Group Regulatory-CO → assistant list"
+      },
+      {
+        "id": "call-centre-assist",
+        "what": "Call-Centre Assist",
+        "access": "Can use",
+        "because": "Group Regulatory-CO → assistant list"
+      },
+      {
+        "id": "service-desk",
+        "what": "IT Service Desk",
+        "access": "Can use",
+        "because": "Group Regulatory-CO → assistant list"
+      },
+      {
+        "id": "invoice-extraction",
+        "what": "Invoice Extraction",
+        "access": "Can use",
+        "because": "Group Regulatory-CO → assistant list"
+      },
+      {
+        "id": "upload-files-chats",
+        "what": "Upload files to chats",
+        "access": "Allowed",
+        "because": "Feature permissions · Regulatory-CO"
+      },
+      {
+        "id": "agents",
+        "what": "Agents",
+        "access": "Up to level 2",
+        "because": "Department policy · Regulatory"
+      },
+      {
+        "id": "confidential-documents",
+        "what": "Confidential documents",
+        "access": "No",
+        "because": "Grade Consultant · access template"
+      },
+      {
+        "id": "create-servicenow-tickets",
+        "what": "Create ServiceNow tickets",
+        "access": "With approval",
+        "because": "Tool permissions"
+      }
+    ],
+    "total": 9
+  },
+  "u5": {
+    "items": [
+      {
+        "id": "hr-policy-assistant",
+        "what": "HR Policy Assistant",
+        "access": "Can use",
+        "because": "Group Legal-CO → assistant list"
+      },
+      {
+        "id": "work-order-insights",
+        "what": "Work-Order Insights",
+        "access": "Can use",
+        "because": "Group Legal-CO → assistant list"
+      },
+      {
+        "id": "bill-explainer",
+        "what": "Bill Explainer",
+        "access": "Can use",
+        "because": "Group Legal-CO → assistant list"
+      },
+      {
+        "id": "complaint-router",
+        "what": "Complaint Router",
+        "access": "Can use",
+        "because": "Group Legal-CO → assistant list"
+      },
+      {
+        "id": "meeting-minutes",
+        "what": "Meeting Minutes",
+        "access": "Can use",
+        "because": "Group Legal-CO → assistant list"
+      },
+      {
+        "id": "tender-bid-assistant",
+        "what": "Tender and Bid Assistant",
+        "access": "Can use",
+        "because": "Group Legal-CO → assistant list"
+      },
+      {
+        "id": "upload-files-chats",
+        "what": "Upload files to chats",
+        "access": "Allowed",
+        "because": "Feature permissions · Legal-CO"
+      },
+      {
+        "id": "agents",
+        "what": "Agents",
+        "access": "Up to level 2",
+        "because": "Department policy · Legal"
+      },
+      {
+        "id": "confidential-documents",
+        "what": "Confidential documents",
+        "access": "Own department",
+        "because": "Grade E5 · access template"
+      },
+      {
+        "id": "create-servicenow-tickets",
+        "what": "Create ServiceNow tickets",
+        "access": "With approval",
+        "because": "Tool permissions"
+      }
+    ],
+    "total": 10
+  },
+  "u15": {
+    "items": [
+      {
+        "id": "safety-sop-search",
+        "what": "Safety and SOP Search",
+        "access": "Can use",
+        "because": "Group O&M-Field → assistant list"
+      },
+      {
+        "id": "regulatory-library",
+        "what": "Regulatory Library",
+        "access": "Can use",
+        "because": "Group O&M-Field → assistant list"
+      },
+      {
+        "id": "bhasha-translator",
+        "what": "Bhasha Translator",
+        "access": "Can use",
+        "because": "Group O&M-Field → assistant list"
+      },
+      {
+        "id": "letter-circular-drafter",
+        "what": "Letter and Circular Drafter",
+        "access": "Can use",
+        "because": "Group O&M-Field → assistant list"
+      },
+      {
+        "id": "code-assistant",
+        "what": "Code Assistant",
+        "access": "Can use",
+        "because": "Group O&M-Field → assistant list"
+      },
+      {
+        "id": "upload-files-chats",
+        "what": "Upload files to chats",
+        "access": "Allowed",
+        "because": "Feature permissions · O&M-Field"
+      },
+      {
+        "id": "agents",
+        "what": "Agents",
+        "access": "Not allowed",
+        "because": "Contract staff template"
+      },
+      {
+        "id": "confidential-documents",
+        "what": "Confidential documents",
+        "access": "No",
+        "because": "Grade Outsourced · access template"
+      },
+      {
+        "id": "create-servicenow-tickets",
+        "what": "Create ServiceNow tickets",
+        "access": "With approval",
+        "because": "Tool permissions"
+      }
+    ],
+    "total": 9
+  },
+  "u6": {
+    "items": [
+      {
+        "id": "hr-policy-assistant",
+        "what": "HR Policy Assistant",
+        "access": "Can use",
+        "because": "Group HR-CO → assistant list"
+      },
+      {
+        "id": "work-order-insights",
+        "what": "Work-Order Insights",
+        "access": "Can use",
+        "because": "Group HR-CO → assistant list"
+      },
+      {
+        "id": "bill-explainer",
+        "what": "Bill Explainer",
+        "access": "Can use",
+        "because": "Group HR-CO → assistant list"
+      },
+      {
+        "id": "complaint-router",
+        "what": "Complaint Router",
+        "access": "Can use",
+        "because": "Group HR-CO → assistant list"
+      },
+      {
+        "id": "meeting-minutes",
+        "what": "Meeting Minutes",
+        "access": "Can use",
+        "because": "Group HR-CO → assistant list"
+      },
+      {
+        "id": "tender-bid-assistant",
+        "what": "Tender and Bid Assistant",
+        "access": "Can use",
+        "because": "Group HR-CO → assistant list"
+      },
+      {
+        "id": "upload-files-chats",
+        "what": "Upload files to chats",
+        "access": "Allowed",
+        "because": "Feature permissions · HR-CO"
+      },
+      {
+        "id": "agents",
+        "what": "Agents",
+        "access": "Up to level 2",
+        "because": "Department policy · HR"
+      },
+      {
+        "id": "confidential-documents",
+        "what": "Confidential documents",
+        "access": "Own department",
+        "because": "Grade E5 · access template"
+      },
+      {
+        "id": "create-servicenow-tickets",
+        "what": "Create ServiceNow tickets",
+        "access": "With approval",
+        "because": "Tool permissions"
+      }
+    ],
+    "total": 10
+  },
+  "u3": {
+    "items": [
+      {
+        "id": "outage-notices",
+        "what": "Outage Notices",
+        "access": "Can use",
+        "because": "Group Revenue-Circle2 → assistant list"
+      },
+      {
+        "id": "contract-ppa-summaries",
+        "what": "Contract and PPA Summaries",
+        "access": "Can use",
+        "because": "Group Revenue-Circle2 → assistant list"
+      },
+      {
+        "id": "call-centre-assist",
+        "what": "Call-Centre Assist",
+        "access": "Can use",
+        "because": "Group Revenue-Circle2 → assistant list"
+      },
+      {
+        "id": "service-desk",
+        "what": "IT Service Desk",
+        "access": "Can use",
+        "because": "Group Revenue-Circle2 → assistant list"
+      },
+      {
+        "id": "invoice-extraction",
+        "what": "Invoice Extraction",
+        "access": "Can use",
+        "because": "Group Revenue-Circle2 → assistant list"
+      },
+      {
+        "id": "upload-files-chats",
+        "what": "Upload files to chats",
+        "access": "Allowed",
+        "because": "Feature permissions · Revenue-Circle2"
+      },
+      {
+        "id": "agents",
+        "what": "Agents",
+        "access": "Up to level 2",
+        "because": "Department policy · Revenue"
+      },
+      {
+        "id": "confidential-documents",
+        "what": "Confidential documents",
+        "access": "No",
+        "because": "Grade E4 · access template"
+      },
+      {
+        "id": "create-servicenow-tickets",
+        "what": "Create ServiceNow tickets",
+        "access": "With approval",
+        "because": "Tool permissions"
+      }
+    ],
+    "total": 9
+  },
+  "u8": {
+    "items": [
+      {
+        "id": "safety-sop-search",
+        "what": "Safety and SOP Search",
+        "access": "Can use",
+        "because": "Group Finance-CO → assistant list"
+      },
+      {
+        "id": "regulatory-library",
+        "what": "Regulatory Library",
+        "access": "Can use",
+        "because": "Group Finance-CO → assistant list"
+      },
+      {
+        "id": "bhasha-translator",
+        "what": "Bhasha Translator",
+        "access": "Can use",
+        "because": "Group Finance-CO → assistant list"
+      },
+      {
+        "id": "letter-circular-drafter",
+        "what": "Letter and Circular Drafter",
+        "access": "Can use",
+        "because": "Group Finance-CO → assistant list"
+      },
+      {
+        "id": "code-assistant",
+        "what": "Code Assistant",
+        "access": "Can use",
+        "because": "Group Finance-CO → assistant list"
+      },
+      {
+        "id": "upload-files-chats",
+        "what": "Upload files to chats",
+        "access": "Allowed",
+        "because": "Feature permissions · Finance-CO"
+      },
+      {
+        "id": "agents",
+        "what": "Agents",
+        "access": "Up to level 2",
+        "because": "Department policy · Finance"
+      },
+      {
+        "id": "confidential-documents",
+        "what": "Confidential documents",
+        "access": "Own department",
+        "because": "Grade E6 · access template"
+      },
+      {
+        "id": "create-servicenow-tickets",
+        "what": "Create ServiceNow tickets",
+        "access": "With approval",
+        "because": "Tool permissions"
+      }
+    ],
+    "total": 9
+  },
+  "u2": {
+    "items": [
+      {
+        "id": "outage-notices",
+        "what": "Outage Notices",
+        "access": "Can use",
+        "because": "Group IT-Platform → assistant list"
+      },
+      {
+        "id": "contract-ppa-summaries",
+        "what": "Contract and PPA Summaries",
+        "access": "Can use",
+        "because": "Group IT-Platform → assistant list"
+      },
+      {
+        "id": "call-centre-assist",
+        "what": "Call-Centre Assist",
+        "access": "Can use",
+        "because": "Group IT-Platform → assistant list"
+      },
+      {
+        "id": "service-desk",
+        "what": "IT Service Desk",
+        "access": "Can use",
+        "because": "Group IT-Platform → assistant list"
+      },
+      {
+        "id": "invoice-extraction",
+        "what": "Invoice Extraction",
+        "access": "Can use",
+        "because": "Group IT-Platform → assistant list"
+      },
+      {
+        "id": "upload-files-chats",
+        "what": "Upload files to chats",
+        "access": "Allowed",
+        "because": "Feature permissions · IT-Platform"
+      },
+      {
+        "id": "agents",
+        "what": "Agents",
+        "access": "Up to level 2",
+        "because": "Department policy · IT"
+      },
+      {
+        "id": "confidential-documents",
+        "what": "Confidential documents",
+        "access": "Own department",
+        "because": "Grade E6 · access template"
+      },
+      {
+        "id": "create-servicenow-tickets",
+        "what": "Create ServiceNow tickets",
+        "access": "With approval",
+        "because": "Tool permissions"
+      }
+    ],
+    "total": 9
+  },
+  "u10": {
+    "items": [
+      {
+        "id": "outage-notices",
+        "what": "Outage Notices",
+        "access": "Can use",
+        "because": "Group O&M-Field → assistant list"
+      },
+      {
+        "id": "contract-ppa-summaries",
+        "what": "Contract and PPA Summaries",
+        "access": "Can use",
+        "because": "Group O&M-Field → assistant list"
+      },
+      {
+        "id": "call-centre-assist",
+        "what": "Call-Centre Assist",
+        "access": "Can use",
+        "because": "Group O&M-Field → assistant list"
+      },
+      {
+        "id": "service-desk",
+        "what": "IT Service Desk",
+        "access": "Can use",
+        "because": "Group O&M-Field → assistant list"
+      },
+      {
+        "id": "invoice-extraction",
+        "what": "Invoice Extraction",
+        "access": "Can use",
+        "because": "Group O&M-Field → assistant list"
+      },
+      {
+        "id": "upload-files-chats",
+        "what": "Upload files to chats",
+        "access": "Allowed",
+        "because": "Feature permissions · O&M-Field"
+      },
+      {
+        "id": "agents",
+        "what": "Agents",
+        "access": "Up to level 2",
+        "because": "Department policy · Operations"
+      },
+      {
+        "id": "confidential-documents",
+        "what": "Confidential documents",
+        "access": "No",
+        "because": "Grade Lineman · access template"
+      },
+      {
+        "id": "create-servicenow-tickets",
+        "what": "Create ServiceNow tickets",
+        "access": "With approval",
+        "because": "Tool permissions"
+      }
+    ],
+    "total": 9
+  },
+  "u11": {
+    "items": [
+      {
+        "id": "outage-notices",
+        "what": "Outage Notices",
+        "access": "Can use",
+        "because": "Group Auditors → assistant list"
+      },
+      {
+        "id": "contract-ppa-summaries",
+        "what": "Contract and PPA Summaries",
+        "access": "Can use",
+        "because": "Group Auditors → assistant list"
+      },
+      {
+        "id": "call-centre-assist",
+        "what": "Call-Centre Assist",
+        "access": "Can use",
+        "because": "Group Auditors → assistant list"
+      },
+      {
+        "id": "service-desk",
+        "what": "IT Service Desk",
+        "access": "Can use",
+        "because": "Group Auditors → assistant list"
+      },
+      {
+        "id": "invoice-extraction",
+        "what": "Invoice Extraction",
+        "access": "Can use",
+        "because": "Group Auditors → assistant list"
+      },
+      {
+        "id": "upload-files-chats",
+        "what": "Upload files to chats",
+        "access": "Allowed",
+        "because": "Feature permissions · Auditors"
+      },
+      {
+        "id": "agents",
+        "what": "Agents",
+        "access": "Up to level 2",
+        "because": "Department policy · Vigilance"
+      },
+      {
+        "id": "confidential-documents",
+        "what": "Confidential documents",
+        "access": "Own department",
+        "because": "Grade E5 · access template"
+      },
+      {
+        "id": "create-servicenow-tickets",
+        "what": "Create ServiceNow tickets",
+        "access": "With approval",
+        "because": "Tool permissions"
+      }
+    ],
+    "total": 9
+  },
+  "u12": {
+    "items": [
+      {
+        "id": "outage-notices",
+        "what": "Outage Notices",
+        "access": "Can use",
+        "because": "Group IT-Security → assistant list"
+      },
+      {
+        "id": "contract-ppa-summaries",
+        "what": "Contract and PPA Summaries",
+        "access": "Can use",
+        "because": "Group IT-Security → assistant list"
+      },
+      {
+        "id": "call-centre-assist",
+        "what": "Call-Centre Assist",
+        "access": "Can use",
+        "because": "Group IT-Security → assistant list"
+      },
+      {
+        "id": "service-desk",
+        "what": "IT Service Desk",
+        "access": "Can use",
+        "because": "Group IT-Security → assistant list"
+      },
+      {
+        "id": "invoice-extraction",
+        "what": "Invoice Extraction",
+        "access": "Can use",
+        "because": "Group IT-Security → assistant list"
+      },
+      {
+        "id": "upload-files-chats",
+        "what": "Upload files to chats",
+        "access": "Allowed",
+        "because": "Feature permissions · IT-Security"
+      },
+      {
+        "id": "agents",
+        "what": "Agents",
+        "access": "Up to level 2",
+        "because": "Department policy · IT"
+      },
+      {
+        "id": "confidential-documents",
+        "what": "Confidential documents",
+        "access": "No",
+        "because": "Grade E4 · access template"
+      },
+      {
+        "id": "create-servicenow-tickets",
+        "what": "Create ServiceNow tickets",
+        "access": "With approval",
+        "because": "Tool permissions"
+      }
+    ],
+    "total": 9
+  },
+  "u4": {
+    "items": [
+      {
+        "id": "safety-sop-search",
+        "what": "Safety and SOP Search",
+        "access": "Can use",
+        "because": "Group O&M-Div2 → assistant list"
+      },
+      {
+        "id": "regulatory-library",
+        "what": "Regulatory Library",
+        "access": "Can use",
+        "because": "Group O&M-Div2 → assistant list"
+      },
+      {
+        "id": "bhasha-translator",
+        "what": "Bhasha Translator",
+        "access": "Can use",
+        "because": "Group O&M-Div2 → assistant list"
+      },
+      {
+        "id": "letter-circular-drafter",
+        "what": "Letter and Circular Drafter",
+        "access": "Can use",
+        "because": "Group O&M-Div2 → assistant list"
+      },
+      {
+        "id": "code-assistant",
+        "what": "Code Assistant",
+        "access": "Can use",
+        "because": "Group O&M-Div2 → assistant list"
+      },
+      {
+        "id": "upload-files-chats",
+        "what": "Upload files to chats",
+        "access": "Allowed",
+        "because": "Feature permissions · O&M-Div2"
+      },
+      {
+        "id": "agents",
+        "what": "Agents",
+        "access": "Up to level 2",
+        "because": "Department policy · Operations"
+      },
+      {
+        "id": "confidential-documents",
+        "what": "Confidential documents",
+        "access": "No",
+        "because": "Grade JE · access template"
+      },
+      {
+        "id": "create-servicenow-tickets",
+        "what": "Create ServiceNow tickets",
+        "access": "With approval",
+        "because": "Tool permissions"
+      }
+    ],
+    "total": 9
+  }
+}

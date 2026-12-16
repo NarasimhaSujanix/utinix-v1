@@ -1,0 +1,8 @@
+{
+  "settings": {
+    "question": "Explain the LT-D fixed charge for a 6 kW consumer",
+    "a": "Reason v2.3 · Regulatory v1.4",
+    "b": "Reason v2.4-rc · Regulatory v1.4",
+    "blindHideWhichWhich": true
+  }
+}

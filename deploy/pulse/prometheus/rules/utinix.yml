@@ -1,0 +1,169 @@
+# SLOs (P0): reason answers succeed 99.5% of the time; 99% get a first word within 1.5 s.
+# Alerts use multi-window burn rates (Google SRE workbook): page when the error budget is
+# burning 14.4x too fast over 1 h (confirmed over 5 m), warn at 6x over 6 h (confirmed 30 m).
+# With no traffic the ratios are 0/0 = NaN, so no SLO alert fires on an idle night.
+groups:
+  - name: slo-recording
+    rules:
+      - record: utinix:answer_errors:ratio_rate5m
+        expr: |
+          sum(rate(utinix_model_calls_total{alias="reason",outcome!~"ok|cancelled"}[5m]))
+          / sum(rate(utinix_model_calls_total{alias="reason"}[5m]))
+      - record: utinix:answer_errors:ratio_rate30m
+        expr: |
+          sum(rate(utinix_model_calls_total{alias="reason",outcome!~"ok|cancelled"}[30m]))
+          / sum(rate(utinix_model_calls_total{alias="reason"}[30m]))
+      - record: utinix:answer_errors:ratio_rate1h
+        expr: |
+          sum(rate(utinix_model_calls_total{alias="reason",outcome!~"ok|cancelled"}[1h]))
+          / sum(rate(utinix_model_calls_total{alias="reason"}[1h]))
+      - record: utinix:answer_errors:ratio_rate6h
+        expr: |
+          sum(rate(utinix_model_calls_total{alias="reason",outcome!~"ok|cancelled"}[6h]))
+          / sum(rate(utinix_model_calls_total{alias="reason"}[6h]))
+      - record: utinix:first_token_slow:ratio_rate5m
+        expr: |
+          (
+            sum(rate(utinix_model_first_token_seconds_count{alias="reason"}[5m]))
+            - sum(rate(utinix_model_first_token_seconds_bucket{alias="reason",le="1.5"}[5m]))
+          ) / sum(rate(utinix_model_first_token_seconds_count{alias="reason"}[5m]))
+      - record: utinix:first_token_slow:ratio_rate30m
+        expr: |
+          (
+            sum(rate(utinix_model_first_token_seconds_count{alias="reason"}[30m]))
+            - sum(rate(utinix_model_first_token_seconds_bucket{alias="reason",le="1.5"}[30m]))
+          ) / sum(rate(utinix_model_first_token_seconds_count{alias="reason"}[30m]))
+      - record: utinix:first_token_slow:ratio_rate1h
+        expr: |
+          (
+            sum(rate(utinix_model_first_token_seconds_count{alias="reason"}[1h]))
+            - sum(rate(utinix_model_first_token_seconds_bucket{alias="reason",le="1.5"}[1h]))
+          ) / sum(rate(utinix_model_first_token_seconds_count{alias="reason"}[1h]))
+      - record: utinix:first_token_slow:ratio_rate6h
+        expr: |
+          (
+            sum(rate(utinix_model_first_token_seconds_count{alias="reason"}[6h]))
+            - sum(rate(utinix_model_first_token_seconds_bucket{alias="reason",le="1.5"}[6h]))
+          ) / sum(rate(utinix_model_first_token_seconds_count{alias="reason"}[6h]))
+
+  - name: utinix-alerts
+    rules:
+      - alert: AnswerErrorBudgetBurnFast
+        expr: utinix:answer_errors:ratio_rate1h > (14.4 * 0.005) and utinix:answer_errors:ratio_rate5m > (14.4 * 0.005)
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "Answers failing fast enough to spend the monthly error budget in ~2 days"
+          runbook: "deploy/pulse/README.md#answers-failing"
+      - alert: AnswerErrorBudgetBurnSlow
+        expr: utinix:answer_errors:ratio_rate6h > (6 * 0.005) and utinix:answer_errors:ratio_rate30m > (6 * 0.005)
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "Answers failing above budget for hours"
+          runbook: "deploy/pulse/README.md#answers-failing"
+      - alert: FirstTokenSlowBurnFast
+        expr: utinix:first_token_slow:ratio_rate1h > (14.4 * 0.01) and utinix:first_token_slow:ratio_rate5m > (14.4 * 0.01)
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "Too many answers take over 1.5 s to show the first word"
+          runbook: "deploy/pulse/README.md#first-word-slow"
+      - alert: FirstTokenSlowBurnSlow
+        expr: utinix:first_token_slow:ratio_rate6h > (6 * 0.01) and utinix:first_token_slow:ratio_rate30m > (6 * 0.01)
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "First word slow above budget for hours"
+          runbook: "deploy/pulse/README.md#first-word-slow"
+
+      - alert: MemoryFloorWarning
+        expr: node_memory_MemAvailable_bytes < 34 * 1024^3
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: "MemAvailable {{ $value | humanize1024 }}B, under 34 GiB"
+          runbook: "deploy/pulse/README.md#memory"
+      - alert: MemoryFloorCritical
+        expr: node_memory_MemAvailable_bytes < 30 * 1024^3
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "MemAvailable {{ $value | humanize1024 }}B, under the 30 GiB floor"
+          runbook: "deploy/pulse/README.md#memory"
+
+      - alert: ModelServerDown
+        expr: up{job="forge"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "Model server {{ $labels.server }} is not answering /metrics"
+          runbook: "deploy/pulse/README.md#model-down"
+      - alert: ApiDown
+        expr: up{job="utinix-api"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "Utinix API is not answering its metrics port"
+          runbook: "deploy/pulse/README.md#api-down"
+      - alert: ModelQueueBacklog
+        expr: max by (server) (vllm:num_requests_waiting) > 8
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value }} requests queued on {{ $labels.server }}"
+          runbook: "deploy/pulse/README.md#queue"
+      - alert: ModelKvCacheFull
+        expr: max by (server) (vllm:kv_cache_usage_perc) > 0.95
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "KV cache {{ $value | humanizePercentage }} on {{ $labels.server }}"
+          runbook: "deploy/pulse/README.md#queue"
+
+      - alert: ClockNotSynced
+        expr: node_timex_sync_status == 0
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "System clock not NTP-synced (CERT-In needs NIC/NPL time)"
+          runbook: "deploy/pulse/README.md#clock"
+      - alert: ClockOffsetHigh
+        expr: abs(node_timex_offset_seconds) > 0.5
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Clock offset {{ $value }} s"
+          runbook: "deploy/pulse/README.md#clock"
+      - alert: DiskFillingUp
+        expr: node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} < 0.10
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "Root disk under 10% free"
+          runbook: "deploy/pulse/README.md#disk"
+
+      - alert: TelemetryPipelineDown
+        expr: up{job=~"pulse|node"} == 0 or absent(node_memory_MemAvailable_bytes)
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Pulse component {{ $labels.component }} is down"
+          runbook: "deploy/pulse/README.md#pulse-down"
+      - alert: TelemetryExportFailing
+        # Collector 0.167 names these without _total and creates them on the first failure.
+        expr: |
+          (sum(rate(otelcol_exporter_send_failed_spans[5m])) or vector(0))
+          + (sum(rate(otelcol_exporter_send_failed_log_records[5m])) or vector(0)) > 0
+          or max(otelcol_exporter_queue_size / otelcol_exporter_queue_capacity) > 0.8
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "Collector failing to export traces or logs"
+          runbook: "deploy/pulse/README.md#pulse-down"
+
+      - alert: Watchdog
+        expr: vector(1)
+        labels: {severity: none}
+        annotations:
+          summary: "Always firing. If this stops arriving, alerting itself is broken."

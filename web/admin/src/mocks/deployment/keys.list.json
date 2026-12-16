@@ -1,0 +1,47 @@
+{
+  "items": [
+    {
+      "id": "database-encryption-key",
+      "secret": "Database encryption key",
+      "type": "Encryption key",
+      "used": "Vault, Pulse",
+      "lastRotated": "Oct 1"
+    },
+    {
+      "id": "gateway-signing-key",
+      "secret": "Gateway signing key",
+      "type": "Signing key",
+      "used": "Conduit",
+      "lastRotated": "Nov 15"
+    },
+    {
+      "id": "sap-u-service-token",
+      "secret": "SAP IS-U service token",
+      "type": "Credential",
+      "used": "Relay",
+      "lastRotated": "Dec 11 (expired)"
+    },
+    {
+      "id": "servicenow-oauth-client",
+      "secret": "ServiceNow OAuth client",
+      "type": "Credential",
+      "used": "Relay",
+      "lastRotated": "Nov 30"
+    },
+    {
+      "id": "sms-gateway-api-credential",
+      "secret": "SMS gateway API credential",
+      "type": "Credential",
+      "used": "Relay",
+      "lastRotated": "Sep 12"
+    },
+    {
+      "id": "backup-encryption-key",
+      "secret": "Backup encryption key",
+      "type": "Encryption key",
+      "used": "Bedrock",
+      "lastRotated": "Oct 1"
+    }
+  ],
+  "total": 6
+}

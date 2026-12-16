@@ -1,0 +1,84 @@
+# Conduit (`backend/src/utinix/conduit`)
+
+Owner: **Dasharatha** · Team: `@SujanixPvtLtd/conduit`
+
+The in-process AI gateway: the single front door every model call passes through. It checks who is
+calling, applies quotas and budgets, routes to the right model alias, and logs the request. It is a
+module inside the API, not a separate service, and it replaces LiteLLM, which is excluded
+(two 2026 supply-chain compromises; see ADR 0002 and plan 01 "Conduit").
+
+## Where you work
+
+- `conduit/`: routes, model allow-list, per-user and per-department token buckets, concurrency cap,
+  request log, gateway policies.
+- Never: call model servers yourself (Cortex owns the client), read raw prompts into logs (I-1).
+
+## Ports
+
+| Direction | Port | Counterpart |
+|---|---|---|
+| consumes | `Principal` from `keystone.current_user()` | Keystone (Rajesh) |
+| consumes | `ChatModelPort` per alias | Cortex (Lourdu Raju) |
+| consumes | `policy.get("gateway.*", scope)` | Policy (Kartick) |
+| offers | `GatewayPort.stream(principal, alias, messages, ...)` with limits applied | Weave (Madhan) |
+| writes via | Vault `GatewayRequestRepository` (metadata only, HMAC user) | Vault (Indra) |
+
+## P0 scope
+
+- **AD-GW-02** Routes (one general route, read-only in the console)
+- **AD-GW-10** Request log: model, alias, tokens, latency, outcome, HMAC user — never content
+- **AD-GW-11** Gateway policies: sovereign mode locked on, retention 180 d fixed
+- Model allow-list; per-user token buckets; global cap of 32 concurrent generations
+- Overload returns **429** with `retry_after_s` so the UI shows "busy, retry in N s" instead of queuing into OOM
+
+## P0 build order
+
+| Day | Build |
+|---|---|
+| 2–3 | `conduit/ports.py` + fake; allow-list and alias routing against the Cortex fake |
+| 4–5 | Token buckets and the 32-stream semaphore; 429 + `error` SSE event shape with Madhan |
+| 6–7 | Request log rows via Vault; admin endpoints for routes, log, policies with Joel |
+| 9 | Load-shed test at 48 concurrent: excess requests get 429, MemAvailable stays ≥ 30 GiB |
+
+## Done for P0
+
+Every model call in the answer path goes through Conduit (import-linter keeps it that way); the request
+log shows no content; the load-shed test passes.
+
+## Design (P0)
+
+Decided in [ADR 0012](../../../../docs/adr/0012-conduit-in-process-gateway.md): admission order,
+fail-closed rules, token settling and switch triggers.
+
+Admission order, denied at the first failing step: caller (401), input limits (400), alias on the
+route (403), policy limits (503), token reservation (429/413), one of 32 permits (429), then the
+circuit breaker last, just before dispatch (503; the permit is released and tokens refunded).
+
+| Module | Holds |
+|---|---|
+| `ports.py` | `GatewayPort` (offered); `Caller`, `GatewayPolicyPort`, `GatewayRequestSink`, `Clock` (consumed, until Keystone, Policy and Vault publish theirs); `GatewayRequestRecord` |
+| `errors.py` | `GatewayError` and its subclasses, each with a wire `code`, HTTP status and `retry_after_s` |
+| `config.py` | `GatewayConfig`: route, Cortex's limits mirrored from the catalogue (output caps, thinking budget, server per alias, context window), timeouts; sovereign mode and 180-day retention locked |
+| `fakes.py` | A fake for every port, with production semantics |
+| `api.py` | `Gateway`, the orchestrator; the API layer wires it to Cortex, Policy and Vault |
+| `internal/` | Token buckets, the 32-permit limiter, the circuit breaker, policy limits cache, request-log writer |
+
+| Code | HTTP | When |
+|---|---|---|
+| `unauthenticated` | 401 | No verified caller |
+| `invalid_request` | 400 | Message count, size or `max_tokens` out of bounds, `draft` limit within its thinking budget, or prompt beyond the context window |
+| `request_too_large` | 413 | Needs more tokens than the bucket can ever hold |
+| `alias_not_allowed` | 403 | Alias not on the route |
+| `policy_unavailable` | 503 | Policy lookup failed or returned a bad value |
+| `rate_limited` | 429 | User or department token bucket empty; has `retry_after_s` |
+| `overloaded` | 429 | 32 generations running, or Cortex shed load; has `retry_after_s` |
+| `model_unavailable` | 503 | Circuit open (has `retry_after_s`) or model server down |
+| `model_timeout` | 504 | Cortex deadline or the 330 s backstop passed |
+| `model_bad_output` | 502 | Model answered in the wrong shape, or cut off or invalid JSON when a schema was asked |
+| `model_error` | 502 | Any other model failure |
+
+## First tasks
+
+1. ADR 0012: Conduit as an in-process module, the switch trigger for Agent Router (>3 providers or >20 routes).
+2. Spec `GatewayPort` with Madhan and Lourdu Raju.
+3. Contract PR for `/admin/v1/gateway/*` with Joel.

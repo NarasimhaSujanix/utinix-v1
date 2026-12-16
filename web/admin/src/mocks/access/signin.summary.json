@@ -1,0 +1,20 @@
+{
+  "settings": {
+    "minimumLength": "12",
+    "checkAgainstBreachedPasswords": true,
+    "lockAfterFailedAttempts": "5",
+    "authenticatorApp": true,
+    "securityKeyFido2": true,
+    "smsOneTimeCode": true,
+    "emailOneTimeCode": true,
+    "linkLocalAccountWhen": true,
+    "activationLinksLast": "72 hours"
+  },
+  "localAccountPasswordsItems": [
+    {
+      "label": "Forced expiry",
+      "note": "Not recommended; only on suspicion",
+      "status": "Off"
+    }
+  ]
+}

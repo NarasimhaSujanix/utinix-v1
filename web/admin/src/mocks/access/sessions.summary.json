@@ -1,0 +1,36 @@
+{
+  "stats": [
+    {
+      "label": "Signed in now",
+      "value": "1,284",
+      "tone": "pri"
+    },
+    {
+      "label": "On managed devices",
+      "value": "91%",
+      "tone": "ok"
+    },
+    {
+      "label": "On the mobile app",
+      "value": "312",
+      "tone": "sec"
+    },
+    {
+      "label": "High risk",
+      "value": "1",
+      "tone": "err"
+    }
+  ],
+  "items": [
+    {
+      "label": "Unmanaged devices",
+      "note": "Web only, no downloads, watermark on pages",
+      "status": "Policy"
+    },
+    {
+      "label": "Mobile app",
+      "note": "Work profile or app protection required",
+      "status": "Policy"
+    }
+  ]
+}

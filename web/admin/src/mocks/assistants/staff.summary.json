@@ -1,0 +1,28 @@
+{
+  "stats": [
+    {
+      "label": "Built by staff",
+      "value": "6",
+      "tone": "pri"
+    },
+    {
+      "label": "Waiting for approval",
+      "value": "2",
+      "tone": "warn"
+    },
+    {
+      "label": "Published to a group",
+      "value": "2",
+      "tone": "ok"
+    },
+    {
+      "label": "Questions this month",
+      "value": "2,492",
+      "tone": "sec"
+    }
+  ],
+  "settings": {
+    "requireApprovalPublish": true,
+    "runSharedRedTeam": true
+  }
+}

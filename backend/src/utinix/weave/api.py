@@ -1,0 +1,287 @@
+"""Public surface for the Weave answer engine.
+
+This module exposes the CH-32 grounding primitives: citation verification,
+sufficiency checks, typed refusals, and the top-level
+``ChatAnswerRequest`` / ``WeavePorts`` the FSM consumes.
+"""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+from enum import StrEnum
+from typing import TYPE_CHECKING, Annotated, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+if TYPE_CHECKING:
+    from utinix.weave.internal.events import WeaveEvent
+    from utinix.weave.ports import Clock, Generator, LaneClassifier, QuoteVerifier, Retriever
+
+
+class RefusalType(StrEnum):
+    """Typed refusal reasons (contracts/sse refusal_type)."""
+
+    NOT_FOUND = "not_found"
+    NOT_PERMITTED = "not_permitted"
+    OUT_OF_SCOPE = "out_of_scope"
+
+
+class Lane(StrEnum):
+    """Query lanes assigned by Swift before retrieval (plan §4.4 step 4)."""
+
+    POLICY = "policy"
+    DRAFT = "draft"
+    CHIT_CHAT = "chit_chat"
+    OUT_OF_SCOPE = "out_of_scope"
+
+
+@dataclass(frozen=True, slots=True)
+class LaneDecision:
+    """Output of pre-retrieval classification: lane plus any as-of cue."""
+
+    lane: Lane
+    as_of: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class EvidenceChunk:
+    """A retrieved chunk the model may cite.
+
+    ``score`` is the post-rerank score from Lens; the sufficiency gate
+    (POL-KN-04, default threshold 0.45) refuses before generation when
+    the top retrieved score is below the threshold. A chunk with no score
+    counts as insufficient (fail-closed).
+
+    The provenance fields (``document_version_id``, ``clause_id``,
+    ``title``, ``doc_id``, ``page``) are required; they are what the SSE
+    ``citation`` event ships to the viewer (see
+    ``contracts/sse/events.schema.json``). Vault's retriever sets all of
+    them. Non-empty for the three string fields is enforced at emit time.
+    ``page`` and ``score`` are allowed to be ``None`` (circulars have no
+    page; dev fixtures may skip rerank).
+    """
+
+    chunk_id: str
+    text: str
+    document_version_id: str
+    clause_id: str
+    title: str
+    doc_id: str
+    page: int | None = None
+    score: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Citation:
+    """A model-proposed citation to a retrieved chunk."""
+
+    ref: int
+    chunk_id: str
+    quote: str
+
+
+@dataclass(frozen=True, slots=True)
+class GenToken:
+    """One slice yielded by ``Generator.stream`` during generation.
+
+    ``text`` carries a span of the raw model output (still in the
+    quote-then-answer JSON shape at this stage). ``done`` closes the
+    stream; the FSM then calls ``Generator.parse`` on the accumulated
+    buffer. Citations never ride a ``GenToken`` — they come from the
+    verified ``Answered.quotes`` after parse (I-4; no mid-stream
+    footnote the verifier hasn't seen).
+    """
+
+    kind: Literal["text", "done"]
+    delta: str = ""
+
+
+# ---- quote-then-answer structured output contract (design §5.4) ----
+
+_StrictModel = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+
+class Quote(BaseModel):
+    """One supporting quote inside an ``Answered`` verdict."""
+
+    model_config = _StrictModel
+
+    chunk_id: Annotated[str, StringConstraints(max_length=128)]
+    text: Annotated[str, StringConstraints(min_length=1, max_length=1200)]
+    char_offset: int | None = Field(default=None, ge=0)
+
+
+class Answered(BaseModel):
+    """Positive verdict from the generator: answer + supporting quotes."""
+
+    model_config = _StrictModel
+
+    kind: Literal["answered"]
+    quotes: Annotated[list[Quote], Field(min_length=1, max_length=8)]
+    answer: Annotated[str, StringConstraints(min_length=1, max_length=4000)]
+    refs: Annotated[list[int], Field(min_length=1)]
+
+
+class Refused(BaseModel):
+    """Negative verdict from the generator: typed refusal."""
+
+    model_config = _StrictModel
+
+    kind: Literal["refused"]
+    refusal_type: Literal["not_found", "not_permitted", "out_of_scope"]
+    reason: Annotated[str, StringConstraints(max_length=240)]
+
+
+Verdict = Annotated[Answered | Refused, Field(discriminator="kind")]
+
+
+class ModelOutput(BaseModel):
+    """Strict-parsed structured output from the generator."""
+
+    model_config = _StrictModel
+
+    verdict: Verdict
+
+
+Outcome = Literal["answered", "refused"]
+
+
+@dataclass(frozen=True, slots=True)
+class VerificationResult:
+    """Result of deterministic citation verification."""
+
+    ok: bool
+    reason: str | None = None
+    invalid_refs: tuple[int, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class GroundedAnswer:
+    """A structured answer candidate produced by generation."""
+
+    answer: str
+    citations: tuple[Citation, ...]
+    outcome: Outcome = "answered"
+    refusal_type: RefusalType | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Decision:
+    """Final Weave decision after verification/sufficiency checks."""
+
+    outcome: Outcome
+    refusal_type: RefusalType | None = None
+    reason: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class RunResult:
+    """Result of one grounded-answer orchestration run."""
+
+    decision: Decision
+    answer: GroundedAnswer | None = None
+
+
+# ---- top-level request + port bundle (design §5.1, §5.6) ------------
+
+
+def _empty_groups() -> frozenset[str]:
+    return frozenset()
+
+
+def _empty_collections() -> frozenset[str]:
+    return frozenset()
+
+
+@dataclass(frozen=True, slots=True)
+class ChatAnswerRequest:
+    """One answer run's inputs (design §5.1).
+
+    ``message_id`` is the SSE envelope's ``message_id`` and, when the agent
+    loop is on, doubles as the agent ``run_id`` (design C7). Identity
+    fields come from the verified session (I-2); ``collections`` is the
+    workspace scope the retrieval SQL filters on (I-5).
+    """
+
+    message_id: UUID
+    chat_id: UUID
+    thread_id: UUID
+    query: str
+    assistant_id: str | None = None
+    lane_override: Lane | None = None
+    as_of_override: str | None = None
+    sufficiency_threshold: float = 0.45
+    deadline_s: float | None = None
+    stream_thinking: bool = False
+    user_hash: bytes = b""
+    groups: frozenset[str] = field(default_factory=_empty_groups)
+    collections: frozenset[str] = field(default_factory=_empty_collections)
+    model_alias: str = "reason"
+
+
+@dataclass(frozen=True, slots=True)
+class WeavePorts:
+    """Bundle of the five dependencies the FSM needs (design §5.6).
+
+    Instances are built by the composition root (``api.chat``) and passed
+    down; the FSM never constructs its own ports.
+    """
+
+    classifier: LaneClassifier
+    retriever: Retriever
+    generator: Generator
+    verifier: QuoteVerifier
+    clock: Clock
+
+
+def verify_citations(
+    citations: tuple[Citation, ...] | list[Citation],
+    evidence: tuple[EvidenceChunk, ...] | list[EvidenceChunk],
+) -> VerificationResult:
+    """Verify that every citation quote is an exact substring of its cited chunk."""
+    from utinix.weave.internal.verification import verify_citations as _verify  # noqa: PLC0415
+
+    return _verify(tuple(citations), tuple(evidence))
+
+
+def run_chat_answer(*, request: ChatAnswerRequest, ports: object) -> AsyncIterator[WeaveEvent]:
+    """Run one chat answer and stream its events.
+
+    Thin public wrapper over ``utinix.weave.internal.fsm.run_chat_answer``:
+    validates that ``ports`` is a ``WeavePorts`` (prevents a mis-wired
+    composition root from reaching the FSM) and delegates. Returning the
+    async generator (rather than ``yield from``-ing inside this function)
+    keeps the wrapper synchronous-returning — the generator still runs
+    lazily on first ``__anext__``.
+    """
+    if not isinstance(ports, WeavePorts):
+        msg = "ports must be a WeavePorts instance"
+        raise TypeError(msg)
+    from utinix.weave.internal.fsm import run_chat_answer as _run  # noqa: PLC0415
+
+    return _run(request=request, ports=ports)
+
+
+def decide_answer(
+    *,
+    answer: GroundedAnswer,
+    evidence: tuple[EvidenceChunk, ...] | list[EvidenceChunk],
+    lane: str,
+    has_permitted_evidence: bool,
+) -> Decision:
+    """Apply CH-32 grounding rules: verified citation or typed refusal.
+
+    Kept as a public helper for the eval harness and for unit tests of the
+    pre-FSM decision rule; the async FSM does this inline inside
+    ``run_chat_answer``.
+    """
+    from utinix.weave.internal.verification import decide_answer as _decide  # noqa: PLC0415
+
+    return _decide(
+        answer=answer,
+        evidence=tuple(evidence),
+        lane=lane,
+        has_permitted_evidence=has_permitted_evidence,
+    )

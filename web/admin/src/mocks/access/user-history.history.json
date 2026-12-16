@@ -1,0 +1,347 @@
+{
+  "u15": {
+    "items": [
+      {
+        "id": "dec-1",
+        "when": "Dec 1",
+        "change": "Account created as local account; template “Contract staff” applied",
+        "by": "Tapas Dutta"
+      },
+      {
+        "id": "dec-12",
+        "when": "Dec 1",
+        "change": "Activation link sent to bikash.mahato@contract.utility.example",
+        "by": "System"
+      },
+      {
+        "id": "dec-2",
+        "when": "Dec 2",
+        "change": "Activated; authenticator app set up",
+        "by": "Bikash Mahato"
+      }
+    ],
+    "total": 3
+  },
+  "u13": {
+    "items": [
+      {
+        "id": "dec-1",
+        "when": "Dec 1",
+        "change": "Account created as local account; template “Contract staff” applied",
+        "by": "Ananya Ghosh"
+      },
+      {
+        "id": "dec-12",
+        "when": "Dec 1",
+        "change": "Activation link sent to sunil.pradhan@contract.utility.example",
+        "by": "System"
+      },
+      {
+        "id": "dec-2",
+        "when": "Dec 2",
+        "change": "Activated; authenticator app set up",
+        "by": "Sunil Pradhan"
+      }
+    ],
+    "total": 3
+  },
+  "u14": {
+    "items": [
+      {
+        "id": "dec-1",
+        "when": "Dec 1",
+        "change": "Account created as local account; template “Contract staff” applied",
+        "by": "Priya Sen"
+      },
+      {
+        "id": "dec-12",
+        "when": "Dec 1",
+        "change": "Activation link sent to deepa.nayak@contract.utility.example",
+        "by": "System"
+      },
+      {
+        "id": "dec-2",
+        "when": "Dec 2",
+        "change": "Activated; authenticator app set up",
+        "by": "Deepa Nayak"
+      }
+    ],
+    "total": 3
+  },
+  "u6": {
+    "items": [
+      {
+        "id": "mar-2024",
+        "when": "Mar 2024",
+        "change": "Joined via directory sync",
+        "by": "System"
+      },
+      {
+        "id": "aug-2025",
+        "when": "Aug 2025",
+        "change": "Moved Division 4 → Corporate office; old groups removed, template re-applied",
+        "by": "Lifecycle"
+      },
+      {
+        "id": "nov-28",
+        "when": "Nov 28",
+        "change": "Role set to Knowledge owner",
+        "by": "Arjun Kumar"
+      }
+    ],
+    "total": 3
+  },
+  "u12": {
+    "items": [
+      {
+        "id": "mar-2024",
+        "when": "Mar 2024",
+        "change": "Joined via directory sync",
+        "by": "System"
+      },
+      {
+        "id": "aug-2025",
+        "when": "Aug 2025",
+        "change": "Moved Division 4 → Corporate office; old groups removed, template re-applied",
+        "by": "Lifecycle"
+      },
+      {
+        "id": "nov-28",
+        "when": "Nov 28",
+        "change": "Role set to Security admin",
+        "by": "Arjun Kumar"
+      }
+    ],
+    "total": 3
+  },
+  "u1": {
+    "items": [
+      {
+        "id": "mar-2024",
+        "when": "Mar 2024",
+        "change": "Joined via directory sync",
+        "by": "System"
+      },
+      {
+        "id": "aug-2025",
+        "when": "Aug 2025",
+        "change": "Moved Division 4 → Corporate office; old groups removed, template re-applied",
+        "by": "Lifecycle"
+      },
+      {
+        "id": "nov-28",
+        "when": "Nov 28",
+        "change": "Role set to Assistant owner",
+        "by": "Arjun Kumar"
+      }
+    ],
+    "total": 3
+  },
+  "u2": {
+    "items": [
+      {
+        "id": "mar-2024",
+        "when": "Mar 2024",
+        "change": "Joined via directory sync",
+        "by": "System"
+      },
+      {
+        "id": "aug-2025",
+        "when": "Aug 2025",
+        "change": "Moved Division 4 → Corporate office; old groups removed, template re-applied",
+        "by": "Lifecycle"
+      },
+      {
+        "id": "nov-28",
+        "when": "Nov 28",
+        "change": "Role set to Platform admin",
+        "by": "Arjun Kumar"
+      }
+    ],
+    "total": 3
+  },
+  "u11": {
+    "items": [
+      {
+        "id": "mar-2024",
+        "when": "Mar 2024",
+        "change": "Joined via directory sync",
+        "by": "System"
+      },
+      {
+        "id": "aug-2025",
+        "when": "Aug 2025",
+        "change": "Moved Division 4 → Corporate office; old groups removed, template re-applied",
+        "by": "Lifecycle"
+      },
+      {
+        "id": "nov-28",
+        "when": "Nov 28",
+        "change": "Role set to Auditor",
+        "by": "Arjun Kumar"
+      }
+    ],
+    "total": 3
+  },
+  "u10": {
+    "items": [
+      {
+        "id": "mar-2024",
+        "when": "Mar 2024",
+        "change": "Joined via directory sync",
+        "by": "System"
+      },
+      {
+        "id": "aug-2025",
+        "when": "Aug 2025",
+        "change": "Moved Division 4 → Corporate office; old groups removed, template re-applied",
+        "by": "Lifecycle"
+      },
+      {
+        "id": "nov-28",
+        "when": "Nov 28",
+        "change": "Role set to Member",
+        "by": "Arjun Kumar"
+      }
+    ],
+    "total": 3
+  },
+  "u8": {
+    "items": [
+      {
+        "id": "mar-2024",
+        "when": "Mar 2024",
+        "change": "Joined via directory sync",
+        "by": "System"
+      },
+      {
+        "id": "aug-2025",
+        "when": "Aug 2025",
+        "change": "Moved Division 4 → Corporate office; old groups removed, template re-applied",
+        "by": "Lifecycle"
+      },
+      {
+        "id": "nov-28",
+        "when": "Nov 28",
+        "change": "Role set to Budget owner",
+        "by": "Arjun Kumar"
+      }
+    ],
+    "total": 3
+  },
+  "u9": {
+    "items": [
+      {
+        "id": "mar-2024",
+        "when": "Mar 2024",
+        "change": "Joined via directory sync",
+        "by": "System"
+      },
+      {
+        "id": "aug-2025",
+        "when": "Aug 2025",
+        "change": "Moved Division 4 → Corporate office; old groups removed, template re-applied",
+        "by": "Lifecycle"
+      },
+      {
+        "id": "nov-28",
+        "when": "Nov 28",
+        "change": "Role set to Member",
+        "by": "Arjun Kumar"
+      }
+    ],
+    "total": 3
+  },
+  "u7": {
+    "items": [
+      {
+        "id": "mar-2024",
+        "when": "Mar 2024",
+        "change": "Joined via directory sync",
+        "by": "System"
+      },
+      {
+        "id": "aug-2025",
+        "when": "Aug 2025",
+        "change": "Moved Division 4 → Corporate office; old groups removed, template re-applied",
+        "by": "Lifecycle"
+      },
+      {
+        "id": "nov-28",
+        "when": "Nov 28",
+        "change": "Role set to Member",
+        "by": "Arjun Kumar"
+      }
+    ],
+    "total": 3
+  },
+  "u5": {
+    "items": [
+      {
+        "id": "mar-2024",
+        "when": "Mar 2024",
+        "change": "Joined via directory sync",
+        "by": "System"
+      },
+      {
+        "id": "aug-2025",
+        "when": "Aug 2025",
+        "change": "Moved Division 4 → Corporate office; old groups removed, template re-applied",
+        "by": "Lifecycle"
+      },
+      {
+        "id": "nov-28",
+        "when": "Nov 28",
+        "change": "Role set to Member",
+        "by": "Arjun Kumar"
+      }
+    ],
+    "total": 3
+  },
+  "u4": {
+    "items": [
+      {
+        "id": "mar-2024",
+        "when": "Mar 2024",
+        "change": "Joined via directory sync",
+        "by": "System"
+      },
+      {
+        "id": "aug-2025",
+        "when": "Aug 2025",
+        "change": "Moved Division 4 → Corporate office; old groups removed, template re-applied",
+        "by": "Lifecycle"
+      },
+      {
+        "id": "nov-28",
+        "when": "Nov 28",
+        "change": "Role set to Member",
+        "by": "Arjun Kumar"
+      }
+    ],
+    "total": 3
+  },
+  "u3": {
+    "items": [
+      {
+        "id": "mar-2024",
+        "when": "Mar 2024",
+        "change": "Joined via directory sync",
+        "by": "System"
+      },
+      {
+        "id": "aug-2025",
+        "when": "Aug 2025",
+        "change": "Moved Division 4 → Corporate office; old groups removed, template re-applied",
+        "by": "Lifecycle"
+      },
+      {
+        "id": "nov-28",
+        "when": "Nov 28",
+        "change": "Role set to Member",
+        "by": "Arjun Kumar"
+      }
+    ],
+    "total": 3
+  }
+}

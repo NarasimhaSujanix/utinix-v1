@@ -6,6 +6,9 @@ import os
 
 import pytest
 
+# Database fixtures (Testcontainers only) shared by tests/integration and tests/leak.
+pytest_plugins = ["tests.db_fixtures"]
+
 
 def pytest_sessionstart(session: pytest.Session) -> None:
     """Refuse to run if a database URL leaks in from the environment.

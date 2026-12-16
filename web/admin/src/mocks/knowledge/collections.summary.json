@@ -1,0 +1,24 @@
+{
+  "stats": [
+    {
+      "label": "Documents",
+      "value": "3,184",
+      "tone": "pri"
+    },
+    {
+      "label": "Searchable passages",
+      "value": "1.87 lakh",
+      "tone": "sec"
+    },
+    {
+      "label": "Marked current by owners",
+      "value": "95%",
+      "tone": "ok"
+    },
+    {
+      "label": "Documents waiting for review",
+      "value": "2",
+      "tone": "warn"
+    }
+  ]
+}

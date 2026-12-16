@@ -1,0 +1,31 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels: {box: spark-a}
+
+rule_files: [/etc/prometheus/rules/*.yml]
+
+alerting:
+  alertmanagers:
+    - static_configs: [{targets: ["127.0.0.1:19093"]}]
+
+scrape_configs:
+  - job_name: utinix-api                      # UTINIX_METRICS_PORT; private port, never the API
+    static_configs: [{targets: ["127.0.0.1:19464"]}]
+  - job_name: utinix-bench                    # make forge-smoke while Pulse is up (lingers 20 s)
+    static_configs: [{targets: ["127.0.0.1:19465"]}]
+  - job_name: forge                           # vLLM /metrics, local ports (prod port + 10000)
+    static_configs:
+      - {targets: ["127.0.0.1:18000"], labels: {server: reason}}
+      - {targets: ["127.0.0.1:18001"], labels: {server: embed}}
+      - {targets: ["127.0.0.1:18002"], labels: {server: rerank}}
+  - job_name: node
+    static_configs: [{targets: ["127.0.0.1:19100"]}]
+  - job_name: pulse                           # the stack watches itself
+    static_configs:
+      - {targets: ["127.0.0.1:19090"], labels: {component: prometheus}}
+      - {targets: ["127.0.0.1:19093"], labels: {component: alertmanager}}
+      - {targets: ["127.0.0.1:18888"], labels: {component: otelcol}}
+      - {targets: ["127.0.0.1:13100"], labels: {component: loki}}
+      - {targets: ["127.0.0.1:13200"], labels: {component: tempo}}
+      - {targets: ["127.0.0.1:13000"], labels: {component: grafana}}

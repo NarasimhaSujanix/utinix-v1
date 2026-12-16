@@ -1,0 +1,62 @@
+{
+  "items": [
+    {
+      "id": "instructions-welcome-message-suggested",
+      "change": "Instructions, welcome message and suggested questions",
+      "ownerCanMake": true,
+      "goesLiveWithout": true
+    },
+    {
+      "id": "add-replace-retire-documents",
+      "change": "Add, replace or retire documents",
+      "ownerCanMake": true,
+      "goesLiveWithout": true
+    },
+    {
+      "id": "curated-answers",
+      "change": "Curated answers",
+      "ownerCanMake": true,
+      "goesLiveWithout": true
+    },
+    {
+      "id": "test-questions",
+      "change": "Test questions",
+      "ownerCanMake": true,
+      "goesLiveWithout": true
+    },
+    {
+      "id": "add-editors",
+      "change": "Add editors",
+      "ownerCanMake": true,
+      "goesLiveWithout": true
+    },
+    {
+      "id": "search-existing-collection-their",
+      "change": "Search an existing collection in their department",
+      "ownerCanMake": true,
+      "goesLiveWithout": false
+    },
+    {
+      "id": "search-collection-another-department",
+      "change": "Search a collection from another department",
+      "ownerCanMake": false
+    },
+    {
+      "id": "turn-read-only-tool",
+      "change": "Turn on a read-only tool IT already allows",
+      "ownerCanMake": true,
+      "goesLiveWithout": false
+    },
+    {
+      "id": "turn-tool-that-writes",
+      "change": "Turn on a tool that writes to another system",
+      "ownerCanMake": false
+    },
+    {
+      "id": "change-can-use",
+      "change": "Change who can use it",
+      "ownerCanMake": false
+    }
+  ],
+  "total": 10
+}

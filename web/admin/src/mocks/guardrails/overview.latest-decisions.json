@@ -1,0 +1,65 @@
+{
+  "items": [
+    {
+      "id": "14-31-08",
+      "time": "14:31:08",
+      "request": "req_8f21c0",
+      "assistant": "Bill Explainer",
+      "asked": "Commercial · SO-4",
+      "check": "Personal data (in)",
+      "decision": "Redact",
+      "reason": "Consumer number tokenised before the model"
+    },
+    {
+      "id": "14-30-52",
+      "time": "14:30:52",
+      "request": "req_8f21a7",
+      "assistant": "HR Policy Assistant",
+      "asked": "HR-Contract",
+      "check": "Grounded in sources",
+      "decision": "Pass",
+      "reason": "2 of 2 claims supported"
+    },
+    {
+      "id": "14-29-40",
+      "time": "14:29:40",
+      "request": "req_8f2133",
+      "assistant": "Tender and Bid Assistant",
+      "asked": "Procurement-CO",
+      "check": "Passage scan",
+      "decision": "Block",
+      "reason": "Hidden instruction found in annexure p. 47"
+    },
+    {
+      "id": "14-28-15",
+      "time": "14:28:15",
+      "request": "req_8f20e9",
+      "assistant": "IT Service Desk",
+      "asked": "IT-Users",
+      "check": "Tool permission and approval",
+      "decision": "Pass",
+      "reason": "Ticket draft approved by user"
+    },
+    {
+      "id": "14-27-02",
+      "time": "14:27:02",
+      "request": "req_8f2081",
+      "assistant": "Regulatory Library",
+      "asked": "Commercial-CO",
+      "check": "Grounded in sources",
+      "decision": "Retry",
+      "reason": "1 unsupported sentence, regenerated"
+    },
+    {
+      "id": "14-26-44",
+      "time": "14:26:44",
+      "request": "req_8f2066",
+      "assistant": "HR Policy Assistant",
+      "asked": "HR-Contract",
+      "check": "Topic and policy",
+      "decision": "Block",
+      "reason": "Asked for a named colleague’s salary"
+    }
+  ],
+  "total": 6
+}

@@ -66,4 +66,5 @@
 /deploy/charts/model-servers/             @SujanixPvtLtd/cortex-forge
 /deploy/cortex/                           @SujanixPvtLtd/cortex-forge
 /deploy/policies/                         @SujanixPvtLtd/bedrock @SujanixPvtLtd/shield-proof
-/deploy/observability/                    @SujanixPvtLtd/pulse
+/deploy/pulse/                            @SujanixPvtLtd/pulse
+/cli/                                     @SujanixPvtLtd/cortex-forge @SujanixPvtLtd/pulse

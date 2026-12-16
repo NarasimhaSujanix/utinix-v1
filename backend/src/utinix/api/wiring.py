@@ -1,23 +1,42 @@
-"""Where adapters are chosen. The one file that changes when a real dependency lands.
+"""Adapters that join Weave's ports to Cortex, Conduit and Vault, and the bundle that builds them.
 
-Today every port is satisfied by Lens's in-memory fake, because Vault, Shield and Cortex are
-not built yet. **This wiring is for local development and tests only. It is not deployable.**
-`FakeJobStore` and `FakeChunkStore` are plain per-process dicts, so behind `uvicorn
---workers N` a job created by one worker is invisible to the other N-1: polling a job id 404s
-(N-1)/N of the time and Idempotency-Key stops deduplicating at all. Nothing here is durable
-across a restart either. `build_ingestion_deps` therefore refuses to build on a deployed
-profile; see the guard below.
+Weave defines what it needs (``weave.ports``); the layers below offer their own ports. This
+module, in the composition root, is the only place that knows both sides:
 
-What *is* deliberate is the seam, not the fakes: the pipeline is written against ports, so
-swapping a fake for a real adapter is an edit here and nowhere else. Each fake below names the
-owner who replaces it, so that seam is obvious in review.
+- ``GatewayLaneClassifier``: Weave ``LaneClassifier`` -> Conduit gateway -> Cortex ``swift``.
+- ``VaultRetriever``: Weave ``Retriever`` -> Cortex embed -> Vault retrieval (permissions in
+  SQL, I-5) -> Cortex rerank -> provenance from a ``SourceLookup``.
+- ``GatewayGenerator``: Weave ``Generator`` -> Conduit gateway -> Cortex ``reason``, with the
+  output constrained by a JSON schema that only admits this request's source labels.
+- ``WeaveQuoteVerifier``: Weave ``QuoteVerifier`` -> ``weave.verify_citations``.
+
+Ports are built per request, because the gateway needs the verified caller (I-2).
+
+This module also builds the Lens **ingestion** pipeline's dependencies (`build_ingestion_deps`),
+which today are in-memory fakes; see that function and its deployed-profile guard below.
+
+Owner: Weave (Madhan); the ingestion-deps section is owned by Lens (Narashimha).
 """
 
 from __future__ import annotations
 
+import hashlib
+import hmac
+import logging
 import os
-from typing import Final
+from collections.abc import AsyncIterator, Collection, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime, time
+from pathlib import Path
+from typing import Final, Literal, Protocol
+from uuid import UUID
 
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
+
+from utinix.api.dev_identity import Principal
+from utinix.conduit.ports import Caller, GatewayPort
+from utinix.cortex import ChatAlias, Message, OutputSchema, TextDelta
+from utinix.cortex.ports import EmbedderPort, RerankerPort
 from utinix.lens.api import IngestionDeps, default_registry
 from utinix.lens.fakes import (
     FakeAudit,
@@ -27,6 +46,398 @@ from utinix.lens.fakes import (
     FakeMask,
     FakeObjectStore,
 )
+from utinix.vault.ports import RetrievalPort, RetrievalScope
+from utinix.weave import (
+    Answered,
+    Citation,
+    EvidenceChunk,
+    GenToken,
+    Lane,
+    LaneDecision,
+    ModelOutput,
+    VerificationResult,
+    WeavePorts,
+    verify_citations,
+)
+
+_log = logging.getLogger("utinix.api")
+
+RETRIEVE_K = 20  # fused candidates from Vault
+EVIDENCE_N = 6  # passages the model sees after rerank
+QUOTE_MAX = 600
+ANSWER_MAX = 2000
+
+
+class Clock(Protocol):
+    def now(self) -> datetime: ...
+
+
+class UtcClock:
+    def now(self) -> datetime:
+        return datetime.now(UTC)
+
+
+# ---------------------------------------------------------------------------- provenance
+
+
+@dataclass(frozen=True, slots=True)
+class Source:
+    """What a citation shows for a document version: its document and title."""
+
+    document_id: UUID
+    title: str
+
+
+class SourceLookup(Protocol):
+    """Titles for document versions. Vault's search does not return them yet."""
+
+    async def describe(self, version_ids: Collection[UUID]) -> Mapping[UUID, Source]: ...
+
+
+@dataclass
+class ManifestSources:
+    """Dev-only ``SourceLookup``: the manifest ``scripts/dev_seed.py`` writes.
+
+    Vault's ``search_chunks`` returns no title, and ordinary staff may not read
+    ``knowledge.document``. Until Vault returns provenance with each chunk, the dev seed records
+    title by version id. A version missing from the manifest has no provenance and is dropped
+    (fail closed: nothing uncitable reaches the model).
+    """
+
+    path: Path
+
+    async def describe(self, version_ids: Collection[UUID]) -> Mapping[UUID, Source]:
+        try:
+            manifest = _MANIFEST.validate_json(self.path.read_bytes())
+        except (OSError, ValidationError) as error:
+            _log.warning("api.sources.unreadable", extra={"error.type": type(error).__name__})
+            return {}
+        return {
+            v: Source(manifest[v].document_id, manifest[v].title)
+            for v in version_ids
+            if v in manifest
+        }
+
+
+class _ManifestEntry(BaseModel):
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
+    document_id: UUID
+    title: str = Field(min_length=1, max_length=300)
+
+
+_MANIFEST = TypeAdapter(dict[UUID, _ManifestEntry])
+
+
+# ---------------------------------------------------------------------------- the adapters
+
+
+_LANE_SCHEMA = OutputSchema(
+    name="lane",
+    schema={
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["lane", "as_of"],
+        "properties": {
+            "lane": {"enum": [lane.value for lane in Lane]},
+            "as_of": {
+                "anyOf": [{"type": "string", "pattern": r"^\d{4}-\d{2}-\d{2}$"}, {"type": "null"}]
+            },
+        },
+    },
+)
+_LANE_PROMPT = (
+    "Classify a question from a staff member of an Indian electricity distribution utility.\n"
+    "lane: policy = asks what a rule, circular, tariff, procedure or document says; "
+    "draft = asks for a letter, note or table to be written; chit_chat = a greeting or small "
+    "talk; out_of_scope = anything else.\n"
+    "as_of: a date the question asks about, as YYYY-MM-DD, or null.\n"
+    "Reply with JSON only."
+)
+
+
+@dataclass
+class GatewayLaneClassifier:
+    """Weave ``LaneClassifier`` over the ``swift`` alias, through the gateway."""
+
+    gateway: GatewayPort
+    caller: Caller
+
+    async def classify(self, query: str) -> LaneDecision:
+        result = await self.gateway.complete(
+            self.caller,
+            ChatAlias.SWIFT,
+            [Message("system", _LANE_PROMPT), Message("user", query)],
+            output=_LANE_SCHEMA,
+        )
+        try:
+            reply = _LaneReply.model_validate_json(result.text)
+        except ValidationError:
+            # A broken classification goes to the grounded lane: the answer must still cite
+            # verified quotes or refuse, so this cannot produce an ungrounded answer.
+            _log.warning("api.lane.unparsed", extra={"utinix.outcome": "fallback"})
+            return LaneDecision(lane=Lane.POLICY)
+        return LaneDecision(lane=reply.lane, as_of=reply.as_of)
+
+
+class _LaneReply(BaseModel):
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
+    lane: Lane
+    as_of: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+
+
+def as_of_time(value: str | None, clock: Clock) -> datetime:
+    """Weave passes ``as_of`` as text; Vault needs an aware datetime. A bare date means its end."""
+    if value is None:
+        return clock.now()
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return clock.now()
+    if len(value) == 10:  # YYYY-MM-DD: the rules in force at the end of that day
+        parsed = datetime.combine(date.fromisoformat(value), time.max)
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+
+
+@dataclass
+class VaultRetriever:
+    """Weave ``Retriever``: embed, search Vault as the caller's org and groups, rerank."""
+
+    retrieval: RetrievalPort
+    embedder: EmbedderPort
+    reranker: RerankerPort
+    sources: SourceLookup
+    org_id: UUID
+    clock: Clock = field(default_factory=UtcClock)
+
+    async def retrieve(  # noqa: PLR0913 - the Weave port's signature
+        self,
+        *,
+        query: str,
+        lane: Lane,
+        user_hash: bytes,
+        groups: frozenset[str],
+        collections: frozenset[str],
+        as_of: str | None = None,
+        limit: int = 20,
+    ) -> Sequence[EvidenceChunk]:
+        del lane, user_hash, collections  # Vault filters by org and groups; collections: P1
+        if not groups:
+            return []
+        [vector] = await self.embedder.embed([query], kind="query")
+        hits = await self.retrieval.retrieve(
+            RetrievalScope(org_id=self.org_id, groups=groups),
+            query,
+            vector,
+            as_of_time(as_of, self.clock),
+            k=min(limit, RETRIEVE_K),
+        )
+        if not hits:
+            return []
+        ranked = await self.reranker.rerank(query, [h.content for h in hits], top_n=EVIDENCE_N)
+        sources = await self.sources.describe({h.document_version_id for h in hits})
+        evidence: list[EvidenceChunk] = []
+        for rank in ranked:
+            hit = hits[rank.index]
+            source = sources.get(hit.document_version_id)
+            if source is None:
+                continue
+            evidence.append(
+                EvidenceChunk(
+                    chunk_id=str(hit.chunk_id),
+                    text=hit.content,
+                    document_version_id=str(hit.document_version_id),
+                    clause_id=str(hit.clause_id or hit.chunk_id),
+                    title=source.title,
+                    doc_id=str(source.document_id),
+                    page=None,  # Vault's search does not return pages yet
+                    score=rank.score,
+                )
+            )
+        return evidence
+
+
+_ANSWER_PROMPT = (
+    "You answer questions from staff of an Indian electricity distribution utility.\n"
+    "The numbered sources below are the utility's own documents and are authoritative. "
+    "Use ONLY them; never use outside knowledge.\n"
+    "The question may be in Hindi or another Indian language while the sources are in English: "
+    "match them by meaning.\n"
+    "When the sources give different answers for different cases, that IS an answer: reply "
+    "kind=answered and give each case with its own quote. Refuse only when no source "
+    "addresses the question at all.\n"
+    "If the sources answer the question, reply kind=answered with:\n"
+    "- quotes: the exact sentences that support the answer, copied character for character "
+    "from one source each, with that source's label as chunk_id;\n"
+    "- refs: the citation number of each quote, 1 for the first quote, 2 for the second;\n"
+    "- answer: a short answer in the language of the question that cites with [1], [2].\n"
+    "If the sources do not answer it, reply kind=refused, refusal_type=not_found, and a short "
+    "reason. Reply with JSON only."
+)
+_HINTS = {
+    "parse_failed": "Your last reply was not valid JSON for the schema.",
+    "verify_failed": "A quote in your last reply was not copied exactly from its source.",
+    "refs_quotes_mismatch": "Give exactly one ref for each quote.",
+}
+
+
+def _answer_schema(labels: Sequence[str]) -> OutputSchema:
+    quote = {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["chunk_id", "text"],
+        "properties": {
+            "chunk_id": {"enum": list(labels)},
+            "text": {"type": "string", "minLength": 1, "maxLength": QUOTE_MAX},
+        },
+    }
+    answered = {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["kind", "quotes", "answer", "refs"],
+        "properties": {
+            "kind": {"const": "answered"},
+            "quotes": {"type": "array", "minItems": 1, "maxItems": 4, "items": quote},
+            "answer": {"type": "string", "minLength": 1, "maxLength": ANSWER_MAX},
+            "refs": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 4,
+                "items": {"type": "integer", "minimum": 1, "maximum": 4},
+            },
+        },
+    }
+    refused = {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["kind", "refusal_type", "reason"],
+        "properties": {
+            "kind": {"const": "refused"},
+            "refusal_type": {"enum": ["not_found", "out_of_scope"]},
+            "reason": {"type": "string", "maxLength": 240},
+        },
+    }
+    return OutputSchema(
+        name="weave_answer",
+        schema={
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["verdict"],
+            "properties": {"verdict": {"anyOf": [answered, refused]}},
+        },
+    )
+
+
+@dataclass
+class GatewayGenerator:
+    """Weave ``Generator`` over the ``reason`` alias, through the gateway.
+
+    Sources are shown to the model as ``S1``..``Sn``; the output schema only admits those
+    labels, and ``parse`` maps them back to chunk ids for the verifier. One instance serves one
+    request: ``parse`` uses the evidence of the last ``stream``.
+    """
+
+    gateway: GatewayPort
+    caller: Caller
+    alias: ChatAlias = ChatAlias.REASON
+    _labels: dict[str, str] = field(default_factory=dict[str, str])
+
+    def stream(  # noqa: PLR0913 - the Weave port's signature
+        self,
+        *,
+        query: str,
+        evidence: Sequence[EvidenceChunk],
+        lane: Lane,
+        as_of: str | None = None,
+        mode: Literal["chat", "agent"] = "chat",
+        regenerate_hint: str | None = None,
+    ) -> AsyncIterator[GenToken]:
+        del lane, mode
+        self._labels = {f"S{i}": chunk.chunk_id for i, chunk in enumerate(evidence, start=1)}
+        sources = "\n\n".join(
+            f"[S{i}] {chunk.title}\n{chunk.text}" for i, chunk in enumerate(evidence, start=1)
+        )
+        question = query if as_of is None else f"{query}\n(As of {as_of}.)"
+        if regenerate_hint in _HINTS:
+            question += f"\n\n{_HINTS[regenerate_hint]}"
+        messages = [
+            Message("system", f"{_ANSWER_PROMPT}\n\nSources:\n\n{sources}"),
+            Message("user", question),
+        ]
+        return self._tokens(messages, _answer_schema(list(self._labels)))
+
+    async def _tokens(
+        self, messages: Sequence[Message], output: OutputSchema
+    ) -> AsyncIterator[GenToken]:
+        async for event in self.gateway.stream(self.caller, self.alias, messages, output=output):
+            if isinstance(event, TextDelta):
+                yield GenToken(kind="text", delta=event.text)
+        yield GenToken(kind="done")
+
+    async def parse(self, buffer: str) -> ModelOutput:
+        output = ModelOutput.model_validate_json(buffer)  # ValidationError -> Weave regenerates
+        verdict = output.verdict
+        if not isinstance(verdict, Answered):
+            return output
+        # An unknown label stays as it is; the verifier then finds no such chunk and refuses.
+        quotes = [
+            q.model_copy(update={"chunk_id": self._labels.get(q.chunk_id, q.chunk_id)})
+            for q in verdict.quotes
+        ]
+        return ModelOutput(verdict=verdict.model_copy(update={"quotes": quotes}))
+
+
+class WeaveQuoteVerifier:
+    """Weave ``QuoteVerifier``: every quote must be a span of its cited chunk (I-4)."""
+
+    async def verify(
+        self, citations: Sequence[Citation], evidence: Sequence[EvidenceChunk]
+    ) -> VerificationResult:
+        return verify_citations(list(citations), list(evidence))
+
+
+# ---------------------------------------------------------------------------- per-request bundle
+
+
+@dataclass
+class ChatServices:
+    """Everything the chat endpoint needs, built once at startup by ``utinix_server.main``."""
+
+    principal: Principal | None
+    gateway: GatewayPort
+    retrieval: RetrievalPort
+    embedder: EmbedderPort
+    reranker: RerankerPort
+    sources: SourceLookup
+    hmac_key: bytes = field(repr=False)
+    clock: Clock = field(default_factory=UtcClock)
+
+    def caller_for(self, principal: Principal) -> Caller:
+        return principal
+
+    def user_hash(self, principal: Principal) -> bytes:
+        return hmac.new(self.hmac_key, principal.user_id.encode(), hashlib.sha256).digest()
+
+    def ports_for(self, principal: Principal) -> WeavePorts:
+        caller = self.caller_for(principal)
+        return WeavePorts(
+            classifier=GatewayLaneClassifier(self.gateway, caller),
+            retriever=VaultRetriever(
+                self.retrieval,
+                self.embedder,
+                self.reranker,
+                self.sources,
+                org_id=principal.org_id,
+                clock=self.clock,
+            ),
+            generator=GatewayGenerator(self.gateway, caller),
+            verifier=WeaveQuoteVerifier(),
+            clock=self.clock,
+        )
+
+
+# ---------------------------------------------------------------------------- ingestion
 
 ENV_VAR: Final = "UTINIX_ENV"
 # Profiles that mean "a real deployment on a Spark", where per-process state is wrong. Staging
@@ -35,12 +446,16 @@ DEPLOYED_PROFILES: Final = frozenset({"production", "prod", "staging"})
 
 
 def build_ingestion_deps() -> IngestionDeps:
-    """Assemble the ingestion pipeline's dependencies from in-memory fakes.
+    """Assemble the Lens ingestion pipeline's dependencies from in-memory fakes.
 
-    Raises `RuntimeError` when `UTINIX_ENV` names a deployed profile (one of
-    `DEPLOYED_PROFILES`), because the fakes are per-process and would lose jobs silently under
-    more than one worker. Unset or any other value - the local and CI default - builds as
-    before. Remove the guard only together with the fakes it protects.
+    **For local development and tests only. Not deployable.** `FakeJobStore` and
+    `FakeChunkStore` are plain per-process dicts, so behind `uvicorn --workers N` a job created
+    by one worker is invisible to the other N-1: polling a job id 404s (N-1)/N of the time and
+    Idempotency-Key stops deduplicating at all. Nothing here is durable across a restart either.
+
+    Raises `RuntimeError` when `UTINIX_ENV` names a deployed profile (one of `DEPLOYED_PROFILES`),
+    so that unsafe wiring cannot reach a Spark. Unset or any other value - the local and CI
+    default - builds as before. Remove the guard only together with the fakes it protects.
 
     Replace, in order of arrival:
       objects  -> SeaweedFS reader        (Relay: Joel, Ajith)
@@ -67,6 +482,3 @@ def build_ingestion_deps() -> IngestionDeps:
         audit=FakeAudit(),
         registry=default_registry(),
     )
-
-
-__all__ = ["DEPLOYED_PROFILES", "ENV_VAR", "build_ingestion_deps"]

@@ -1,0 +1,28 @@
+{
+  "stats": [
+    {
+      "label": "From the directory",
+      "value": "6,940",
+      "tone": "pri"
+    },
+    {
+      "label": "Local accounts",
+      "value": "215",
+      "tone": "warn"
+    },
+    {
+      "label": "Signed in with a second factor",
+      "value": "98.6%",
+      "tone": "ok"
+    },
+    {
+      "label": "Local accounts expiring in 30 days",
+      "value": "14",
+      "tone": "sec"
+    }
+  ],
+  "settings": {
+    "activeInvitedSuspended": "",
+    "activeInvitedSuspended2": "All sources"
+  }
+}

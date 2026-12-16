@@ -1,0 +1,164 @@
+{
+  "stats": [
+    {
+      "label": "Active staff (30 days)",
+      "value": "6,940",
+      "tone": "pri"
+    },
+    {
+      "label": "Questions (30 days)",
+      "value": "16.4 lakh",
+      "tone": "sec"
+    },
+    {
+      "label": "Weekly active of those with access",
+      "value": "62%",
+      "tone": "ok"
+    },
+    {
+      "label": "Answers rated helpful",
+      "value": "91%",
+      "tone": "warn"
+    }
+  ],
+  "questionsPerDaySeries": {
+    "labels": [
+      "D-29",
+      "",
+      "",
+      "",
+      "",
+      "D-24",
+      "",
+      "",
+      "",
+      "",
+      "D-19",
+      "",
+      "",
+      "",
+      "",
+      "D-14",
+      "",
+      "",
+      "",
+      "",
+      "D-9",
+      "",
+      "",
+      "",
+      "",
+      "D-4",
+      "",
+      "",
+      "",
+      ""
+    ],
+    "values": [
+      41,
+      44,
+      46,
+      45,
+      49,
+      22,
+      18,
+      52,
+      55,
+      54,
+      57,
+      56,
+      24,
+      19,
+      58,
+      61,
+      60,
+      63,
+      62,
+      27,
+      21,
+      64,
+      66,
+      65,
+      68,
+      67,
+      29,
+      23,
+      69,
+      72
+    ]
+  },
+  "department": [
+    {
+      "label": "Commercial",
+      "value": "58,200",
+      "pct": 100
+    },
+    {
+      "label": "HR",
+      "value": "33,800",
+      "pct": 58
+    },
+    {
+      "label": "IT",
+      "value": "26,300",
+      "pct": 45
+    },
+    {
+      "label": "Operations",
+      "value": "22,500",
+      "pct": 39
+    },
+    {
+      "label": "Finance",
+      "value": "16,900",
+      "pct": 29
+    },
+    {
+      "label": "Customer Care",
+      "value": "15,000",
+      "pct": 26
+    },
+    {
+      "label": "Others",
+      "value": "15,100",
+      "pct": 26
+    }
+  ],
+  "adoptionOffice": [
+    {
+      "label": "Corporate office",
+      "value": "86% of 1,180",
+      "pct": 86
+    },
+    {
+      "label": "Circle 1",
+      "value": "71% of 640",
+      "pct": 71
+    },
+    {
+      "label": "Circle 2",
+      "value": "66% of 590",
+      "pct": 66
+    },
+    {
+      "label": "Division 2",
+      "value": "58% of 410",
+      "pct": 58
+    },
+    {
+      "label": "Division 4",
+      "value": "74% of 520",
+      "pct": 74
+    },
+    {
+      "label": "Call centre",
+      "value": "92% of 188",
+      "pct": 92
+    },
+    {
+      "label": "Sub-divisions (all)",
+      "value": "41% of 3,120",
+      "pct": 41
+    }
+  ]
+}

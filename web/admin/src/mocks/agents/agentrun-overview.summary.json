@@ -1,0 +1,236 @@
+{
+  "R-2291": {
+    "title": "Exception queue triage · R-2291",
+    "subtitle": "Started 08:30 · trigger: Schedule · runs as Priya Sen",
+    "stats": [
+      {
+        "label": "Steps so far",
+        "value": "6",
+        "tone": "pri"
+      },
+      {
+        "label": "Working time",
+        "value": "54 s",
+        "tone": "sec"
+      },
+      {
+        "label": "Model cost",
+        "value": "₹ 22",
+        "tone": "ok"
+      },
+      {
+        "label": "Guardrail blocks",
+        "value": "0",
+        "tone": "ok"
+      }
+    ]
+  },
+  "R-2289": {
+    "title": "IT ticket triage · R-2289",
+    "subtitle": "Started 11:42 · trigger: Ticket INC-20498 · runs as Arjun Kumar",
+    "stats": [
+      {
+        "label": "Steps so far",
+        "value": "6",
+        "tone": "pri"
+      },
+      {
+        "label": "Working time",
+        "value": "54 s",
+        "tone": "sec"
+      },
+      {
+        "label": "Model cost",
+        "value": "₹ 4",
+        "tone": "ok"
+      },
+      {
+        "label": "Guardrail blocks",
+        "value": "0",
+        "tone": "ok"
+      }
+    ]
+  },
+  "R-2290": {
+    "title": "Arrears follow-up · R-2290",
+    "subtitle": "Started 09:00 · trigger: Schedule · runs as Priya Sen",
+    "stats": [
+      {
+        "label": "Steps so far",
+        "value": "6",
+        "tone": "pri"
+      },
+      {
+        "label": "Working time",
+        "value": "54 s",
+        "tone": "sec"
+      },
+      {
+        "label": "Model cost",
+        "value": "₹ 38",
+        "tone": "ok"
+      },
+      {
+        "label": "Guardrail blocks",
+        "value": "0",
+        "tone": "ok"
+      }
+    ]
+  },
+  "R-2280": {
+    "title": "Arrears follow-up · R-2290",
+    "subtitle": "Started 09:00 · trigger: Schedule · runs as Priya Sen",
+    "stats": [
+      {
+        "label": "Steps so far",
+        "value": "6",
+        "tone": "pri"
+      },
+      {
+        "label": "Working time",
+        "value": "54 s",
+        "tone": "sec"
+      },
+      {
+        "label": "Model cost",
+        "value": "₹ 38",
+        "tone": "ok"
+      },
+      {
+        "label": "Guardrail blocks",
+        "value": "0",
+        "tone": "ok"
+      }
+    ]
+  },
+  "R-2279": {
+    "title": "Arrears follow-up · R-2290",
+    "subtitle": "Started 09:00 · trigger: Schedule · runs as Priya Sen",
+    "stats": [
+      {
+        "label": "Steps so far",
+        "value": "6",
+        "tone": "pri"
+      },
+      {
+        "label": "Working time",
+        "value": "54 s",
+        "tone": "sec"
+      },
+      {
+        "label": "Model cost",
+        "value": "₹ 38",
+        "tone": "ok"
+      },
+      {
+        "label": "Guardrail blocks",
+        "value": "0",
+        "tone": "ok"
+      }
+    ]
+  },
+  "R-2288": {
+    "title": "Invoice three-way match · R-2288",
+    "subtitle": "Started Yesterday 18:00 · trigger: Schedule · runs as Vikram Rao",
+    "stats": [
+      {
+        "label": "Steps so far",
+        "value": "6",
+        "tone": "pri"
+      },
+      {
+        "label": "Working time",
+        "value": "54 s",
+        "tone": "sec"
+      },
+      {
+        "label": "Model cost",
+        "value": "₹ 46",
+        "tone": "ok"
+      },
+      {
+        "label": "Guardrail blocks",
+        "value": "0",
+        "tone": "ok"
+      }
+    ]
+  },
+  "R-2287": {
+    "title": "Exception queue triage · R-2287",
+    "subtitle": "Started Dec 11 08:30 · trigger: Schedule · runs as Priya Sen",
+    "stats": [
+      {
+        "label": "Steps so far",
+        "value": "6",
+        "tone": "pri"
+      },
+      {
+        "label": "Working time",
+        "value": "54 s",
+        "tone": "sec"
+      },
+      {
+        "label": "Model cost",
+        "value": "₹ 19",
+        "tone": "ok"
+      },
+      {
+        "label": "Guardrail blocks",
+        "value": "0",
+        "tone": "ok"
+      }
+    ]
+  },
+  "R-2286": {
+    "title": "RTI reply · R-2286",
+    "subtitle": "Started Dec 11 10:15 · trigger: RTI/2026/418 · runs as Kavita Iyer",
+    "stats": [
+      {
+        "label": "Steps so far",
+        "value": "6",
+        "tone": "pri"
+      },
+      {
+        "label": "Working time",
+        "value": "54 s",
+        "tone": "sec"
+      },
+      {
+        "label": "Model cost",
+        "value": "₹ 61",
+        "tone": "ok"
+      },
+      {
+        "label": "Guardrail blocks",
+        "value": "0",
+        "tone": "ok"
+      }
+    ]
+  },
+  "R-2285": {
+    "title": "Attendance reconciliation · R-2285",
+    "subtitle": "Started Dec 10 16:00 · trigger: Test run · runs as Imran Sheikh",
+    "stats": [
+      {
+        "label": "Steps so far",
+        "value": "4",
+        "tone": "pri"
+      },
+      {
+        "label": "Working time",
+        "value": "2.1 s",
+        "tone": "sec"
+      },
+      {
+        "label": "Model cost",
+        "value": "₹ 12",
+        "tone": "ok"
+      },
+      {
+        "label": "Guardrail blocks",
+        "value": "1",
+        "tone": "err"
+      }
+    ]
+  }
+}

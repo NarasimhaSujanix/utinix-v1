@@ -1,0 +1,24 @@
+{
+  "stats": [
+    {
+      "label": "Total monthly budget",
+      "value": "₹ 14.20 L",
+      "tone": "pri"
+    },
+    {
+      "label": "Used so far (day 11)",
+      "value": "₹ 9.40 L",
+      "tone": "sec"
+    },
+    {
+      "label": "Above alert threshold",
+      "value": "2",
+      "tone": "warn"
+    },
+    {
+      "label": "Average cost per answer",
+      "value": "₹ 0.31",
+      "tone": "ok"
+    }
+  ]
+}

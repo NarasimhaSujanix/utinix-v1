@@ -1,0 +1,47 @@
+{
+  "items": [
+    {
+      "id": "active-chats",
+      "data": "Active chats",
+      "keep": "Archive after 90 days",
+      "why": "Chats with no new messages for 90 days move to Archived; people can restore them"
+    },
+    {
+      "id": "archived-chats",
+      "data": "Archived chats",
+      "keep": "7 years",
+      "why": "Records policy; legal holds override deletion"
+    },
+    {
+      "id": "uploaded-files-chats",
+      "data": "Uploaded files in chats",
+      "keep": "30 days",
+      "why": "Files are not needed after the chat"
+    },
+    {
+      "id": "audit-log-guardrail-decisions",
+      "data": "Audit log and guardrail decisions",
+      "keep": "180 days (minimum)",
+      "why": "CERT-In directions require 180 days"
+    },
+    {
+      "id": "traces-request-log",
+      "data": "Traces and request log",
+      "keep": "90 days",
+      "why": "Debugging and cost reports"
+    },
+    {
+      "id": "memory",
+      "data": "Memory",
+      "keep": "Until the person deletes it",
+      "why": "User controls it in Settings"
+    },
+    {
+      "id": "scheduled-task-results",
+      "data": "Scheduled task results",
+      "keep": "90 days",
+      "why": "Same as chats"
+    }
+  ],
+  "total": 7
+}

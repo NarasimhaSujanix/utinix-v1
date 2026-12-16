@@ -1,0 +1,45 @@
+{
+  "items": [
+    {
+      "id": "leave-encashment-contract-staff",
+      "questionTheme": "Leave encashment for contract staff on transfer",
+      "assistant": "HR Policy Assistant",
+      "asked": "41",
+      "likelyCause": "No rule found in HR collection",
+      "owner": "Imran Sheikh"
+    },
+    {
+      "id": "net-metering-settlement-rooftop",
+      "questionTheme": "Net-metering settlement for rooftop solar",
+      "assistant": "Regulatory Library",
+      "asked": "33",
+      "likelyCause": "Only draft regulation indexed",
+      "owner": "Priya Sen"
+    },
+    {
+      "id": "earthing-checks-33-kv",
+      "questionTheme": "Earthing checks for 33 kV breakers",
+      "assistant": "Safety and SOP Search",
+      "asked": "19",
+      "likelyCause": "Manual section missing (scan unreadable)",
+      "owner": "Tapas Dutta"
+    },
+    {
+      "id": "vpn-access-field-tablets",
+      "questionTheme": "VPN access for field tablets",
+      "assistant": "IT Service Desk",
+      "asked": "17",
+      "likelyCause": "Known-error article outdated",
+      "owner": "Arjun Kumar"
+    },
+    {
+      "id": "late-payment-surcharge-waiver",
+      "questionTheme": "Late-payment surcharge waiver for hospitals",
+      "assistant": "Bill Explainer",
+      "asked": "12",
+      "likelyCause": "Circular not in collection",
+      "owner": "Priya Sen"
+    }
+  ],
+  "total": 5
+}

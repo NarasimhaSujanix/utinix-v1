@@ -1,0 +1,35 @@
+{
+  "items": [
+    {
+      "id": "gpu-pool-queue",
+      "rule": "GPU pool queue",
+      "threshold": "p95 wait > 2 s for 5 min",
+      "notify": "IT on-call (SMS, Teams)"
+    },
+    {
+      "id": "department-budget",
+      "rule": "Department budget",
+      "threshold": "≥ alert level",
+      "notify": "Budget owner (email)"
+    },
+    {
+      "id": "connector-failure",
+      "rule": "Connector failure",
+      "threshold": "3 errors in 10 min",
+      "notify": "IT on-call"
+    },
+    {
+      "id": "groundedness-retries",
+      "rule": "Groundedness retries",
+      "threshold": "+15% week on week",
+      "notify": "Assistant owner"
+    },
+    {
+      "id": "drift",
+      "rule": "Drift",
+      "threshold": "Weekly regression outside tolerance",
+      "notify": "Platform admin"
+    }
+  ],
+  "total": 5
+}

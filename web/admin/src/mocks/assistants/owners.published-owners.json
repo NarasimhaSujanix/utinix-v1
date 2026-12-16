@@ -1,0 +1,71 @@
+{
+  "items": [
+    {
+      "id": "regulatory-library",
+      "assistant": "Regulatory Library",
+      "assistantLink": "/assistant/reg",
+      "owner": "Priya Sen",
+      "ownerLink": "/user/u1",
+      "change": "Added 3 documents (Schedule of miscellaneous charges 2026, Meter rent circular C-41-2026, complaints register – personal data masked); edited instructions; 1 new suggested question",
+      "changeNote": "Published v10",
+      "releaseCheck": "5 / 5 tests · 118 / 118 safety",
+      "when": "Today 03:10"
+    },
+    {
+      "id": "hr-policy-assistant",
+      "assistant": "HR Policy Assistant",
+      "assistantLink": "/assistant/hr",
+      "owner": "Imran Sheikh",
+      "ownerLink": "/user/u6",
+      "change": "Replaced HR Leave Rules 2023 with HR Leave Rules 2024; added Circular C-17/2025",
+      "changeNote": "Published v12",
+      "releaseCheck": "41 / 42 tests",
+      "when": "Dec 4"
+    },
+    {
+      "id": "service-desk",
+      "assistant": "IT Service Desk",
+      "assistantLink": "/assistant/itsd",
+      "owner": "Arjun Kumar",
+      "ownerLink": "/user/u2",
+      "change": "Added known error KE-118 (VPN profile on field tablets)",
+      "changeNote": "Published v9",
+      "releaseCheck": "30 / 30 tests",
+      "when": "Dec 10"
+    },
+    {
+      "id": "bhasha-translator",
+      "assistant": "Bhasha Translator",
+      "assistantLink": "/assistant/bhasha",
+      "owner": "Meera Pillai",
+      "ownerLink": "/user/u9",
+      "change": "New Odia glossary; Odia added to answer languages",
+      "changeNote": "Published v6",
+      "releaseCheck": "26 / 26 tests",
+      "when": "Dec 1"
+    },
+    {
+      "id": "safety-sop-search",
+      "assistant": "Safety and SOP Search",
+      "assistantLink": "/assistant/sop",
+      "owner": "Tapas Dutta",
+      "ownerLink": "/user/u10",
+      "change": "Marked Safety Manual 2019 as superseded",
+      "changeNote": "Published v8",
+      "releaseCheck": "38 / 38 tests",
+      "when": "Nov 30"
+    },
+    {
+      "id": "bill-explainer",
+      "assistant": "Bill Explainer",
+      "assistantLink": "/assistant/bill",
+      "owner": "Rina Mondal",
+      "ownerLink": "/user/u3",
+      "change": "Editor added Estimated billing SOP; owner published",
+      "changeNote": "Published v2",
+      "releaseCheck": "3 / 3 tests",
+      "when": "Nov 2"
+    }
+  ],
+  "total": 6
+}

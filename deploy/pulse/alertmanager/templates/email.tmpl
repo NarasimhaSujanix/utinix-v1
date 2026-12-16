@@ -1,0 +1,21 @@
+{{/*
+  Alert email. Names, severities and numbers only: no user content can reach an alert (I-1).
+  __GRAFANA_URL__ is filled in by `make pulse-up` (utinix.pulse.alerting).
+*/}}
+{{ define "utinix.email.subject" -}}
+[Utinix {{ .Status | toUpper }}] {{ .CommonLabels.alertname }} ({{ .CommonLabels.severity }})
+{{- end }}
+
+{{ define "utinix.email.text" -}}
+Utinix Pulse, Spark A: {{ .CommonLabels.alertname }} is {{ .Status }}.
+{{ range .Alerts }}
+* {{ .Status | toUpper }}: {{ .Annotations.summary }}
+  started {{ .StartsAt.UTC.Format "2006-01-02 15:04 UTC" }}
+  {{- if eq .Status "resolved" }}, ended {{ .EndsAt.UTC.Format "2006-01-02 15:04 UTC" }}{{ end }}
+  {{- if .Annotations.runbook }}
+  What to do: https://github.com/SujanixPvtLtd/utinix-v1/blob/main/{{ .Annotations.runbook }}
+  {{- end }}
+{{ end }}
+Dashboards (office LAN): __GRAFANA_URL__
+Alerts carry names and numbers only, never user content.
+{{- end }}

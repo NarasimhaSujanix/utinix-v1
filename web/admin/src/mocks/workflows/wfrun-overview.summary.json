@@ -1,0 +1,353 @@
+{
+  "W-1042": {
+    "title": "New connection application check · W-1042",
+    "subtitle": "Started Dec 12 15:20 by Workspace form · Rina Mondal · open workflow",
+    "stats": [
+      {
+        "label": "Steps done",
+        "value": "9 of 9",
+        "tone": "pri"
+      },
+      {
+        "label": "Due",
+        "value": "Dec 21",
+        "tone": "ok"
+      },
+      {
+        "label": "People involved",
+        "value": "2",
+        "tone": "warn"
+      },
+      {
+        "label": "AI cost",
+        "value": "₹ 26",
+        "tone": "sec"
+      }
+    ],
+    "text": "Application submitted Trigger From Workspace form · Rina Mondal",
+    "text2": "All documents present? Condition Answer: Yes",
+    "text3": "Site inspection Task for a person Done by Neha Bose",
+    "text4": "Approve the estimate Approval Approved by Rina Mondal · “Checked, in order.”",
+    "text5": "Create service order in SAP IS-U System action SAP IS-U · Create service order · as Service identity · revenue-workflows · Service order 4100238",
+    "text6": "Send estimate and payment link Notify SMS and email sent to Applicant",
+    "statusItems": [
+      {
+        "label": "Completed"
+      }
+    ],
+    "text7": "Service order 4100238"
+  },
+  "W-1046": {
+    "title": "New connection application check · W-1046",
+    "subtitle": "Started Today 10:12 by Consumer portal · APP/26/8812 · open workflow",
+    "stats": [
+      {
+        "label": "Steps done",
+        "value": "6 of 9",
+        "tone": "pri"
+      },
+      {
+        "label": "Due",
+        "value": "Dec 18",
+        "tone": "ok"
+      },
+      {
+        "label": "People involved",
+        "value": "2",
+        "tone": "warn"
+      },
+      {
+        "label": "AI cost",
+        "value": "₹ 26",
+        "tone": "sec"
+      }
+    ],
+    "text": "Application submitted Trigger From Consumer portal · APP/26/8812",
+    "text2": "All documents present? Condition Answer: Yes",
+    "text3": "Site inspection Task for a person Done by Neha Bose",
+    "text4": "Approve the estimate Approval Waiting for approval · Assistant Engineer (AE) · due Dec 18",
+    "text5": "Create service order in SAP IS-U System action Not started",
+    "text6": "Send estimate and payment link Notify Not started",
+    "statusItems": [
+      {
+        "label": "Waiting for approval"
+      }
+    ]
+  },
+  "W-1040": {
+    "title": "Billing complaint routing · W-1040",
+    "subtitle": "Started Dec 11 12:05 by Consumer portal · CMP-55031 · open workflow",
+    "stats": [
+      {
+        "label": "Steps done",
+        "value": "4 of 9",
+        "tone": "pri"
+      },
+      {
+        "label": "Due",
+        "value": "—",
+        "tone": "ok"
+      },
+      {
+        "label": "People involved",
+        "value": "2",
+        "tone": "warn"
+      },
+      {
+        "label": "AI cost",
+        "value": "₹ 26",
+        "tone": "sec"
+      }
+    ],
+    "text": "Complaint received Trigger From Consumer portal · CMP-55031",
+    "text2": "High bill or wrong reading? Condition Answer: No",
+    "text3": "Section officer resolves Task for a person Done by Vikram Rao",
+    "items": [
+      {
+        "label": "Draft the reply to the consumer",
+        "note": "Draft reply contained another consumer’s account number. Withheld. · AI step"
+      }
+    ],
+    "text4": "Approve reply and any bill revision Approval Not started",
+    "text5": "Revise the bill if approved System action Not started",
+    "text6": "Reply to the consumer Notify Not started",
+    "text7": "Close if not reopened in 7 days Wait or deadline Not started",
+    "statusItems": [
+      {
+        "label": "Stopped by guardrail"
+      }
+    ],
+    "text8": "Draft reply contained another consumer’s account number. Withheld."
+  },
+  "W-1045": {
+    "title": "Billing complaint routing · W-1045",
+    "subtitle": "Started Today 09:40 by Call centre · CMP-55120 · open workflow",
+    "stats": [
+      {
+        "label": "Steps done",
+        "value": "3 of 9",
+        "tone": "pri"
+      },
+      {
+        "label": "Due",
+        "value": "Dec 17",
+        "tone": "ok"
+      },
+      {
+        "label": "People involved",
+        "value": "2",
+        "tone": "warn"
+      },
+      {
+        "label": "AI cost",
+        "value": "₹ 26",
+        "tone": "sec"
+      }
+    ],
+    "text": "Complaint received Trigger From Call centre · CMP-55120",
+    "text2": "High bill or wrong reading? Condition Answer: No",
+    "text3": "Section officer resolves Task for a person Waiting for input · Section officer · due Dec 17",
+    "text4": "Draft the reply to the consumer AI step Not started",
+    "text5": "Approve reply and any bill revision Approval Not started",
+    "text6": "Revise the bill if approved System action Not started",
+    "text7": "Reply to the consumer Notify Not started",
+    "text8": "Close if not reopened in 7 days Wait or deadline Not started",
+    "statusItems": [
+      {
+        "label": "Waiting for input"
+      }
+    ]
+  },
+  "W-1039": {
+    "title": "New connection application check · W-1039",
+    "subtitle": "Started Dec 10 11:30 by Consumer portal · APP/26/8790 · open workflow",
+    "stats": [
+      {
+        "label": "Steps done",
+        "value": "7 of 7",
+        "tone": "pri"
+      },
+      {
+        "label": "Due",
+        "value": "Dec 19",
+        "tone": "ok"
+      },
+      {
+        "label": "People involved",
+        "value": "1",
+        "tone": "warn"
+      },
+      {
+        "label": "AI cost",
+        "value": "₹ 26",
+        "tone": "sec"
+      }
+    ],
+    "text": "Application submitted Trigger From Consumer portal · APP/26/8790",
+    "text2": "All documents present? Condition Answer: No",
+    "text3": "Approve the letter Approval Approved by Neha Bose · “Checked, in order.”",
+    "text4": "Send letter to applicant Notify SMS and email sent to Applicant",
+    "statusItems": [
+      {
+        "label": "Completed"
+      }
+    ],
+    "text5": "Deficiency letter sent"
+  },
+  "W-1044": {
+    "title": "RTI reply · W-1044",
+    "subtitle": "Started Nov 14 by e-Office · RTI/2026/431 · open workflow",
+    "stats": [
+      {
+        "label": "Steps done",
+        "value": "4 of 7",
+        "tone": "pri"
+      },
+      {
+        "label": "Due",
+        "value": "Today",
+        "tone": "err"
+      },
+      {
+        "label": "People involved",
+        "value": "2",
+        "tone": "warn"
+      },
+      {
+        "label": "AI cost",
+        "value": "₹ 26",
+        "tone": "sec"
+      }
+    ],
+    "text": "RTI application received Trigger From e-Office · RTI/2026/431",
+    "text2": "PIO accepts or transfers Task for a person Done by Kavita Iyer",
+    "items": [
+      {
+        "label": "Approve the reply",
+        "note": "Escalated to the first appellate authority at day 25 · Approval"
+      }
+    ],
+    "text3": "Send through e-Office System action Not started",
+    "text4": "Deadline: 30 days from receipt Wait or deadline Not started",
+    "statusItems": [
+      {
+        "label": "Overdue"
+      }
+    ],
+    "text5": "Escalated to the first appellate authority at day 25"
+  },
+  "W-1043": {
+    "title": "Arrears notice · W-1043",
+    "subtitle": "Started Dec 1 08:00 by Schedule · open workflow",
+    "stats": [
+      {
+        "label": "Steps done",
+        "value": "5 of 8",
+        "tone": "pri"
+      },
+      {
+        "label": "Due",
+        "value": "Dec 20",
+        "tone": "ok"
+      },
+      {
+        "label": "People involved",
+        "value": "2",
+        "tone": "warn"
+      },
+      {
+        "label": "AI cost",
+        "value": "₹ 20",
+        "tone": "sec"
+      }
+    ],
+    "text": "Every month Trigger From Schedule",
+    "text2": "List arrears above ₹50,000 older than 60 days System action Billing DB replica · Read · as Service identity · revenue-workflows",
+    "text3": "Approve the batch Approval Approved by Kavita Iyer · “Checked, in order.”",
+    "text4": "Send notices Notify SMS and printed letter sent to Consumers",
+    "text5": "Wait 15 days Wait or deadline Running · due Dec 20",
+    "text6": "Still unpaid? Condition Not started",
+    "text7": "Review for disconnection notice Task for a person Not started",
+    "statusItems": [
+      {
+        "label": "Running"
+      }
+    ]
+  },
+  "W-1038": {
+    "title": "Tender compliance check · W-1038",
+    "subtitle": "Started Dec 9 10:00 by Collection · Tender documents · open workflow",
+    "stats": [
+      {
+        "label": "Steps done",
+        "value": "2 of 5",
+        "tone": "pri"
+      },
+      {
+        "label": "Due",
+        "value": "Dec 16",
+        "tone": "ok"
+      },
+      {
+        "label": "People involved",
+        "value": "2",
+        "tone": "warn"
+      },
+      {
+        "label": "AI cost",
+        "value": "₹ 14",
+        "tone": "sec"
+      }
+    ],
+    "text": "Bids uploaded Trigger From Collection · Tender documents",
+    "text2": "Committee member reviews Task for a person Waiting for input · Tender committee member · due Dec 16",
+    "text3": "Chair signs the matrix Approval Not started",
+    "text4": "Save to the e-Office file System action Not started",
+    "statusItems": [
+      {
+        "label": "Waiting for input"
+      }
+    ]
+  },
+  "W-1041": {
+    "title": "Invoice three-way match · W-1041",
+    "subtitle": "Started Yesterday 18:00 by Schedule · open workflow",
+    "stats": [
+      {
+        "label": "Steps done",
+        "value": "3 of 5",
+        "tone": "pri"
+      },
+      {
+        "label": "Due",
+        "value": "Dec 15",
+        "tone": "ok"
+      },
+      {
+        "label": "People involved",
+        "value": "1",
+        "tone": "warn"
+      },
+      {
+        "label": "AI cost",
+        "value": "₹ 14",
+        "tone": "sec"
+      }
+    ],
+    "text": "Every working day Trigger From Schedule",
+    "text2": "Any mismatches? Condition Answer: No",
+    "items": [
+      {
+        "label": "Draft payment notes",
+        "note": "ERP did not respond · retried 3 times · System action"
+      }
+    ],
+    "text3": "Approve payment notes Approval Not started",
+    "statusItems": [
+      {
+        "label": "Failed"
+      }
+    ],
+    "text4": "ERP did not respond · retried 3 times"
+  }
+}

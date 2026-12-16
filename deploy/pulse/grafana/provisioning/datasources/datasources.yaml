@@ -1,0 +1,35 @@
+# Linked so one click goes metric spike -> exemplar trace -> that trace's logs, and back.
+apiVersion: 1
+datasources:
+  - name: Prometheus
+    uid: prom
+    type: prometheus
+    url: http://127.0.0.1:19090
+    isDefault: true
+    jsonData:
+      exemplarTraceIdDestinations: [{name: trace_id, datasourceUid: tempo}]
+  - name: Loki
+    uid: loki
+    type: loki
+    url: http://127.0.0.1:13100
+    jsonData:
+      derivedFields:
+        - {name: trace_id, matcherType: label, matcherRegex: trace_id, url: "$${__value.raw}", datasourceUid: tempo}
+  - name: Tempo
+    uid: tempo
+    type: tempo
+    url: http://127.0.0.1:13200
+    jsonData:
+      # trace_id is Loki structured metadata, not text in the line, so a line filter finds nothing.
+      tracesToLogsV2:
+        datasourceUid: loki
+        spanStartTimeShift: "-5m"
+        spanEndTimeShift: "5m"
+        customQuery: true
+        query: '{service_name=~"utinix.*"} | trace_id="$${__trace.traceId}"'
+      tracesToMetrics: {datasourceUid: prom}
+  - name: Alertmanager
+    uid: am
+    type: alertmanager
+    url: http://127.0.0.1:19093
+    jsonData: {implementation: prometheus}

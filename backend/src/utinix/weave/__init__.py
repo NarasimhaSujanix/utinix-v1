@@ -4,3 +4,93 @@ Lane routing, as-of detection, retrieve, rerank, quote-then-answer, verify, type
 
 Owner: Weave (Madhan). See README.md "Layers and owners".
 """
+
+from __future__ import annotations
+
+from utinix.weave.api import (
+    Answered,
+    ChatAnswerRequest,
+    Citation,
+    Decision,
+    EvidenceChunk,
+    GenToken,
+    GroundedAnswer,
+    Lane,
+    LaneDecision,
+    ModelOutput,
+    Outcome,
+    Quote,
+    RefusalType,
+    Refused,
+    RunResult,
+    Verdict,
+    VerificationResult,
+    WeavePorts,
+    decide_answer,
+    run_chat_answer,
+    verify_citations,
+)
+from utinix.weave.internal.events import (
+    BlockEvent,
+    CitationEvent,
+    ErrorEvent,
+    EventEmitter,
+    Heartbeat,
+    MessageCompleted,
+    MessageStarted,
+    MessageStopped,
+    ResearchStep,
+    TextDelta,
+    ThinkingDelta,
+    ToolFinished,
+    ToolStarted,
+    WeaveEvent,
+)
+
+# CitationBuffer was removed with the FSM rewrite (see ADR 0018): the FSM
+# now emits citations directly from the verified Answered.quotes, so a
+# separate hint buffer is no longer needed.
+from utinix.weave.ports import Clock, Generator, LaneClassifier, QuoteVerifier, Retriever
+
+__all__ = [
+    "Answered",
+    "BlockEvent",
+    "ChatAnswerRequest",
+    "Citation",
+    "CitationEvent",
+    "Clock",
+    "Decision",
+    "ErrorEvent",
+    "EventEmitter",
+    "EvidenceChunk",
+    "GenToken",
+    "Generator",
+    "GroundedAnswer",
+    "Heartbeat",
+    "Lane",
+    "LaneClassifier",
+    "LaneDecision",
+    "MessageCompleted",
+    "MessageStarted",
+    "MessageStopped",
+    "ModelOutput",
+    "Outcome",
+    "Quote",
+    "QuoteVerifier",
+    "RefusalType",
+    "Refused",
+    "ResearchStep",
+    "Retriever",
+    "RunResult",
+    "TextDelta",
+    "ThinkingDelta",
+    "ToolFinished",
+    "ToolStarted",
+    "Verdict",
+    "VerificationResult",
+    "WeaveEvent",
+    "WeavePorts",
+    "decide_answer",
+    "run_chat_answer",
+    "verify_citations",
+]

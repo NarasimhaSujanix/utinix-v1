@@ -1,0 +1,91 @@
+"""POST /api/v1/chats/{chat_id}/messages: one grounded answer, streamed as SSE (CH-32).
+
+Contract: ``contracts/openapi/chat.yaml`` (postChatMessage) and
+``contracts/sse/events.schema.json``.
+Weave decides what is said; this module only checks the caller and the body, runs Weave, and
+writes its events to the wire. The question is never logged (I-1).
+
+Owner: Weave (Madhan).
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import AsyncIterator
+from uuid import UUID, uuid4
+
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse, Response, StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from utinix.api.wiring import ChatServices
+from utinix.weave import ChatAnswerRequest, WeaveEvent, run_chat_answer
+
+_log = logging.getLogger("utinix.api")
+
+router = APIRouter()
+
+
+class NewMessage(BaseModel):
+    """``#/components/schemas/NewMessage`` in the chat contract."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    content: str = Field(min_length=1, max_length=4000)
+
+
+def problem(status: int, code: str, title: str) -> JSONResponse:
+    """RFC 9457 problem details with a stable ``code`` (contract ``Problem``)."""
+    return JSONResponse(
+        {"type": "about:blank", "title": title, "status": status, "code": code},
+        status_code=status,
+        media_type="application/problem+json",
+    )
+
+
+def sse_frame(event: WeaveEvent) -> str:
+    """One SSE frame: ``id`` is the event's ``seq``, ``data`` its JSON.
+
+    Unset fields are left out rather than sent as null: the SSE schema allows null only for
+    ``page`` and ``assistant_id``, and requires neither, while ``refusal_type`` and ``usage``
+    on ``message.completed`` must be absent, not null, when they do not apply.
+    """
+    data = event.model_dump_json(exclude_none=True)
+    return f"id: {event.seq}\nevent: {event.type}\ndata: {data}\n\n"
+
+
+async def _frames(events: AsyncIterator[WeaveEvent]) -> AsyncIterator[str]:
+    async for event in events:
+        if event.type == "message.completed":
+            _log.info("api.chat.completed", extra={"utinix.answer.outcome": event.outcome})
+        yield sse_frame(event)
+
+
+@router.post("/api/v1/chats/{chat_id}/messages", operation_id="postChatMessage")
+async def post_chat_message(chat_id: str, request: Request) -> Response:
+    services: ChatServices | None = getattr(request.app.state, "chat", None)
+    if services is None:
+        return problem(503, "chat_unavailable", "Chat is not configured on this server")
+    principal = services.principal  # P0: dev identity; Keystone's session replaces it (I-2)
+    if principal is None:
+        return problem(401, "unauthenticated", "Sign in to ask a question")
+    try:
+        chat = UUID(chat_id)
+        body = NewMessage.model_validate_json(await request.body())
+    except (ValueError, ValidationError):
+        return problem(400, "invalid_request", "The chat id or the message is not valid")
+
+    answer = ChatAnswerRequest(
+        message_id=uuid4(),
+        chat_id=chat,
+        thread_id=chat,
+        query=body.content,
+        user_hash=services.user_hash(principal),
+        groups=principal.groups,
+    )
+    events = run_chat_answer(request=answer, ports=services.ports_for(principal))
+    return StreamingResponse(
+        _frames(events),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )

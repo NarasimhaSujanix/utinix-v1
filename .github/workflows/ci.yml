@@ -42,7 +42,9 @@ jobs:
     name: backend
     needs: trust
     if: needs.trust.outputs.trusted == 'true'
-    runs-on: [self-hosted, linux, ARM64, spark-b]
+    # GitHub-hosted arm64 (same CPU family as the Sparks). The self-hosted Spark B runner
+    # replaces it once Spark B is in use (docs/runbooks/repo-settings.md); never Spark A.
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -59,7 +61,7 @@ jobs:
     name: web
     needs: trust
     if: needs.trust.outputs.trusted == 'true'
-    runs-on: [self-hosted, linux, ARM64, spark-b]
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4

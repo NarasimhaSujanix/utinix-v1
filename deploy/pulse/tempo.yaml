@@ -1,0 +1,35 @@
+# Single-process Tempo on local disk. Traces kept 7 days; they carry no content.
+stream_over_http_enabled: true
+usage_report: {reporting_enabled: false}
+
+server:
+  http_listen_address: 127.0.0.1
+  http_listen_port: 13200
+  grpc_listen_address: 127.0.0.1
+  grpc_listen_port: 19096
+  log_level: warn
+
+distributor:
+  receivers:
+    otlp:
+      protocols:
+        grpc: {endpoint: 127.0.0.1:14417}
+
+ingester:
+  lifecycler:
+    address: 127.0.0.1
+    ring: {kvstore: {store: inmemory}, replication_factor: 1}
+  max_block_duration: 5m
+
+memberlist:
+  bind_addr: [127.0.0.1]
+  bind_port: 17946
+
+compactor:
+  compaction: {block_retention: 168h}
+
+storage:
+  trace:
+    backend: local
+    wal: {path: /var/tempo/wal}
+    local: {path: /var/tempo/blocks}

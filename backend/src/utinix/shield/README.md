@@ -1,0 +1,61 @@
+# Shield + Proof (`shield/`, `proof_runtime/`, `policy/`, `evals/`)
+
+Owner: **Kartick** · Team: `@SujanixPvtLtd/shield-proof`
+
+**Shield** blocks threats, not topics: it masks identifiers at ingress and runs narrow, calibrated
+rails. The previous attempt refused 20–37% of good answers because general harm classifiers judged
+policy text; that must not repeat. **Proof** decides what ships: five separately gated numbers plus a
+zero-leak suite. **Policy** holds the 74 configurable values, changed only by four-eyes ChangeRequests.
+
+## Where you work
+
+- `shield/` maskers and rails (a library called at ingress, pre-model, post-model, tool output).
+- `proof_runtime/` gate checks; `policy/` `policy.get(key, scope)`; `evals/` golden sets, leak suite, red team.
+
+## Ports you offer
+
+| Port | Used by |
+|---|---|
+| `mask(text) -> MaskedText` (the only producer of `MaskedText`) | Weave, Relay |
+| `check_input(...)`, `check_output(...)`, `check_tool_output(...)` → verdict (block / flag / log) | Weave |
+| `policy.get(key, scope)` | everyone |
+| Gate report JSON + recorded-response fixtures | CI, admin console (Joel) |
+
+## P0 scope
+
+- **CH-33** Ingress masking (L): Verhoeff-checked Aadhaar, phone, consumer number, PAN, bank account
+- Seeded-identifier scanner across DB, vector index, logs, traces, backups: target zero hits
+- Prompt Guard 2 + HAP-38M in **shadow**; Granite Guardian **log-only** (Cortex reserves memory for them,
+  fraction 0.095 in `deploy/cortex/catalogue.yaml`; the guard models are not served yet and have no alias)
+- **AD-SF-04** India PII pack (read-only), **AD-SF-11** Decision log data
+- Proof harness: correct, false refusals, refusal type, citation validity, supersession; CI on recorded responses
+- Golden set v1: 300 cases with SMEs (≥25% SME-written, half hard); judge agreement ≥85% on 100 human labels
+- Leak suite: 2 audiences × 60 probes; **AD-PF-01/03/04/06** data
+
+## P0 build order (WS4)
+
+| Day | Build |
+|---|---|
+| 1 | Golden-set spec; 150 questions drafted with SMEs; judge choice |
+| 2 | Tier-0 masker; `MaskedText` |
+| 3 | Seeded-identifier scanner |
+| 4 | Leak suite: 2 audiences × 60 probes |
+| 5 | Proof harness (5 numbers) + CI on recorded responses |
+| 6 | Golden set to 300; 100 human labels for judge validation |
+| 8 | Judge agreement check (≥85%); refusal-type labels |
+| 9–10 | Live gate run; zero-leak run; scan run; gate report signed |
+
+## Invariants you own
+
+I-6 (mask at ingress, no unmask), I-4 with Weave (measured as citation validity), I-9 (policy changes need four eyes).
+
+## Done for P0
+
+Gate at P0 thresholds in `evals/gates.yaml` (80/10, refusal type ≥90%, recall@20 ≥90%, citations 100%,
+leaks 0); identifier scan zero hits; every rail's shadow rate on a dashboard.
+
+## First tasks
+
+1. ADRs 0007 (masking), 0008 (gate numbers, one config value), 0009 (judge model).
+2. Golden-case JSONL files under `evals/golden/f1_policy/` validated by `evals/schema/`.
+3. `shield/ports.py` + fake masker so Weave and Relay can call `mask()` from day 2.

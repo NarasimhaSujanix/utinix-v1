@@ -1,0 +1,75 @@
+{
+  "items": [
+    {
+      "id": "converse-workspace",
+      "app": "Converse workspace",
+      "key": "utx_live_…3f9a",
+      "routes": "general, fast, embed, rank",
+      "rateLimit": "600/min",
+      "charged": "All departments",
+      "lastUsed": "Just now",
+      "status": "Active"
+    },
+    {
+      "id": "teams-assistant",
+      "app": "Teams assistant",
+      "key": "utx_live_…81c2",
+      "routes": "general, fast",
+      "rateLimit": "200/min",
+      "charged": "All departments",
+      "lastUsed": "1 min ago",
+      "status": "Active"
+    },
+    {
+      "id": "field-mobile-app",
+      "app": "Field mobile app",
+      "key": "utx_live_…c04e",
+      "routes": "general, speech",
+      "rateLimit": "300/min",
+      "charged": "Operations",
+      "lastUsed": "3 min ago",
+      "status": "Active"
+    },
+    {
+      "id": "call-centre-desktop",
+      "app": "Call-centre desktop",
+      "key": "utx_live_…77d1",
+      "routes": "general, fast",
+      "rateLimit": "150/min",
+      "charged": "Customer Care",
+      "lastUsed": "Just now",
+      "status": "Active"
+    },
+    {
+      "id": "billing-dept-app-api",
+      "app": "Billing dept app (API)",
+      "key": "utx_live_…2b90",
+      "routes": "general",
+      "rateLimit": "60/min",
+      "charged": "Commercial",
+      "lastUsed": "1h ago",
+      "status": "Active"
+    },
+    {
+      "id": "proof-test-runner",
+      "app": "Proof test runner",
+      "key": "utx_test_…aa13",
+      "routes": "all routes",
+      "rateLimit": "120/min",
+      "charged": "IT",
+      "lastUsed": "Dec 10",
+      "status": "Active"
+    },
+    {
+      "id": "old-pilot-app",
+      "app": "Old pilot app",
+      "key": "utx_live_…5e7f",
+      "routes": "general",
+      "rateLimit": "30/min",
+      "charged": "HR",
+      "lastUsed": "Oct 2",
+      "status": "Revoked"
+    }
+  ],
+  "total": 7
+}

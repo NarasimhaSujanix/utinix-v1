@@ -1,0 +1,35 @@
+{
+  "items": [
+    {
+      "id": "regulatory-library",
+      "assistant": "Regulatory Library",
+      "assistantLink": "/assistant/reg",
+      "owner": "Priya Sen",
+      "ownerLink": "/user/u1",
+      "change": "Turned on tool “Billing history lookup” (SAP IS-U, read)",
+      "changeNote": "Read-only tool",
+      "kind": "Tool change"
+    },
+    {
+      "id": "outage-notices",
+      "assistant": "Outage Notices",
+      "assistantLink": "/assistant/outage",
+      "owner": "Tapas Dutta",
+      "ownerLink": "/user/u10",
+      "change": "Asked to add collection “Feeder master list”",
+      "changeNote": "Owned by Operations",
+      "kind": "New collection"
+    },
+    {
+      "id": "tender-bid-assistant",
+      "assistant": "Tender and Bid Assistant",
+      "assistantLink": "/assistant/tender",
+      "owner": "Vikram Rao",
+      "ownerLink": "/user/u8",
+      "change": "Asked to open the assistant to all Procurement staff",
+      "changeNote": "Pilot score 90%",
+      "kind": "Audience change"
+    }
+  ],
+  "total": 3
+}

@@ -1,0 +1,78 @@
+{
+  "items": [
+    {
+      "id": "approve-estimate",
+      "task": "Approve the estimate",
+      "taskNote": "New connection application check",
+      "run": "W-1046",
+      "runLink": "/wfrun/W-1046",
+      "assigned": "Rina Mondal",
+      "assignedNote": "Assistant Engineer (AE) · North division",
+      "assignedLink": "/user/u3",
+      "due": "Dec 15",
+      "status": "Due tomorrow"
+    },
+    {
+      "id": "section-officer-resolves",
+      "task": "Section officer resolves",
+      "taskNote": "Billing complaint routing",
+      "run": "W-1045",
+      "runLink": "/wfrun/W-1045",
+      "assigned": "Meera Pillai",
+      "assignedNote": "Section officer · Central division",
+      "assignedLink": "/user/u9",
+      "due": "Dec 17",
+      "status": "Open"
+    },
+    {
+      "id": "approve-reply",
+      "task": "Approve the reply",
+      "taskNote": "RTI reply",
+      "run": "W-1044",
+      "runLink": "/wfrun/W-1044",
+      "assigned": "Kavita Iyer",
+      "assignedNote": "Public Information Officer (PIO)",
+      "assignedLink": "/user/u11",
+      "due": "Today",
+      "dueTrend": "down",
+      "status": "Overdue"
+    },
+    {
+      "id": "site-inspection",
+      "task": "Site inspection",
+      "taskNote": "New connection application check",
+      "run": "W-1037",
+      "assigned": "Sourav Das",
+      "assignedNote": "Junior Engineer (JE) · East division",
+      "assignedLink": "/user/u4",
+      "due": "Dec 13",
+      "dueTrend": "down",
+      "status": "Overdue"
+    },
+    {
+      "id": "fix-erp-error-retry",
+      "task": "Fix the ERP error and retry",
+      "taskNote": "Invoice three-way match",
+      "run": "W-1041",
+      "runLink": "/wfrun/W-1041",
+      "assigned": "Vikram Rao",
+      "assignedNote": "Accounts officer",
+      "assignedLink": "/user/u8",
+      "due": "Today",
+      "status": "Open"
+    },
+    {
+      "id": "committee-member-reviews",
+      "task": "Committee member reviews",
+      "taskNote": "Tender compliance check",
+      "run": "W-1038",
+      "runLink": "/wfrun/W-1038",
+      "assigned": "Neha Bose",
+      "assignedNote": "Tender committee member",
+      "assignedLink": "/user/u5",
+      "due": "Dec 16",
+      "status": "Open"
+    }
+  ],
+  "total": 6
+}

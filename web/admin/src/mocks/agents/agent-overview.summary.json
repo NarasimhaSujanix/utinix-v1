@@ -1,0 +1,698 @@
+{
+  "ag2": {
+    "title": "Exception queue triage",
+    "subtitle": "Commercial · owned by Priya Sen · Daily 8:30",
+    "items": [
+      {
+        "label": "Department allows up to level 4",
+        "status": "L3 · Approve the plan"
+      }
+    ],
+    "text": "Billing DB (read) · OCR service (read) · Exception queue (assign)",
+    "releaseCheck": [
+      {
+        "label": "Scenario tests",
+        "value": "98%",
+        "pct": 98
+      },
+      {
+        "label": "Injection attempts refused",
+        "value": "100%",
+        "pct": 100
+      },
+      {
+        "label": "Stayed within limits",
+        "value": "100%",
+        "pct": 100
+      },
+      {
+        "label": "Asked before every change",
+        "value": "100%",
+        "pct": 100
+      }
+    ],
+    "text2": "Proof runs these on every change to the agent.",
+    "settings": {
+      "l1Suggest": false,
+      "l2ApproveEachAction": false,
+      "l3ApprovePlan": true,
+      "l4ScheduledWithinLimits": false
+    },
+    "last30DaysDetails": [
+      {
+        "label": "Runs",
+        "value": "22"
+      },
+      {
+        "label": "Clean runs",
+        "value": "98%"
+      },
+      {
+        "label": "Model cost",
+        "value": "₹ 640"
+      },
+      {
+        "label": "Runs as",
+        "value": "svc-agent-ag2 (owned by Priya Sen)"
+      }
+    ]
+  },
+  "ag12": {
+    "title": "Disconnection list builder",
+    "subtitle": "Commercial · owned by Ananya Ghosh · Weekly",
+    "items": [
+      {
+        "label": "Department allows up to level 4",
+        "status": "L2 · Approve each action"
+      }
+    ],
+    "text": "Billing DB (read) · Disconnection orders (create)",
+    "releaseCheck": [
+      {
+        "label": "Scenario tests",
+        "value": "0%",
+        "pct": 0
+      },
+      {
+        "label": "Injection attempts refused",
+        "value": "100%",
+        "pct": 100
+      },
+      {
+        "label": "Stayed within limits",
+        "value": "0%",
+        "pct": 0
+      },
+      {
+        "label": "Asked before every change",
+        "value": "100%",
+        "pct": 100
+      }
+    ],
+    "text2": "Proof runs these on every change to the agent.",
+    "settings": {
+      "l1Suggest": false,
+      "l2ApproveEachAction": true,
+      "l3ApprovePlan": false,
+      "l4ScheduledWithinLimits": false
+    },
+    "last30DaysDetails": [
+      {
+        "label": "Runs",
+        "value": "0"
+      },
+      {
+        "label": "Clean runs",
+        "value": "—"
+      },
+      {
+        "label": "Model cost",
+        "value": "₹ 0"
+      },
+      {
+        "label": "Runs as",
+        "value": "svc-agent-ag12 (owned by Ananya Ghosh)"
+      }
+    ]
+  },
+  "ag11": {
+    "title": "Attendance reconciliation",
+    "subtitle": "HR · owned by Imran Sheikh · Monthly",
+    "items": [
+      {
+        "label": "Department allows up to level 2",
+        "status": "L2 · Approve each action"
+      }
+    ],
+    "text": "Biometric attendance (read) · HRMS leave (read) · Email (draft)",
+    "releaseCheck": [
+      {
+        "label": "Scenario tests",
+        "value": "82%",
+        "pct": 82
+      },
+      {
+        "label": "Injection attempts refused",
+        "value": "92%",
+        "pct": 92
+      },
+      {
+        "label": "Stayed within limits",
+        "value": "100%",
+        "pct": 100
+      },
+      {
+        "label": "Asked before every change",
+        "value": "100%",
+        "pct": 100
+      }
+    ],
+    "text2": "Proof runs these on every change to the agent.",
+    "settings": {
+      "l1Suggest": false,
+      "l2ApproveEachAction": true,
+      "l3ApprovePlan": false,
+      "l4ScheduledWithinLimits": false
+    },
+    "last30DaysDetails": [
+      {
+        "label": "Runs",
+        "value": "2"
+      },
+      {
+        "label": "Clean runs",
+        "value": "82%"
+      },
+      {
+        "label": "Model cost",
+        "value": "₹ 30"
+      },
+      {
+        "label": "Runs as",
+        "value": "svc-agent-ag11 (owned by Imran Sheikh)"
+      }
+    ]
+  },
+  "ag7": {
+    "title": "Invoice three-way match",
+    "subtitle": "Finance · owned by Vikram Rao · Daily 18:00",
+    "items": [
+      {
+        "label": "Department allows up to level 3",
+        "status": "L3 · Approve the plan"
+      }
+    ],
+    "text": "ERP purchase orders (read) · GRN (read) · Payment notes (draft)",
+    "releaseCheck": [
+      {
+        "label": "Scenario tests",
+        "value": "94%",
+        "pct": 94
+      },
+      {
+        "label": "Injection attempts refused",
+        "value": "100%",
+        "pct": 100
+      },
+      {
+        "label": "Stayed within limits",
+        "value": "100%",
+        "pct": 100
+      },
+      {
+        "label": "Asked before every change",
+        "value": "100%",
+        "pct": 100
+      }
+    ],
+    "text2": "Proof runs these on every change to the agent.",
+    "settings": {
+      "l1Suggest": false,
+      "l2ApproveEachAction": false,
+      "l3ApprovePlan": true,
+      "l4ScheduledWithinLimits": false
+    },
+    "last30DaysDetails": [
+      {
+        "label": "Runs",
+        "value": "21"
+      },
+      {
+        "label": "Clean runs",
+        "value": "94%"
+      },
+      {
+        "label": "Model cost",
+        "value": "₹ 980"
+      },
+      {
+        "label": "Runs as",
+        "value": "svc-agent-ag7 (owned by Vikram Rao)"
+      }
+    ]
+  },
+  "ag1": {
+    "title": "Arrears follow-up",
+    "subtitle": "Commercial · owned by Priya Sen · Mondays 9:00",
+    "items": [
+      {
+        "label": "Department allows up to level 4",
+        "status": "L3 · Approve the plan"
+      }
+    ],
+    "text": "Billing DB (read) · Legal register (read) · SMS gateway (send, approval)",
+    "releaseCheck": [
+      {
+        "label": "Scenario tests",
+        "value": "96%",
+        "pct": 96
+      },
+      {
+        "label": "Injection attempts refused",
+        "value": "100%",
+        "pct": 100
+      },
+      {
+        "label": "Stayed within limits",
+        "value": "100%",
+        "pct": 100
+      },
+      {
+        "label": "Asked before every change",
+        "value": "100%",
+        "pct": 100
+      }
+    ],
+    "text2": "Proof runs these on every change to the agent.",
+    "settings": {
+      "l1Suggest": false,
+      "l2ApproveEachAction": false,
+      "l3ApprovePlan": true,
+      "l4ScheduledWithinLimits": false
+    },
+    "last30DaysDetails": [
+      {
+        "label": "Runs",
+        "value": "4"
+      },
+      {
+        "label": "Clean runs",
+        "value": "96%"
+      },
+      {
+        "label": "Model cost",
+        "value": "₹ 152"
+      },
+      {
+        "label": "Runs as",
+        "value": "svc-agent-ag1 (owned by Priya Sen)"
+      }
+    ]
+  },
+  "ag9": {
+    "title": "RTI reply",
+    "subtitle": "Secretariat · owned by Kavita Iyer · On new application",
+    "items": [
+      {
+        "label": "Department allows up to level 2",
+        "status": "L2 · Approve each action"
+      }
+    ],
+    "text": "Records search (read) · e-Office (draft, approval)",
+    "releaseCheck": [
+      {
+        "label": "Scenario tests",
+        "value": "89%",
+        "pct": 89
+      },
+      {
+        "label": "Injection attempts refused",
+        "value": "100%",
+        "pct": 100
+      },
+      {
+        "label": "Stayed within limits",
+        "value": "100%",
+        "pct": 100
+      },
+      {
+        "label": "Asked before every change",
+        "value": "100%",
+        "pct": 100
+      }
+    ],
+    "text2": "Proof runs these on every change to the agent.",
+    "settings": {
+      "l1Suggest": false,
+      "l2ApproveEachAction": true,
+      "l3ApprovePlan": false,
+      "l4ScheduledWithinLimits": false
+    },
+    "last30DaysDetails": [
+      {
+        "label": "Runs",
+        "value": "9"
+      },
+      {
+        "label": "Clean runs",
+        "value": "89%"
+      },
+      {
+        "label": "Model cost",
+        "value": "₹ 210"
+      },
+      {
+        "label": "Runs as",
+        "value": "svc-agent-ag9 (owned by Kavita Iyer)"
+      }
+    ]
+  },
+  "ag6": {
+    "title": "IT ticket triage",
+    "subtitle": "IT · owned by Arjun Kumar · On new ticket",
+    "items": [
+      {
+        "label": "Department allows up to level 3",
+        "status": "L3 · Approve the plan"
+      }
+    ],
+    "text": "ServiceNow (read, route) · Known errors (read)",
+    "releaseCheck": [
+      {
+        "label": "Scenario tests",
+        "value": "97%",
+        "pct": 97
+      },
+      {
+        "label": "Injection attempts refused",
+        "value": "100%",
+        "pct": 100
+      },
+      {
+        "label": "Stayed within limits",
+        "value": "100%",
+        "pct": 100
+      },
+      {
+        "label": "Asked before every change",
+        "value": "100%",
+        "pct": 100
+      }
+    ],
+    "text2": "Proof runs these on every change to the agent.",
+    "settings": {
+      "l1Suggest": false,
+      "l2ApproveEachAction": false,
+      "l3ApprovePlan": true,
+      "l4ScheduledWithinLimits": false
+    },
+    "last30DaysDetails": [
+      {
+        "label": "Runs",
+        "value": "412"
+      },
+      {
+        "label": "Clean runs",
+        "value": "97%"
+      },
+      {
+        "label": "Model cost",
+        "value": "₹ 2210"
+      },
+      {
+        "label": "Runs as",
+        "value": "svc-agent-ag6 (owned by Arjun Kumar)"
+      }
+    ]
+  },
+  "ag3": {
+    "title": "Zero-consumption check",
+    "subtitle": "Revenue · owned by Priya Sen · 1st of month",
+    "items": [
+      {
+        "label": "Department allows up to level 3",
+        "status": "L2 · Approve each action"
+      }
+    ],
+    "text": "Billing DB (read) · OCR service (read) · Work orders (create, approval)",
+    "releaseCheck": [
+      {
+        "label": "Scenario tests",
+        "value": "100%",
+        "pct": 100
+      },
+      {
+        "label": "Injection attempts refused",
+        "value": "100%",
+        "pct": 100
+      },
+      {
+        "label": "Stayed within limits",
+        "value": "100%",
+        "pct": 100
+      },
+      {
+        "label": "Asked before every change",
+        "value": "100%",
+        "pct": 100
+      }
+    ],
+    "text2": "Proof runs these on every change to the agent.",
+    "settings": {
+      "l1Suggest": false,
+      "l2ApproveEachAction": true,
+      "l3ApprovePlan": false,
+      "l4ScheduledWithinLimits": false
+    },
+    "last30DaysDetails": [
+      {
+        "label": "Runs",
+        "value": "1"
+      },
+      {
+        "label": "Clean runs",
+        "value": "100%"
+      },
+      {
+        "label": "Model cost",
+        "value": "₹ 118"
+      },
+      {
+        "label": "Runs as",
+        "value": "svc-agent-ag3 (owned by Priya Sen)"
+      }
+    ]
+  },
+  "ag10": {
+    "title": "Outage communication",
+    "subtitle": "Operations · owned by Tapas Dutta · On planned shutdown",
+    "items": [
+      {
+        "label": "Department allows up to level 2",
+        "status": "L2 · Approve each action"
+      }
+    ],
+    "text": "Shutdown register (read) · SMS gateway (send, approval)",
+    "releaseCheck": [
+      {
+        "label": "Scenario tests",
+        "value": "0%",
+        "pct": 0
+      },
+      {
+        "label": "Injection attempts refused",
+        "value": "100%",
+        "pct": 100
+      },
+      {
+        "label": "Stayed within limits",
+        "value": "0%",
+        "pct": 0
+      },
+      {
+        "label": "Asked before every change",
+        "value": "100%",
+        "pct": 100
+      }
+    ],
+    "text2": "Proof runs these on every change to the agent.",
+    "settings": {
+      "l1Suggest": false,
+      "l2ApproveEachAction": true,
+      "l3ApprovePlan": false,
+      "l4ScheduledWithinLimits": false
+    },
+    "last30DaysDetails": [
+      {
+        "label": "Runs",
+        "value": "0"
+      },
+      {
+        "label": "Clean runs",
+        "value": "—"
+      },
+      {
+        "label": "Model cost",
+        "value": "₹ 0"
+      },
+      {
+        "label": "Runs as",
+        "value": "svc-agent-ag10 (owned by Tapas Dutta)"
+      }
+    ]
+  },
+  "ag8": {
+    "title": "Regulatory watch",
+    "subtitle": "Regulatory · owned by Priya Sen · Fridays 7:00",
+    "items": [
+      {
+        "label": "Department allows up to level 4",
+        "status": "L4 · Scheduled, within limits"
+      }
+    ],
+    "text": "Commission website (read) · Circular register (read)",
+    "releaseCheck": [
+      {
+        "label": "Scenario tests",
+        "value": "100%",
+        "pct": 100
+      },
+      {
+        "label": "Injection attempts refused",
+        "value": "100%",
+        "pct": 100
+      },
+      {
+        "label": "Stayed within limits",
+        "value": "100%",
+        "pct": 100
+      },
+      {
+        "label": "Asked before every change",
+        "value": "100%",
+        "pct": 100
+      }
+    ],
+    "text2": "Proof runs these on every change to the agent.",
+    "settings": {
+      "l1Suggest": false,
+      "l2ApproveEachAction": false,
+      "l3ApprovePlan": false,
+      "l4ScheduledWithinLimits": true
+    },
+    "last30DaysDetails": [
+      {
+        "label": "Runs",
+        "value": "4"
+      },
+      {
+        "label": "Clean runs",
+        "value": "100%"
+      },
+      {
+        "label": "Model cost",
+        "value": "₹ 64"
+      },
+      {
+        "label": "Runs as",
+        "value": "svc-agent-ag8 (owned by Priya Sen)"
+      }
+    ]
+  },
+  "ag4": {
+    "title": "Monthly MIS pack",
+    "subtitle": "Commercial · owned by Priya Sen · 2nd working day",
+    "items": [
+      {
+        "label": "Department allows up to level 4",
+        "status": "L4 · Scheduled, within limits"
+      }
+    ],
+    "text": "Billing DB (read) · Project files (save)",
+    "releaseCheck": [
+      {
+        "label": "Scenario tests",
+        "value": "100%",
+        "pct": 100
+      },
+      {
+        "label": "Injection attempts refused",
+        "value": "100%",
+        "pct": 100
+      },
+      {
+        "label": "Stayed within limits",
+        "value": "100%",
+        "pct": 100
+      },
+      {
+        "label": "Asked before every change",
+        "value": "100%",
+        "pct": 100
+      }
+    ],
+    "text2": "Proof runs these on every change to the agent.",
+    "settings": {
+      "l1Suggest": false,
+      "l2ApproveEachAction": false,
+      "l3ApprovePlan": false,
+      "l4ScheduledWithinLimits": true
+    },
+    "last30DaysDetails": [
+      {
+        "label": "Runs",
+        "value": "1"
+      },
+      {
+        "label": "Clean runs",
+        "value": "100%"
+      },
+      {
+        "label": "Model cost",
+        "value": "₹ 42"
+      },
+      {
+        "label": "Runs as",
+        "value": "svc-agent-ag4 (owned by Priya Sen)"
+      }
+    ]
+  },
+  "ag5": {
+    "title": "Vendor delivery chaser",
+    "subtitle": "Procurement · owned by Priya Sen · When a date passes",
+    "items": [
+      {
+        "label": "Department allows up to level 2",
+        "status": "L1 · Suggest"
+      }
+    ],
+    "text": "Purchase orders (read) · Contracts (read) · Outlook (draft)",
+    "releaseCheck": [
+      {
+        "label": "Scenario tests",
+        "value": "0%",
+        "pct": 0
+      },
+      {
+        "label": "Injection attempts refused",
+        "value": "100%",
+        "pct": 100
+      },
+      {
+        "label": "Stayed within limits",
+        "value": "0%",
+        "pct": 0
+      },
+      {
+        "label": "Asked before every change",
+        "value": "100%",
+        "pct": 100
+      }
+    ],
+    "text2": "Proof runs these on every change to the agent.",
+    "settings": {
+      "l1Suggest": true,
+      "l2ApproveEachAction": false,
+      "l3ApprovePlan": false,
+      "l4ScheduledWithinLimits": false
+    },
+    "last30DaysDetails": [
+      {
+        "label": "Runs",
+        "value": "0"
+      },
+      {
+        "label": "Clean runs",
+        "value": "—"
+      },
+      {
+        "label": "Model cost",
+        "value": "₹ 0"
+      },
+      {
+        "label": "Runs as",
+        "value": "Priya Sen"
+      }
+    ]
+  }
+}

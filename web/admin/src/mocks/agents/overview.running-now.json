@@ -1,0 +1,30 @@
+{
+  "items": [
+    {
+      "id": "r-2291",
+      "run": "R-2291",
+      "runLink": "/agentrun/R-2291",
+      "agent": "Exception queue triage",
+      "currentStep": "Match each case to an exception code",
+      "progressPct": 50
+    },
+    {
+      "id": "r-2290",
+      "run": "R-2290",
+      "runLink": "/agentrun/R-2290",
+      "agent": "Arrears follow-up",
+      "currentStep": "Send SMS to 1,962 consumers",
+      "currentStepStatus": "Waiting for approval",
+      "progressPct": 71
+    },
+    {
+      "id": "r-2289",
+      "run": "R-2289",
+      "runLink": "/agentrun/R-2289",
+      "agent": "IT ticket triage",
+      "currentStep": "Route to Network team",
+      "progressPct": 80
+    }
+  ],
+  "total": 3
+}

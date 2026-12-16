@@ -7,12 +7,23 @@ requires-python = ">=3.13,<3.14"
 license = { text = "Proprietary" }
 dependencies = [
     "fastapi>=0.115",
+    "httpx>=0.28",    # BSD-3-Clause. Only utinix.cortex and utinix.relay may import it.
+    "opentelemetry-api>=1.30",                      # Apache-2.0. Only utinix.pulse imports these.
+    "opentelemetry-exporter-otlp-proto-http>=1.30",
+    "opentelemetry-sdk>=1.30",
+    "prometheus-client>=0.21",                      # Apache-2.0.
     "pydantic>=2.9",
+    "pyyaml>=6.0",    # MIT. Cortex catalogue.
     "uvicorn>=0.32",
+    # Vault only (import wall below). Licences: SQLAlchemy MIT, Alembic MIT,
+    # psycopg LGPL-3.0 (unmodified library; plan 03 section 3 stack default).
+    "sqlalchemy[asyncio]>=2.0.36",
+    "psycopg[binary]>=3.2.3",
+    "alembic>=1.16",
 ]
 
 [project.scripts]
-utinix-api = "utinix.api.app:main"
+utinix-api = "utinix_server.main:main"
 
 [dependency-groups]
 dev = [
@@ -21,12 +32,11 @@ dev = [
     "ruff>=0.8",
     "pyright>=1.1.390",
     "import-linter>=2.1",
-    "httpx>=0.28",
     "jsonschema>=4.23",
-    "pyyaml>=6.0",
     "openapi-spec-validator>=0.7",
     "types-pyyaml>=6.0",
     "types-jsonschema>=4.23",
+    "testcontainers[postgres]>=4.9",  # Apache-2.0; integration tests only
 ]
 
 [build-system]
@@ -34,7 +44,7 @@ requires = ["hatchling>=1.25"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/utinix"]
+packages = ["src/utinix", "src/utinix_server"]
 # The OCR lab is a tracked experiment (model bake-off scripts), not shipped code.
 exclude = ["src/utinix/lens/ocr_lab"]
 
@@ -62,6 +72,11 @@ ignore = ["PLR2004"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "PLR2004"]
+# Deliberate non-ASCII characters (NFC fold table, Unicode-trap fixtures):
+"src/utinix/weave/internal/verification.py" = ["RUF001"]
+"tests/unit/fixtures/unicode_quotes.py" = ["RUF001"]
+"tests/unit/test_weave_events.py" = ["RUF001"]
+"tests/unit/test_weave_fsm.py" = ["RUF001"]
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "requests".msg = "Use httpx, and only inside utinix.cortex or utinix.relay."
@@ -130,6 +145,39 @@ source_modules = [
 ]
 forbidden_modules = ["utinix.vault.internal"]
 
-# Two more walls are added by their owners when the dependency first arrives (see backend/AGENTS.md):
-#   - only utinix.vault may import sqlalchemy / psycopg        (Vault, Indra)
-#   - only utinix.cortex and utinix.relay may import httpx     (Cortex, Lourdu Raju)
+[[tool.importlinter.contracts]]
+id = "httpx-only-cortex-relay"
+name = "Only cortex and relay talk HTTP to the outside (httpx)"
+type = "forbidden"
+source_modules = [
+    "utinix.api", "utinix.weave", "utinix.agents", "utinix.conduit",
+    "utinix.proof_runtime", "utinix.notify", "utinix.shield", "utinix.lens",
+    "utinix.keystone", "utinix.policy", "utinix.audit", "utinix.vault",
+    "utinix.pulse", "utinix.config", "utinix.contracts",
+]
+forbidden_modules = ["httpx"]
+
+[[tool.importlinter.contracts]]
+id = "telemetry-only-pulse"
+name = "Only pulse talks to OpenTelemetry and Prometheus; other layers use utinix.pulse"
+type = "forbidden"
+source_modules = [
+    "utinix.api", "utinix.weave", "utinix.agents", "utinix.conduit",
+    "utinix.proof_runtime", "utinix.notify", "utinix.shield", "utinix.lens",
+    "utinix.relay", "utinix.cortex", "utinix.keystone", "utinix.policy", "utinix.audit",
+    "utinix.vault", "utinix.config", "utinix.contracts",
+]
+forbidden_modules = ["opentelemetry", "prometheus_client"]
+allow_indirect_imports = true  # going through utinix.pulse is the point
+
+[[tool.importlinter.contracts]]
+id = "vault-owns-the-driver"
+name = "Only vault imports the database driver, the ORM and Alembic"
+type = "forbidden"
+source_modules = [
+    "utinix.api", "utinix.weave", "utinix.agents", "utinix.conduit",
+    "utinix.proof_runtime", "utinix.notify", "utinix.shield", "utinix.lens",
+    "utinix.relay", "utinix.cortex", "utinix.keystone", "utinix.policy",
+    "utinix.audit", "utinix.pulse", "utinix.config", "utinix.contracts",
+]
+forbidden_modules = ["sqlalchemy", "psycopg", "alembic"]

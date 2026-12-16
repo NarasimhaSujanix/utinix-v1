@@ -1,0 +1,38 @@
+{
+  "settings": {
+    "steps": "40",
+    "time": "20",
+    "modelCost": "150",
+    "recordsChanged": "500"
+  },
+  "neverAllowedAnyLevel": [
+    {
+      "label": "Release or approve payments",
+      "status": "Locked"
+    },
+    {
+      "label": "Disconnect a consumer",
+      "status": "Locked"
+    },
+    {
+      "label": "Reach SCADA, ADMS or any OT system",
+      "status": "Locked"
+    },
+    {
+      "label": "Delete records",
+      "status": "Locked"
+    },
+    {
+      "label": "Email or message outside the organisation",
+      "status": "Locked"
+    },
+    {
+      "label": "Approve its own change",
+      "status": "Locked"
+    },
+    {
+      "label": "Change user access or admin settings",
+      "status": "Locked"
+    }
+  ]
+}

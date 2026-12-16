@@ -31,7 +31,17 @@ Pull request required (1 approval, code-owner review, stale approvals dismissed,
 resolved), required checks `ci-ok`, `conventional-title`, `pr-size`, squash-only, linear history,
 no force push, no deletion. Admins may bypass only through a pull request.
 
-## 4. Self-hosted runner on Spark B (never Spark A)
+This phase (P0, local), once the lead approves the phase plan, layer owners may use that admin
+bypass to squash-merge their own PRs. The ruleset itself is unchanged.
+
+## 4. CI runners
+
+**This phase (P0, local):** no self-hosted runner exists. The `backend` and `web` jobs in
+`ci.yml` run on GitHub-hosted arm64 runners (`runs-on: ubuntu-24.04-arm`), which match the
+Sparks' aarch64. Nothing to register. The self-hosted runner below returns when Spark B is in
+use; until then, skip the rest of this section.
+
+### Self-hosted runner on Spark B (when Spark B is in use; never Spark A)
 
 The repository is public, so a self-hosted runner is reachable by anyone who opens a PR. Three
 layers of protection, all required:
@@ -50,8 +60,9 @@ TOKEN=$(gh api -X POST repos/SujanixPvtLtd/utinix-v1/actions/runners/registratio
 sudo ./svc.sh install && sudo ./svc.sh start
 ```
 
-The runner needs: Docker (Testcontainers), uv, Node 22 with corepack. Until it is registered,
-`backend` and `web` jobs queue and `ci-ok` cannot pass, so PRs cannot merge.
+The runner needs: Docker (Testcontainers), uv, Node 22 with corepack. Switch the `backend` and
+`web` jobs' `runs-on` to `[self-hosted, linux, ARM64, spark-b]` only after the runner is
+registered and online; otherwise those jobs queue and `ci-ok` cannot pass, so PRs cannot merge.
 
 ## 5. Security features
 

@@ -1,0 +1,66 @@
+{
+  "stats": [
+    {
+      "label": "Live workflows",
+      "value": "5",
+      "tone": "pri"
+    },
+    {
+      "label": "Runs in 30 days",
+      "value": "1,506",
+      "tone": "sec"
+    },
+    {
+      "label": "Finished on time",
+      "value": "93%",
+      "tone": "ok"
+    },
+    {
+      "label": "Tasks with people",
+      "value": "6",
+      "tone": "warn"
+    },
+    {
+      "label": "Need attention",
+      "value": "3",
+      "tone": "err"
+    }
+  ],
+  "timeWorkflow": [
+    {
+      "label": "New connection application check",
+      "value": "94% · 186 runs",
+      "pct": 94
+    },
+    {
+      "label": "Billing complaint routing",
+      "value": "91% · 1240 runs",
+      "pct": 91
+    },
+    {
+      "label": "Arrears notice",
+      "value": "100% · 12 runs",
+      "pct": 100
+    },
+    {
+      "label": "RTI reply",
+      "value": "87% · 38 runs",
+      "pct": 87
+    },
+    {
+      "label": "Tender compliance check",
+      "value": "100% · 6 runs",
+      "pct": 100
+    },
+    {
+      "label": "Invoice three-way match",
+      "value": "95% · 21 runs",
+      "pct": 95
+    },
+    {
+      "label": "New employee onboarding",
+      "value": "100% · 3 runs",
+      "pct": 100
+    }
+  ]
+}

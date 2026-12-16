@@ -1,0 +1,53 @@
+{
+  "items": [
+    {
+      "label": "Microsoft Entra ID",
+      "note": "OpenID Connect · primary",
+      "status": "ID"
+    }
+  ],
+  "detailsDetails": [
+    {
+      "label": "Tenant",
+      "value": "utility.example"
+    },
+    {
+      "label": "Second factor",
+      "value": "Required for everyone"
+    },
+    {
+      "label": "Provisioning",
+      "value": "SCIM 2.0, every 15 min"
+    },
+    {
+      "label": "Last sync",
+      "value": "3 min ago · 6,940 users"
+    }
+  ],
+  "items2": [
+    {
+      "label": "On-premises Active Directory",
+      "note": "LDAP · field offices",
+      "status": "AD"
+    }
+  ],
+  "detailsDetails2": [
+    {
+      "label": "Server",
+      "value": "ldaps://dc01.utility.local"
+    },
+    {
+      "label": "Groups synced",
+      "value": "O&M-*, Field-*"
+    },
+    {
+      "label": "Last sync",
+      "value": "11 min ago"
+    }
+  ],
+  "settings": {
+    "sessionLength": "8 hours",
+    "removeAccessLeaversImmediately": true,
+    "allowMobileAppSign": true
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "settings": {
+    "balanceMeaningVsExact": 60,
+    "passageSize": "Section-aware (recommended)",
+    "passagesRetrievedKept": "12 → 4",
+    "searchModel": "Embed v3.0",
+    "reRanker": "Rank v2.1",
+    "rankDocumentsMarkedCurrent": true,
+    "preferNewerCirculars": true,
+    "excludeReplacedDocumentsAnswers": true,
+    "searchEnglishHindiBengali": true,
+    "sayNotFoundBelow": "0.45",
+    "as": "Priya Sen · Commercial",
+    "question": "maternity leave for contract staff"
+  }
+}

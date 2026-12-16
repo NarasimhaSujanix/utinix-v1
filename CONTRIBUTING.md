@@ -26,6 +26,9 @@ make ci           # must pass before your first push
 - Branches live at most 2 days. Rebase on `main`; history stays linear.
 - PR titles are Conventional Commits with a layer scope; the squash commit uses the PR title.
 
+> **This phase (P0, local):** once the lead approves the phase plan, layer owners may land work
+> as squash-merged PRs with admin bypass. Direct pushes and force pushes are still not allowed.
+
 ## Working in parallel
 
 - Each layer is owned by one team (README "Layers and owners"); stay inside your paths.
@@ -37,3 +40,9 @@ make ci           # must pass before your first push
 
 Development on your machine and Spark B staging only. **Spark A is production**: no ad-hoc
 containers, experiments or CI there. Model servers are deployed only by Cortex + Forge.
+
+> **This phase (P0, local):** Spark B is not in use yet, so Spark A (192.168.0.127) runs
+> everything: models (`make forge-up`), the API (`make dev-api`), Pulse (`make pulse-up`), dev
+> and benchmarks. Keep benchmarks short and stop them first when `MemoryFloorWarning` fires. CI
+> runs on GitHub-hosted arm64 runners. The rule above returns when Spark B is in use. See
+> [ADR 0003](docs/adr/0003-local-processes-before-k3s.md).

@@ -1,0 +1,179 @@
+#!/usr/bin/env bash
+# utinix: one command for the Forge models, the API, Pulse and the console on Spark A.
+#   cli/utinix help        every command
+# Optional, to type `utinix` anywhere:  ln -s "$PWD/cli/utinix" ~/.local/bin/utinix
+# It wraps the make targets (the source of truth) and cli/console.py; it adds nothing they lack.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+cd "$ROOT"
+STATE="${XDG_RUNTIME_DIR:-$HOME/.local/state}/utinix-cli"
+FORGE_STATE="${XDG_RUNTIME_DIR:-$HOME/.local/state}/utinix-forge"
+CONSOLE_PORT="${UTINIX_CONSOLE_PORT:-13080}"
+API_PORT=8000
+mkdir -p "$STATE" && chmod 700 "$STATE"
+
+console_py() { uv --directory "$ROOT/backend" run --quiet python "$ROOT/cli/console.py" "$@"; }
+chat_py() { uv --directory "$ROOT/backend" run --quiet python "$ROOT/cli/dev_chat.py" "$@"; }
+say() { printf '\033[1m%s\033[0m\n' "$*"; }
+
+# The pid listening on a TCP port, if this user owns it.
+pid_on_port() { ss -ltnpH "sport = :$1" 2>/dev/null | grep -oP 'pid=\K[0-9]+' | head -1 || true; }
+listening() { ss -ltnH "sport = :$1" 2>/dev/null | grep -q .; }
+
+# start_bg NAME PORT CMD...: run CMD detached, log to $STATE/NAME.log, wait for PORT.
+start_bg() {
+  local name="$1" port="$2"; shift 2
+  if listening "$port"; then echo "$name already running on :$port"; return 0; fi
+  setsid nohup "$@" >"$STATE/$name.log" 2>&1 </dev/null &
+  for _ in $(seq 1 60); do
+    if listening "$port"; then echo "$name up on :$port (log: $STATE/$name.log)"; return 0; fi
+    sleep 1
+  done
+  echo "$name did not start; last log lines:" >&2; tail -15 "$STATE/$name.log" >&2; return 1
+}
+
+# stop_port NAME PORT PATTERN: stop the process on PORT, only if its command line has PATTERN.
+stop_port() {
+  local name="$1" port="$2" pattern="$3" pid
+  pid="$(pid_on_port "$port")"
+  if [[ -z "$pid" ]]; then echo "$name not running"; return 0; fi
+  if ! grep -qa "$pattern" "/proc/$pid/cmdline" 2>/dev/null; then
+    echo "port $port is held by something else (pid $pid); not touching it" >&2; return 1
+  fi
+  kill -TERM "$pid"
+  for _ in $(seq 1 20); do listening "$port" || { echo "$name stopped"; return 0; }; sleep 1; done
+  kill -KILL "$pid" 2>/dev/null || true; echo "$name killed after 20 s"
+}
+
+api() {
+  case "${1:-status}" in
+    start) start_bg api "$API_PORT" make -s dev-api ;;
+    stop) stop_port api "$API_PORT" utinix-api ;;
+    restart) api stop; api start ;;
+    status) curl -sf -m 3 "127.0.0.1:$API_PORT/api/v1/healthz" && echo || echo "api down" ;;
+    logs) tail -n "${2:-100}" "$STATE/api.log" ;;
+    *) usage ;;
+  esac
+}
+
+# Dev-only chat path: local database, sample documents, API with the dev identity (cli/dev_chat.py).
+chat() {
+  case "${1:-help}" in
+    db|seed|ask) chat_py "$@" ;;
+    api) chat_py api ;;
+    start) start_bg api "$API_PORT" uv --directory "$ROOT/backend" run --quiet python "$ROOT/cli/dev_chat.py" api ;;
+    stop) stop_port api "$API_PORT" utinix-api ;;
+    restart) chat stop; chat start ;;
+    up) models up; chat_py db; chat_py seed; chat stop >/dev/null; chat start ;;
+    *) usage ;;
+  esac
+}
+
+console() {
+  case "${1:-status}" in
+    start) start_bg console "$CONSOLE_PORT" uv --directory "$ROOT/backend" run --quiet python "$ROOT/cli/console.py" serve
+           echo "open http://127.0.0.1:$CONSOLE_PORT" ;;
+    stop) stop_port console "$CONSOLE_PORT" console.py ;;
+    restart) console stop; console start ;;
+    open) xdg-open "http://127.0.0.1:$CONSOLE_PORT" >/dev/null 2>&1 & ;;
+    status) curl -sf -m 3 "127.0.0.1:$CONSOLE_PORT/api/ping" >/dev/null && echo "console up: http://127.0.0.1:$CONSOLE_PORT" || echo "console down" ;;
+    logs) tail -n "${2:-100}" "$STATE/console.log" ;;
+    *) usage ;;
+  esac
+}
+
+models() {
+  case "${1:-status}" in
+    up) make -s forge-up ;;
+    down) make -s forge-down ;;
+    start) shift; deploy/cortex/run-local.sh start "${@:?which server, e.g. gemma-e2b}" ;;
+    stop) shift; deploy/cortex/run-local.sh stop "${@:?which server, e.g. gemma-e2b}" ;;
+    restart) make -s forge-down; make -s forge-up ;;
+    status) make -s forge-status ;;
+    smoke) eval "$(deploy/cortex/run-local.sh env)"; make -s forge-smoke 2>&1 | grep -vE '^\{' ;;
+    check) make -s forge-check ;;
+    logs) tail -n "${3:-100}" "$FORGE_STATE/${2:?which model: reason, embed or rerank}.log" ;;
+    *) usage ;;
+  esac
+}
+
+pulse() {
+  case "${1:-status}" in
+    up|start) make -s pulse-up ;;
+    down|stop) make -s pulse-down ;;
+    status) make -s pulse-status ;;
+    check) make -s pulse-check ;;
+    alert-test) make -s pulse-alert-test ;;
+    logs) docker logs --tail "${3:-100}" "utinix-pulse-${2:?which: grafana prometheus alertmanager loki tempo otelcol node-exporter}-1" ;;
+    *) usage ;;
+  esac
+}
+
+logs() {
+  local what="${1:?which: api console reason embed rerank grafana prometheus alertmanager loki tempo otelcol}"
+  case "$what" in
+    api|console) "$what" logs "${2:-100}" ;;
+    reason|embed|rerank) models logs "$what" "${2:-100}" ;;
+    *) pulse logs "$what" "${2:-100}" ;;
+  esac
+}
+
+usage() {
+  cat <<'EOF'
+utinix: run and test the Forge models, the API, Pulse and the console on Spark A.
+
+Everything
+  up                    start models, Pulse, API and console (in that order)
+  down                  stop console, API, models and Pulse
+  status                every port: up or down, response time, URL; memory against the floor
+  test                  status + a fixed test through embed, rerank and an answer
+  ask [-a NAME] TEXT    ask from the terminal (reason, draft, swift, or a candidate name)
+  bench NAME [--users 1,8,32]   speed: first word, tok/s per user and total, N users at once
+  compare [NAME ...]    same 4 utility questions (incl. Hindi) to swift and running candidates
+  urls                  every link worth opening
+  check                 all code gates: lint, types, walls, tests, budget, Pulse configs
+
+Parts
+  models up|down|restart|status|smoke|check|logs NAME [N]   (NAME: reason, embed, rerank)
+  models start|stop NAME ...   one server, e.g. a candidate: gemma-e2b, gemma-e4b, granite-h-1b
+  pulse  up|down|status|check|alert-test|logs NAME [N]       (NAME: grafana, prometheus, ...)
+  api    start|stop|restart|status|logs [N]
+  console start|stop|restart|status|open|logs [N]            (http://127.0.0.1:13080)
+  logs NAME [N]         last N log lines of any of the above
+
+Chat path (dev only: sample documents, a fixed dev identity until Keystone lands)
+  chat up               models, local database, sample documents, then the API in the background
+  chat db|seed          start and migrate the local database / publish the sample documents
+  chat start|stop       the API with the dev identity (`api start` runs it without chat)
+  chat ask TEXT         ask through the real chat endpoint and print the streamed events
+
+The console page and `ask` reach the raw model: no documents or citations yet (Weave), and
+nothing typed is logged. Model start-up takes about 2 minutes; `up` waits for each server.
+EOF
+}
+
+cmd="${1:-help}"; shift || true
+case "$cmd" in
+  up)
+    say "models"; models up
+    say "pulse"; pulse up
+    say "api"; api start
+    say "console"; console start
+    say "status (waits up to 60 s for everything to settle)"; console_py status --wait 60 ;;
+  down)
+    say "console"; console stop
+    say "api"; api stop
+    say "models"; models down
+    say "pulse"; pulse down ;;
+  status) console_py status "$@" ;;
+  test) console_py test ;;
+  ask) console_py ask "$@" ;;
+  bench) console_py bench "$@" ;;
+  compare) console_py compare "$@" ;;
+  urls) console_py urls ;;
+  check) make -s lint typecheck walls test forge-check pulse-check ;;
+  models|pulse|api|chat|console|logs) "$cmd" "$@" ;;
+  help|-h|--help) usage ;;
+  *) echo "unknown command: $cmd" >&2; usage >&2; exit 2 ;;
+esac

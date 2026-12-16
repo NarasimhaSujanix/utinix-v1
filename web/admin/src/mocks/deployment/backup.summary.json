@@ -1,0 +1,24 @@
+{
+  "stats": [
+    {
+      "label": "Full backup at 01:00",
+      "value": "Nightly",
+      "tone": "pri"
+    },
+    {
+      "label": "Recovery point (RPO)",
+      "value": "5 min",
+      "tone": "sec"
+    },
+    {
+      "label": "Recovery time (RTO)",
+      "value": "30 min",
+      "tone": "ok"
+    },
+    {
+      "label": "Last restore test",
+      "value": "Nov 18",
+      "tone": "warn"
+    }
+  ]
+}

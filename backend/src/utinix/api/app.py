@@ -18,10 +18,12 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from utinix import __version__
+from utinix.api.chat import router as chat_router
 from utinix.api.ingestion import build_router as build_ingestion_router
 from utinix.api.ingestion import problem_response
-from utinix.api.wiring import build_ingestion_deps
+from utinix.api.wiring import ChatServices, build_ingestion_deps
 from utinix.lens.api import IngestionDeps
+from utinix.pulse import TelemetryMiddleware
 
 health = APIRouter()
 
@@ -123,11 +125,14 @@ async def get_admin_health() -> dict[str, str]:
     return {"status": "ok", "version": __version__}
 
 
-def create_app(ingestion_deps: IngestionDeps | None = None) -> FastAPI:
+def create_app(
+    chat: ChatServices | None = None, ingestion_deps: IngestionDeps | None = None
+) -> FastAPI:
     """Build the API.
 
-    `ingestion_deps` is injectable so tests and future deployments choose their own adapters;
-    omitted, the defaults in `wiring` are used.
+    `chat` and `ingestion_deps` are injectable so tests and future deployments choose their own
+    adapters; omitted, the chat endpoint answers 503 and the ingestion routes use the fakes in
+    `wiring`.
     """
     app = FastAPI(
         title="Utinix AI",
@@ -136,16 +141,22 @@ def create_app(ingestion_deps: IngestionDeps | None = None) -> FastAPI:
         openapi_url=None,
         docs_url=None,
         redoc_url=None,
+        # FastAPI >= 0.16x has built-in OpenTelemetry that records raw URLs and duplicates
+        # Pulse's request span. Pulse owns telemetry (I-1), so the native layer is off.
+        telemetry={
+            "tracing": False,
+            "metrics": False,
+            "logs": False,
+            "operation_spans": False,
+            "auto_configure": False,
+        },
     )
     app.add_exception_handler(RequestValidationError, _on_validation_error)
     app.add_exception_handler(StarletteHTTPException, _on_http_error)
     app.add_exception_handler(Exception, _on_unhandled_error)
     app.include_router(health)
+    app.include_router(chat_router)
     app.include_router(build_ingestion_router(ingestion_deps or build_ingestion_deps()))
+    app.state.chat = chat  # None: the chat endpoint answers 503
+    app.add_middleware(TelemetryMiddleware)
     return app
-
-
-def main() -> None:
-    import uvicorn  # noqa: PLC0415 - only needed when run as a script
-
-    uvicorn.run(create_app(), host="127.0.0.1", port=8000)

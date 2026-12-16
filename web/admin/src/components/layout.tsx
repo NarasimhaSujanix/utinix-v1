@@ -1,0 +1,125 @@
+// Page structure: header, panels, columns, headings and copy.
+import Alert from "@mui/material/Alert";
+import Box from "@mui/material/Box";
+import Breadcrumbs from "@mui/material/Breadcrumbs";
+import Link from "@mui/material/Link";
+import Card from "@mui/material/Card";
+import CardActionArea from "@mui/material/CardActionArea";
+import CardContent from "@mui/material/CardContent";
+import CircularProgress from "@mui/material/CircularProgress";
+import Stack from "@mui/material/Stack";
+import Typography from "@mui/material/Typography";
+import type { UseQueryResult } from "@tanstack/react-query";
+import type { ReactNode } from "react";
+import { Link as RouterLink } from "react-router";
+import { Icon } from "./Icon";
+
+export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: string | undefined; actions?: ReactNode }) {
+  return (
+    <Stack direction={{ xs: "column", md: "row" }} spacing={2} sx={{ alignItems: { md: "flex-end" }, justifyContent: "space-between" }}>
+      <Box>
+        <Typography variant="h1" component="h1">{title}</Typography>
+        {subtitle ? <Typography color="text.secondary" sx={{ mt: 0.5, maxWidth: 760 }}>{subtitle}</Typography> : null}
+      </Box>
+      {actions ? <Inline>{actions}</Inline> : null}
+    </Stack>
+  );
+}
+
+/** Vertical rhythm for a page or a panel body. */
+export function Section({ children, dense = false }: { children: ReactNode; dense?: boolean }) {
+  return <Stack spacing={dense ? 1.25 : 2.5} sx={{ minWidth: 0 }}>{children}</Stack>;
+}
+
+export function Columns({ cols, children }: { cols: number; children: ReactNode }) {
+  return (
+    <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: { xs: "1fr", md: `repeat(${String(Math.min(cols, 2))}, minmax(0, 1fr))`, lg: `repeat(${String(cols)}, minmax(0, 1fr))` }, "& > *": { minWidth: 0 } }}>
+      {children}
+    </Box>
+  );
+}
+
+/** Main column and a narrower side column. */
+export function Split({ children }: { children: ReactNode }) {
+  return (
+    <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: { xs: "1fr", lg: "minmax(0, 2fr) minmax(0, 1fr)" }, alignItems: "start", "& > *": { minWidth: 0 } }}>
+      {children}
+    </Box>
+  );
+}
+
+export function Panel({ title, aside, to, children }: { title?: string; aside?: ReactNode; to?: string; children?: ReactNode }) {
+  const body = (
+    <CardContent sx={{ display: "flex", flexDirection: "column", gap: 1.25, height: "100%", "&:last-child": { pb: 2 } }}>
+      {title !== undefined || aside ? (
+        <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+          <Typography variant="h3" component="h3" sx={{ flex: 1 }}>{title}</Typography>
+          {aside ? <Inline>{aside}</Inline> : null}
+        </Stack>
+      ) : null}
+      {children}
+    </CardContent>
+  );
+  return <Card sx={{ height: "100%" }}>{to ? <CardActionArea component={RouterLink} to={to} sx={{ height: "100%" }}>{body}</CardActionArea> : body}</Card>;
+}
+
+export function Heading({ children, aside, level = 2 }: { children: ReactNode; aside?: ReactNode; level?: 2 | 3 }) {
+  return (
+    <Stack direction="row" spacing={1} sx={{ alignItems: "center", mt: 1 }}>
+      <Typography variant={level === 2 ? "h2" : "h3"} component={level === 2 ? "h2" : "h3"} sx={{ flex: 1 }}>{children}</Typography>
+      {aside ? <Inline>{aside}</Inline> : null}
+    </Stack>
+  );
+}
+
+export function Inline({ children }: { children: ReactNode }) {
+  return <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap", minWidth: 0 }}>{children}</Box>;
+}
+
+export function Text({ children, muted = false, bold = false, code = false }: { children: ReactNode; muted?: boolean; bold?: boolean; code?: boolean }) {
+  return (
+    <Box
+      component={code ? "code" : "span"}
+      sx={{
+        fontWeight: bold ? 700 : undefined,
+        color: muted ? "text.secondary" : undefined,
+        fontSize: muted || code ? 12.5 : undefined,
+        ...(code ? { fontFamily: "ui-monospace, monospace", bgcolor: "action.hover", px: 0.5, borderRadius: 0.5 } : {}),
+      }}
+    >
+      {children}
+    </Box>
+  );
+}
+
+export function CodeBlock({ children }: { children: string }) {
+  return <Box component="pre" sx={{ m: 0, p: 1.5, borderRadius: 1, bgcolor: "#272424", color: "#E7E5E5", fontSize: 12.5, overflowX: "auto" }}>{children}</Box>;
+}
+
+export function Callout({ children }: { children: ReactNode }) {
+  return <Alert severity="info" icon={<Icon name="info" fontSize="small" />}>{children}</Alert>;
+}
+
+export function Loading() {
+  return <Box sx={{ display: "grid", placeItems: "center", py: 6 }}><CircularProgress aria-label="Loading" /></Box>;
+}
+
+export function LoadError({ error }: { error: Error }) {
+  return <Alert severity="error">Could not load this data: {error.message}</Alert>;
+}
+
+/** Renders children once a query has data; shows loading and error states otherwise. */
+export function Loadable<T>({ query, children }: { query: UseQueryResult<T>; children: (data: T) => ReactNode }) {
+  if (query.isPending) return <Loading />;
+  if (query.isError) return <LoadError error={query.error} />;
+  return <>{children(query.data)}</>;
+}
+
+/** Path back to the list a detail page was opened from. */
+export function Crumbs({ items }: { items: { label: string; to: string }[] }) {
+  return (
+    <Breadcrumbs aria-label="Breadcrumb">
+      {items.map((c) => <Link key={c.to} component={RouterLink} to={c.to} underline="hover" color="inherit">{c.label}</Link>)}
+    </Breadcrumbs>
+  );
+}

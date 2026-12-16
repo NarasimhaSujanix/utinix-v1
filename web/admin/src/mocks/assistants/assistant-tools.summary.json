@@ -1,0 +1,82 @@
+{
+  "tender": {
+    "title": "Tender and Bid Assistant",
+    "subtitle": "Questions on RFPs and side-by-side bid summaries",
+    "badges": [
+      "Pilot",
+      "v2",
+      "Procurement"
+    ],
+    "text": "Tools run as the signed-in person. Every write waits for that person to approve it."
+  },
+  "bhasha": {
+    "title": "Bhasha Translator",
+    "subtitle": "Notices and replies between English and regional languages",
+    "badges": [
+      "Live",
+      "v6",
+      "Customer Care"
+    ],
+    "text": "Tools run as the signed-in person. Every write waits for that person to approve it."
+  },
+  "sop": {
+    "title": "Safety and SOP Search",
+    "subtitle": "The right clause in safety rules, standing orders and O&M manuals",
+    "badges": [
+      "Live",
+      "v8",
+      "Operations"
+    ],
+    "text": "Tools run as the signed-in person. Every write waits for that person to approve it."
+  },
+  "reg": {
+    "title": "Regulatory Library",
+    "subtitle": "Answers from tariff orders, the supply code and CEA regulations",
+    "badges": [
+      "Live",
+      "v10",
+      "Commercial"
+    ],
+    "text": "Tools run as the signed-in person. Every write waits for that person to approve it."
+  },
+  "outage": {
+    "title": "Outage Notices",
+    "subtitle": "Multilingual SMS and WhatsApp drafts, each approved",
+    "badges": [
+      "Pilot",
+      "v2",
+      "Operations"
+    ],
+    "text": "Tools run as the signed-in person. Every write waits for that person to approve it."
+  },
+  "hr": {
+    "title": "HR Policy Assistant",
+    "subtitle": "Leave, allowances and transfers, with the clause cited",
+    "badges": [
+      "Live",
+      "v12",
+      "Human Resources"
+    ],
+    "text": "Tools run as the signed-in person. Every write waits for that person to approve it."
+  },
+  "bill": {
+    "title": "Bill Explainer",
+    "subtitle": "A disputed bill explained line by line",
+    "badges": [
+      "Pilot",
+      "v3",
+      "Commercial"
+    ],
+    "text": "Tools run as the signed-in person. Every write waits for that person to approve it."
+  },
+  "itsd": {
+    "title": "IT Service Desk",
+    "subtitle": "How-to and known-error answers",
+    "badges": [
+      "Live",
+      "v9",
+      "IT"
+    ],
+    "text": "Tools run as the signed-in person. Every write waits for that person to approve it."
+  }
+}

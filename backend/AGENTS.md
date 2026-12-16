@@ -33,13 +33,17 @@ src/utinix/<layer>/
 Vault is built first, by hand, as the **reference layer**. Other layers copy its patterns, and
 reviewers compare generated code against it.
 
-## Walls the owners add when the dependency arrives
+## Dependency walls
 
-When Vault adds SQLAlchemy and when Cortex adds httpx, add these `forbidden` contracts to
-`pyproject.toml` in the same PR:
+Besides the layer, independence and `vault-internal` contracts, `pyproject.toml` already has:
 
-- only `utinix.vault` may import `sqlalchemy` or `psycopg`;
-- only `utinix.cortex` and `utinix.relay` may import `httpx`.
+- `httpx-only-cortex-relay`: only `utinix.cortex` and `utinix.relay` may import `httpx`;
+- `telemetry-only-pulse`: only `utinix.pulse` may import `opentelemetry` or `prometheus_client`.
+  Other layers use `logging.getLogger("utinix.<layer>")` with constant event names and
+  `ALLOWED_KEYS` extras, and `from utinix.pulse import span, record_span` for traces.
+
+One wall is still added by its owner when the dependency arrives: when Vault adds SQLAlchemy,
+add a `forbidden` contract in the same PR so only `utinix.vault` may import `sqlalchemy` or `psycopg`.
 
 ## Tests
 

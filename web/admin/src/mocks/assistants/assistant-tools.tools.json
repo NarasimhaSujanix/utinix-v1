@@ -1,0 +1,402 @@
+{
+  "tender": {
+    "items": [
+      {
+        "id": "read-billing-history",
+        "tool": "Read billing history",
+        "system": "SAP IS-U",
+        "systemLink": "/integrations/installed",
+        "kind": "Lookup",
+        "permission": "Always allowed",
+        "on": true
+      },
+      {
+        "id": "look-up-consumer",
+        "tool": "Look up consumer",
+        "system": "Meter data management",
+        "systemLink": "/integrations/installed",
+        "kind": "Lookup",
+        "permission": "Always allowed",
+        "on": true
+      },
+      {
+        "id": "create-ticket",
+        "tool": "Create ticket",
+        "system": "ServiceNow",
+        "systemLink": "/integrations/installed",
+        "kind": "Actions",
+        "permission": "Ask the user every time",
+        "on": false
+      },
+      {
+        "id": "save-draft-e-office",
+        "tool": "Save draft to e-Office",
+        "system": "NIC e-Office",
+        "systemLink": "/integrations/installed",
+        "kind": "Actions",
+        "permission": "Ask the user every time",
+        "on": false
+      },
+      {
+        "id": "send-sms",
+        "tool": "Send SMS",
+        "system": "SMS gateway",
+        "systemLink": "/integrations/installed",
+        "kind": "Actions",
+        "permission": "Ask the user every time",
+        "on": false
+      }
+    ],
+    "total": 5
+  },
+  "bhasha": {
+    "items": [
+      {
+        "id": "read-billing-history",
+        "tool": "Read billing history",
+        "system": "SAP IS-U",
+        "systemLink": "/integrations/installed",
+        "kind": "Lookup",
+        "permission": "Always allowed",
+        "on": true
+      },
+      {
+        "id": "look-up-consumer",
+        "tool": "Look up consumer",
+        "system": "Meter data management",
+        "systemLink": "/integrations/installed",
+        "kind": "Lookup",
+        "permission": "Always allowed",
+        "on": true
+      },
+      {
+        "id": "create-ticket",
+        "tool": "Create ticket",
+        "system": "ServiceNow",
+        "systemLink": "/integrations/installed",
+        "kind": "Actions",
+        "permission": "Ask the user every time",
+        "on": false
+      },
+      {
+        "id": "save-draft-e-office",
+        "tool": "Save draft to e-Office",
+        "system": "NIC e-Office",
+        "systemLink": "/integrations/installed",
+        "kind": "Actions",
+        "permission": "Ask the user every time",
+        "on": false
+      },
+      {
+        "id": "send-sms",
+        "tool": "Send SMS",
+        "system": "SMS gateway",
+        "systemLink": "/integrations/installed",
+        "kind": "Actions",
+        "permission": "Ask the user every time",
+        "on": false
+      }
+    ],
+    "total": 5
+  },
+  "sop": {
+    "items": [
+      {
+        "id": "read-billing-history",
+        "tool": "Read billing history",
+        "system": "SAP IS-U",
+        "systemLink": "/integrations/installed",
+        "kind": "Lookup",
+        "permission": "Always allowed",
+        "on": true
+      },
+      {
+        "id": "look-up-consumer",
+        "tool": "Look up consumer",
+        "system": "Meter data management",
+        "systemLink": "/integrations/installed",
+        "kind": "Lookup",
+        "permission": "Always allowed",
+        "on": true
+      },
+      {
+        "id": "create-ticket",
+        "tool": "Create ticket",
+        "system": "ServiceNow",
+        "systemLink": "/integrations/installed",
+        "kind": "Actions",
+        "permission": "Ask the user every time",
+        "on": false
+      },
+      {
+        "id": "save-draft-e-office",
+        "tool": "Save draft to e-Office",
+        "system": "NIC e-Office",
+        "systemLink": "/integrations/installed",
+        "kind": "Actions",
+        "permission": "Ask the user every time",
+        "on": false
+      },
+      {
+        "id": "send-sms",
+        "tool": "Send SMS",
+        "system": "SMS gateway",
+        "systemLink": "/integrations/installed",
+        "kind": "Actions",
+        "permission": "Ask the user every time",
+        "on": false
+      }
+    ],
+    "total": 5
+  },
+  "reg": {
+    "items": [
+      {
+        "id": "read-billing-history",
+        "tool": "Read billing history",
+        "system": "SAP IS-U",
+        "systemLink": "/integrations/installed",
+        "kind": "Lookup",
+        "permission": "Always allowed",
+        "on": true
+      },
+      {
+        "id": "look-up-consumer",
+        "tool": "Look up consumer",
+        "system": "Meter data management",
+        "systemLink": "/integrations/installed",
+        "kind": "Lookup",
+        "permission": "Always allowed",
+        "on": true
+      },
+      {
+        "id": "create-ticket",
+        "tool": "Create ticket",
+        "system": "ServiceNow",
+        "systemLink": "/integrations/installed",
+        "kind": "Actions",
+        "permission": "Ask the user every time",
+        "on": false
+      },
+      {
+        "id": "save-draft-e-office",
+        "tool": "Save draft to e-Office",
+        "system": "NIC e-Office",
+        "systemLink": "/integrations/installed",
+        "kind": "Actions",
+        "permission": "Ask the user every time",
+        "on": false
+      },
+      {
+        "id": "send-sms",
+        "tool": "Send SMS",
+        "system": "SMS gateway",
+        "systemLink": "/integrations/installed",
+        "kind": "Actions",
+        "permission": "Ask the user every time",
+        "on": false
+      }
+    ],
+    "total": 5
+  },
+  "outage": {
+    "items": [
+      {
+        "id": "read-billing-history",
+        "tool": "Read billing history",
+        "system": "SAP IS-U",
+        "systemLink": "/integrations/installed",
+        "kind": "Lookup",
+        "permission": "Always allowed",
+        "on": true
+      },
+      {
+        "id": "look-up-consumer",
+        "tool": "Look up consumer",
+        "system": "Meter data management",
+        "systemLink": "/integrations/installed",
+        "kind": "Lookup",
+        "permission": "Always allowed",
+        "on": true
+      },
+      {
+        "id": "create-ticket",
+        "tool": "Create ticket",
+        "system": "ServiceNow",
+        "systemLink": "/integrations/installed",
+        "kind": "Actions",
+        "permission": "Ask the user every time",
+        "on": false
+      },
+      {
+        "id": "save-draft-e-office",
+        "tool": "Save draft to e-Office",
+        "system": "NIC e-Office",
+        "systemLink": "/integrations/installed",
+        "kind": "Actions",
+        "permission": "Ask the user every time",
+        "on": false
+      },
+      {
+        "id": "send-sms",
+        "tool": "Send SMS",
+        "system": "SMS gateway",
+        "systemLink": "/integrations/installed",
+        "kind": "Actions",
+        "permission": "Ask the user every time",
+        "on": false
+      }
+    ],
+    "total": 5
+  },
+  "hr": {
+    "items": [
+      {
+        "id": "read-billing-history",
+        "tool": "Read billing history",
+        "system": "SAP IS-U",
+        "systemLink": "/integrations/installed",
+        "kind": "Lookup",
+        "permission": "Always allowed",
+        "on": true
+      },
+      {
+        "id": "look-up-consumer",
+        "tool": "Look up consumer",
+        "system": "Meter data management",
+        "systemLink": "/integrations/installed",
+        "kind": "Lookup",
+        "permission": "Always allowed",
+        "on": true
+      },
+      {
+        "id": "create-ticket",
+        "tool": "Create ticket",
+        "system": "ServiceNow",
+        "systemLink": "/integrations/installed",
+        "kind": "Actions",
+        "permission": "Ask the user every time",
+        "on": false
+      },
+      {
+        "id": "save-draft-e-office",
+        "tool": "Save draft to e-Office",
+        "system": "NIC e-Office",
+        "systemLink": "/integrations/installed",
+        "kind": "Actions",
+        "permission": "Ask the user every time",
+        "on": false
+      },
+      {
+        "id": "send-sms",
+        "tool": "Send SMS",
+        "system": "SMS gateway",
+        "systemLink": "/integrations/installed",
+        "kind": "Actions",
+        "permission": "Ask the user every time",
+        "on": false
+      }
+    ],
+    "total": 5
+  },
+  "bill": {
+    "items": [
+      {
+        "id": "read-billing-history",
+        "tool": "Read billing history",
+        "system": "SAP IS-U",
+        "systemLink": "/integrations/installed",
+        "kind": "Lookup",
+        "permission": "Always allowed",
+        "on": true
+      },
+      {
+        "id": "look-up-consumer",
+        "tool": "Look up consumer",
+        "system": "Meter data management",
+        "systemLink": "/integrations/installed",
+        "kind": "Lookup",
+        "permission": "Always allowed",
+        "on": true
+      },
+      {
+        "id": "create-ticket",
+        "tool": "Create ticket",
+        "system": "ServiceNow",
+        "systemLink": "/integrations/installed",
+        "kind": "Actions",
+        "permission": "Ask the user every time",
+        "on": false
+      },
+      {
+        "id": "save-draft-e-office",
+        "tool": "Save draft to e-Office",
+        "system": "NIC e-Office",
+        "systemLink": "/integrations/installed",
+        "kind": "Actions",
+        "permission": "Ask the user every time",
+        "on": false
+      },
+      {
+        "id": "send-sms",
+        "tool": "Send SMS",
+        "system": "SMS gateway",
+        "systemLink": "/integrations/installed",
+        "kind": "Actions",
+        "permission": "Ask the user every time",
+        "on": false
+      }
+    ],
+    "total": 5
+  },
+  "itsd": {
+    "items": [
+      {
+        "id": "read-billing-history",
+        "tool": "Read billing history",
+        "system": "SAP IS-U",
+        "systemLink": "/integrations/installed",
+        "kind": "Lookup",
+        "permission": "Always allowed",
+        "on": true
+      },
+      {
+        "id": "look-up-consumer",
+        "tool": "Look up consumer",
+        "system": "Meter data management",
+        "systemLink": "/integrations/installed",
+        "kind": "Lookup",
+        "permission": "Always allowed",
+        "on": true
+      },
+      {
+        "id": "create-ticket",
+        "tool": "Create ticket",
+        "system": "ServiceNow",
+        "systemLink": "/integrations/installed",
+        "kind": "Actions",
+        "permission": "Ask the user every time",
+        "on": true
+      },
+      {
+        "id": "save-draft-e-office",
+        "tool": "Save draft to e-Office",
+        "system": "NIC e-Office",
+        "systemLink": "/integrations/installed",
+        "kind": "Actions",
+        "permission": "Ask the user every time",
+        "on": false
+      },
+      {
+        "id": "send-sms",
+        "tool": "Send SMS",
+        "system": "SMS gateway",
+        "systemLink": "/integrations/installed",
+        "kind": "Actions",
+        "permission": "Ask the user every time",
+        "on": false
+      }
+    ],
+    "total": 5
+  }
+}

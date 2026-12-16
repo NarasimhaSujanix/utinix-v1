@@ -1,0 +1,160 @@
+# Vault schema design (all phases)
+
+Owner: Vault (Indra). Source: plan 03 §4.6–4.7 and §7, ADR 0006, 0013, 0014. Reference: the
+Verity-AI vault (12 migrations) for the job queue, request context, four-eyes and RLS patterns.
+
+This is the map. Tables marked **P0** are built now; the rest are built when their phase starts
+(AGENTS.md: current phase only). Each table's owning layer reviews its columns.
+
+## Rules for every table
+
+1. `id uuid` from `ops.uuid7()` (time-ordered); `org_id uuid NOT NULL`; `FORCE ROW LEVEL SECURITY`.
+2. The first token of every column comment is its privacy class: `PUB ORG PER CPI RST AUD`.
+   `tests/integration/test_knowledge_schema.py` fails on any column without one.
+3. Personal text is stored only masked (I-6). Repositories take `MaskedText`, never `str`.
+4. No raw user ids in logs or audit: audit uses an HMAC of the user id (`actor_hmac`).
+5. Fast-growing tables are range-partitioned by month (`message`, `gateway_request`,
+   `audit_event`), with a `DEFAULT` partition so an insert never fails for a missing month.
+6. Cross-database references are plain UUIDs, never foreign keys. Within the database, foreign
+   keys carry `org_id` (`(org_id, x_id)` → `UNIQUE (org_id, id)`), so no row points into another org.
+7. Expand/contract only: a merged migration is never edited.
+
+## Request context (set by Vault, per transaction, from Keystone's verified session)
+
+`ops.set_request_context(org, user, groups, roles)` sets `app.org_id`, `app.user_id`,
+`app.user_groups` (comma-joined) and `app.user_roles` with `is_local = true`, so they clear at
+commit. Nothing set means no org, no user, no groups: every policy returns zero rows (fail closed).
+Helpers: `ops.current_org()`, `ops.current_user_id()`, `ops.current_groups()`,
+`ops.has_role(text)`.
+
+## Roles
+
+| Role | Login | What it may do |
+|---|---|---|
+| `utinix_migrator` | migration job | owns everything |
+| `utinix_api` | API process | DML on `identity` (writes need `directory_sync` or an admin role in the request context), `conversation`, `assistant`, `governance`, `gateway`; `INSERT` on `ops.outbox`; `EXECUTE` on `retrieval.*`; **no** `SELECT` on `chunk` or `clause` |
+| `utinix_worker` | Lens, Relay workers | DML on `knowledge`, `storage`; the ingestion queue functions; outbox relay (`UPDATE` of delivery columns only); no chat tables |
+| `utinix_retrieval_owner` | no | owns `retrieval.search_chunks()`; reads `knowledge.chunk` |
+| `utinix_storage_guard` | no | owns `storage.bytes_releasable()`; reads key and hold columns of every org's `stored_object` |
+| `utinix_audit_writer` | API, worker | `INSERT` only on `utinix_audit.audit.*` |
+| `utinix_auditor` | console audit pages | `SELECT` only on `utinix_audit` |
+
+Admin roles (AD-US-17, seeded; values of `identity.role_assignment.role`):
+`platform_admin`, `security_admin`, `assistant_owner`, `knowledge_owner`, `budget_owner`,
+`auditor`, `member`. A platform admin grants any role; a security admin all but the two admin
+roles; nobody grants to themselves. Context-only roles (never assigned): `directory_sync`
+(Keystone's login and directory sync) and `scanner` (the upload scan job).
+
+## Database `utinix`
+
+### `ops` (P0): helpers, flags, leases, outbox
+
+| Table | Key columns | Notes |
+|---|---|---|
+| `feature_flag` | `key`, `enabled`, `owner`, `expires_at` | DoD 9: every flag has an owner and an expiry |
+| `job_lease` | `name`, `holder`, `expires_at` | one runner per periodic job (retention, reaper) |
+| `outbox` | `topic`, `payload jsonb`, `available_at`, `sent_at`, `attempts` | audit rows leave in the same transaction as the change, then a relay copies them to `utinix_audit` (ADR 0013) |
+
+### `identity` (P0): Keystone writes, everyone reads their org
+
+| Table | Key columns | Notes |
+|---|---|---|
+| `org` | `name`, `slug`, `release_gate_pct`, `second_approver_threshold` | plan 03 §4.6; no API write: settings change only by applying an approved ChangeRequest (I-9) |
+| `department` | `code`, `name` | |
+| `app_user` | `idp_subject`, `display_name` PER, `email` PER, `department_id`, `status` | unique `(org_id, idp_subject)`; never keyed by email |
+| `user_group` | `name`, `source` (`idp`/`local`), `external_id` | AD-US-28: IdP group claim → group |
+| `group_member` | `group_id`, `user_id`, `source` | |
+| `role_assignment` | `user_id`, `role`, `granted_by`, `expires_at` | role from the seeded list |
+| `access_template` | P1 (AD-US JML) | |
+
+### `knowledge` (P0): Lens and Relay write as `utinix_worker`; read only via `retrieval`
+
+Built in 0001–0002: `collection`, `document`, `document_version`, `clause`, `chunk`. Added now:
+
+| Table / column | Notes |
+|---|---|
+| `collection` + `description`, `status`, `owner_user_id`, `default_audience text[]` | AD-KN-01/02/10 wizard and access step |
+| `collection_source` | `kind` (`upload`, `smb`; P1 `sharepoint`, `web`), `config jsonb` without secrets, `enabled` |
+| `document` + `source_id`, `external_ref` | where the file came from |
+| `document_version` + `sha256`, `byte_size`, `mime_type`, `page_count`, `uploaded_by`, `approved_by`, `approved_at` | four-eyes: uploader never approves (Verity V0012) |
+| `chunk` + `page_start`, `page_end`, `section_path`, `bboxes jsonb` | source drawer (MR-14) highlights the quote |
+| `ingestion_job` | `status`, `attempts`, `run_after`, `locked_by`, `locked_at`, `error_code` | AD-KN-13 first-read pipeline; claim with `FOR UPDATE SKIP LOCKED`, heartbeat, backoff, stale-lock reaper (Verity V0005) |
+
+### `retrieval` (P0): functions only
+
+`search_chunks()` (ADR 0006). No tables, ever.
+
+### `storage` (P0): metadata for every object in SeaweedFS (ADR 0014)
+
+| Table | Key columns | Notes |
+|---|---|---|
+| `stored_object` | as ADR 0014: `bucket`, `object_key`, `sha256`, `size_bytes`, `sniffed_mime`, `scan_status` (`pending`, `clean`, `blocked`), `privacy_class`, `owner_kind` + `owner_id`, `retention_until`, `legal_hold`, `display_name` PER, `created_by`, `scanned_at`, `deleted_at` | keys are content-addressed, so one key can back rows in several orgs: bytes are deleted only when `storage.bytes_releasable()` says no row uses or holds them; only the `scanner` records a verdict |
+
+### `conversation` (P0): Weave writes; each user sees only their own
+
+| Table | Key columns | Notes |
+|---|---|---|
+| `chat` | `user_id`, `assistant_id`, `title` PER masked, `pinned`, `deleted_at` | |
+| `message` | `chat_id`, `user_id`, `role`, `text` PER/CPI masked, `status`, `refusal_reason`, `model`, `latency_ms`, `request_id` | monthly partitions; PK `(id, created_at)` |
+| `citation` | `message_id`, `chunk_id`, `document_version_id`, `clause_id`, `quote` ORG, `ordinal` | CH-32: the verified quote |
+| `feedback` | `message_id`, `user_id`, `rating`, `reason`, `comment` PER masked | CH-25/26 |
+| `user_preference` | `user_id`, `key`, `value jsonb` | SH-37 |
+| `block`, `source_ref`, `chat_share` (hashed token, I-10), `project`, `project_file`, `memory_item` | P1 | |
+
+### `assistant` (P0): assistants and Proof records
+
+| Table | Key columns | Notes |
+|---|---|---|
+| `assistant` | `slug`, `name`, `owner_user_id`, `status` | P0 has one, read-only (AD-AS-01) |
+| `assistant_version` | `assistant_id`, `version_no`, `config jsonb`, `status` | promotion = released |
+| `test_set` | `assistant_id`, `name`, `version`, `status`, `approved_by`, `case_count`, `object_id` | AD-PF-04 |
+| `eval_run` | `assistant_version_id`, `test_set_id`, `status`, `scores jsonb`, `started_at`, `finished_at` | AD-PF-06 |
+| `release_check` | `assistant_version_id`, `eval_run_id`, `gate_pct`, `result_pct`, `passed`, `change_request_id` | AD-AS-11: promote needs a passing check and a ChangeRequest |
+
+### `governance` (P0 core; registers later)
+
+| Table | Notes |
+|---|---|
+| `change_request` | plan 03 §4.7: `kind`, `target_ref`, `diff`, `proposer_id`, `reason`, `required`, `proof_run_id`, `status`, `expires_at`, `applied_at` |
+| `change_approval` | one row per approver; a trigger rejects the proposer (I-9) |
+| `policy_value` | `key`, `scope`, `value jsonb`, `version`, `applied_cr_id`; written only by applying a ChangeRequest |
+| `shield_decision` | AD-SF-11 decision log: rule, action, request id; no content |
+| `access_request`, `access_review`, `legal_hold`, `incident`, `purpose_register`, `risk_assessment`, `consent_notice`, `control` | P1–P4 (§10 compliance records) |
+
+### `gateway` (P0): Conduit
+
+| Table | Notes |
+|---|---|
+| `model_register` | AD-MD-01: alias, kind (`reason`, `embed`, `rerank`), served model, digest, status |
+| `model_route` | AD-GW-02: one read-only `general` route in P0 |
+| `gateway_request` | AD-GW-10: exactly `conduit.ports.GatewayRequestRecord`; monthly partitions; no content |
+| `budget`, `app_key` (hashed) | P1 |
+
+### `agent` (P3), `integration` (P1: connector, connection, sync_cursor; P4 channels)
+
+Not built yet. `StaffChannel` and `ConsumerChannel` stay separate tables (admin DNR-02);
+`GatewayRequest` and `AccessRequest` stay separate (admin DNR-01).
+
+## Database `utinix_audit` (P0): its own Alembic environment
+
+| Schema.table | Notes |
+|---|---|
+| `audit.audit_event` | `at`, `actor_hmac`, `action`, `object_type`, `object_id`, `outcome`, `request_id`, `details jsonb` (no content), `prev_hash`, `hash`; monthly partitions; a trigger chains each row to the previous one per org |
+| `audit.tool_call_audit` | CO-10: tool, arguments digest, outcome, latency |
+| `audit.chain_head` | last hash per org, for signed heads and verification |
+| `evidence.*` | P1: retention runs, time-sync checks, export manifests |
+
+`utinix_audit_writer` has `INSERT` only: no `UPDATE`, `DELETE` or `TRUNCATE`, so a tampered row
+breaks the chain and the verifier finds it.
+
+## Build order (one PR each, at most 400 lines)
+
+1. This document.
+2. `0003_ops_foundation`: helpers, `ops` tables, request context.
+3. `0004_identity`.
+4. `0005_storage`.
+5. `0006_knowledge_metadata` + `0007_ingestion_queue`.
+6. `0008_conversation` + `MaskedText` + chat and message repositories.
+7. `0009_assistant_governance`.
+8. `0010_gateway` + `GatewayRequestRepository` (Conduit's sink).
+9. `utinix_audit` environment + `AuditRepository`.

@@ -1,0 +1,61 @@
+{
+  "items": [
+    {
+      "id": "general",
+      "route": "general",
+      "primaryModel": "Reason",
+      "fallback": "Swift",
+      "used": "Default for assistants",
+      "traffic": "100%"
+    },
+    {
+      "id": "fast",
+      "route": "fast",
+      "primaryModel": "Swift",
+      "fallback": "Reason",
+      "used": "Short tasks, chat titles, routing",
+      "traffic": "100%"
+    },
+    {
+      "id": "vision",
+      "route": "vision",
+      "primaryModel": "Vision",
+      "fallback": "—",
+      "used": "Scans and photos",
+      "traffic": "100%"
+    },
+    {
+      "id": "embed",
+      "route": "embed",
+      "primaryModel": "Embed",
+      "fallback": "—",
+      "used": "Search indexing and queries",
+      "traffic": "100%"
+    },
+    {
+      "id": "rank",
+      "route": "rank",
+      "primaryModel": "Rank",
+      "fallback": "—",
+      "used": "Search re-ranking",
+      "traffic": "100%"
+    },
+    {
+      "id": "speech",
+      "route": "speech",
+      "primaryModel": "Bhasha",
+      "fallback": "Swift (text only)",
+      "used": "Voice and translation",
+      "traffic": "100%"
+    },
+    {
+      "id": "general-canary",
+      "route": "general-canary",
+      "primaryModel": "Reason v2.4-rc",
+      "fallback": "Reason v2.3",
+      "used": "Canary for IT-Platform group",
+      "traffic": "5%"
+    }
+  ],
+  "total": 7
+}

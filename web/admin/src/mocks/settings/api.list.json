@@ -1,0 +1,17 @@
+{
+  "items": [
+    {
+      "id": "https-siem-internal-hooks",
+      "webhook": "https://siem.internal/hooks/utinix",
+      "events": "guardrail.block, audit.*",
+      "status": "Active"
+    },
+    {
+      "id": "https-itsm-internal-hooks",
+      "webhook": "https://itsm.internal/hooks/ai",
+      "events": "alert.raise, connector.error",
+      "status": "Active"
+    }
+  ],
+  "total": 2
+}

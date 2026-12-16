@@ -1,0 +1,131 @@
+{
+  "wf1": {
+    "items": [
+      {
+        "id": "w-1046",
+        "run": "W-1046",
+        "runLink": "/wfrun/W-1046",
+        "started": "Today 10:12",
+        "started2": "Consumer portal · APP/26/8812",
+        "due": "Dec 18",
+        "status": "Waiting for approval"
+      },
+      {
+        "id": "w-1042",
+        "run": "W-1042",
+        "runLink": "/wfrun/W-1042",
+        "started": "Dec 12 15:20",
+        "started2": "Workspace form · Rina Mondal",
+        "due": "Dec 21",
+        "status": "Completed"
+      },
+      {
+        "id": "w-1039",
+        "run": "W-1039",
+        "runLink": "/wfrun/W-1039",
+        "started": "Dec 10 11:30",
+        "started2": "Consumer portal · APP/26/8790",
+        "due": "Dec 19",
+        "status": "Completed"
+      }
+    ],
+    "total": 3
+  },
+  "wf2": {
+    "items": [
+      {
+        "id": "w-1045",
+        "run": "W-1045",
+        "runLink": "/wfrun/W-1045",
+        "started": "Today 09:40",
+        "started2": "Call centre · CMP-55120",
+        "due": "Dec 17",
+        "status": "Waiting for input"
+      },
+      {
+        "id": "w-1040",
+        "run": "W-1040",
+        "runLink": "/wfrun/W-1040",
+        "started": "Dec 11 12:05",
+        "started2": "Consumer portal · CMP-55031",
+        "due": "—",
+        "status": "Stopped by guardrail"
+      }
+    ],
+    "total": 2
+  },
+  "wf3": {
+    "items": [
+      {
+        "id": "w-1043",
+        "run": "W-1043",
+        "runLink": "/wfrun/W-1043",
+        "started": "Dec 1 08:00",
+        "started2": "Schedule",
+        "due": "Dec 20",
+        "status": "Running"
+      }
+    ],
+    "total": 1
+  },
+  "wf5": {
+    "items": [
+      {
+        "id": "w-1038",
+        "run": "W-1038",
+        "runLink": "/wfrun/W-1038",
+        "started": "Dec 9 10:00",
+        "started2": "Collection · Tender documents",
+        "due": "Dec 16",
+        "status": "Waiting for input"
+      }
+    ],
+    "total": 1
+  },
+  "wf6": {
+    "items": [
+      {
+        "id": "w-1041",
+        "run": "W-1041",
+        "runLink": "/wfrun/W-1041",
+        "started": "Yesterday 18:00",
+        "started2": "Schedule",
+        "due": "Dec 15",
+        "status": "Failed"
+      }
+    ],
+    "total": 1
+  },
+  "wf4": {
+    "items": [
+      {
+        "id": "w-1044",
+        "run": "W-1044",
+        "runLink": "/wfrun/W-1044",
+        "started": "Nov 14",
+        "started2": "e-Office · RTI/2026/431",
+        "due": "Today",
+        "status": "Overdue"
+      }
+    ],
+    "total": 1
+  },
+  "wf7": {
+    "items": [
+      {
+        "id": "row-1",
+        "run": "No runs yet. Use Test run on the Builder tab."
+      }
+    ],
+    "total": 1
+  },
+  "wf8": {
+    "items": [
+      {
+        "id": "row-1",
+        "run": "No runs yet. Use Test run on the Builder tab."
+      }
+    ],
+    "total": 1
+  }
+}

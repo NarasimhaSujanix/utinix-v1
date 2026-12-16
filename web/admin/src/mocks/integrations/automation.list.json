@@ -1,0 +1,45 @@
+{
+  "items": [
+    {
+      "id": "discom-vendor-portal",
+      "portal": "Discom vendor portal",
+      "flow": "Download monthly vendor bills",
+      "ladderLevel": 3,
+      "runs": "128",
+      "success": "99%",
+      "approverPerson": "Vikram Rao",
+      "status": "Running"
+    },
+    {
+      "id": "state-e-procurement-portal",
+      "portal": "State e-procurement portal",
+      "flow": "Fetch new tender corrigenda",
+      "ladderLevel": 4,
+      "runs": "412",
+      "success": "97%",
+      "approverPerson": "Vikram Rao",
+      "status": "Running"
+    },
+    {
+      "id": "regulator-e-filing-portal",
+      "portal": "Regulator e-filing portal",
+      "flow": "Check filing status",
+      "ladderLevel": 2,
+      "runs": "18",
+      "success": "100%",
+      "approverPerson": "Priya Sen",
+      "status": "Supervised"
+    },
+    {
+      "id": "legacy-hr-leave-portal",
+      "portal": "Legacy HR leave portal",
+      "flow": "Draft leave application",
+      "ladderLevel": 1,
+      "runs": "0",
+      "success": "—",
+      "approverPerson": "Imran Sheikh",
+      "status": "Procedure written"
+    }
+  ],
+  "total": 4
+}

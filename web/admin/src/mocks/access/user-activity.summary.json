@@ -1,0 +1,167 @@
+{
+  "u15": {
+    "title": "Bikash Mahato",
+    "subtitle": "bikash.mahato@contract.utility.example · Operations · Sub-division 7",
+    "items": [
+      {
+        "label": "Invited",
+        "status": "Local account",
+        "person": "Bikash Mahato"
+      }
+    ]
+  },
+  "u13": {
+    "title": "Sunil Pradhan",
+    "subtitle": "sunil.pradhan@contract.utility.example · Commercial · Division 4",
+    "items": [
+      {
+        "label": "Active",
+        "status": "Local account",
+        "person": "Sunil Pradhan"
+      }
+    ]
+  },
+  "u14": {
+    "title": "Deepa Nayak",
+    "subtitle": "deepa.nayak@contract.utility.example · Regulatory · Corporate office",
+    "items": [
+      {
+        "label": "Active",
+        "status": "Local account",
+        "person": "Deepa Nayak"
+      }
+    ]
+  },
+  "u10": {
+    "title": "Tapas Dutta",
+    "subtitle": "tapas.dutta@utility.example · Operations · Sub-division 7",
+    "items": [
+      {
+        "label": "Active",
+        "status": "Directory",
+        "person": "Tapas Dutta"
+      }
+    ]
+  },
+  "u11": {
+    "title": "Kavita Iyer",
+    "subtitle": "kavita.iyer@utility.example · Vigilance · Corporate office",
+    "items": [
+      {
+        "label": "Active",
+        "status": "Directory",
+        "person": "Kavita Iyer"
+      }
+    ]
+  },
+  "u12": {
+    "title": "Rahul Verma",
+    "subtitle": "rahul.verma@utility.example · IT · Corporate office",
+    "items": [
+      {
+        "label": "Active",
+        "status": "Directory",
+        "person": "Rahul Verma"
+      }
+    ]
+  },
+  "u6": {
+    "title": "Imran Sheikh",
+    "subtitle": "imran.sheikh@utility.example · HR · Corporate office",
+    "items": [
+      {
+        "label": "Active",
+        "status": "Directory",
+        "person": "Imran Sheikh"
+      }
+    ]
+  },
+  "u9": {
+    "title": "Meera Pillai",
+    "subtitle": "meera.pillai@utility.example · Customer Care · Call centre",
+    "items": [
+      {
+        "label": "Active",
+        "status": "Directory",
+        "person": "Meera Pillai"
+      }
+    ]
+  },
+  "u1": {
+    "title": "Priya Sen",
+    "subtitle": "priya.sen@utility.example · Commercial · Corporate office",
+    "items": [
+      {
+        "label": "Active",
+        "status": "Directory",
+        "person": "Priya Sen"
+      }
+    ]
+  },
+  "u2": {
+    "title": "Arjun Kumar",
+    "subtitle": "arjun.kumar@utility.example · IT · Corporate office",
+    "items": [
+      {
+        "label": "Active",
+        "status": "Directory",
+        "person": "Arjun Kumar"
+      }
+    ]
+  },
+  "u8": {
+    "title": "Vikram Rao",
+    "subtitle": "vikram.rao@utility.example · Finance · Corporate office",
+    "items": [
+      {
+        "label": "Active",
+        "status": "Directory",
+        "person": "Vikram Rao"
+      }
+    ]
+  },
+  "u7": {
+    "title": "Ananya Ghosh",
+    "subtitle": "ananya.ghosh@utility.example · Commercial · Division 4",
+    "items": [
+      {
+        "label": "Active",
+        "status": "Directory",
+        "person": "Ananya Ghosh"
+      }
+    ]
+  },
+  "u5": {
+    "title": "Neha Bose",
+    "subtitle": "neha.bose@utility.example · Legal · Corporate office",
+    "items": [
+      {
+        "label": "Suspended",
+        "status": "Directory",
+        "person": "Neha Bose"
+      }
+    ]
+  },
+  "u4": {
+    "title": "Sourav Das",
+    "subtitle": "sourav.das@utility.example · Operations · Division 2",
+    "items": [
+      {
+        "label": "Invited",
+        "status": "Directory",
+        "person": "Sourav Das"
+      }
+    ]
+  },
+  "u3": {
+    "title": "Rina Mondal",
+    "subtitle": "rina.mondal@utility.example · Revenue · Circle 2",
+    "items": [
+      {
+        "label": "Active",
+        "status": "Directory",
+        "person": "Rina Mondal"
+      }
+    ]
+  }
+}

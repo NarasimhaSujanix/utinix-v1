@@ -1,0 +1,76 @@
+{
+  "items": [
+    {
+      "id": "priya-sen",
+      "person": "Priya Sen",
+      "app": "Web workspace",
+      "device": "Managed laptop",
+      "network": "Office network",
+      "place": "Kolkata",
+      "for": "2h",
+      "risk": "Low"
+    },
+    {
+      "id": "ananya-ghosh",
+      "person": "Ananya Ghosh",
+      "app": "Mobile app",
+      "device": "Work profile · Android",
+      "network": "Mobile data",
+      "place": "Howrah",
+      "for": "35m",
+      "risk": "Low"
+    },
+    {
+      "id": "sunil-pradhan",
+      "person": "Sunil Pradhan",
+      "app": "Web workspace",
+      "device": "Unmanaged PC",
+      "network": "VPN",
+      "place": "Bhubaneswar",
+      "for": "1h",
+      "risk": "Medium"
+    },
+    {
+      "id": "meera-pillai",
+      "person": "Meera Pillai",
+      "app": "Web workspace",
+      "device": "Thin client",
+      "network": "Call-centre network",
+      "place": "Kolkata",
+      "for": "5h",
+      "risk": "Low"
+    },
+    {
+      "id": "rahul-verma",
+      "person": "Rahul Verma",
+      "app": "Admin console",
+      "device": "Managed laptop · security key",
+      "network": "Office network",
+      "place": "Kolkata",
+      "for": "20m",
+      "risk": "Low"
+    },
+    {
+      "id": "ajay-kulkarni",
+      "person": "Ajay Kulkarni",
+      "personNote": "Vendor",
+      "app": "Vendor portal",
+      "device": "Unmanaged laptop",
+      "network": "Internet",
+      "place": "Pune",
+      "for": "12m",
+      "risk": "Medium"
+    },
+    {
+      "id": "deepa-nayak",
+      "person": "Deepa Nayak",
+      "app": "Web workspace",
+      "device": "Personal laptop",
+      "network": "Internet",
+      "place": "Singapore",
+      "for": "3m",
+      "risk": "High"
+    }
+  ],
+  "total": 7
+}

@@ -1,0 +1,68 @@
+{
+  "items": [
+    {
+      "id": "svc-agent-ag2",
+      "account": "svc-agent-ag2",
+      "used": "Agent · Exception queue triage",
+      "owner": "Priya Sen",
+      "canDo": "Billing DB (read), Exception queue (assign)",
+      "credential": "Certificate",
+      "rotate": "Mar 2027",
+      "lastUsed": "Today"
+    },
+    {
+      "id": "svc-agent-ag4",
+      "account": "svc-agent-ag4",
+      "used": "Agent · Monthly MIS pack",
+      "owner": "Priya Sen",
+      "canDo": "Billing DB (read), Project files",
+      "credential": "Certificate",
+      "rotate": "Mar 2027",
+      "lastUsed": "Dec 2"
+    },
+    {
+      "id": "svc-utinix-read",
+      "account": "svc-utinix-read",
+      "used": "File share reader",
+      "owner": "Arjun Kumar",
+      "canDo": "File shares (read)",
+      "credential": "Password in vault",
+      "rotate": "Jan 15",
+      "rotateTrend": "down",
+      "lastUsed": "3 min ago"
+    },
+    {
+      "id": "sp-utinix-sharepoint",
+      "account": "sp-utinix-sharepoint",
+      "used": "SharePoint connector",
+      "owner": "Arjun Kumar",
+      "canDo": "Sites.Selected (read)",
+      "credential": "Certificate",
+      "rotate": "Aug 2027",
+      "lastUsed": "1 min ago"
+    },
+    {
+      "id": "sa-gdrive-reader",
+      "account": "sa-gdrive-reader",
+      "used": "Google Drive connector",
+      "owner": "Arjun Kumar",
+      "canDo": "drive.readonly",
+      "credential": "Key in vault",
+      "rotate": "Dec 2027",
+      "rotateTrend": "down",
+      "lastUsed": "5 min ago"
+    },
+    {
+      "id": "api-hrms-sync",
+      "account": "api-hrms-sync",
+      "used": "HRMS lifecycle feed",
+      "owner": "Rahul Verma",
+      "canDo": "Admin API: users (write)",
+      "credential": "API key",
+      "rotate": "Dec 20",
+      "rotateTrend": "down",
+      "lastUsed": "Today 01:00"
+    }
+  ],
+  "total": 6
+}

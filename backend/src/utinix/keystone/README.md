@@ -1,0 +1,54 @@
+# Keystone (`backend/src/utinix/keystone`)
+
+Owner: **Rajesh** · Team: `@SujanixPvtLtd/keystone` · Co-owns `audit/` and `docs/threat-model/`
+
+Answers "who is this user, and which groups are they in?" Everything downstream trusts only what
+Keystone returns. Keycloak brokers the utility's AD/LDAP (run via its Operator once k3s is in place, later;
+ADR 0003); the browser never sees a token: the API is a backend-for-frontend with an HttpOnly
+session cookie.
+
+## Where you work
+
+- `keystone/`: OIDC authorization code + PKCE, BFF session, `current_user()`, group mapping.
+- Keycloak realm config (exported, in `deploy/` with Bedrock; the folder for it is created when it lands).
+- Never: accept a user id or group from a request body, query or header set by the client.
+
+## Ports you offer
+
+| Port | Used by |
+|---|---|
+| `current_user() -> Principal{user_id, groups, department}` (FastAPI dependency) | every API route |
+| `require_role(...)` for admin routes | Weave (api), Joel's admin API |
+| `/auth/login`, `/auth/callback`, `/auth/logout` | Converse chat and admin |
+
+## P0 scope
+
+- **SH-13** SSO sign-in/out (backend); **AD-SH-01** console sign-in: MFA, FIDO2 for admins, 30-min idle
+- **AD-US-17** Admin roles (seeded); **AD-US-28** Directory and SSO (one OIDC provider, group mapping)
+- Cookie `__Host-utinix_session`: HttpOnly, Secure, SameSite=Strict; CSRF protection on mutations
+- Test users per group: `hr-all-staff`, `commercial-staff`, one in both, one platform admin
+- Groups come only from the directory sync; unknown groups map to nothing
+
+## P0 build order
+
+| Day | Build |
+|---|---|
+| 2 | Keycloak realm with groups claim; BFF login (PKCE), session cookie, `current_user()` |
+| 3–4 | Role checks; test users per group; session expiry and idle timeout |
+| 5–6 | Contract test: any `user_id` in body or query is ignored (I-2) |
+| 8–9 | Threat model for browser → API with Kartick; Playwright storage check with Ajith (I-3) |
+
+## Invariants you own
+
+I-2 (identity only from the verified session), I-3 with the web team (no tokens in browser storage).
+
+## Done for P0
+
+The demo signs in a staff user and an admin through the utility SSO; a commercial-only user cannot see
+HR content (leak suite 0); no token is readable from JavaScript.
+
+## First tasks
+
+1. ADR 0011: Keycloak, OIDC + PKCE, BFF session cookie (verify token exchange RFC 8693 support for P3).
+2. `keystone/ports.py` with `Principal` resolution + a fake that other layers use in tests.
+3. Ask the utility (via the PM) for an AD/LDAP service account; start with a local Keycloak user store.

@@ -1,0 +1,25 @@
+# The repo copy sends nothing off the box: alerts show in Grafana and at 127.0.0.1:19093.
+# `make pulse-up` renders the copy Alertmanager reads (utinix.pulse.alerting): if this machine has
+# ~/.config/utinix/alerting.env, the default receiver becomes `email` through the utility's SMTP
+# relay. Settings and the password stay outside the repo. See deploy/pulse/README.md#alert-email.
+route:
+  receiver: local
+  group_by: [alertname, severity]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    - matchers: [alertname="Watchdog"]
+      receiver: local
+      repeat_interval: 1h
+    - matchers: [severity="none"]
+      receiver: local
+
+receivers:
+  - name: local
+
+inhibit_rules:
+  - source_matchers: [alertname="MemoryFloorCritical"]
+    target_matchers: [alertname="MemoryFloorWarning"]
+  - source_matchers: [alertname="ModelServerDown"]
+    target_matchers: [alertname=~"AnswerErrorBudgetBurn.*|FirstTokenSlowBurn.*"]

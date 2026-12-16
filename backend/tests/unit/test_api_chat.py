@@ -1,0 +1,222 @@
+"""The chat endpoint end to end on fakes: Weave over the real adapters, every event on the wire
+checked against contracts/sse/events.schema.json."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Collection, Mapping
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any, cast
+from uuid import UUID, uuid4
+
+import httpx
+import jsonschema
+import pytest
+import yaml
+
+from utinix.api.app import create_app
+from utinix.api.dev_identity import Principal, dev_principal_from_env
+from utinix.api.wiring import ChatServices, ManifestSources, Source, UtcClock, as_of_time
+from utinix.conduit.fakes import FakeGateway
+from utinix.cortex.fakes import FakeChatModel, FakeEmbedder, FakeReranker
+from utinix.vault.fakes import FakeChunk, FakeRetrieval
+
+REPO = Path(__file__).resolve().parents[3]
+EVENTS = json.loads((REPO / "contracts/sse/events.schema.json").read_text(encoding="utf-8"))
+ORG = uuid4()
+VERSION = uuid4()
+DOCUMENT = uuid4()
+CHUNK = uuid4()
+TEXT = (
+    "Clause 4.2. The penalty for meter tampering is three times the assessed energy charge "
+    "for the period of tampering."
+)
+QUESTION = "What is the penalty for meter tampering"
+LANE = json.dumps({"lane": "policy", "as_of": None})
+
+
+def answer(
+    quote: str = "The penalty for meter tampering is three times the assessed energy charge",
+) -> str:
+    return json.dumps(
+        {
+            "verdict": {
+                "kind": "answered",
+                "quotes": [{"chunk_id": "S1", "text": quote}],
+                "answer": "Three times the assessed energy charge [1].",
+                "refs": [1],
+            }
+        }
+    )
+
+
+class Sources:
+    def __init__(self, known: Mapping[UUID, Source]) -> None:
+        self.known = known
+
+    async def describe(self, version_ids: Collection[UUID]) -> Mapping[UUID, Source]:
+        return {v: self.known[v] for v in version_ids if v in self.known}
+
+
+async def services(
+    *replies: str,
+    groups: frozenset[str] = frozenset({"billing"}),
+    principal: bool = True,
+    known: bool = True,
+) -> ChatServices:
+    embedder = FakeEmbedder()
+    [vector] = await embedder.embed([TEXT], kind="document")
+    chunk = FakeChunk(
+        chunk_id=CHUNK,
+        org_id=ORG,
+        document_version_id=VERSION,
+        content=TEXT,
+        embedding=vector,
+        audience=frozenset({"billing"}),
+        status="effective",
+        valid_from=datetime.now(UTC) - timedelta(days=30),
+    )
+    return ChatServices(
+        principal=Principal("user-1", ORG, groups) if principal else None,
+        gateway=FakeGateway(model=FakeChatModel(script=list(replies))),
+        retrieval=FakeRetrieval(chunks=[chunk]),
+        embedder=embedder,
+        reranker=FakeReranker(),
+        sources=Sources({VERSION: Source(DOCUMENT, "Supply Code 2024")} if known else {}),
+        hmac_key=b"k" * 32,
+    )
+
+
+async def post(
+    chat: ChatServices | None, body: object, chat_id: str | None = None
+) -> httpx.Response:
+    transport = httpx.ASGITransport(app=create_app(chat))
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        return await client.post(
+            f"/api/v1/chats/{chat_id or uuid4()}/messages",
+            content=json.dumps(body),
+            headers={"Content-Type": "application/json"},
+        )
+
+
+def events(response: httpx.Response) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for frame in response.text.strip().split("\n\n"):
+        fields = dict(line.split(": ", 1) for line in frame.splitlines())
+        event = cast("dict[str, Any]", json.loads(fields["data"]))
+        assert fields["event"] == event["type"]
+        assert fields["id"] == str(event["seq"])
+        jsonschema.validate(event, EVENTS)
+        out.append(event)
+    return out
+
+
+async def test_a_grounded_answer_streams_text_then_a_verified_citation() -> None:
+    response = await post(await services(LANE, answer()), {"content": QUESTION})
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    got = events(response)
+    assert [e["type"] for e in got] == [
+        "message.started",
+        "text.delta",
+        "citation",
+        "message.completed",
+    ]
+    citation = got[2]
+    assert citation["title"] == "Supply Code 2024"
+    assert citation["document_version_id"] == str(VERSION)
+    assert citation["quote"] in TEXT
+    assert got[-1]["outcome"] == "answered"
+
+
+async def test_a_quote_not_in_the_source_is_refused_after_one_retry() -> None:
+    made_up = answer("The penalty is a fine of ten thousand rupees")
+    response = await post(await services(LANE, made_up, made_up), {"content": QUESTION})
+    got = events(response)
+    assert [e["type"] for e in got] == ["message.started", "message.completed"]
+    assert got[-1]["outcome"] == "refused"
+    assert got[-1]["refusal_type"] == "not_found"
+
+
+async def test_a_caller_outside_the_audience_gets_no_evidence() -> None:
+    chat = await services(LANE, answer(), groups=frozenset({"hr"}))
+    got = events(await post(chat, {"content": QUESTION}))
+    assert got[-1]["refusal_type"] == "not_found"
+    assert all(e["type"] != "citation" for e in got)
+
+
+async def test_a_chunk_without_provenance_never_reaches_the_model() -> None:
+    chat = await services(LANE, answer(), known=False)
+    got = events(await post(chat, {"content": QUESTION}))
+    assert got[-1]["refusal_type"] == "not_found"
+    gateway = cast("FakeGateway", chat.gateway)
+    assert len(gateway.calls) == 1  # the lane call only; no generation
+
+
+async def test_small_talk_is_out_of_scope_without_retrieval() -> None:
+    lane = json.dumps({"lane": "chit_chat", "as_of": None})
+    got = events(await post(await services(lane), {"content": "hello"}))
+    assert got[-1]["refusal_type"] == "out_of_scope"
+
+
+async def test_an_unreadable_lane_reply_falls_back_to_the_grounded_lane() -> None:
+    got = events(await post(await services("not json", answer()), {"content": QUESTION}))
+    assert got[-1]["outcome"] == "answered"
+
+
+@pytest.mark.parametrize(
+    ("chat", "body", "chat_id", "status", "code"),
+    [
+        ("none", {"content": "x"}, None, 503, "chat_unavailable"),
+        ("anonymous", {"content": "x"}, None, 401, "unauthenticated"),
+        ("ok", {"content": ""}, None, 400, "invalid_request"),
+        ("ok", {"content": "x", "user_id": "someone"}, None, 400, "invalid_request"),
+        ("ok", {"content": "x"}, "not-a-uuid", 400, "invalid_request"),
+    ],
+)
+async def test_problems_are_problem_json(
+    chat: str, body: object, chat_id: str | None, status: int, code: str
+) -> None:
+    built = None if chat == "none" else await services(principal=chat != "anonymous")
+    response = await post(built, body, chat_id)
+    assert response.status_code == status
+    assert response.headers["content-type"] == "application/problem+json"
+    assert response.json()["code"] == code
+
+
+def test_the_endpoint_is_in_the_contract() -> None:
+    spec = yaml.safe_load((REPO / "contracts/openapi/chat.yaml").read_text(encoding="utf-8"))
+    operation = spec["paths"]["/api/v1/chats/{chat_id}/messages"]["post"]
+    assert operation["operationId"] == "postChatMessage"
+    assert set(operation["responses"]) == {"200", "400", "401", "503"}
+
+
+def test_as_of_reads_dates_as_the_end_of_that_day() -> None:
+    assert as_of_time("2024-03-31", UtcClock()) == datetime(2024, 3, 31, 23, 59, 59, 999999, UTC)
+    assert as_of_time("garbage", UtcClock()).tzinfo is not None
+
+
+async def test_manifest_sources_fail_closed(tmp_path: Path) -> None:
+    path = tmp_path / "sources.json"
+    assert await ManifestSources(path).describe({VERSION}) == {}
+    path.write_text(json.dumps({str(VERSION): {"document_id": str(DOCUMENT), "title": "T"}}))
+    assert await ManifestSources(path).describe({VERSION, uuid4()}) == {
+        VERSION: Source(DOCUMENT, "T")
+    }
+
+
+def test_dev_identity_is_off_unless_asked_and_complete() -> None:
+    assert dev_principal_from_env({}) is None
+    with pytest.raises(ValueError, match="needs"):
+        dev_principal_from_env({"UTINIX_DEV_IDENTITY": "1", "UTINIX_DEV_USER": "u"})
+    principal = dev_principal_from_env(
+        {
+            "UTINIX_DEV_IDENTITY": "1",
+            "UTINIX_DEV_USER": "u",
+            "UTINIX_DEV_ORG_ID": str(ORG),
+            "UTINIX_DEV_GROUPS": "billing, hr",
+        }
+    )
+    assert principal is not None
+    assert principal.groups == frozenset({"billing", "hr"})

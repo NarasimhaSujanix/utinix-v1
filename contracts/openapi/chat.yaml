@@ -23,6 +23,62 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Health"
+  /api/v1/chats/{chat_id}/messages:
+    post:
+      operationId: postChatMessage
+      summary: Ask a question in a chat; the answer streams back as server-sent events
+      description: |
+        Runs one grounded answer (CH-32) and streams the events in
+        contracts/sse/events.schema.json: message.started first, message.completed last,
+        text.delta and citation events only after every quote is verified (I-4).
+        Identity comes from the session (I-2); retrieval is filtered by the caller's groups in
+        SQL (I-5). P0: the chat and its messages are not stored yet, and the server does not
+        keep a replay buffer, so Last-Event-ID is not honoured.
+      parameters:
+        - name: chat_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema:
+            type: string
+            maxLength: 128
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewMessage"
+      responses:
+        "200":
+          description: The answer, as a stream of SSE events (one JSON object per `data:` line)
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: Events validated by contracts/sse/events.schema.json
+        "400":
+          description: The chat id or the body is not valid
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          description: No valid session
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: Chat is not configured on this server
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
 components:
   securitySchemes:
     session:
@@ -41,6 +97,16 @@ components:
           enum: [ok]
         version:
           type: string
+    NewMessage:
+      type: object
+      additionalProperties: false
+      required: [content]
+      properties:
+        content:
+          type: string
+          minLength: 1
+          maxLength: 4000
+          description: The question. Never logged (I-1).
     Problem:
       type: object
       description: RFC 9457 problem details with a stable machine-readable code

@@ -1,0 +1,100 @@
+# The one hub. Traces arrive over OTLP from the app; logs are tailed from the app's JSON-lines
+# files. Both pass a second allowlist (redaction) before storage: defence in depth for I-1.
+# The allowed_keys list must contain utinix.pulse.attributes.ALLOWED_KEYS (a test checks it).
+extensions:
+  health_check: {endpoint: 127.0.0.1:13133}
+  file_storage: {directory: /var/lib/otelcol, create_directory: true}
+
+receivers:
+  otlp:
+    protocols:
+      grpc: {endpoint: 127.0.0.1:14317}
+      http: {endpoint: 127.0.0.1:14318}
+  filelog:
+    include: [/var/log/utinix/*.jsonl*]   # rotated files too; fingerprints stop duplicates
+    start_at: beginning
+    storage: file_storage
+    include_file_name: false
+    operators:
+      - type: json_parser
+        timestamp: {parse_from: attributes.ts, layout_type: gotime, layout: "2006-01-02T15:04:05.000Z07:00"}
+        severity: {parse_from: attributes.level}
+      - type: trace_parser
+        trace_id: {parse_from: attributes.trace_id}
+        span_id: {parse_from: attributes.span_id}
+      - type: move
+        from: attributes.event
+        to: body
+      - type: move
+        from: attributes.service
+        to: resource["service.name"]
+      - type: remove
+        field: attributes.ts
+      - type: remove
+        if: 'attributes.trace_id != nil'
+        field: attributes.trace_id
+      - type: remove
+        if: 'attributes.span_id != nil'
+        field: attributes.span_id
+
+processors:
+  memory_limiter: {check_interval: 1s, limit_mib: 300, spike_limit_mib: 60}
+  batch: {timeout: 2s, send_batch_size: 1024}
+  redaction:
+    allow_all_keys: false
+    allowed_keys:
+      - logger
+      - level
+      - service.name
+      - service.version
+      - http.route
+      - http.request.method
+      - http.response.status_code
+      - error.type
+      - exception.frames
+      - gen_ai.operation.name
+      - gen_ai.request.model
+      - gen_ai.usage.input_tokens
+      - gen_ai.usage.output_tokens
+      - utinix.alias
+      - utinix.outcome
+      - utinix.items
+      - utinix.first_token_ms
+      - utinix.latency_ms
+      - utinix.retry_after_s
+      - utinix.duration_ms
+      - utinix.answer.outcome
+      - utinix.citation.result
+      - utinix.lane
+    blocked_values:
+      - '\b\d{4}\s?\d{4}\s?\d{4}\b'            # Aadhaar-shaped
+      - '\b[6-9]\d{9}\b'                       # Indian mobile
+      - '[\w.+-]+@[\w-]+\.[\w.-]+'             # email
+    summary: silent
+
+exporters:
+  otlp/tempo:
+    endpoint: 127.0.0.1:14417
+    tls: {insecure: true}
+  otlphttp/loki:
+    endpoint: http://127.0.0.1:13100/otlp
+    tls: {insecure: true}
+
+service:
+  extensions: [health_check, file_storage]
+  telemetry:
+    metrics:
+      level: normal
+      readers:
+        - pull:
+            exporter:
+              prometheus: {host: 127.0.0.1, port: 18888, without_scope_info: true}
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, redaction, batch]
+      exporters: [otlp/tempo]
+    logs:
+      receivers: [filelog]
+      processors: [memory_limiter, redaction, batch]
+      exporters: [otlphttp/loki]

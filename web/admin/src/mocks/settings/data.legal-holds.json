@@ -1,0 +1,19 @@
+{
+  "items": [
+    {
+      "id": "vigilance-case-v-2026",
+      "hold": "Vigilance case V-2026-118",
+      "covers": "3 users",
+      "since": "Nov 14",
+      "requested": "Kavita Iyer"
+    },
+    {
+      "id": "tender-dispute-td-77",
+      "hold": "Tender dispute TD-77",
+      "covers": "Procurement-CO",
+      "since": "Oct 2",
+      "requested": "Neha Bose"
+    }
+  ],
+  "total": 2
+}

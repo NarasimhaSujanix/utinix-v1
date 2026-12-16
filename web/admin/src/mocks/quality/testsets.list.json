@@ -1,0 +1,59 @@
+{
+  "items": [
+    {
+      "id": "hr-policy-core",
+      "testSet": "HR Policy – core",
+      "assistant": "HR Policy Assistant",
+      "questions": "240",
+      "approved": "Imran Sheikh",
+      "updated": "Dec 2",
+      "status": "Approved"
+    },
+    {
+      "id": "regulatory-tariff-supply-code",
+      "testSet": "Regulatory – tariff and supply code",
+      "assistant": "Regulatory Library",
+      "questions": "310",
+      "approved": "Priya Sen",
+      "updated": "Nov 28",
+      "status": "Approved"
+    },
+    {
+      "id": "safety-permits-isolation",
+      "testSet": "Safety – permits and isolation",
+      "assistant": "Safety and SOP Search",
+      "questions": "180",
+      "approved": "Tapas Dutta",
+      "updated": "Dec 5",
+      "status": "Approved"
+    },
+    {
+      "id": "bill-explainer-disputes",
+      "testSet": "Bill Explainer – disputes",
+      "assistant": "Bill Explainer",
+      "questions": "150",
+      "approved": "Priya Sen",
+      "updated": "Dec 9",
+      "status": "Approved"
+    },
+    {
+      "id": "tender-rfp-questions",
+      "testSet": "Tender – RFP questions",
+      "assistant": "Tender and Bid Assistant",
+      "questions": "120",
+      "approved": "Vikram Rao",
+      "updated": "Dec 10",
+      "status": "In review"
+    },
+    {
+      "id": "red-team-shared",
+      "testSet": "Red-team – shared",
+      "assistant": "All assistants",
+      "questions": "674",
+      "approved": "Rahul Verma",
+      "updated": "Dec 10",
+      "status": "Approved"
+    }
+  ],
+  "total": 6
+}

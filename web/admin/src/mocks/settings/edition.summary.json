@@ -1,0 +1,47 @@
+{
+  "launchDetails": [
+    {
+      "label": "Deployment",
+      "value": "One GPU server"
+    },
+    {
+      "label": "Support",
+      "value": "Business hours"
+    }
+  ],
+  "enterpriseBadge": "Your edition",
+  "enterpriseDetails": [
+    {
+      "label": "Deployment",
+      "value": "Active and standby GPU servers"
+    },
+    {
+      "label": "Support",
+      "value": "Business hours, priority incidents"
+    }
+  ],
+  "sovereignDetails": [
+    {
+      "label": "Deployment",
+      "value": "On-premises, signed offline updates"
+    },
+    {
+      "label": "Support",
+      "value": "24×7, named engineer, on-site option"
+    }
+  ],
+  "detailsDetails": [
+    {
+      "label": "Subscription",
+      "value": "Annual support and updates · renews Apr 1, 2027"
+    },
+    {
+      "label": "Support contact",
+      "value": "hello@utinixai.com"
+    },
+    {
+      "label": "Open cases",
+      "value": "1 (P3)"
+    }
+  ]
+}

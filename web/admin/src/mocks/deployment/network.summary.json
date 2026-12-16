@@ -1,0 +1,17 @@
+{
+  "settings": {
+    "airGapMode": false
+  },
+  "items": [
+    {
+      "label": "Outbound internet",
+      "note": "Blocked at the firewall",
+      "status": "Blocked"
+    },
+    {
+      "label": "Route to OT zone (SCADA, ADMS, substations)",
+      "note": "None. Verified by network scan Dec 1",
+      "status": "No route"
+    }
+  ]
+}

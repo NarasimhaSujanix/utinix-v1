@@ -21,9 +21,13 @@ explains them. Directory-specific rules live in `backend/AGENTS.md` and `web/AGE
    Scopes are layer names: `converse-chat`, `converse-admin`, `weave`, `lens`, `vault`, `cortex`,
    `forge`, `conduit`, `keystone`, `shield`, `proof`, `pulse`, `bedrock`, `relay`, `contracts`,
    `repo`, `docs`.
-5. `make ci` must pass locally before you push. The self-hosted runner re-runs it; merges need green.
+5. `make ci` must pass locally before you push. CI re-runs it; merges need green.
 6. Review: a code owner who is not the author. AI agents never approve their own PR, and the
    person who asked an agent for a change cannot be its approver.
+
+> **This phase (P0, local):** CI runs on GitHub-hosted arm64 runners (`ubuntu-24.04-arm`); the
+> self-hosted runner returns when Spark B is in use. Once the lead approves the phase plan, layer
+> owners may land work as squash-merged PRs with admin bypass. Rules 3-6 stay the default.
 
 ## Module walls (backend)
 
@@ -38,7 +42,10 @@ foundation   vault : pulse : config : contracts
 ```
 
 - `shield`, `lens`, `relay`, `cortex`, `keystone` never import each other; they talk via `ports.py` Protocols.
-- Only `vault` imports `sqlalchemy`/`psycopg`. Only `cortex` (and `relay` connectors) import `httpx`.
+- Only `cortex` and `relay` import `httpx` (contract `httpx-only-cortex-relay`).
+- Only `pulse` imports `opentelemetry`/`prometheus_client` (contract `telemetry-only-pulse`);
+  other layers log, trace and count through `utinix.pulse`.
+- Only `vault` imports `sqlalchemy`/`psycopg` (wall added when Vault adds the driver).
 - Nothing outside `vault` imports `utinix.vault.internal`.
 - Every port has a fake next to it (`fakes.py`). Unit tests use fakes, never a network or database.
 
@@ -87,6 +94,8 @@ Each has an automated test; a failing invariant test blocks merge in every phase
 6. Logs, traces and metrics exist without content.
 7. Runbook entry if operable; ADR if a decision was made.
 8. Deployed to staging through the signed bundle and working there.
+   *This phase (P0, local):* no staging or bundle yet; running on Spark A via the `make` targets
+   is enough. See [ADR 0003](docs/adr/0003-local-processes-before-k3s.md).
 9. Feature flag removed, or recorded with an owner and an expiry.
 
 ## Where things run
@@ -94,3 +103,8 @@ Each has an automated test; a failing invariant test blocks merge in every phase
 - **Spark A** (192.168.0.127): production serving only. Never CI, never experiments.
 - **Spark B** (192.168.0.32): staging, eval judge, Langfuse, CI runner, batch OCR.
 - Every Spark keeps at least 30 GiB of memory free. Never add a model without the budget sheet.
+
+> **This phase (P0, local):** one machine. Spark A runs everything: models, API, Pulse, dev and
+> benchmarks, as local processes (no k3s). Spark B is not in use yet. The "production only"
+> rule for Spark A returns when Spark B is in use. See
+> [ADR 0003](docs/adr/0003-local-processes-before-k3s.md).

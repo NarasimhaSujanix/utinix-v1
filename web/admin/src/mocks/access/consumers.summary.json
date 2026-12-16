@@ -1,0 +1,111 @@
+{
+  "stats": [
+    {
+      "label": "Conversations, 30 days",
+      "value": "1.46 lakh",
+      "tone": "pri"
+    },
+    {
+      "label": "Answered without a person",
+      "value": "78%",
+      "tone": "ok"
+    },
+    {
+      "label": "Verified with a one-time code",
+      "value": "62%",
+      "tone": "sec"
+    },
+    {
+      "label": "Messages blocked",
+      "value": "1,912",
+      "tone": "warn"
+    }
+  ],
+  "items": [
+    {
+      "label": "Live"
+    }
+  ],
+  "settings": {
+    "websiteChat": true,
+    "whatsapp": true,
+    "consumerMobileApp": true,
+    "phoneVoiceIvr": false,
+    "ifMobileIsnT": true,
+    "verifiedSessionLasts": "15 minutes",
+    "wrongCodesBefore1": "3",
+    "messagesPerNumber": "50",
+    "handOverPerson": true
+  },
+  "items2": [
+    {
+      "label": "Live"
+    }
+  ],
+  "items3": [
+    {
+      "label": "Pilot"
+    }
+  ],
+  "items4": [
+    {
+      "label": "In testing"
+    }
+  ],
+  "consumersCanDoItems": [
+    {
+      "label": "Tariffs, charges and how bills are worked out"
+    },
+    {
+      "label": "Outage and planned shutdown information"
+    },
+    {
+      "label": "How to apply for a new connection, load change or name change"
+    },
+    {
+      "label": "Office addresses and hours"
+    }
+  ],
+  "consumersCanDoItems2": [
+    {
+      "label": "Their own latest bills and payments"
+    },
+    {
+      "label": "Status of their complaints and applications"
+    },
+    {
+      "label": "Register a complaint (creates a ticket, read back before saving)"
+    },
+    {
+      "label": "Ask to update mobile or email (goes to the office)"
+    }
+  ],
+  "consumersCanDoItems3": [
+    {
+      "label": "Another consumer’s details, even with their number"
+    },
+    {
+      "label": "Internal documents, circulars or staff names"
+    },
+    {
+      "label": "Decisions on disconnection, refunds or disputes"
+    },
+    {
+      "label": "Anything not from the public consumer collection or their own account"
+    }
+  ],
+  "verifyingTheyItems": [
+    {
+      "label": "One-time code",
+      "note": "Sent to the mobile number registered on the consumer account",
+      "status": "On"
+    }
+  ],
+  "limitsHandoverItems": [
+    {
+      "label": "Languages",
+      "note": "Bengali, Hindi, Odia, English",
+      "status": "Auto"
+    }
+  ]
+}

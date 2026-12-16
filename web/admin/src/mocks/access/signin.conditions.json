@@ -1,0 +1,47 @@
+{
+  "items": [
+    {
+      "id": "admins",
+      "who": "Admins",
+      "where": "Admin console",
+      "rule": "Office network only · security key every session",
+      "actions": true
+    },
+    {
+      "id": "local-accounts",
+      "who": "Local accounts",
+      "where": "Workspace",
+      "rule": "India only · second factor on new devices",
+      "actions": true
+    },
+    {
+      "id": "vendors",
+      "who": "Vendors",
+      "where": "Vendor portal",
+      "rule": "Second factor every session · no mobile app · 1 h idle",
+      "actions": true
+    },
+    {
+      "id": "field-staff",
+      "who": "Field staff",
+      "where": "Mobile app",
+      "rule": "Work profile or app protection · PIN",
+      "actions": true
+    },
+    {
+      "id": "unmanaged-devices",
+      "who": "Unmanaged devices",
+      "where": "Workspace",
+      "rule": "Web only · no downloads · watermark",
+      "actions": true
+    },
+    {
+      "id": "anyone",
+      "who": "Anyone",
+      "where": "All",
+      "rule": "Block sign-in from outside India unless an exception is approved",
+      "actions": true
+    }
+  ],
+  "total": 6
+}

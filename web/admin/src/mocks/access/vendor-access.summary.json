@@ -1,0 +1,377 @@
+{
+  "vd2": {
+    "title": "Handheld device supplier",
+    "subtitle": "Supplier · PO/2026/0841 · sponsor Priya Sen · ends 30 Jun 2027",
+    "items": [
+      {
+        "label": "Active",
+        "status": "Project collaboration"
+      }
+    ],
+    "packageProjectCollaborationItems": [
+      {
+        "label": "A shared project with its own files and chats"
+      },
+      {
+        "label": "Letter and Circular Drafter, limited to the project"
+      },
+      {
+        "label": "Upload files to the project"
+      },
+      {
+        "label": "Organisation collections"
+      },
+      {
+        "label": "Agents"
+      },
+      {
+        "label": "Downloads (view only, watermarked)"
+      },
+      {
+        "label": "Other projects or staff chats"
+      }
+    ],
+    "sharedThemItems": [
+      {
+        "label": "Handheld device rollout 2026",
+        "status": "Project"
+      },
+      {
+        "label": "Letter and Circular Drafter (project only)",
+        "status": "Assistant"
+      }
+    ],
+    "settings": {
+      "secondFactorEverySign": true,
+      "vendorPortalOnlySeparate": true,
+      "watermarkNameTimeEvery": true,
+      "downloadsCopyOutBlocked": true,
+      "allowedNetworksTheirOffice": false,
+      "mobileApp": false
+    },
+    "limitsDetails": [
+      {
+        "label": "Budget",
+        "value": "₹ 2,000 a month"
+      },
+      {
+        "label": "Questions",
+        "value": "200 per person a day"
+      },
+      {
+        "label": "Idle sign-out",
+        "value": "1 hour"
+      }
+    ]
+  },
+  "vd5": {
+    "title": "Tender consultant – RDSS",
+    "subtitle": "Consultant · LoA/2026/07 · sponsor Priya Sen · ends 30 Apr 2027",
+    "items": [
+      {
+        "label": "Active",
+        "status": "Project collaboration"
+      }
+    ],
+    "packageProjectCollaborationItems": [
+      {
+        "label": "A shared project with its own files and chats"
+      },
+      {
+        "label": "Letter and Circular Drafter, limited to the project"
+      },
+      {
+        "label": "Upload files to the project"
+      },
+      {
+        "label": "Organisation collections"
+      },
+      {
+        "label": "Agents"
+      },
+      {
+        "label": "Downloads (view only, watermarked)"
+      },
+      {
+        "label": "Other projects or staff chats"
+      }
+    ],
+    "sharedThemItems": [
+      {
+        "label": "Meter reading SOP (field sections)",
+        "status": "Assistant"
+      },
+      {
+        "label": "Reading exception report",
+        "status": "Form"
+      }
+    ],
+    "settings": {
+      "secondFactorEverySign": true,
+      "vendorPortalOnlySeparate": true,
+      "watermarkNameTimeEvery": true,
+      "downloadsCopyOutBlocked": true,
+      "allowedNetworksTheirOffice": false,
+      "mobileApp": false
+    },
+    "limitsDetails": [
+      {
+        "label": "Budget",
+        "value": "₹ 2,000 a month"
+      },
+      {
+        "label": "Questions",
+        "value": "200 per person a day"
+      },
+      {
+        "label": "Idle sign-out",
+        "value": "1 hour"
+      }
+    ]
+  },
+  "vd3": {
+    "title": "IT support partner",
+    "subtitle": "Service partner · AMC/2025/22 · sponsor Arjun Kumar · ends 31 Dec 2026",
+    "items": [
+      {
+        "label": "Ending soon",
+        "status": "Support desk"
+      }
+    ],
+    "packageSupportDeskItems": [
+      {
+        "label": "IT Service Desk assistant"
+      },
+      {
+        "label": "Read and comment on tickets assigned to them"
+      },
+      {
+        "label": "Known-error articles"
+      },
+      {
+        "label": "Organisation documents"
+      },
+      {
+        "label": "Consumer data"
+      },
+      {
+        "label": "Agents"
+      },
+      {
+        "label": "Downloads"
+      }
+    ],
+    "sharedThemItems": [
+      {
+        "label": "IT Service Desk",
+        "status": "Assistant"
+      },
+      {
+        "label": "ServiceNow · tickets assigned to IT support partner",
+        "status": "System"
+      }
+    ],
+    "settings": {
+      "secondFactorEverySign": true,
+      "vendorPortalOnlySeparate": true,
+      "watermarkNameTimeEvery": true,
+      "downloadsCopyOutBlocked": true,
+      "allowedNetworksTheirOffice": true,
+      "mobileApp": false
+    },
+    "limitsDetails": [
+      {
+        "label": "Budget",
+        "value": "₹ 1,500 a month"
+      },
+      {
+        "label": "Questions",
+        "value": "200 per person a day"
+      },
+      {
+        "label": "Idle sign-out",
+        "value": "1 hour"
+      }
+    ]
+  },
+  "vd1": {
+    "title": "Meter reading agency – Eastern Region",
+    "subtitle": "Agency · Work order WO/2026/114 · sponsor Ananya Ghosh · ends 31 Mar 2027",
+    "items": [
+      {
+        "label": "Active",
+        "status": "Field operations"
+      }
+    ],
+    "packageFieldOperationsItems": [
+      {
+        "label": "Meter reading SOP assistant (field sections only)"
+      },
+      {
+        "label": "Report reading exceptions"
+      },
+      {
+        "label": "Mobile app with app protection"
+      },
+      {
+        "label": "Billing amounts or consumer contact details"
+      },
+      {
+        "label": "Agents"
+      },
+      {
+        "label": "Other collections"
+      }
+    ],
+    "sharedThemItems": [
+      {
+        "label": "Meter reading SOP (field sections)",
+        "status": "Assistant"
+      },
+      {
+        "label": "Reading exception report",
+        "status": "Form"
+      }
+    ],
+    "settings": {
+      "secondFactorEverySign": true,
+      "vendorPortalOnlySeparate": true,
+      "watermarkNameTimeEvery": true,
+      "downloadsCopyOutBlocked": true,
+      "allowedNetworksTheirOffice": false,
+      "mobileApp": true
+    },
+    "limitsDetails": [
+      {
+        "label": "Budget",
+        "value": "₹ 3,000 a month"
+      },
+      {
+        "label": "Questions",
+        "value": "200 per person a day"
+      },
+      {
+        "label": "Idle sign-out",
+        "value": "1 hour"
+      }
+    ]
+  },
+  "vd4": {
+    "title": "Statutory auditors",
+    "subtitle": "Auditor · Engagement letter FY 2026-27 · sponsor Vikram Rao · ends 31 Jan 2027",
+    "items": [
+      {
+        "label": "Active",
+        "status": "Auditor – read only"
+      }
+    ],
+    "packageAuditorReadOnly": [
+      {
+        "label": "Chosen collections, read only"
+      },
+      {
+        "label": "Audit log extracts, with approval"
+      },
+      {
+        "label": "Ask questions with citations"
+      },
+      {
+        "label": "Staff chats"
+      },
+      {
+        "label": "Uploading or changing anything"
+      },
+      {
+        "label": "Agents"
+      }
+    ],
+    "sharedThemItems": [
+      {
+        "label": "Finance policies (read only)",
+        "status": "Collection"
+      },
+      {
+        "label": "Tariff orders and supply code (read only)",
+        "status": "Collection"
+      }
+    ],
+    "settings": {
+      "secondFactorEverySign": true,
+      "vendorPortalOnlySeparate": true,
+      "watermarkNameTimeEvery": true,
+      "downloadsCopyOutBlocked": false,
+      "allowedNetworksTheirOffice": false,
+      "mobileApp": false
+    },
+    "limitsDetails": [
+      {
+        "label": "Budget",
+        "value": "₹ 2,500 a month"
+      },
+      {
+        "label": "Questions",
+        "value": "200 per person a day"
+      },
+      {
+        "label": "Idle sign-out",
+        "value": "1 hour"
+      }
+    ]
+  },
+  "vd6": {
+    "title": "Empanelled rooftop solar installers",
+    "subtitle": "Installers · Empanelment 2026 · sponsor Rina Mondal · ends 31 Mar 2027",
+    "items": [
+      {
+        "label": "Invited",
+        "status": "Application status"
+      }
+    ],
+    "packageApplicationStatusItems": [
+      {
+        "label": "Status of applications they submitted"
+      },
+      {
+        "label": "Public tariff and process knowledge"
+      },
+      {
+        "label": "Consumer details beyond their own applications"
+      },
+      {
+        "label": "Anything internal"
+      }
+    ],
+    "sharedThemItems": [
+      {
+        "label": "Meter reading SOP (field sections)",
+        "status": "Assistant"
+      },
+      {
+        "label": "Reading exception report",
+        "status": "Form"
+      }
+    ],
+    "settings": {
+      "secondFactorEverySign": true,
+      "vendorPortalOnlySeparate": true,
+      "watermarkNameTimeEvery": true,
+      "downloadsCopyOutBlocked": true,
+      "allowedNetworksTheirOffice": false,
+      "mobileApp": false
+    },
+    "limitsDetails": [
+      {
+        "label": "Budget",
+        "value": "₹ 500 a month"
+      },
+      {
+        "label": "Questions",
+        "value": "200 per person a day"
+      },
+      {
+        "label": "Idle sign-out",
+        "value": "1 hour"
+      }
+    ]
+  }
+}

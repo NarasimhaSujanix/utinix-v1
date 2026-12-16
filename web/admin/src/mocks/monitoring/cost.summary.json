@@ -1,0 +1,24 @@
+{
+  "stats": [
+    {
+      "label": "Cost so far this month",
+      "value": "₹ 3.84 L",
+      "tone": "pri"
+    },
+    {
+      "label": "Average per answer",
+      "value": "₹ 0.31",
+      "tone": "sec"
+    },
+    {
+      "label": "GPU utilisation (month)",
+      "value": "64%",
+      "tone": "ok"
+    },
+    {
+      "label": "Departments over alert level",
+      "value": "2",
+      "tone": "warn"
+    }
+  ]
+}

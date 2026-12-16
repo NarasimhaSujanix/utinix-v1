@@ -1,0 +1,142 @@
+{
+  "ag2": {
+    "items": [
+      {
+        "id": "r-2291",
+        "run": "R-2291",
+        "runLink": "/agentrun/R-2291",
+        "started": "08:30",
+        "step": "Match each case to an exception code",
+        "status": "Running"
+      },
+      {
+        "id": "r-2287",
+        "run": "R-2287",
+        "runLink": "/agentrun/R-2287",
+        "started": "Dec 11 08:30",
+        "step": "Stopped by owner",
+        "status": "Stopped"
+      }
+    ],
+    "total": 2
+  },
+  "ag12": {
+    "items": [
+      {
+        "id": "row-1",
+        "run": "No runs in the last 30 days."
+      }
+    ],
+    "total": 1
+  },
+  "ag11": {
+    "items": [
+      {
+        "id": "r-2285",
+        "run": "R-2285",
+        "runLink": "/agentrun/R-2285",
+        "started": "Dec 10 16:00",
+        "step": "Tool result held: hidden instructions",
+        "status": "Stopped by guardrail"
+      }
+    ],
+    "total": 1
+  },
+  "ag7": {
+    "items": [
+      {
+        "id": "r-2288",
+        "run": "R-2288",
+        "runLink": "/agentrun/R-2288",
+        "started": "Yesterday 18:00",
+        "step": "Done · 6 mismatches flagged",
+        "status": "Completed"
+      }
+    ],
+    "total": 1
+  },
+  "ag1": {
+    "items": [
+      {
+        "id": "r-2290",
+        "run": "R-2290",
+        "runLink": "/agentrun/R-2290",
+        "started": "09:00",
+        "step": "Send SMS to 1,962 consumers",
+        "status": "Waiting for approval"
+      }
+    ],
+    "total": 1
+  },
+  "ag9": {
+    "items": [
+      {
+        "id": "r-2286",
+        "run": "R-2286",
+        "runLink": "/agentrun/R-2286",
+        "started": "Dec 11 10:15",
+        "step": "Hit the step limit (40)",
+        "status": "Stopped by limit"
+      }
+    ],
+    "total": 1
+  },
+  "ag6": {
+    "items": [
+      {
+        "id": "r-2289",
+        "run": "R-2289",
+        "runLink": "/agentrun/R-2289",
+        "started": "11:42",
+        "step": "Route to Network team",
+        "status": "Running"
+      }
+    ],
+    "total": 1
+  },
+  "ag3": {
+    "items": [
+      {
+        "id": "row-1",
+        "run": "No runs in the last 30 days."
+      }
+    ],
+    "total": 1
+  },
+  "ag10": {
+    "items": [
+      {
+        "id": "row-1",
+        "run": "No runs in the last 30 days."
+      }
+    ],
+    "total": 1
+  },
+  "ag8": {
+    "items": [
+      {
+        "id": "row-1",
+        "run": "No runs in the last 30 days."
+      }
+    ],
+    "total": 1
+  },
+  "ag4": {
+    "items": [
+      {
+        "id": "row-1",
+        "run": "No runs in the last 30 days."
+      }
+    ],
+    "total": 1
+  },
+  "ag5": {
+    "items": [
+      {
+        "id": "row-1",
+        "run": "No runs in the last 30 days."
+      }
+    ],
+    "total": 1
+  }
+}

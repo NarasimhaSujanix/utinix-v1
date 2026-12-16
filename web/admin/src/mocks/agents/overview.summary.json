@@ -1,0 +1,51 @@
+{
+  "stats": [
+    {
+      "label": "Active agents",
+      "value": "8",
+      "tone": "sec"
+    },
+    {
+      "label": "Runs in 30 days",
+      "value": "477",
+      "tone": "pri"
+    },
+    {
+      "label": "Waiting for approval",
+      "value": "3",
+      "tone": "warn"
+    },
+    {
+      "label": "Stopped by limits or guardrails",
+      "value": "3",
+      "tone": "err"
+    },
+    {
+      "label": "Model cost, 30 days",
+      "value": "₹ 4,446",
+      "tone": "ok"
+    }
+  ],
+  "agentsAutonomyLevel": [
+    {
+      "label": "Level 1 · Suggest",
+      "value": "1 agents",
+      "pct": 8
+    },
+    {
+      "label": "Level 2 · Approve each action",
+      "value": "5 agents",
+      "pct": 42
+    },
+    {
+      "label": "Level 3 · Approve the plan",
+      "value": "4 agents",
+      "pct": 33
+    },
+    {
+      "label": "Level 4 · Scheduled, within limits",
+      "value": "2 agents",
+      "pct": 17
+    }
+  ]
+}

@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="console-token" content="__CONSOLE_TOKEN__">
+<title>Utinix console</title>
+<style>
+  :root { --bg:#fff; --fg:#14161a; --muted:#6b7280; --line:#e6e8ec; --soft:#f6f7f9;
+          --ok:#0e9f6e; --bad:#dc2626; --accent:#2f6feb; color-scheme: light dark; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0f1115; --fg:#e7e9ee; --muted:#8b93a1; --line:#262a33; --soft:#171a21; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+         font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Inter, sans-serif; }
+  main { max-width: 1080px; margin: 0 auto; padding: 28px 24px 60px; }
+  header { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+  h1 { font-size: 20px; font-weight: 650; margin: 0; letter-spacing: -.01em; }
+  h2 { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em;
+       color: var(--muted); margin: 28px 0 8px; }
+  .muted { color: var(--muted); }
+  .grow { flex: 1; }
+  button { font: inherit; border: 1px solid var(--line); background: var(--soft); color: var(--fg);
+           padding: 6px 14px; border-radius: 8px; cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: .5; cursor: default; }
+  button:focus-visible, textarea:focus-visible, select:focus-visible, a:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 2px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px;
+           margin-top: 18px; }
+  .card { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .card b { display: block; font-size: 20px; font-weight: 650; }
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; font-size: 11px; font-weight: 600; color: var(--muted);
+       text-transform: uppercase; letter-spacing: .06em; padding: 6px 10px 6px 0;
+       border-bottom: 1px solid var(--line); }
+  td { padding: 7px 10px 7px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+  td.num { font-variant-numeric: tabular-nums; font-family: ui-monospace, monospace; font-size: 12.5px; }
+  tr.group td { font-weight: 600; padding-top: 16px; border-bottom: none; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 8px;
+         background: var(--muted); }
+  .up .dot { background: var(--ok); } .down .dot { background: var(--bad); }
+  .starting .dot { background: #d97706; } .starting .state { color: #d97706; font-weight: 600; }
+  td.actions { text-align: right; white-space: nowrap; }
+  td.actions button { padding: 3px 10px; margin-left: 6px; }
+  button.danger { color: var(--bad); }
+  #job { margin-top: 10px; }
+  #job.failed { color: var(--bad); }
+  pre { font: 12px/1.45 ui-monospace, monospace; background: var(--soft); border: 1px solid var(--line);
+        border-radius: 8px; padding: 10px; overflow-x: auto; max-height: 260px; margin: 6px 0 0; }
+  details summary { cursor: pointer; color: var(--muted); margin-top: 6px; }
+  .down .state { color: var(--bad); font-weight: 600; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .ask { border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+  textarea { width: 100%; min-height: 84px; resize: vertical; font: inherit; color: var(--fg);
+             background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
+  select { font: inherit; padding: 5px 8px; border-radius: 8px; border: 1px solid var(--line);
+           background: var(--bg); color: var(--fg); }
+  .row { display: flex; gap: 10px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
+  #answer { white-space: pre-wrap; margin-top: 14px; min-height: 1.5em; }
+  #answer:empty { display: none; }
+  #stats { font-size: 12.5px; }
+  .checks { margin-top: 10px; }
+  kbd { font-family: ui-monospace, monospace; font-size: 12px; border: 1px solid var(--line);
+        border-radius: 4px; padding: 0 4px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Utinix console</h1>
+    <span class="muted">Spark A · Forge, Cortex, Pulse · Lourdu Raju</span>
+    <span class="grow"></span>
+    <span class="muted" id="checked" aria-live="polite"></span>
+    <button id="refresh">Refresh</button>
+    <button id="testall" class="primary">Test everything</button>
+  </header>
+
+  <div class="cards" aria-live="polite">
+    <div class="card"><span class="muted">Services up</span><b id="upcount">–</b></div>
+    <div class="card"><span class="muted">Memory free</span><b id="mem">–</b><span class="muted" id="memnote"></span></div>
+    <div class="card"><span class="muted">Dashboards</span><b><a id="grafana" href="#">Grafana</a></b><span class="muted">office LAN, view only</span></div>
+    <div class="card"><span class="muted">Playbook</span><b><a href="https://github.com/SujanixPvtLtd/utinix-v1/blob/main/docs/playbook/lourdu-raju-e2e-playbook.md">GitHub</a></b><span class="muted">stages 0–11</span></div>
+  </div>
+
+  <h2>Ask the model</h2>
+  <section class="ask" aria-label="Ask the model">
+    <label for="q" class="muted">Raw model, no documents or citations yet (that is Weave). Nothing you type is logged.</label>
+    <textarea id="q" placeholder="Ask anything… (Ctrl+Enter to send)"></textarea>
+    <div class="row">
+      <label for="alias" class="muted">Alias</label>
+      <select id="alias"></select>
+      <span class="muted" id="aliasnote"></span>
+      <span class="grow"></span>
+      <button id="stop" disabled>Stop</button>
+      <button id="send" class="primary">Ask</button>
+    </div>
+    <div id="answer" aria-live="polite"></div>
+    <div id="stats" class="muted"></div>
+  </section>
+
+  <h2>Models</h2>
+  <section aria-label="Models">
+    <p class="muted">Start, stop or switch a Forge model. One action at a time; a start takes 1–2 minutes
+      and is refused if it would take memory below the 30 GiB floor. <b>Switch to</b> stops the other
+      candidates first, then starts this one.</p>
+    <table>
+      <thead><tr><th>Server</th><th>Model</th><th>Port</th><th>Memory limit</th><th>State</th><th></th></tr></thead>
+      <tbody id="models"></tbody>
+    </table>
+    <div id="job" class="muted" aria-live="polite"></div>
+    <details id="joblog" hidden><summary>Output of the last action</summary><pre id="joblines"></pre></details>
+  </section>
+
+  <h2>Model checks</h2>
+  <div id="checks" class="muted">Press “Test everything” to send a fixed test through embed, rerank and an answer.</div>
+
+  <h2>Ports</h2>
+  <table>
+    <thead><tr><th>Service</th><th>Port</th><th>State</th><th>Time</th><th>Owner</th><th>Open</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+
+  <h2>Commands</h2>
+  <p class="muted">Models start and stop above; everything else is <kbd>cli/utinix</kbd>: <kbd>up</kbd> <kbd>down</kbd>
+    <kbd>status</kbd> <kbd>test</kbd> <kbd>ask</kbd> <kbd>models …</kbd> <kbd>pulse …</kbd>
+    <kbd>api …</kbd> <kbd>logs</kbd> <kbd>check</kbd>. Run <kbd>cli/utinix help</kbd> for the list.</p>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const TOKEN = document.querySelector('meta[name="console-token"]').content;
+const post = (path, body) => fetch(path, {method: "POST",
+  headers: {"Content-Type": "application/json", "X-Console-Token": TOKEN},
+  body: JSON.stringify(body || {})});
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+let controller = null;
+
+async function refresh() {
+  const res = await fetch("/api/status", {cache: "no-store"});
+  const data = await res.json();
+  const rows = $("rows"); rows.replaceChildren();
+  let group = null, up = 0, total = 0;
+  for (const s of data.services) {
+    const optional = s.optional;
+    if (!optional) { total++; if (s.up) up++; }
+    if (s.group !== group) {
+      group = s.group;
+      const tr = el("tr", null, "group"); const td = el("td", group); td.colSpan = 6; tr.append(td); rows.append(tr);
+    }
+    const tr = el("tr", null, s.up ? "up" : "down");
+    const name = el("td"); name.append(el("span", null, "dot"), document.createTextNode(s.name));
+    const state = el("td", s.up ? "up · " + s.detail : (optional ? "idle" : "DOWN · " + s.detail), "state");
+    const open = el("td");
+    if (s.url) { const a = el("a", s.url.replace(/^https?:\/\//, "")); a.href = s.url; a.target = "_blank"; a.rel = "noopener"; open.append(a); }
+    tr.append(name, el("td", String(s.port), "num"), state, el("td", s.ms + " ms", "num"), el("td", s.owner, "muted"), open);
+    rows.append(tr);
+    if (s.name.startsWith("Grafana")) $("grafana").href = s.url;
+  }
+  $("upcount").textContent = up + " / " + total;
+  const upPorts = new Set(data.services.filter((s) => s.up).map((s) => s.port));
+  for (const o of $("alias").options) {
+    o.textContent = o.value + (upPorts.has(Number(o.dataset.port)) ? "" : " (stopped)");
+  }
+  const m = data.memory;
+  $("mem").textContent = m.available_gib + " GiB";
+  $("memnote").textContent = m.available_gib >= m.floor_gib ? "of " + m.total_gib + ", floor " + m.floor_gib + " ok" : "BELOW the " + m.floor_gib + " GiB floor";
+  $("checked").textContent = "checked " + data.checked;
+}
+
+async function testAll() {
+  $("testall").disabled = true;
+  $("checks").textContent = "Running embed, rerank and an answer…";
+  try {
+    await refresh();
+    const res = await post("/api/selftest");
+    const checks = await res.json();
+    const table = el("table", null, "checks");
+    for (const c of checks) {
+      const tr = el("tr", null, c.ok ? "up" : "down");
+      const name = el("td"); name.append(el("span", null, "dot"), document.createTextNode(c.check));
+      tr.append(name, el("td", c.ok ? "ok" : "FAILED", "state"), el("td", c.ms + " ms", "num"), el("td", c.detail, "muted"));
+      table.append(tr);
+    }
+    $("checks").replaceChildren(table);
+  } catch (e) { $("checks").textContent = "Test failed: " + e; }
+  $("testall").disabled = false;
+}
+
+async function loadAliases() {
+  const aliases = await (await fetch("/api/aliases")).json();
+  for (const [name, a] of Object.entries(aliases)) {
+    const o = el("option", name); o.value = name; o.dataset.port = a.port; o.dataset.note = (a.thinking ? "thinks first, " : "answers at once, ") + "up to " + a.max_tokens + " tokens"; $("alias").append(o);
+  }
+  const note = () => { $("aliasnote").textContent = $("alias").selectedOptions[0]?.dataset.note || ""; };
+  $("alias").onchange = note; note();
+}
+
+async function send() {
+  const question = $("q").value.trim(); if (!question) return;
+  $("answer").textContent = ""; $("stats").textContent = "waiting for the first word…";
+  $("send").disabled = true; $("stop").disabled = false;
+  controller = new AbortController();
+  try {
+    const res = await fetch("/api/ask", {method: "POST", signal: controller.signal,
+      headers: {"Content-Type": "application/json", "X-Console-Token": TOKEN},
+      body: JSON.stringify({alias: $("alias").value, question})});
+    const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = "";
+    for (;;) {
+      const {value, done} = await reader.read(); if (done) break;
+      buf += dec.decode(value, {stream: true});
+      let i; while ((i = buf.indexOf("\n")) >= 0) {
+        const ev = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1);
+        if (ev.t === "token") { $("answer").append(document.createTextNode(ev.v)); $("stats").textContent = "answering…"; }
+        else if (ev.t === "error") { $("stats").textContent = "Error: " + ev.v; }
+        else if (ev.t === "done") { $("stats").textContent = ev.alias + " · first word " + ev.first_word_ms + " ms · " + ev.tokens + " tokens in " + (ev.total_ms / 1000).toFixed(1) + " s · " + ev.tok_per_s + " tok/s · finish " + ev.finish; }
+      }
+    }
+  } catch (e) { $("stats").textContent = e.name === "AbortError" ? "stopped" : "Error: " + e; }
+  $("send").disabled = false; $("stop").disabled = true; controller = null;
+}
+
+let modelTimer = null, wasRunning = false;
+
+async function loadModels() {
+  clearTimeout(modelTimer);
+  let data;
+  try { data = await (await fetch("/api/models", {cache: "no-store"})).json(); }
+  catch (e) { modelTimer = setTimeout(loadModels, 10000); return; }
+  const job = data.job, running = !!job && job.state === "running";
+  const body = $("models"); body.replaceChildren();
+  let group = null;
+  for (const m of data.models) {
+    const g = m.candidate ? "Candidates (evaluation only; no alias uses them)" : "Production (behind reason, draft, swift, embed, rerank)";
+    if (g !== group) {
+      group = g;
+      const tr = el("tr", null, "group"); const td = el("td", g); td.colSpan = 6; tr.append(td); body.append(tr);
+    }
+    const busy = running && job.name === m.name;
+    const tr = el("tr", null, m.state === "running" ? "up" : (m.state === "starting" || busy ? "starting" : "idle"));
+    const name = el("td"); name.append(el("span", null, "dot"), document.createTextNode(m.name));
+    const state = el("td", busy ? job.action + (job.action === "stop" ? "ping…" : "ing…") : m.state, "state");
+    const actions = el("td", null, "actions");
+    const button = (label, action, cls) => {
+      const b = el("button", label, cls); b.disabled = running;
+      b.onclick = () => modelAction(action, m); actions.append(b);
+    };
+    if (m.state === "stopped") {
+      if (m.candidate) button("Switch to", "switch");
+      button("Start", "start", m.candidate ? "" : "primary");
+    } else {
+      button("Stop", "stop", "danger");
+    }
+    tr.append(name, el("td", m.model, "muted"), el("td", String(m.port), "num"),
+      el("td", m.memory_limit_gib + " GiB", "num"), state, actions);
+    body.append(tr);
+  }
+  if (job) {
+    const secs = running ? Math.round(Date.now() / 1000 - job.started) : job.seconds;
+    const words = {running: "running", done: "done", failed: "FAILED"}[job.state];
+    $("job").textContent = job.action + " " + job.name + ": " + words + " (" + secs + " s)" +
+      (running && job.action !== "stop" ? " · loading weights and warming up, 1–2 minutes" : "");
+    $("job").className = job.state === "failed" ? "failed" : "muted";
+    $("joblines").textContent = job.lines.join("\n");
+    $("joblog").hidden = job.lines.length === 0;
+    if (job.state === "failed") $("joblog").open = true;
+  }
+  if (wasRunning && !running) refresh();
+  wasRunning = running;
+  modelTimer = setTimeout(loadModels, running ? 2000 : 10000);
+}
+
+async function modelAction(action, m) {
+  if (action === "stop" && !m.candidate &&
+      !confirm("Stop " + m.name + "? Everything that uses it (the API, its aliases) fails until you start it again.")) return;
+  const res = await post("/api/models", {action, name: m.name});
+  if (!res.ok) {
+    const e = await res.json().catch(() => ({error: res.statusText}));
+    $("job").textContent = "Refused: " + e.error; $("job").className = "failed";
+    return;
+  }
+  loadModels();
+}
+
+$("refresh").onclick = () => { refresh(); loadModels(); };
+$("testall").onclick = testAll;
+$("send").onclick = send;
+$("stop").onclick = () => controller && controller.abort();
+$("q").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) send(); });
+loadAliases().then(refresh); loadModels(); setInterval(refresh, 10000);
+</script>
+</body>
+</html>

@@ -1,0 +1,186 @@
+{
+  "0": {
+    "items": [
+      {
+        "id": "leave-rules-2019-pdf",
+        "document": "Leave Rules 2019.pdf",
+        "pages": "pp. 3, 7, 12",
+        "problem": "Faded photocopy"
+      },
+      {
+        "id": "office-order-14-2024",
+        "document": "Office Order 14-2024 Transfers.pdf",
+        "pages": "p. 9",
+        "problem": "Table split across pages"
+      },
+      {
+        "id": "medical-reimbursement-scheme-docx",
+        "document": "Medical reimbursement scheme.docx",
+        "pages": "pp. 1–2",
+        "problem": "Handwritten margin notes"
+      }
+    ],
+    "total": 3
+  },
+  "1": {
+    "items": [
+      {
+        "id": "standards-performance-regulations-pdf",
+        "document": "Standards of Performance Regulations.pdf",
+        "pages": "pp. 3, 7, 12",
+        "problem": "Faded photocopy"
+      },
+      {
+        "id": "supply-code-2025-consolidated",
+        "document": "Supply Code 2025 (consolidated).pdf",
+        "pages": "p. 9",
+        "problem": "Table split across pages"
+      },
+      {
+        "id": "tariff-order-2025-26",
+        "document": "Tariff Order 2025-26.pdf",
+        "pages": "pp. 1–2",
+        "problem": "Handwritten margin notes"
+      }
+    ],
+    "total": 3
+  },
+  "2": {
+    "items": [
+      {
+        "id": "commercial-document-005-pdf",
+        "document": "Commercial document 005.pdf",
+        "pages": "pp. 3, 7, 12",
+        "problem": "Faded photocopy"
+      },
+      {
+        "id": "commercial-document-003-pdf",
+        "document": "Commercial document 003.pdf",
+        "pages": "p. 9",
+        "problem": "Table split across pages"
+      },
+      {
+        "id": "commercial-document-007-pdf",
+        "document": "Commercial document 007.pdf",
+        "pages": "pp. 1–2",
+        "problem": "Handwritten margin notes"
+      }
+    ],
+    "total": 3
+  },
+  "3": {
+    "items": [
+      {
+        "id": "safety-document-005-pdf",
+        "document": "Safety document 005.pdf",
+        "pages": "pp. 3, 7, 12",
+        "problem": "Faded photocopy"
+      },
+      {
+        "id": "safety-document-003-pdf",
+        "document": "Safety document 003.pdf",
+        "pages": "p. 9",
+        "problem": "Table split across pages"
+      },
+      {
+        "id": "safety-document-007-pdf",
+        "document": "Safety document 007.pdf",
+        "pages": "pp. 1–2",
+        "problem": "Handwritten margin notes"
+      }
+    ],
+    "total": 3
+  },
+  "4": {
+    "items": [
+      {
+        "id": "document-005-pdf",
+        "document": "IT document 005.pdf",
+        "pages": "pp. 3, 7, 12",
+        "problem": "Faded photocopy"
+      },
+      {
+        "id": "document-003-pdf",
+        "document": "IT document 003.pdf",
+        "pages": "p. 9",
+        "problem": "Table split across pages"
+      },
+      {
+        "id": "document-007-pdf",
+        "document": "IT document 007.pdf",
+        "pages": "pp. 1–2",
+        "problem": "Handwritten margin notes"
+      }
+    ],
+    "total": 3
+  },
+  "5": {
+    "items": [
+      {
+        "id": "contracts-document-005-pdf",
+        "document": "Contracts document 005.pdf",
+        "pages": "pp. 3, 7, 12",
+        "problem": "Faded photocopy"
+      },
+      {
+        "id": "contracts-document-003-pdf",
+        "document": "Contracts document 003.pdf",
+        "pages": "p. 9",
+        "problem": "Table split across pages"
+      },
+      {
+        "id": "contracts-document-007-pdf",
+        "document": "Contracts document 007.pdf",
+        "pages": "pp. 1–2",
+        "problem": "Handwritten margin notes"
+      }
+    ],
+    "total": 3
+  },
+  "6": {
+    "items": [
+      {
+        "id": "board-document-005-pdf",
+        "document": "Board document 005.pdf",
+        "pages": "pp. 3, 7, 12",
+        "problem": "Faded photocopy"
+      },
+      {
+        "id": "board-document-003-pdf",
+        "document": "Board document 003.pdf",
+        "pages": "p. 9",
+        "problem": "Table split across pages"
+      },
+      {
+        "id": "board-document-007-pdf",
+        "document": "Board document 007.pdf",
+        "pages": "pp. 1–2",
+        "problem": "Handwritten margin notes"
+      }
+    ],
+    "total": 3
+  },
+  "7": {
+    "items": [
+      {
+        "id": "tender-document-005-pdf",
+        "document": "Tender document 005.pdf",
+        "pages": "pp. 3, 7, 12",
+        "problem": "Faded photocopy"
+      },
+      {
+        "id": "tender-document-003-pdf",
+        "document": "Tender document 003.pdf",
+        "pages": "p. 9",
+        "problem": "Table split across pages"
+      },
+      {
+        "id": "tender-document-007-pdf",
+        "document": "Tender document 007.pdf",
+        "pages": "pp. 1–2",
+        "problem": "Handwritten margin notes"
+      }
+    ],
+    "total": 3
+  }
+}

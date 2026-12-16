@@ -1,0 +1,452 @@
+"""The only HTTP client to model servers: vLLM's OpenAI-compatible API, addressed by alias.
+
+Rules this client keeps:
+- Every call has a deadline. Chat has two: first visible token, then the whole answer.
+- No automatic retries for generation: a retry doubles load exactly when the box is busy.
+- Load shedding (429/503) surfaces as ``ModelOverloaded`` with the server's retry hint.
+- Hidden reasoning is dropped on the floor; it is never returned, stored or logged.
+- Telemetry carries numbers and ids only (I-1). Prompt and answer text never leave this module
+  except as the return value.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import time
+from collections.abc import AsyncIterator, Mapping, Sequence
+from typing import Any, Literal, cast
+
+import httpx
+
+from utinix.cortex.catalogue import Alias, Catalogue, Server, ServerKind
+from utinix.cortex.errors import (
+    CortexError,
+    InvalidModelOutput,
+    ModelOverloaded,
+    ModelTimeout,
+    ModelUnavailable,
+    UnknownAlias,
+)
+from utinix.cortex.ports import (
+    CallObserver,
+    CallRecord,
+    ChatAlias,
+    ChatEvent,
+    ChatResult,
+    Finished,
+    Message,
+    Outcome,
+    OutputSchema,
+    RerankHit,
+    TextDelta,
+    Usage,
+    Vector,
+)
+from utinix.cortex.telemetry import PulseObserver
+
+_QWEN3_RERANK_PREFIX = (
+    "<|im_start|>system\nJudge whether the Document meets the requirements based on the Query "
+    'and the Instruct provided. Note that the answer can only be "yes" or "no".<|im_end|>\n'
+    "<|im_start|>user\n"
+)
+_QWEN3_RERANK_SUFFIX = "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
+_DEFAULT_RERANK_INSTRUCTION = (
+    "Given a staff question about utility policy, judge whether the passage answers it"
+)
+_EMBED_BATCH = 128
+# Chat-template control tokens (<|im_end|> and friends). A passage containing them could rewrite
+# the hand-built Qwen3 rerank prompt around it and inflate its own score, so they are removed.
+_SPECIAL_TOKEN = re.compile(r"<\|[^|<>]{1,40}\|>")
+# Finish reasons that mean the model ended the answer itself (stop) or hit the token cap (length).
+_COMPLETE = frozenset({"stop", "length"})
+
+type _Json = dict[str, Any]
+
+
+def _connect_timeout() -> httpx.Timeout:
+    # Read deadlines are enforced per call below; httpx only bounds connecting and writing.
+    return httpx.Timeout(connect=2.0, read=None, write=10.0, pool=5.0)
+
+
+def _retry_after(response: httpx.Response) -> float | None:
+    value = response.headers.get("retry-after")
+    try:
+        return float(value) if value is not None else None
+    except ValueError:
+        return None
+
+
+def _raise_for_status(response: httpx.Response, server: str) -> None:
+    if response.status_code < 400:
+        return
+    if response.status_code in (429, 503):
+        raise ModelOverloaded(
+            f"{server} shed load ({response.status_code})", retry_after_s=_retry_after(response)
+        )
+    # The body may echo the prompt, so only the status code is kept.
+    raise CortexError(f"{server} answered HTTP {response.status_code}")
+
+
+class VLLMCortex:
+    """Implements ``ChatModelPort``, ``EmbedderPort`` and ``RerankerPort`` against Forge."""
+
+    def __init__(
+        self,
+        catalogue: Catalogue,
+        *,
+        http: httpx.AsyncClient | None = None,
+        observer: CallObserver | None = None,
+    ) -> None:
+        self._cat = catalogue
+        self._http = http or httpx.AsyncClient(
+            timeout=_connect_timeout(),
+            limits=httpx.Limits(max_connections=128, max_keepalive_connections=32),
+        )
+        self._owns_http = http is None
+        self._observer = observer or PulseObserver()
+
+    async def aclose(self) -> None:
+        if self._owns_http:
+            await self._http.aclose()
+
+    # ------------------------------------------------------------------ helpers
+    def _resolve(self, alias: str, kind: ServerKind) -> tuple[str, Server, Alias]:
+        try:
+            name, server, cfg = self._cat.server_for(alias)
+        except CortexError as exc:
+            raise UnknownAlias(str(exc)) from exc
+        if server.kind is not kind:
+            raise UnknownAlias(f"alias {alias!r} is not a {kind} alias")
+        return name, server, cfg
+
+    def _record(self, **fields: Any) -> None:
+        self._observer.record(CallRecord(**fields))
+
+    async def ready(self) -> dict[str, bool]:
+        """Health of every server. A server warming up (first ~25 s JIT) reports False."""
+        out: dict[str, bool] = {}
+        for name in self._cat.production_servers:  # candidates are not Cortex's
+            try:
+                r = await self._http.get(f"{self._cat.base_url(name)}/health", timeout=2.0)
+                out[name] = r.status_code == 200
+            except httpx.HTTPError:
+                out[name] = False
+        return out
+
+    # ------------------------------------------------------------------ chat
+    def _chat_body(
+        self,
+        name: str,
+        cfg: Alias,
+        messages: Sequence[Message],
+        output: OutputSchema | None,
+        max_tokens: int | None,
+    ) -> _Json:
+        body: _Json = {
+            "model": name,
+            "messages": [{"role": m.role, "content": m.content} for m in messages],
+            "stream": True,
+            "stream_options": {"include_usage": True},
+            "chat_template_kwargs": {"enable_thinking": cfg.thinking},
+        }
+        limit = max_tokens if max_tokens is not None else cfg.max_tokens
+        if cfg.thinking and cfg.thinking_budget is not None:
+            if limit is not None and limit <= cfg.thinking_budget:
+                # Hidden thinking would use every token and the caller would get an empty answer.
+                msg = (
+                    f"{name}: max_tokens {limit} must exceed thinking_budget {cfg.thinking_budget}"
+                )
+                raise ValueError(msg)
+            body["thinking_token_budget"] = cfg.thinking_budget
+        if limit is not None:
+            body["max_tokens"] = min(limit, cfg.max_tokens) if cfg.max_tokens else limit
+        if cfg.temperature is not None:
+            body["temperature"] = cfg.temperature
+        if cfg.top_p is not None:
+            body["top_p"] = cfg.top_p
+        if output is not None:
+            body["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {"name": output.name, "schema": dict(output.schema), "strict": True},
+            }
+        return body
+
+    async def stream(
+        self,
+        alias: ChatAlias,
+        messages: Sequence[Message],
+        *,
+        output: OutputSchema | None = None,
+        max_tokens: int | None = None,
+    ) -> AsyncIterator[ChatEvent]:
+        name, _server, cfg = self._resolve(alias.value, ServerKind.CHAT)
+        url = f"{self._cat.base_url(name)}/v1/chat/completions"
+        body = self._chat_body(name, cfg, messages, output, max_tokens)
+        # httpx's read timeout bounds the wait for headers and any single silent gap;
+        # _StreamState bounds first visible token and the whole answer.
+        timeout = httpx.Timeout(connect=2.0, read=cfg.first_token_timeout_s, write=10.0, pool=5.0)
+        state = _StreamState(name, cfg.first_token_timeout_s, cfg.total_timeout_s)
+        outcome: Outcome = "error"
+        try:
+            async with self._http.stream("POST", url, json=body, timeout=timeout) as response:
+                _raise_for_status(response, name)
+                async for chunk in state.chunks(response.aiter_lines()):
+                    for text in state.apply(chunk):
+                        yield TextDelta(text)
+            state.check_complete()
+            outcome = "ok"
+            yield Finished(state.finish_reason, state.usage, state.model)
+        except (GeneratorExit, asyncio.CancelledError):
+            # The caller stopped reading or its task was cancelled (user closed the stream);
+            # closing the HTTP stream aborts the vLLM job.
+            outcome = "cancelled"
+            raise
+        except (TimeoutError, httpx.TimeoutException) as exc:
+            outcome = "timeout"
+            raise ModelTimeout(f"{name}: deadline exceeded") from exc
+        except httpx.TransportError as exc:
+            outcome = "unavailable"
+            raise ModelUnavailable(f"{name}: {type(exc).__name__}") from exc
+        except CortexError as exc:
+            outcome = exc.outcome
+            raise
+        finally:
+            self._record(
+                alias=alias.value,
+                model=state.model,
+                outcome=outcome,
+                latency_ms=state.elapsed_ms(),
+                first_token_ms=state.first_token_ms,
+                prompt_tokens=state.usage.prompt_tokens,
+                completion_tokens=state.usage.completion_tokens,
+            )
+
+    async def complete(
+        self,
+        alias: ChatAlias,
+        messages: Sequence[Message],
+        *,
+        output: OutputSchema | None = None,
+        max_tokens: int | None = None,
+    ) -> ChatResult:
+        parts: list[str] = []
+        finished: Finished | None = None
+        async for event in self.stream(alias, messages, output=output, max_tokens=max_tokens):
+            if isinstance(event, TextDelta):
+                parts.append(event.text)
+            else:
+                finished = event
+        if finished is None:  # pragma: no cover - stream always ends with Finished or raises
+            raise InvalidModelOutput("stream ended without a finish event")
+        text = "".join(parts)
+        if output is not None:
+            if finished.finish_reason == "length":
+                raise InvalidModelOutput(f"{alias.value}: output cut at max_tokens")
+            try:
+                json.loads(text)
+            except json.JSONDecodeError as exc:
+                raise InvalidModelOutput(f"{alias.value}: output is not valid JSON") from exc
+        return ChatResult(text, finished.finish_reason, finished.usage, finished.model)
+
+    # ------------------------------------------------------------------ embeddings
+    async def embed(
+        self, texts: Sequence[str], *, kind: Literal["query", "document"]
+    ) -> list[Vector]:
+        if not texts:
+            return []
+        name, _server, cfg = self._resolve("embed", ServerKind.EMBED)
+        inputs = [
+            f"{cfg.query_instruction}{t}" if kind == "query" and cfg.query_instruction else t
+            for t in texts
+        ]
+        vectors: list[Vector] = []
+        start = time.monotonic()
+        outcome: Outcome = "error"
+        try:
+            for i in range(0, len(inputs), _EMBED_BATCH):
+                batch = inputs[i : i + _EMBED_BATCH]
+                payload = await self._post_json(
+                    name,
+                    "/v1/embeddings",
+                    {"model": name, "input": batch, "encoding_format": "float"},
+                    cfg.total_timeout_s,
+                )
+                rows = sorted(
+                    cast(list[_Json], payload.get("data") or []), key=lambda r: int(r["index"])
+                )
+                if len(rows) != len(batch):
+                    raise InvalidModelOutput(f"{name}: {len(rows)} vectors for {len(batch)} texts")
+                vectors.extend(
+                    tuple(float(x) for x in cast(list[float], r["embedding"])) for r in rows
+                )
+            outcome = "ok"
+            return vectors
+        except CortexError as exc:
+            outcome = exc.outcome
+            raise
+        except (KeyError, TypeError, ValueError) as exc:
+            err = InvalidModelOutput(f"{name}: malformed embeddings response")
+            outcome = err.outcome
+            raise err from exc
+        finally:
+            self._record(
+                alias="embed",
+                model=name,
+                outcome=outcome,
+                latency_ms=(time.monotonic() - start) * 1000,
+                items=len(texts),
+            )
+
+    # ------------------------------------------------------------------ reranking
+    async def rerank(
+        self, query: str, documents: Sequence[str], *, top_n: int | None = None
+    ) -> list[RerankHit]:
+        if not documents:
+            return []
+        name, _server, cfg = self._resolve("rerank", ServerKind.RERANK)
+        if cfg.rerank_format == "qwen3":
+            # The Qwen3 prompt is built here, so the rerank server must run WITHOUT
+            # --chat-template (vLLM suggests one at start-up); with it the template is applied
+            # twice and scores degrade silently.
+            instruction = cfg.rerank_instruction or _DEFAULT_RERANK_INSTRUCTION
+            query = _SPECIAL_TOKEN.sub(" ", query)
+            q = f"{_QWEN3_RERANK_PREFIX}<Instruct>: {instruction}\n<Query>: {query}\n"
+            docs = [
+                f"<Document>: {_SPECIAL_TOKEN.sub(' ', d)}{_QWEN3_RERANK_SUFFIX}" for d in documents
+            ]
+        else:
+            q, docs = query, list(documents)
+        body: _Json = {"model": name, "query": q, "documents": docs}
+        if top_n is not None:
+            body["top_n"] = top_n
+        start = time.monotonic()
+        outcome: Outcome = "error"
+        try:
+            payload = await self._post_json(name, "/rerank", body, cfg.total_timeout_s)
+            hits = [
+                RerankHit(int(r["index"]), float(r["relevance_score"]))
+                for r in cast(list[_Json], payload.get("results") or [])
+            ]
+            if any(not 0 <= h.index < len(documents) for h in hits):
+                raise InvalidModelOutput(f"{name}: rerank index out of range")
+            hits.sort(key=lambda h: (-h.score, h.index))
+            outcome = "ok"
+            return hits[:top_n] if top_n is not None else hits
+        except CortexError as exc:
+            outcome = exc.outcome
+            raise
+        except (KeyError, TypeError, ValueError) as exc:
+            err = InvalidModelOutput(f"{name}: malformed rerank response")
+            outcome = err.outcome
+            raise err from exc
+        finally:
+            self._record(
+                alias="rerank",
+                model=name,
+                outcome=outcome,
+                latency_ms=(time.monotonic() - start) * 1000,
+                items=len(documents),
+            )
+
+    async def _post_json(
+        self, name: str, path: str, body: Mapping[str, Any], timeout_s: float
+    ) -> _Json:
+        url = f"{self._cat.base_url(name)}{path}"
+        try:
+            response = await self._http.post(
+                url, json=body, timeout=httpx.Timeout(timeout_s, connect=2.0)
+            )
+        except httpx.TimeoutException as exc:
+            raise ModelTimeout(f"{name}: deadline exceeded") from exc
+        except httpx.TransportError as exc:
+            raise ModelUnavailable(f"{name}: {type(exc).__name__}") from exc
+        _raise_for_status(response, name)
+        try:
+            payload: object = response.json()
+        except ValueError as exc:
+            raise InvalidModelOutput(f"{name}: response is not JSON") from exc
+        if not isinstance(payload, dict):
+            raise InvalidModelOutput(f"{name}: response is not a JSON object")
+        return cast(_Json, payload)
+
+
+class _StreamState:
+    """Parses vLLM's server-sent events and keeps the two chat deadlines."""
+
+    def __init__(self, server: str, first_token_s: float, total_s: float) -> None:
+        self.server = server
+        self.model = server
+        self.usage = Usage()
+        self.finish_reason = "unknown"
+        self.done = False
+        self.first_token_ms: float | None = None
+        self._start = time.monotonic()
+        self._total_s = total_s
+        self._deadline = self._start + first_token_s
+
+    def elapsed_ms(self) -> float:
+        return (time.monotonic() - self._start) * 1000
+
+    def check_complete(self) -> None:
+        """A stream that closed early (server restart, proxy cut) or was aborted is a failure,
+        never a short answer that looks complete."""
+        if not self.done or self.finish_reason == "unknown":
+            raise ModelUnavailable(f"{self.server}: stream ended before the answer finished")
+        if self.finish_reason == "abort":
+            raise ModelUnavailable(f"{self.server}: generation aborted by the server")
+        if self.finish_reason not in _COMPLETE:
+            raise InvalidModelOutput(f"{self.server}: unexpected finish {self.finish_reason!r}")
+
+    async def chunks(self, lines: AsyncIterator[str]) -> AsyncIterator[_Json]:
+        while True:
+            remaining = self._deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError
+            try:
+                line = await asyncio.wait_for(anext(lines), timeout=remaining)
+            except StopAsyncIteration:
+                return  # check_complete() decides whether the answer actually finished
+            if not line.startswith("data:"):
+                continue
+            data = line[5:].strip()
+            if data == "[DONE]":
+                self.done = True
+                return
+            chunk = _parse_chunk(data, self.server)
+            if "error" in chunk:
+                # vLLM reports mid-stream failures in-band; the detail may echo input, so drop it.
+                raise CortexError(f"{self.server}: generation failed mid-stream")
+            yield chunk
+
+    def apply(self, chunk: _Json) -> list[str]:
+        """Update usage and finish state; return visible text. Reasoning fields are ignored."""
+        self.model = str(chunk.get("model") or self.model)
+        usage = chunk.get("usage")
+        if isinstance(usage, dict):
+            u = cast(_Json, usage)
+            self.usage = Usage(
+                int(u.get("prompt_tokens") or 0), int(u.get("completion_tokens") or 0)
+            )
+        texts: list[str] = []
+        for choice in cast(list[_Json], chunk.get("choices") or []):
+            text = cast(_Json, choice.get("delta") or {}).get("content")
+            if isinstance(text, str) and text:
+                if self.first_token_ms is None:
+                    self.first_token_ms = self.elapsed_ms()
+                    self._deadline = self._start + self._total_s
+                texts.append(text)
+            if choice.get("finish_reason"):
+                self.finish_reason = str(choice["finish_reason"])
+        return texts
+
+
+def _parse_chunk(data: str, server: str) -> _Json:
+    try:
+        chunk: object = json.loads(data)
+    except json.JSONDecodeError as exc:
+        raise InvalidModelOutput(f"{server}: malformed stream chunk") from exc
+    if not isinstance(chunk, dict):
+        raise InvalidModelOutput(f"{server}: malformed stream chunk")
+    return cast(_Json, chunk)

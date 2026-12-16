@@ -1,0 +1,167 @@
+# Pulse: observability for one Spark
+
+Owner: Pulse (Lourdu Raju, Indra). Code: `backend/src/utinix/pulse/`. Stack: this folder.
+
+Pulse answers three questions without ever seeing a user's words: is it up, is it fast, is
+the box safe. **No content by construction (I-1):** code can only emit constant event names and
+allowlisted fields (`pulse/attributes.py`); the collector applies the same allowlist again plus
+Aadhaar, phone and email value filters; a canary test pushes fake PII through every path and
+fails if any byte of it is exported.
+
+## Run it
+
+```bash
+make pulse-up          # 7 containers, 3.7 GiB of hard caps; only Grafana faces the office LAN
+make dev-api           # API with Pulse: metrics 127.0.0.1:19464, traces to the collector
+make forge-up && eval "$(deploy/cortex/run-local.sh env)"
+make forge-smoke       # model calls through Cortex, reported to Pulse
+make pulse-status      # container state + every Prometheus target
+make pulse-check       # promtool config/rules/unit tests + collector config validation
+make pulse-down        # stop; data volumes are kept
+```
+
+Grafana: **http://192.168.0.127:13000** from any office machine (http://localhost:13000 on the
+Spark). Viewing needs no login: anonymous visitors are read-only Viewers (no editing, no
+Explore). Editors and admins sign in; the admin password is set and kept by the Pulse owner.
+Folder **Utinix**: *Answers* (SLOs, incident clock), *Models* (Forge), *Box* (memory floor,
+disk, clock, Pulse itself). Click an exemplar dot on a latency chart to open that request's
+trace in Tempo; from the trace, "Logs for this span" opens its log lines in Loki.
+
+| Port (127.0.0.1 unless noted) | What |
+|---|---|
+| 13000 | Grafana (office LAN, read-only without login) |
+| 19090 | Prometheus (30 days, 8 GB cap, exemplars on) |
+| 19093 | Alertmanager |
+| 13100 | Loki (logs, 180 days: CERT-In) |
+| 13200 | Tempo (traces, 7 days) |
+| 14317 / 14318 | OTel Collector OTLP gRPC / HTTP |
+| 19464 / 19465 | `/metrics` of the API / of `forge-smoke` |
+| 19100 | node-exporter |
+
+## How a signal flows
+
+- **Metrics:** each process serves `/metrics` on a private port (never the public API);
+  Prometheus scrapes it, vLLM, node-exporter and the stack itself every 15 s.
+- **Traces:** OTLP to the collector, which re-applies the allowlist and forwards to Tempo.
+  FastAPI's built-in telemetry is switched off: it would record raw URLs.
+- **Logs:** JSON lines to `$UTINIX_LOG_DIR/<service>.jsonl` (rotated, 50 MB x 5); the collector
+  tails them (survives restarts via its checkpoint) into Loki, with `trace_id` attached.
+
+How to log, from any layer:
+
+```python
+log = logging.getLogger("utinix.weave")
+log.info("weave.answer", extra={"utinix.answer.outcome": "refused"})   # good
+log.info(f"answered {question}")   # becomes event "log.redacted", nothing else survives
+```
+
+New field? Add it to `ALLOWED_KEYS` and to `otelcol.yaml` `redaction.allowed_keys` (a test
+checks they match). It must never hold text, names or numbers that identify a person.
+
+## Alerts and what to do
+
+SLOs (P0): 99.5% of answers succeed; 99% show the first word within 1.5 s. Burn-rate alerts
+page at 14.4x budget spend (1 h, confirmed over 5 m) and warn at 6x (6 h, confirmed 30 m).
+Alerts show in Grafana and Alertmanager, and go out by email once this machine is set up
+for it ([alert-email](#alert-email)). Watchdog never emails.
+
+### answers-failing
+`AnswerErrorBudgetBurnFast/Slow`. Models dashboard, "Failed model calls by outcome".
+`overloaded`: at the 32-generation cap, expected under peaks. `unavailable`/`timeout`: check
+`make pulse-status`, then `deploy/cortex/run-local.sh` logs in `$XDG_RUNTIME_DIR/utinix-forge/`.
+
+### first-word-slow
+`FirstTokenSlowBurnFast/Slow`. Compare "First word" (ours) with "Engine time to first token":
+same, so the engine is slow (queue, KV cache, long prompts); ours higher, so time is lost
+before the model (retrieval, masking). Click an exemplar for the slow trace.
+
+### memory
+`MemoryFloorWarning` (< 34 GiB) / `MemoryFloorCritical` (< 30 GiB). Box dashboard. Stop what
+is not serving first: CI, staging, benchmarks. Never stop another team's service without
+its owner. Then `make forge-check` to confirm the budget still holds.
+
+### model-down
+`ModelServerDown`. `curl 127.0.0.1:1800X/health`; restart that server with
+`deploy/cortex/run-local.sh start <server>`; read its log tail if it exits.
+
+### api-down
+`ApiDown`. The API is not answering its metrics port; check the process and its log file.
+
+### queue
+`ModelQueueBacklog` / `ModelKvCacheFull`. Sustained load beyond capacity. Do not raise
+`max_num_seqs` or the KV size without re-running `make forge-check`.
+
+### clock
+`ClockNotSynced` / `ClockOffsetHigh`. CERT-In needs NIC/NPL time. This Spark uses
+systemd-timesyncd: apply `timesyncd-utinix.conf` (needs sudo, a human step; commands in the
+file), then `timedatectl show-timesync -p ServerName` must name a NIC or NPL server. The alerts
+check that the clock is synced, not which server it uses. `chrony-utinix.conf` is the same
+setting for machines that run chrony.
+
+### disk
+`DiskFillingUp`. Loki keeps 180 days by design; Prometheus is capped at 8 GB. Look for
+model weights or Docker images to prune first.
+
+### pulse-down
+`TelemetryPipelineDown` / `TelemetryExportFailing`. `make pulse-status`; `docker compose -f
+deploy/pulse/compose.yaml logs <service>`. The app keeps working without Pulse; logs wait in
+files and the collector catches up from its checkpoint.
+
+### Watchdog
+Always firing by design. If it is missing from Alertmanager, alerting itself is broken.
+
+### alert-email
+Every alert except Watchdog is emailed through the utility's SMTP relay, firing and resolved,
+grouped by alert name. Emails carry the alert name, severity, summary, a runbook link and the
+Grafana link: names and numbers only, never user content (I-1).
+
+Set up once per machine by a human (the settings and password never go in the repo):
+
+```bash
+mkdir -p ~/.config/utinix && chmod 700 ~/.config/utinix
+cat > ~/.config/utinix/alerting.env <<'END'
+UTINIX_SMTP_SMARTHOST=<relay host>:587
+UTINIX_SMTP_FROM=<sender address the relay allows>
+UTINIX_ALERT_EMAIL_TO=<on-call address>, <second address>
+UTINIX_SMTP_USERNAME=<login, or delete this line if the relay needs none>
+END
+# Only if the relay needs a login: type the password, then Ctrl-D (it is not echoed).
+(umask 077; read -rs p; printf '%s\n' "$p" > ~/.config/utinix/smtp-password)
+make pulse-up          # prints "alerts: email to N recipient(s) via ..."
+make pulse-alert-test  # a test email arrives within about a minute
+```
+
+`make pulse-up` renders the config Alertmanager runs (`utinix.pulse.alerting`) into
+`$UTINIX_STATE_DIR/alertmanager-config`; with no settings file it is the repo copy and nothing
+leaves the box. Alertmanager reads the password file itself, mounted read-only; the rendered
+config holds only its path. The relay must use STARTTLS (set `UTINIX_SMTP_REQUIRE_TLS=false`
+only for a relay on this machine). Wrong settings stop `make pulse-up` with the reason.
+No email arriving: `docker logs utinix-pulse-alertmanager-1 | grep -i notify`.
+
+## CERT-In (I-11)
+
+- Logs: 180 days on local disk (in India by definition), `loki.yaml` `retention_period`.
+- Clock: NIC/NPL via systemd-timesyncd (`timesyncd-utinix.conf`), alerts on drift. Not yet
+  applied on Spark A: it still syncs to ntp.ubuntu.com.
+- 6-hour reporting: the Answers dashboard's incident clock shows hours since the oldest
+  critical alert began. Whether an incident is reportable is a human decision.
+
+## Office access, and what it exposes
+
+`make pulse-up` binds Grafana to all interfaces (`UTINIX_GRAFANA_ADDR=0.0.0.0`); running
+`docker compose` directly keeps it on 127.0.0.1. The host firewall (ufw) decides who reaches it.
+Open it to the office subnet only (a human with sudo):
+
+```bash
+sudo ufw allow from 192.168.0.0/24 to any port 13000 proto tcp comment 'Grafana read-only'
+```
+
+A Viewer can run any read query through Grafana's API, not just the dashboards. That is
+acceptable only because no user content exists in Pulse (I-1, the canary test). If content ever
+needs to be stored, turn anonymous access off first (`GF_AUTH_ANONYMOUS_ENABLED`).
+
+## Not yet (P1)
+
+Langfuse (needs content masking first), an outbound alert channel, tail-based trace sampling
+(today every trace is kept; volume on one box is small), GPU metrics (dcgm-exporter does not
+support GB10 unified memory; vLLM's own metrics cover the models).

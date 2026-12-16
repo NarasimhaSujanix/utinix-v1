@@ -1,0 +1,37 @@
+{
+  "items": [
+    {
+      "id": "web",
+      "channel": "web",
+      "how": "Website chat",
+      "assistants": "Live",
+      "users": "globe",
+      "status": "41,200"
+    },
+    {
+      "id": "wa",
+      "channel": "wa",
+      "how": "WhatsApp",
+      "assistants": "Live",
+      "users": "chat",
+      "status": "96,800"
+    },
+    {
+      "id": "app",
+      "channel": "app",
+      "how": "Consumer mobile app",
+      "assistants": "Pilot",
+      "users": "server",
+      "status": "8,450"
+    },
+    {
+      "id": "ivr",
+      "channel": "ivr",
+      "how": "Phone (voice, IVR)",
+      "assistants": "In testing",
+      "users": "mic",
+      "status": "—"
+    }
+  ],
+  "total": 4
+}

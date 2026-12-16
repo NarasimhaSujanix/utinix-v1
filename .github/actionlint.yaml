@@ -1,4 +1,5 @@
 self-hosted-runner:
-  # The self-hosted runner on Spark B (192.168.0.32). Never register a runner on Spark A.
+  # The self-hosted runner on Spark B (192.168.0.32), once Spark B is in use; until then CI runs
+  # on GitHub-hosted ubuntu-24.04-arm. Never register a runner on Spark A.
   labels:
     - spark-b

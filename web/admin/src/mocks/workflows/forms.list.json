@@ -1,0 +1,57 @@
+{
+  "items": [
+    {
+      "id": "new-connection-application",
+      "form": "New connection application",
+      "formLink": "/",
+      "workflow": "New connection application check",
+      "workflowLink": "/workflow/wf1",
+      "fields": "Application no., category, load, documents",
+      "canStart": "Revenue, Customer care",
+      "started30d": "142"
+    },
+    {
+      "id": "report-billing-complaint",
+      "form": "Report a billing complaint",
+      "formLink": "/",
+      "workflow": "Billing complaint routing",
+      "workflowLink": "/workflow/wf2",
+      "fields": "Consumer no., category, details, attachments",
+      "canStart": "Everyone",
+      "started30d": "386"
+    },
+    {
+      "id": "start-rti-reply",
+      "form": "Start an RTI reply",
+      "formLink": "/",
+      "workflow": "RTI reply",
+      "workflowLink": "/workflow/wf4",
+      "fields": "RTI number, date received, e-Office file",
+      "canStart": "Secretariat",
+      "started30d": "38"
+    },
+    {
+      "id": "request-tender-compliance-check",
+      "form": "Request a tender compliance check",
+      "formStatus": "Pilot",
+      "formLink": "/",
+      "workflow": "Tender compliance check",
+      "workflowLink": "/workflow/wf5",
+      "fields": "Tender number, collection, deadline",
+      "canStart": "Procurement",
+      "started30d": "6"
+    },
+    {
+      "id": "report-faulty-meter",
+      "form": "Report a faulty meter",
+      "formStatus": "Draft",
+      "formLink": "/",
+      "workflow": "Meter replacement request",
+      "workflowLink": "/workflow/wf7",
+      "fields": "Consumer no., meter no., photo, reading",
+      "canStart": "Operations (mobile)",
+      "started30d": "0"
+    }
+  ],
+  "total": 5
+}

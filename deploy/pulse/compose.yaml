@@ -1,0 +1,118 @@
+# Pulse: the local observability stack for one Spark. `make pulse-up` / `make pulse-down`.
+#
+# Every service: host network but bound to 127.0.0.1 (nothing reachable from the LAN), a hard
+# memory cap (sum 3.7 GiB, inside the 4 GiB "observability" tenant in the Forge budget), images
+# pinned by digest, and vendor phone-home switched off (ADR 0002).
+name: utinix-pulse
+
+x-base: &base
+  network_mode: host
+  restart: unless-stopped
+  logging: {driver: json-file, options: {max-size: "10m", max-file: "3"}}
+
+services:
+  otelcol:
+    <<: *base
+    image: otel/opentelemetry-collector-contrib:0.167.0@sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0
+    command: ["--config=/etc/otelcol/config.yaml"]
+    mem_limit: 384m
+    user: "${UTINIX_UID:-1000}:${UTINIX_GID:-1000}"
+    volumes:
+      - ./otelcol.yaml:/etc/otelcol/config.yaml:ro
+      - ${UTINIX_LOG_DIR:?set UTINIX_LOG_DIR}:/var/log/utinix:ro
+      - ${UTINIX_STATE_DIR:?set UTINIX_STATE_DIR}/otelcol:/var/lib/otelcol
+
+  prometheus:
+    <<: *base
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=30d
+      - --storage.tsdb.retention.size=8GB
+      - --web.listen-address=127.0.0.1:19090
+      - --web.enable-lifecycle
+      - --enable-feature=exemplar-storage
+    mem_limit: 1280m
+    volumes:
+      - ./prometheus:/etc/prometheus:ro
+      - prometheus-data:/prometheus
+
+  alertmanager:
+    <<: *base
+    image: prom/alertmanager:v0.35.1@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+      - --web.listen-address=127.0.0.1:19093
+      - --cluster.listen-address=
+    mem_limit: 128m
+    # Runs as the Spark user so it can read the SMTP password file (mode 600) that a human owns.
+    user: "${UTINIX_UID:-1000}:${UTINIX_GID:-1000}"
+    volumes:
+      # make pulse-up mounts the rendered copy (email added if set up); compose alone, the repo copy.
+      - ${UTINIX_ALERTMANAGER_DIR:-./alertmanager}:/etc/alertmanager:ro
+      - ${UTINIX_SMTP_PASSWORD_MOUNT:-/dev/null}:/run/secrets/smtp-password:ro
+      - ${UTINIX_STATE_DIR:?set UTINIX_STATE_DIR}/alertmanager:/alertmanager
+
+  loki:
+    <<: *base
+    image: grafana/loki:3.7.11@sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e
+    command: ["-config.file=/etc/loki/loki.yaml"]
+    mem_limit: 768m
+    volumes:
+      - ./loki.yaml:/etc/loki/loki.yaml:ro
+      - loki-data:/loki
+
+  tempo:
+    <<: *base
+    image: grafana/tempo:2.10.11@sha256:e9b87299373f864bcab2ec24e7c65a02569128587f7db375fd2f6d7a0cd2a745
+    command: ["-config.file=/etc/tempo/tempo.yaml"]
+    mem_limit: 640m
+    volumes:
+      - ./tempo.yaml:/etc/tempo/tempo.yaml:ro
+      - tempo-data:/var/tempo
+
+  grafana:
+    <<: *base
+    image: grafana/grafana:13.3.3@sha256:0446304a3080a17bd1a795e37471547791d04ca3a72f40279013202e04a61e64
+    mem_limit: 512m
+    environment:
+      # Office access: `make pulse-up` sets 0.0.0.0 (read-only viewers, no login); the firewall
+      # rule limits it to the office LAN. Run compose directly and it stays on 127.0.0.1.
+      GF_SERVER_HTTP_ADDR: ${UTINIX_GRAFANA_ADDR:-127.0.0.1}
+      GF_SERVER_HTTP_PORT: "13000"
+      GF_SERVER_ROOT_URL: ${UTINIX_GRAFANA_URL:-http://localhost:13000}
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "true"         # anyone on the LAN can view dashboards...
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer        # ...but not edit, and not use Explore
+      GF_AUTH_ANONYMOUS_HIDE_VERSION: "true"
+      GF_USERS_VIEWERS_CAN_EDIT: "false"
+      # Editors and admins log in. The admin password was changed on first login; no secret
+      # lives here. Telemetry holds no user content (I-1), which is what makes viewing safe.
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+
+  node-exporter:
+    <<: *base
+    image: prom/node-exporter:v1.13.1@sha256:7296504d4ada44b7d7ab4431e27e9f9900d8488f8d55842f4b12ae2704e16dfe
+    pid: host
+    command:
+      - --web.listen-address=127.0.0.1:19100
+      - --path.rootfs=/host
+      - --collector.timex
+    mem_limit: 64m
+    volumes:
+      - /:/host:ro,rslave
+
+volumes:
+  prometheus-data:
+  loki-data:
+  tempo-data:
+  grafana-data:

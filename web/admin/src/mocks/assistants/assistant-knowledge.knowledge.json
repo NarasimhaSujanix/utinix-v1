@@ -1,0 +1,682 @@
+{
+  "tender": {
+    "items": [
+      {
+        "id": "tender-documents-2026",
+        "collection": "Tender documents 2026",
+        "collectionLink": "/collection/7",
+        "documents": "312",
+        "owner": "Vikram Rao",
+        "ownerLink": "/user/u8",
+        "verifiedCurrent": "90%",
+        "use": true
+      },
+      {
+        "id": "hr-rules-circulars",
+        "collection": "HR rules and circulars",
+        "collectionLink": "/collection/0",
+        "documents": "412",
+        "owner": "Imran Sheikh",
+        "ownerLink": "/user/u6",
+        "verifiedCurrent": "96%",
+        "use": false
+      },
+      {
+        "id": "tariff-orders-supply-code",
+        "collection": "Tariff orders and supply code",
+        "collectionLink": "/collection/1",
+        "documents": "86",
+        "owner": "Priya Sen",
+        "ownerLink": "/user/u1",
+        "verifiedCurrent": "100%",
+        "use": false
+      },
+      {
+        "id": "commercial-circulars",
+        "collection": "Commercial circulars",
+        "collectionLink": "/collection/2",
+        "documents": "1,240",
+        "owner": "Priya Sen",
+        "ownerLink": "/user/u1",
+        "verifiedCurrent": "91%",
+        "use": false
+      },
+      {
+        "id": "safety-manuals-sops",
+        "collection": "Safety manuals and SOPs",
+        "collectionLink": "/collection/3",
+        "documents": "168",
+        "owner": "Tapas Dutta",
+        "ownerLink": "/user/u10",
+        "verifiedCurrent": "98%",
+        "use": false
+      },
+      {
+        "id": "known-errors",
+        "collection": "IT known errors",
+        "collectionLink": "/collection/4",
+        "documents": "640",
+        "owner": "Arjun Kumar",
+        "ownerLink": "/user/u2",
+        "verifiedCurrent": "88%",
+        "use": false
+      },
+      {
+        "id": "contracts-ppas",
+        "collection": "Contracts and PPAs",
+        "collectionLink": "/collection/5",
+        "documents": "230",
+        "owner": "Neha Bose",
+        "ownerLink": "/user/u5",
+        "verifiedCurrent": "94%",
+        "use": false
+      },
+      {
+        "id": "board-papers",
+        "collection": "Board papers",
+        "collectionLink": "/collection/6",
+        "documents": "96",
+        "owner": "Kavita Iyer",
+        "ownerLink": "/user/u11",
+        "verifiedCurrent": "100%",
+        "use": false
+      }
+    ],
+    "total": 8
+  },
+  "bhasha": {
+    "items": [
+      {
+        "id": "hr-rules-circulars",
+        "collection": "HR rules and circulars",
+        "collectionLink": "/collection/0",
+        "documents": "412",
+        "owner": "Imran Sheikh",
+        "ownerLink": "/user/u6",
+        "verifiedCurrent": "96%",
+        "use": true
+      },
+      {
+        "id": "tariff-orders-supply-code",
+        "collection": "Tariff orders and supply code",
+        "collectionLink": "/collection/1",
+        "documents": "86",
+        "owner": "Priya Sen",
+        "ownerLink": "/user/u1",
+        "verifiedCurrent": "100%",
+        "use": false
+      },
+      {
+        "id": "commercial-circulars",
+        "collection": "Commercial circulars",
+        "collectionLink": "/collection/2",
+        "documents": "1,240",
+        "owner": "Priya Sen",
+        "ownerLink": "/user/u1",
+        "verifiedCurrent": "91%",
+        "use": false
+      },
+      {
+        "id": "safety-manuals-sops",
+        "collection": "Safety manuals and SOPs",
+        "collectionLink": "/collection/3",
+        "documents": "168",
+        "owner": "Tapas Dutta",
+        "ownerLink": "/user/u10",
+        "verifiedCurrent": "98%",
+        "use": false
+      },
+      {
+        "id": "known-errors",
+        "collection": "IT known errors",
+        "collectionLink": "/collection/4",
+        "documents": "640",
+        "owner": "Arjun Kumar",
+        "ownerLink": "/user/u2",
+        "verifiedCurrent": "88%",
+        "use": false
+      },
+      {
+        "id": "contracts-ppas",
+        "collection": "Contracts and PPAs",
+        "collectionLink": "/collection/5",
+        "documents": "230",
+        "owner": "Neha Bose",
+        "ownerLink": "/user/u5",
+        "verifiedCurrent": "94%",
+        "use": false
+      },
+      {
+        "id": "board-papers",
+        "collection": "Board papers",
+        "collectionLink": "/collection/6",
+        "documents": "96",
+        "owner": "Kavita Iyer",
+        "ownerLink": "/user/u11",
+        "verifiedCurrent": "100%",
+        "use": false
+      },
+      {
+        "id": "tender-documents-2026",
+        "collection": "Tender documents 2026",
+        "collectionLink": "/collection/7",
+        "documents": "312",
+        "owner": "Vikram Rao",
+        "ownerLink": "/user/u8",
+        "verifiedCurrent": "90%",
+        "use": false
+      }
+    ],
+    "total": 8
+  },
+  "sop": {
+    "items": [
+      {
+        "id": "safety-manuals-sops",
+        "collection": "Safety manuals and SOPs",
+        "collectionLink": "/collection/3",
+        "documents": "168",
+        "owner": "Tapas Dutta",
+        "ownerLink": "/user/u10",
+        "verifiedCurrent": "98%",
+        "use": true
+      },
+      {
+        "id": "hr-rules-circulars",
+        "collection": "HR rules and circulars",
+        "collectionLink": "/collection/0",
+        "documents": "412",
+        "owner": "Imran Sheikh",
+        "ownerLink": "/user/u6",
+        "verifiedCurrent": "96%",
+        "use": false
+      },
+      {
+        "id": "tariff-orders-supply-code",
+        "collection": "Tariff orders and supply code",
+        "collectionLink": "/collection/1",
+        "documents": "86",
+        "owner": "Priya Sen",
+        "ownerLink": "/user/u1",
+        "verifiedCurrent": "100%",
+        "use": false
+      },
+      {
+        "id": "commercial-circulars",
+        "collection": "Commercial circulars",
+        "collectionLink": "/collection/2",
+        "documents": "1,240",
+        "owner": "Priya Sen",
+        "ownerLink": "/user/u1",
+        "verifiedCurrent": "91%",
+        "use": false
+      },
+      {
+        "id": "known-errors",
+        "collection": "IT known errors",
+        "collectionLink": "/collection/4",
+        "documents": "640",
+        "owner": "Arjun Kumar",
+        "ownerLink": "/user/u2",
+        "verifiedCurrent": "88%",
+        "use": false
+      },
+      {
+        "id": "contracts-ppas",
+        "collection": "Contracts and PPAs",
+        "collectionLink": "/collection/5",
+        "documents": "230",
+        "owner": "Neha Bose",
+        "ownerLink": "/user/u5",
+        "verifiedCurrent": "94%",
+        "use": false
+      },
+      {
+        "id": "board-papers",
+        "collection": "Board papers",
+        "collectionLink": "/collection/6",
+        "documents": "96",
+        "owner": "Kavita Iyer",
+        "ownerLink": "/user/u11",
+        "verifiedCurrent": "100%",
+        "use": false
+      },
+      {
+        "id": "tender-documents-2026",
+        "collection": "Tender documents 2026",
+        "collectionLink": "/collection/7",
+        "documents": "312",
+        "owner": "Vikram Rao",
+        "ownerLink": "/user/u8",
+        "verifiedCurrent": "90%",
+        "use": false
+      }
+    ],
+    "total": 8
+  },
+  "reg": {
+    "items": [
+      {
+        "id": "tariff-orders-supply-code",
+        "collection": "Tariff orders and supply code",
+        "collectionLink": "/collection/1",
+        "documents": "86",
+        "owner": "Priya Sen",
+        "ownerLink": "/user/u1",
+        "verifiedCurrent": "100%",
+        "use": true
+      },
+      {
+        "id": "commercial-circulars",
+        "collection": "Commercial circulars",
+        "collectionLink": "/collection/2",
+        "documents": "1,240",
+        "owner": "Priya Sen",
+        "ownerLink": "/user/u1",
+        "verifiedCurrent": "91%",
+        "use": true
+      },
+      {
+        "id": "hr-rules-circulars",
+        "collection": "HR rules and circulars",
+        "collectionLink": "/collection/0",
+        "documents": "412",
+        "owner": "Imran Sheikh",
+        "ownerLink": "/user/u6",
+        "verifiedCurrent": "96%",
+        "use": false
+      },
+      {
+        "id": "safety-manuals-sops",
+        "collection": "Safety manuals and SOPs",
+        "collectionLink": "/collection/3",
+        "documents": "168",
+        "owner": "Tapas Dutta",
+        "ownerLink": "/user/u10",
+        "verifiedCurrent": "98%",
+        "use": false
+      },
+      {
+        "id": "known-errors",
+        "collection": "IT known errors",
+        "collectionLink": "/collection/4",
+        "documents": "640",
+        "owner": "Arjun Kumar",
+        "ownerLink": "/user/u2",
+        "verifiedCurrent": "88%",
+        "use": false
+      },
+      {
+        "id": "contracts-ppas",
+        "collection": "Contracts and PPAs",
+        "collectionLink": "/collection/5",
+        "documents": "230",
+        "owner": "Neha Bose",
+        "ownerLink": "/user/u5",
+        "verifiedCurrent": "94%",
+        "use": false
+      },
+      {
+        "id": "board-papers",
+        "collection": "Board papers",
+        "collectionLink": "/collection/6",
+        "documents": "96",
+        "owner": "Kavita Iyer",
+        "ownerLink": "/user/u11",
+        "verifiedCurrent": "100%",
+        "use": false
+      },
+      {
+        "id": "tender-documents-2026",
+        "collection": "Tender documents 2026",
+        "collectionLink": "/collection/7",
+        "documents": "312",
+        "owner": "Vikram Rao",
+        "ownerLink": "/user/u8",
+        "verifiedCurrent": "90%",
+        "use": false
+      }
+    ],
+    "total": 8
+  },
+  "outage": {
+    "items": [
+      {
+        "id": "safety-manuals-sops",
+        "collection": "Safety manuals and SOPs",
+        "collectionLink": "/collection/3",
+        "documents": "168",
+        "owner": "Tapas Dutta",
+        "ownerLink": "/user/u10",
+        "verifiedCurrent": "98%",
+        "use": true
+      },
+      {
+        "id": "hr-rules-circulars",
+        "collection": "HR rules and circulars",
+        "collectionLink": "/collection/0",
+        "documents": "412",
+        "owner": "Imran Sheikh",
+        "ownerLink": "/user/u6",
+        "verifiedCurrent": "96%",
+        "use": false
+      },
+      {
+        "id": "tariff-orders-supply-code",
+        "collection": "Tariff orders and supply code",
+        "collectionLink": "/collection/1",
+        "documents": "86",
+        "owner": "Priya Sen",
+        "ownerLink": "/user/u1",
+        "verifiedCurrent": "100%",
+        "use": false
+      },
+      {
+        "id": "commercial-circulars",
+        "collection": "Commercial circulars",
+        "collectionLink": "/collection/2",
+        "documents": "1,240",
+        "owner": "Priya Sen",
+        "ownerLink": "/user/u1",
+        "verifiedCurrent": "91%",
+        "use": false
+      },
+      {
+        "id": "known-errors",
+        "collection": "IT known errors",
+        "collectionLink": "/collection/4",
+        "documents": "640",
+        "owner": "Arjun Kumar",
+        "ownerLink": "/user/u2",
+        "verifiedCurrent": "88%",
+        "use": false
+      },
+      {
+        "id": "contracts-ppas",
+        "collection": "Contracts and PPAs",
+        "collectionLink": "/collection/5",
+        "documents": "230",
+        "owner": "Neha Bose",
+        "ownerLink": "/user/u5",
+        "verifiedCurrent": "94%",
+        "use": false
+      },
+      {
+        "id": "board-papers",
+        "collection": "Board papers",
+        "collectionLink": "/collection/6",
+        "documents": "96",
+        "owner": "Kavita Iyer",
+        "ownerLink": "/user/u11",
+        "verifiedCurrent": "100%",
+        "use": false
+      },
+      {
+        "id": "tender-documents-2026",
+        "collection": "Tender documents 2026",
+        "collectionLink": "/collection/7",
+        "documents": "312",
+        "owner": "Vikram Rao",
+        "ownerLink": "/user/u8",
+        "verifiedCurrent": "90%",
+        "use": false
+      }
+    ],
+    "total": 8
+  },
+  "hr": {
+    "items": [
+      {
+        "id": "hr-rules-circulars",
+        "collection": "HR rules and circulars",
+        "collectionLink": "/collection/0",
+        "documents": "412",
+        "owner": "Imran Sheikh",
+        "ownerLink": "/user/u6",
+        "verifiedCurrent": "96%",
+        "use": true
+      },
+      {
+        "id": "tariff-orders-supply-code",
+        "collection": "Tariff orders and supply code",
+        "collectionLink": "/collection/1",
+        "documents": "86",
+        "owner": "Priya Sen",
+        "ownerLink": "/user/u1",
+        "verifiedCurrent": "100%",
+        "use": false
+      },
+      {
+        "id": "commercial-circulars",
+        "collection": "Commercial circulars",
+        "collectionLink": "/collection/2",
+        "documents": "1,240",
+        "owner": "Priya Sen",
+        "ownerLink": "/user/u1",
+        "verifiedCurrent": "91%",
+        "use": false
+      },
+      {
+        "id": "safety-manuals-sops",
+        "collection": "Safety manuals and SOPs",
+        "collectionLink": "/collection/3",
+        "documents": "168",
+        "owner": "Tapas Dutta",
+        "ownerLink": "/user/u10",
+        "verifiedCurrent": "98%",
+        "use": false
+      },
+      {
+        "id": "known-errors",
+        "collection": "IT known errors",
+        "collectionLink": "/collection/4",
+        "documents": "640",
+        "owner": "Arjun Kumar",
+        "ownerLink": "/user/u2",
+        "verifiedCurrent": "88%",
+        "use": false
+      },
+      {
+        "id": "contracts-ppas",
+        "collection": "Contracts and PPAs",
+        "collectionLink": "/collection/5",
+        "documents": "230",
+        "owner": "Neha Bose",
+        "ownerLink": "/user/u5",
+        "verifiedCurrent": "94%",
+        "use": false
+      },
+      {
+        "id": "board-papers",
+        "collection": "Board papers",
+        "collectionLink": "/collection/6",
+        "documents": "96",
+        "owner": "Kavita Iyer",
+        "ownerLink": "/user/u11",
+        "verifiedCurrent": "100%",
+        "use": false
+      },
+      {
+        "id": "tender-documents-2026",
+        "collection": "Tender documents 2026",
+        "collectionLink": "/collection/7",
+        "documents": "312",
+        "owner": "Vikram Rao",
+        "ownerLink": "/user/u8",
+        "verifiedCurrent": "90%",
+        "use": false
+      }
+    ],
+    "total": 8
+  },
+  "bill": {
+    "items": [
+      {
+        "id": "tariff-orders-supply-code",
+        "collection": "Tariff orders and supply code",
+        "collectionLink": "/collection/1",
+        "documents": "86",
+        "owner": "Priya Sen",
+        "ownerLink": "/user/u1",
+        "verifiedCurrent": "100%",
+        "use": true
+      },
+      {
+        "id": "commercial-circulars",
+        "collection": "Commercial circulars",
+        "collectionLink": "/collection/2",
+        "documents": "1,240",
+        "owner": "Priya Sen",
+        "ownerLink": "/user/u1",
+        "verifiedCurrent": "91%",
+        "use": true
+      },
+      {
+        "id": "hr-rules-circulars",
+        "collection": "HR rules and circulars",
+        "collectionLink": "/collection/0",
+        "documents": "412",
+        "owner": "Imran Sheikh",
+        "ownerLink": "/user/u6",
+        "verifiedCurrent": "96%",
+        "use": false
+      },
+      {
+        "id": "safety-manuals-sops",
+        "collection": "Safety manuals and SOPs",
+        "collectionLink": "/collection/3",
+        "documents": "168",
+        "owner": "Tapas Dutta",
+        "ownerLink": "/user/u10",
+        "verifiedCurrent": "98%",
+        "use": false
+      },
+      {
+        "id": "known-errors",
+        "collection": "IT known errors",
+        "collectionLink": "/collection/4",
+        "documents": "640",
+        "owner": "Arjun Kumar",
+        "ownerLink": "/user/u2",
+        "verifiedCurrent": "88%",
+        "use": false
+      },
+      {
+        "id": "contracts-ppas",
+        "collection": "Contracts and PPAs",
+        "collectionLink": "/collection/5",
+        "documents": "230",
+        "owner": "Neha Bose",
+        "ownerLink": "/user/u5",
+        "verifiedCurrent": "94%",
+        "use": false
+      },
+      {
+        "id": "board-papers",
+        "collection": "Board papers",
+        "collectionLink": "/collection/6",
+        "documents": "96",
+        "owner": "Kavita Iyer",
+        "ownerLink": "/user/u11",
+        "verifiedCurrent": "100%",
+        "use": false
+      },
+      {
+        "id": "tender-documents-2026",
+        "collection": "Tender documents 2026",
+        "collectionLink": "/collection/7",
+        "documents": "312",
+        "owner": "Vikram Rao",
+        "ownerLink": "/user/u8",
+        "verifiedCurrent": "90%",
+        "use": false
+      }
+    ],
+    "total": 8
+  },
+  "itsd": {
+    "items": [
+      {
+        "id": "known-errors",
+        "collection": "IT known errors",
+        "collectionLink": "/collection/4",
+        "documents": "640",
+        "owner": "Arjun Kumar",
+        "ownerLink": "/user/u2",
+        "verifiedCurrent": "88%",
+        "use": true
+      },
+      {
+        "id": "hr-rules-circulars",
+        "collection": "HR rules and circulars",
+        "collectionLink": "/collection/0",
+        "documents": "412",
+        "owner": "Imran Sheikh",
+        "ownerLink": "/user/u6",
+        "verifiedCurrent": "96%",
+        "use": false
+      },
+      {
+        "id": "tariff-orders-supply-code",
+        "collection": "Tariff orders and supply code",
+        "collectionLink": "/collection/1",
+        "documents": "86",
+        "owner": "Priya Sen",
+        "ownerLink": "/user/u1",
+        "verifiedCurrent": "100%",
+        "use": false
+      },
+      {
+        "id": "commercial-circulars",
+        "collection": "Commercial circulars",
+        "collectionLink": "/collection/2",
+        "documents": "1,240",
+        "owner": "Priya Sen",
+        "ownerLink": "/user/u1",
+        "verifiedCurrent": "91%",
+        "use": false
+      },
+      {
+        "id": "safety-manuals-sops",
+        "collection": "Safety manuals and SOPs",
+        "collectionLink": "/collection/3",
+        "documents": "168",
+        "owner": "Tapas Dutta",
+        "ownerLink": "/user/u10",
+        "verifiedCurrent": "98%",
+        "use": false
+      },
+      {
+        "id": "contracts-ppas",
+        "collection": "Contracts and PPAs",
+        "collectionLink": "/collection/5",
+        "documents": "230",
+        "owner": "Neha Bose",
+        "ownerLink": "/user/u5",
+        "verifiedCurrent": "94%",
+        "use": false
+      },
+      {
+        "id": "board-papers",
+        "collection": "Board papers",
+        "collectionLink": "/collection/6",
+        "documents": "96",
+        "owner": "Kavita Iyer",
+        "ownerLink": "/user/u11",
+        "verifiedCurrent": "100%",
+        "use": false
+      },
+      {
+        "id": "tender-documents-2026",
+        "collection": "Tender documents 2026",
+        "collectionLink": "/collection/7",
+        "documents": "312",
+        "owner": "Vikram Rao",
+        "ownerLink": "/user/u8",
+        "verifiedCurrent": "90%",
+        "use": false
+      }
+    ],
+    "total": 8
+  }
+}

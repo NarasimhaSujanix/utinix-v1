@@ -1,0 +1,8 @@
+{
+  "currentGateAssistantsItems": [
+    {
+      "label": "Retrieval hit rate ≥ 90%",
+      "status": "Faithfulness ≥ 95%"
+    }
+  ]
+}

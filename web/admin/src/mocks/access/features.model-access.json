@@ -1,0 +1,45 @@
+{
+  "items": [
+    {
+      "id": "reason",
+      "model": "Reason",
+      "staffDefault": true,
+      "commercialCo": true,
+      "hrCo": true,
+      "oMField": false,
+      "ccAgents": true,
+      "platform": true
+    },
+    {
+      "id": "swift",
+      "model": "Swift",
+      "staffDefault": true,
+      "commercialCo": true,
+      "hrCo": true,
+      "oMField": true,
+      "ccAgents": true,
+      "platform": true
+    },
+    {
+      "id": "vision",
+      "model": "Vision",
+      "staffDefault": false,
+      "commercialCo": true,
+      "hrCo": false,
+      "oMField": true,
+      "ccAgents": false,
+      "platform": true
+    },
+    {
+      "id": "bhasha",
+      "model": "Bhasha",
+      "staffDefault": true,
+      "commercialCo": true,
+      "hrCo": true,
+      "oMField": true,
+      "ccAgents": true,
+      "platform": true
+    }
+  ],
+  "total": 4
+}

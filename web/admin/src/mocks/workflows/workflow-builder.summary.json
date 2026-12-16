@@ -1,0 +1,131 @@
+{
+  "wf1": {
+    "title": "New connection application check",
+    "subtitle": "Reads a new connection application, checks documents against the supply code list, and takes it to inspection, estimate, approval and a service order.",
+    "badges": [
+      "Live",
+      "v4"
+    ],
+    "items": [
+      {
+        "label": "Trigger Application submitted Start form or consumer portal · New connection form AI step Read the application and documents Extract fields · Invoice Extraction",
+        "note": "AI step Check documents against the checklist Check against a checklist · Regulatory Library · Condition All documents present? Missing documents is empty Yes Task for a person Site inspection Junior Engineer (JE) · 3 days AI step Draft the cost estimate Draft · Bill Explainer · Approval Approve the estimate Assistant Engineer (AE) · 2 days System action Create service order in SAP IS-U SAP IS-U · Create service order · Notify Send estimate and payment link SMS and email · Applicant Then No AI step Draft the deficiency letter Draft · Letter and Circular Drafter · Approval Approve the letter Junior Engineer (JE) · 1 day Notify Send letter to applicant SMS and email · Applicant Then End",
+        "status": "Guardrails"
+      }
+    ],
+    "text": "Select a step on the canvas to change it, or use + to add one."
+  },
+  "wf2": {
+    "title": "Billing complaint routing",
+    "subtitle": "Classifies a billing complaint, checks high-bill and wrong-reading cases with an agent, and routes the rest to the section officer with the right deadline.",
+    "badges": [
+      "Live",
+      "v6"
+    ],
+    "items": [
+      {
+        "label": "Trigger Complaint received Event from ServiceNow · New billing complaint AI step Classify the complaint Classify · Complaint Router",
+        "note": "Condition High bill or wrong reading? Category is one of High bill, Wrong reading Yes Run an agent Check the reading and bill Exception queue triage · within its limits · Then No Task for a person Section officer resolves Section officer · By category Then AI step Draft the reply to the consumer Draft · Bill Explainer · Approval Approve reply and any bill revision Assistant Engineer (AE) · 2 days System action Revise the bill if approved SAP IS-U · Bill revision · Notify Reply to the consumer SMS · Consumer Wait or deadline Close if not reopened in 7 days 7 days End",
+        "status": "Guardrails"
+      }
+    ],
+    "text": "Select a step on the canvas to change it, or use + to add one."
+  },
+  "wf4": {
+    "title": "RTI reply",
+    "subtitle": "Takes an RTI application from receipt to reply inside the 30-day limit, with the PIO deciding at each step.",
+    "badges": [
+      "Live",
+      "v2"
+    ],
+    "items": [
+      {
+        "label": "Trigger RTI application received New item in e-Office inbox · RTI section inbox AI step Classify and find the department Classify · RTI and Compliance Drafter",
+        "note": "Task for a person PIO accepts or transfers Public Information Officer (PIO) · 5 days Run an agent Search records and draft the reply RTI reply · within its limits · Approval Approve the reply Public Information Officer (PIO) · 3 days System action Send through e-Office NIC e-Office · Send letter · Wait or deadline Deadline: 30 days from receipt 30 days End",
+        "status": "Guardrails"
+      }
+    ],
+    "text": "Select a step on the canvas to change it, or use + to add one."
+  },
+  "wf3": {
+    "title": "Arrears notice",
+    "subtitle": "Finds accounts with old arrears, drafts notices in each consumer’s language, and sends them after the revenue officer approves the batch.",
+    "badges": [
+      "Live",
+      "v3"
+    ],
+    "items": [
+      {
+        "label": "Trigger Every month Schedule · 1st of the month, 08:00 System action List arrears above ₹50,000 older than 60 days Billing DB replica · Read AI step Draft a notice per consumer Draft · Letter and Circular Drafter",
+        "note": "Approval Approve the batch Revenue officer · 2 days Notify Send notices SMS and printed letter · Consumers Wait or deadline Wait 15 days 15 days Condition Still unpaid? Payment received is No Yes Task for a person Review for disconnection notice Revenue officer · 3 days Then No Notify Mark resolved Workspace · Owner Then End",
+        "status": "Guardrails"
+      }
+    ],
+    "text": "Select a step on the canvas to change it, or use + to add one."
+  },
+  "wf6": {
+    "title": "Invoice three-way match",
+    "subtitle": "Runs the matching agent daily and sends mismatches to an accounts officer before any payment note is drafted.",
+    "badges": [
+      "Live",
+      "v2"
+    ],
+    "items": [
+      {
+        "label": "Trigger Every working day Schedule · 18:00 Run an agent Match invoices, orders and receipts Invoice three-way match · within its limits",
+        "note": "Condition Any mismatches? Mismatches more than 0 Yes Task for a person Accounts officer reviews mismatches Accounts officer · 1 day Then No Continue System action Draft payment notes ERP · Create draft (never release) · Approval Approve payment notes Accounts officer · 1 day End",
+        "status": "Guardrails"
+      }
+    ],
+    "text": "Select a step on the canvas to change it, or use + to add one."
+  },
+  "wf5": {
+    "title": "Tender compliance check",
+    "subtitle": "Builds a compliance matrix for every bid, then the committee reviews and signs it.",
+    "badges": [
+      "Pilot",
+      "v1"
+    ],
+    "items": [
+      {
+        "label": "Trigger Bids uploaded New document in a collection · Tender documents AI step Build the compliance matrix Check against a checklist · Tender and Bid Assistant",
+        "value": "End",
+        "note": "Task for a person Committee member reviews Tender committee member · 3 days Approval Chair signs the matrix Tender committee chair · 2 days System action Save to the e-Office file NIC e-Office · Attach to file",
+        "status": "Guardrails"
+      }
+    ],
+    "text": "Select a step on the canvas to change it, or use + to add one."
+  },
+  "wf8": {
+    "title": "New employee onboarding",
+    "subtitle": "Prepares accounts, access and the joining kit when HR confirms a joining date.",
+    "badges": [
+      "In review",
+      "v1"
+    ],
+    "items": [
+      {
+        "label": "Trigger Joining date confirmed Event from HRMS · Joining confirmed System action Request directory account and laptop ServiceNow · Create request",
+        "note": "AI step Draft the welcome pack Draft · HR Policy Assistant · Approval HR officer approves access HR officer · 2 days Notify Send welcome email Email · New employee End",
+        "status": "Changes data"
+      }
+    ],
+    "text": "Select a step on the canvas to change it, or use + to add one."
+  },
+  "wf7": {
+    "title": "Meter replacement request",
+    "subtitle": "Field staff report a faulty meter; the workflow checks history, raises a work order and confirms the new reading.",
+    "badges": [
+      "Draft",
+      "v0"
+    ],
+    "items": [
+      {
+        "label": "Trigger Faulty meter reported Start form · Meter replacement form System action Read meter and reading history Meter data management · Read Approval Approve replacement Junior Engineer (JE) · 2 days System action Create work order SAP IS-U · Create work order",
+        "value": "End",
+        "status": "Changes data"
+      }
+    ],
+    "text": "Select a step on the canvas to change it, or use + to add one."
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "items": [
+    {
+      "label": "CEA Cyber Security Guidelines 2021",
+      "note": "Power sector",
+      "status": "17/18 controls"
+    },
+    {
+      "label": ""
+    }
+  ],
+  "items2": [
+    {
+      "label": "DPDP Act 2023",
+      "note": "Personal data",
+      "status": "12/14 controls"
+    },
+    {
+      "label": ""
+    }
+  ],
+  "items3": [
+    {
+      "label": "CERT-In Directions 2022",
+      "note": "Logging and incidents",
+      "status": "9/9 controls"
+    },
+    {
+      "label": ""
+    }
+  ],
+  "items4": [
+    {
+      "label": "ISO/IEC 42001",
+      "note": "AI management",
+      "status": "16/22 controls"
+    },
+    {
+      "label": ""
+    }
+  ]
+}

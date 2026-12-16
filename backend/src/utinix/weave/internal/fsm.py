@@ -1,0 +1,299 @@
+"""Async orchestrator FSM for CH-32 grounded answers.
+
+One top-level ``run_chat_answer`` async generator emits a stream of
+``WeaveEvent``s. Text and citations are **buffered** during generation
+and only emitted after ``QuoteVerifier.verify`` passes (invariant I-4:
+unverified text never reaches the wire, no "render then retract").
+
+State flow:
+
+    START → CLASSIFY → (out_of_scope? REFUSE out_of_scope)
+         → RETRIEVE  → (empty?        REFUSE not_found)
+         → SUFFICIENCY → (no score or below? REFUSE not_found)
+         → GENERATE (buffer tokens) → PARSE
+             ↳ Refused                 → FINAL refused with its type
+             ↳ Answered + verify.ok    → emit text + citations → FINAL answered
+             ↳ Answered + verify.fail  → discard buffer → one REGENERATE
+                                           second fail → FINAL refused not_found
+         on a port exception (`PortFailure`) at any point → `error` event,
+             then FINAL refused (not_found for retrieval, not_permitted
+             elsewhere).
+         on `CancelledError` → re-raise at once. `api.chat` emits
+             `message.stopped{user}` to its client; the FSM does not,
+             because yielding here would swallow the cancel.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import unicodedata
+from collections.abc import AsyncIterator, Sequence
+
+from pydantic import ValidationError
+
+from utinix.weave.api import (
+    Answered,
+    ChatAnswerRequest,
+    Citation,
+    EvidenceChunk,
+    Lane,
+    LaneDecision,
+    RefusalType,
+    Refused,
+    WeavePorts,
+)
+from utinix.weave.internal.events import EventEmitter, WeaveEvent
+from utinix.weave.internal.verification import normalize_for_verify
+from utinix.weave.ports import GatewayFailure
+
+# POL-KN-04: top rerank score below this → not_found, no generation.
+DEFAULT_SUFFICIENCY_THRESHOLD = 0.45
+
+OUT_OF_SCOPE_LANES: frozenset[Lane] = frozenset({Lane.OUT_OF_SCOPE, Lane.CHIT_CHAT})
+
+_MAX_ATTEMPTS = 2
+
+
+class PortFailure(Exception):
+    """A Weave port call (classify, retrieve, generate, verify) failed in a bounded way.
+
+    The FSM turns it into one ``error`` event followed by ``message.completed{refused}``.
+    Conduit's own errors are recognised structurally through ``GatewayFailure`` instead
+    (ADR 0012), so Weave never imports Conduit. A plain class, not a frozen dataclass:
+    ``contextlib`` assigns ``__traceback__`` on exceptions that pass through it.
+    """
+
+    def __init__(
+        self, *, code: str, refusal_type: RefusalType | None, retry_after_s: int | None = None
+    ) -> None:
+        super().__init__(code)
+        self.code = code
+        self.refusal_type = refusal_type
+        self.retry_after_s = retry_after_s
+
+
+async def run_chat_answer(  # noqa: PLR0912, PLR0915 - state transitions are the module
+    *, request: ChatAnswerRequest, ports: WeavePorts
+) -> AsyncIterator[WeaveEvent]:
+    """Run one CH-32 answer and stream its events.
+
+    The generator contract: the first yielded event is always
+    ``message.started``; the last is always one of ``message.completed``
+    (answered or refused). ``text.delta`` and ``citation`` events sit
+    **after** verify; they never appear on a failed attempt. The FSM
+    never emits ``message.stopped`` itself: on ``CancelledError`` it
+    re-raises at once so the caller's cancellation semantics stand.
+    """
+    emitter = EventEmitter(message_id=request.message_id, clock=ports.clock)
+    try:
+        yield emitter.started(model_alias=request.model_alias, assistant_id=request.assistant_id)
+
+        try:
+            lane, as_of = await _resolve_lane(request=request, ports=ports)
+
+            if lane in OUT_OF_SCOPE_LANES:
+                yield emitter.message_completed(
+                    outcome="refused",
+                    refusal_type=RefusalType.OUT_OF_SCOPE,
+                    usage=None,
+                )
+                return
+
+            evidence = tuple(
+                await ports.retriever.retrieve(
+                    query=request.query,
+                    lane=lane,
+                    as_of=as_of,
+                    user_hash=request.user_hash,
+                    groups=request.groups,
+                    collections=request.collections,
+                )
+            )
+            if not evidence:
+                yield emitter.message_completed(
+                    outcome="refused",
+                    refusal_type=RefusalType.NOT_FOUND,
+                    usage=None,
+                )
+                return
+
+            if not _retrieval_is_sufficient(evidence, request.sufficiency_threshold):
+                yield emitter.message_completed(
+                    outcome="refused",
+                    refusal_type=RefusalType.NOT_FOUND,
+                    usage=None,
+                )
+                return
+
+            regenerate_hint: str | None = None
+            for _attempt in range(_MAX_ATTEMPTS):
+                text_buf: list[str] = []
+                async for tok in ports.generator.stream(
+                    query=request.query,
+                    evidence=evidence,
+                    lane=lane,
+                    as_of=as_of,
+                    mode="chat",
+                    regenerate_hint=regenerate_hint,
+                ):
+                    if tok.kind == "text":
+                        text_buf.append(tok.delta)
+                    elif tok.kind == "done":
+                        break
+                    # citation_hint tokens are ignored: citations come
+                    # from the verified Answered.quotes after parse.
+
+                try:
+                    output = await ports.generator.parse("".join(text_buf))
+                except ValidationError:
+                    regenerate_hint = "parse_failed"
+                    continue
+
+                verdict = output.verdict
+
+                if isinstance(verdict, Refused):
+                    yield emitter.message_completed(
+                        outcome="refused",
+                        refusal_type=RefusalType(verdict.refusal_type),
+                        usage=None,
+                    )
+                    return
+
+                citations = _citations_from(verdict)
+                if citations is None:
+                    # refs/quotes length mismatch → treat as a verify fail,
+                    # not a silent drop of the extra refs.
+                    regenerate_hint = "refs_quotes_mismatch"
+                    continue
+
+                verify_result = await ports.verifier.verify(citations, evidence)
+                if not verify_result.ok:
+                    regenerate_hint = "verify_failed"
+                    continue
+
+                # verify.ok: resolve every cited chunk first, so nothing reaches the wire
+                # unless all of it can (text, then one citation each, then completed).
+                evidence_by_id = {c.chunk_id: c for c in evidence}
+                cited = [(c, evidence_by_id.get(c.chunk_id)) for c in citations]
+                if any(chunk is None for _, chunk in cited):
+                    # verify.ok promised each chunk_id exists; a verifier bug lands here.
+                    regenerate_hint = "verifier_bug"
+                    continue
+
+                answer_text = verdict.answer
+                if answer_text:
+                    yield emitter.text_delta(answer_text)
+                for citation, chunk in cited:
+                    if chunk is None:  # narrowed above; keeps the type checker honest
+                        continue
+                    yield emitter.citation(
+                        ref=citation.ref,
+                        document_version_id=chunk.document_version_id,
+                        clause_id=chunk.clause_id,
+                        title=chunk.title,
+                        page=chunk.page,
+                        quote=original_span(chunk.text, citation.quote),
+                    )
+                yield emitter.message_completed(
+                    outcome="answered",
+                    refusal_type=None,
+                    usage={"input_tokens": 0, "output_tokens": len(answer_text)},
+                )
+                return
+
+            # Both attempts failed verify / parse.
+            yield emitter.message_completed(
+                outcome="refused",
+                refusal_type=RefusalType.NOT_FOUND,
+                usage=None,
+            )
+        except Exception as exc:
+            # A Weave PortFailure, or a Conduit error recognised by shape (ADR 0012):
+            # one error event, then completed{refused}. Anything else is a bug: re-raise.
+            if isinstance(exc, PortFailure):
+                refusal: RefusalType | None = exc.refusal_type
+            elif isinstance(exc, GatewayFailure):
+                refusal = None  # the gateway was busy or down; the error code says which
+            else:
+                raise
+            yield emitter.error(code=exc.code, retry_after_s=exc.retry_after_s)
+            yield emitter.message_completed(outcome="refused", refusal_type=refusal, usage=None)
+    except asyncio.CancelledError:
+        # Do NOT yield here: a yield turns the cancel into a value and the
+        # caller may never send another __anext__. api.chat is responsible
+        # for emitting message.stopped{user} to the SSE client.
+        raise
+
+
+async def _resolve_lane(
+    *, request: ChatAnswerRequest, ports: WeavePorts
+) -> tuple[Lane, str | None]:
+    """Return (lane, as_of). ``lane_override`` wins; else the classifier decides."""
+    if request.lane_override is not None:
+        return request.lane_override, request.as_of_override
+    decision: LaneDecision = await ports.classifier.classify(request.query)
+    as_of = request.as_of_override if request.as_of_override is not None else decision.as_of
+    return decision.lane, as_of
+
+
+def _retrieval_is_sufficient(evidence: Sequence[EvidenceChunk], threshold: float) -> bool:
+    """Fail-closed POL-KN-04 gate.
+
+    Insufficient (returns ``False``) when any chunk's rerank ``score`` is
+    missing or every present score is below the threshold. Lens is
+    required to attach a score in production; a missing score is a
+    retrieval bug that must not slip past the gate.
+    """
+    if not evidence:
+        return False
+    scores = [chunk.score for chunk in evidence]
+    if any(s is None for s in scores):
+        return False
+    return max(s for s in scores if s is not None) >= threshold
+
+
+def _citations_from(verdict: Answered) -> tuple[Citation, ...] | None:
+    """Build Citations from parallel refs+quotes lists; ``None`` on mismatch.
+
+    When ``len(refs) != len(quotes)`` the FSM treats this as a failed
+    verify instead of silently dropping the dangling refs — otherwise a
+    model that says "cites [1][2][3]" with one quote would ship an
+    answered response with two unverified refs on the wire.
+    """
+    if len(verdict.refs) != len(verdict.quotes):
+        return None
+    return tuple(
+        Citation(ref=ref, chunk_id=quote.chunk_id, quote=quote.text)
+        for ref, quote in zip(verdict.refs, verdict.quotes, strict=True)
+    )
+
+
+def original_span(chunk_text: str, quote: str) -> str:
+    """Return the span of ``chunk_text`` whose normalisation equals the normalised ``quote``.
+
+    The contract says ``citation.quote`` is the exact span of the cited chunk, so a viewer can
+    highlight it by direct match. One linear pass maps each character of the normalised chunk
+    back to its index in ``chunk_text``. The mapping is exact when the chunk is already NFC
+    (Lens stores NFC); otherwise, and when no span matches, the model's quote is returned.
+    """
+    target = normalize_for_verify(quote)
+    if not target or not unicodedata.is_normalized("NFC", chunk_text):
+        return quote
+    chars: list[str] = []
+    index: list[int] = []
+    for i, ch in enumerate(chunk_text):
+        if ch == "\ufeff":
+            continue
+        if ch.isspace():
+            if chars and chars[-1] != " ":
+                chars.append(" ")
+                index.append(i)
+            continue
+        chars.append(normalize_for_verify(ch) or ch)
+        index.append(i)
+    normalised = "".join(chars)
+    start = normalised.find(target)
+    if start < 0 or len(normalised) != len(index):
+        return quote
+    end = start + len(target) - 1
+    return chunk_text[index[start] : index[end] + 1]

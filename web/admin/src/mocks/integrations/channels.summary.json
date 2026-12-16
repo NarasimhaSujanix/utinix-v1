@@ -1,0 +1,6 @@
+{
+  "settings": {
+    "lowBandwidthModeField": true,
+    "sameGuardrailsAuditEvery": true
+  }
+}

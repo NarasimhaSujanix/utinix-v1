@@ -1,0 +1,12 @@
+{
+  "regulatoryLibraryBadge": "Low rating",
+  "settings": {
+    "addTestSet": false,
+    "addTestSet2": false,
+    "addTestSet3": false,
+    "addTestSet4": false
+  },
+  "hrPolicyAssistantBadge": "Said “not found”",
+  "billExplainerBadge": "Random 2% sample",
+  "safetySopSearchBadge": "Guardrail retry"
+}

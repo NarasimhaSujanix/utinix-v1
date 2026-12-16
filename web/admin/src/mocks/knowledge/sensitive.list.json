@@ -1,0 +1,50 @@
+{
+  "items": [
+    {
+      "id": "contract-staff-list-aadhaar",
+      "document": "Contract staff list with Aadhaar.xlsx",
+      "collection": "HR rules and circulars",
+      "wasFound": "38 Aadhaar numbers",
+      "shared": "All staff",
+      "risk": "High",
+      "status": "Blocked"
+    },
+    {
+      "id": "salary-arrears-oct-xlsx",
+      "document": "Salary arrears Oct.xlsx",
+      "collection": "Commercial circulars",
+      "wasFound": "Salary data outside HR",
+      "shared": "Commercial-CO",
+      "risk": "High",
+      "status": "Open"
+    },
+    {
+      "id": "board-note-draft-tariff",
+      "document": "Board note draft – tariff petition.docx",
+      "collection": "Tender documents 2026",
+      "wasFound": "Board paper outside Secretariat",
+      "shared": "Procurement-CO",
+      "risk": "Medium",
+      "status": "Open"
+    },
+    {
+      "id": "consumer-dump-div-b",
+      "document": "Consumer dump Div B.csv",
+      "collection": "Commercial circulars",
+      "wasFound": "12,400 consumer numbers and phones",
+      "shared": "All staff",
+      "risk": "High",
+      "status": "Blocked"
+    },
+    {
+      "id": "vendor-bank-mandate-pdf",
+      "document": "Vendor bank mandate.pdf",
+      "collection": "Contracts and PPAs",
+      "wasFound": "Bank account and IFSC",
+      "shared": "Legal-CO",
+      "risk": "Medium",
+      "status": "Done"
+    }
+  ],
+  "total": 5
+}

@@ -1,0 +1,29 @@
+{
+  "items": [
+    {
+      "id": "full",
+      "backup": "Full",
+      "started": "Dec 11 01:00",
+      "size": "412 GB",
+      "where": "Standby site",
+      "result": "Valid"
+    },
+    {
+      "id": "full2",
+      "backup": "Full",
+      "started": "Dec 10 01:00",
+      "size": "409 GB",
+      "where": "Standby site",
+      "result": "Valid"
+    },
+    {
+      "id": "restore-test",
+      "backup": "Restore test",
+      "started": "Nov 18 22:00",
+      "size": "—",
+      "where": "Isolated network",
+      "result": "Valid"
+    }
+  ],
+  "total": 3
+}

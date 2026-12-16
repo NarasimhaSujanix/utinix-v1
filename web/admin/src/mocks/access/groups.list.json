@@ -1,0 +1,113 @@
+{
+  "items": [
+    {
+      "id": "commercial-co",
+      "group": "Commercial-CO",
+      "source": "Entra ID",
+      "members": "86",
+      "scope": "Corporate office",
+      "assistants": "Regulatory, Drafter, Bill Explainer",
+      "template": "Corporate office"
+    },
+    {
+      "id": "commercial-div4",
+      "group": "Commercial-Div4",
+      "source": "Entra ID",
+      "members": "142",
+      "scope": "Division",
+      "assistants": "Regulatory, Drafter, Bill Explainer",
+      "template": "Division"
+    },
+    {
+      "id": "hr-co",
+      "group": "HR-CO",
+      "source": "Entra ID",
+      "members": "38",
+      "scope": "Corporate office",
+      "assistants": "HR Policy, Minutes",
+      "template": "Corporate office"
+    },
+    {
+      "id": "hr-contract",
+      "group": "HR-Contract",
+      "source": "Entra ID",
+      "members": "1,260",
+      "scope": "All offices",
+      "assistants": "HR Policy",
+      "template": "Corporate office"
+    },
+    {
+      "id": "o-m-div2",
+      "group": "O&M-Div2",
+      "source": "Active Directory",
+      "members": "214",
+      "scope": "Division",
+      "assistants": "Safety and SOP, Work-Order",
+      "template": "Division"
+    },
+    {
+      "id": "o-m-field",
+      "group": "O&M-Field",
+      "source": "Active Directory",
+      "members": "3,420",
+      "scope": "Sub-division",
+      "assistants": "Safety and SOP",
+      "template": "Sub-division"
+    },
+    {
+      "id": "revenue-circle2",
+      "group": "Revenue-Circle2",
+      "source": "Entra ID",
+      "members": "96",
+      "scope": "Circle",
+      "assistants": "Regulatory, Ask-Your-Data",
+      "template": "Circle"
+    },
+    {
+      "id": "finance-co",
+      "group": "Finance-CO",
+      "source": "Entra ID",
+      "members": "64",
+      "scope": "Corporate office",
+      "assistants": "Invoice, Tender",
+      "template": "Corporate office"
+    },
+    {
+      "id": "cc-agents",
+      "group": "CC-Agents",
+      "source": "Entra ID",
+      "members": "188",
+      "scope": "Call centre",
+      "assistants": "Call-Centre, Bhasha, Complaint",
+      "template": "Corporate office"
+    },
+    {
+      "id": "platform",
+      "group": "IT-Platform",
+      "source": "Entra ID",
+      "members": "12",
+      "scope": "Corporate office",
+      "assistants": "All",
+      "template": "Corporate office"
+    },
+    {
+      "id": "auditors",
+      "group": "Auditors",
+      "source": "Entra ID",
+      "members": "9",
+      "scope": "Corporate office",
+      "assistants": "Read-only: audit",
+      "template": "Corporate office"
+    },
+    {
+      "id": "admins",
+      "group": "Admins",
+      "source": "Entra ID",
+      "members": "6",
+      "scope": "Corporate office",
+      "assistants": "All",
+      "template": "Corporate office"
+    }
+  ],
+  "total": 12
+}

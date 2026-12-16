@@ -1,0 +1,31 @@
+{
+  "stats": [
+    {
+      "label": "Open findings",
+      "value": "2",
+      "tone": "err"
+    },
+    {
+      "label": "Hidden from answers",
+      "value": "2",
+      "tone": "ok"
+    },
+    {
+      "label": "Fixed at source",
+      "value": "1",
+      "tone": "sec"
+    },
+    {
+      "label": "Scan schedule",
+      "value": "Weekly + on sync",
+      "tone": "pri"
+    }
+  ],
+  "settings": {
+    "aadhaarPanDocumentsShared": true,
+    "salaryPayDataOutside": true,
+    "boardPapersOutsideSecretariat": true,
+    "bulkConsumerDataMore": true,
+    "bankDetailsVendorDocuments": false
+  }
+}

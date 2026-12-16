@@ -1,0 +1,226 @@
+{
+  "tender": {
+    "title": "Tender and Bid Assistant",
+    "subtitle": "Questions on RFPs and side-by-side bid summaries",
+    "badges": [
+      "Pilot",
+      "v2",
+      "Procurement"
+    ],
+    "settings": {
+      "commercialCo": true,
+      "commercialDiv4": false,
+      "hrCo": false,
+      "hrContract": false,
+      "oMDiv2": false,
+      "oMField": false,
+      "revenueCircle2": false,
+      "financeCo": false
+    },
+    "stageItems": [
+      {
+        "label": "Not started",
+        "value": "Live",
+        "note": "In testing · Pilot",
+        "health": "mut"
+      }
+    ],
+    "text": "Promotion checks the release gate in Proof first."
+  },
+  "bhasha": {
+    "title": "Bhasha Translator",
+    "subtitle": "Notices and replies between English and regional languages",
+    "badges": [
+      "Live",
+      "v6",
+      "Customer Care"
+    ],
+    "settings": {
+      "commercialCo": true,
+      "commercialDiv4": false,
+      "hrCo": true,
+      "hrContract": false,
+      "oMDiv2": true,
+      "oMField": false,
+      "revenueCircle2": true,
+      "financeCo": false
+    },
+    "stageItems": [
+      {
+        "label": "Not started",
+        "value": "Live",
+        "note": "In testing · Pilot",
+        "health": "mut"
+      }
+    ],
+    "text": "Promotion checks the release gate in Proof first."
+  },
+  "sop": {
+    "title": "Safety and SOP Search",
+    "subtitle": "The right clause in safety rules, standing orders and O&M manuals",
+    "badges": [
+      "Live",
+      "v8",
+      "Operations"
+    ],
+    "settings": {
+      "commercialCo": true,
+      "commercialDiv4": false,
+      "hrCo": true,
+      "hrContract": false,
+      "oMDiv2": true,
+      "oMField": false,
+      "revenueCircle2": true,
+      "financeCo": false
+    },
+    "stageItems": [
+      {
+        "label": "Not started",
+        "value": "Live",
+        "note": "In testing · Pilot",
+        "health": "mut"
+      }
+    ],
+    "text": "Promotion checks the release gate in Proof first."
+  },
+  "reg": {
+    "title": "Regulatory Library",
+    "subtitle": "Answers from tariff orders, the supply code and CEA regulations",
+    "badges": [
+      "Live",
+      "v10",
+      "Commercial"
+    ],
+    "settings": {
+      "commercialCo": true,
+      "commercialDiv4": false,
+      "hrCo": true,
+      "hrContract": false,
+      "oMDiv2": true,
+      "oMField": false,
+      "revenueCircle2": true,
+      "financeCo": false
+    },
+    "stageItems": [
+      {
+        "label": "Not started",
+        "value": "Live",
+        "note": "In testing · Pilot",
+        "health": "mut"
+      }
+    ],
+    "text": "Promotion checks the release gate in Proof first."
+  },
+  "outage": {
+    "title": "Outage Notices",
+    "subtitle": "Multilingual SMS and WhatsApp drafts, each approved",
+    "badges": [
+      "Pilot",
+      "v2",
+      "Operations"
+    ],
+    "settings": {
+      "commercialCo": true,
+      "commercialDiv4": false,
+      "hrCo": false,
+      "hrContract": false,
+      "oMDiv2": false,
+      "oMField": false,
+      "revenueCircle2": false,
+      "financeCo": false
+    },
+    "stageItems": [
+      {
+        "label": "Not started",
+        "value": "Live",
+        "note": "In testing · Pilot",
+        "health": "mut"
+      }
+    ],
+    "text": "Promotion checks the release gate in Proof first."
+  },
+  "hr": {
+    "title": "HR Policy Assistant",
+    "subtitle": "Leave, allowances and transfers, with the clause cited",
+    "badges": [
+      "Live",
+      "v12",
+      "Human Resources"
+    ],
+    "settings": {
+      "commercialCo": true,
+      "commercialDiv4": false,
+      "hrCo": true,
+      "hrContract": false,
+      "oMDiv2": true,
+      "oMField": false,
+      "revenueCircle2": true,
+      "financeCo": false
+    },
+    "stageItems": [
+      {
+        "label": "Not started",
+        "value": "Live",
+        "note": "In testing · Pilot",
+        "health": "mut"
+      }
+    ],
+    "text": "Promotion checks the release gate in Proof first."
+  },
+  "bill": {
+    "title": "Bill Explainer",
+    "subtitle": "A disputed bill explained line by line",
+    "badges": [
+      "Pilot",
+      "v3",
+      "Commercial"
+    ],
+    "settings": {
+      "commercialCo": true,
+      "commercialDiv4": false,
+      "hrCo": false,
+      "hrContract": false,
+      "oMDiv2": false,
+      "oMField": false,
+      "revenueCircle2": false,
+      "financeCo": false
+    },
+    "stageItems": [
+      {
+        "label": "Not started",
+        "value": "Live",
+        "note": "In testing · Pilot",
+        "health": "mut"
+      }
+    ],
+    "text": "Promotion checks the release gate in Proof first."
+  },
+  "itsd": {
+    "title": "IT Service Desk",
+    "subtitle": "How-to and known-error answers",
+    "badges": [
+      "Live",
+      "v9",
+      "IT"
+    ],
+    "settings": {
+      "commercialCo": true,
+      "commercialDiv4": false,
+      "hrCo": true,
+      "hrContract": false,
+      "oMDiv2": true,
+      "oMField": false,
+      "revenueCircle2": true,
+      "financeCo": false
+    },
+    "stageItems": [
+      {
+        "label": "Not started",
+        "value": "Live",
+        "note": "In testing · Pilot",
+        "health": "mut"
+      }
+    ],
+    "text": "Promotion checks the release gate in Proof first."
+  }
+}

@@ -1,0 +1,69 @@
+{
+  "items": [
+    {
+      "id": "hr-rules-circulars",
+      "collection": "HR rules and circulars",
+      "rulesCome": "SharePoint · HR site",
+      "restrictedDocs": "33",
+      "template": "Corporate office",
+      "lastSync": "2h ago"
+    },
+    {
+      "id": "tariff-orders-supply-code",
+      "collection": "Tariff orders and supply code",
+      "rulesCome": "File share \\\\docs\\regulatory",
+      "restrictedDocs": "7",
+      "template": "Corporate office",
+      "lastSync": "Dec 8"
+    },
+    {
+      "id": "commercial-circulars",
+      "collection": "Commercial circulars",
+      "rulesCome": "NIC e-Office",
+      "restrictedDocs": "99",
+      "template": "Corporate office",
+      "lastSync": "2h ago"
+    },
+    {
+      "id": "safety-manuals-sops",
+      "collection": "Safety manuals and SOPs",
+      "rulesCome": "SharePoint · O&M site",
+      "restrictedDocs": "13",
+      "template": "Corporate office",
+      "lastSync": "Dec 7"
+    },
+    {
+      "id": "known-errors",
+      "collection": "IT known errors",
+      "rulesCome": "ServiceNow KB",
+      "restrictedDocs": "51",
+      "template": "Corporate office",
+      "lastSync": "14 min ago"
+    },
+    {
+      "id": "contracts-ppas",
+      "collection": "Contracts and PPAs",
+      "rulesCome": "Documentum (restricted)",
+      "restrictedDocs": "230",
+      "template": "Confidential files",
+      "lastSync": "Dec 5"
+    },
+    {
+      "id": "board-papers",
+      "collection": "Board papers",
+      "rulesCome": "Confidential share",
+      "restrictedDocs": "96",
+      "template": "Confidential files",
+      "lastSync": "Nov 30"
+    },
+    {
+      "id": "tender-documents-2026",
+      "collection": "Tender documents 2026",
+      "rulesCome": "e-Procurement export",
+      "restrictedDocs": "25",
+      "template": "Corporate office",
+      "lastSync": "1h ago"
+    }
+  ],
+  "total": 8
+}

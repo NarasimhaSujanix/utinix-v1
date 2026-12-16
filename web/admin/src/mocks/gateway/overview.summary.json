@@ -1,0 +1,110 @@
+{
+  "requestsHourSeries": {
+    "labels": [
+      "0:00",
+      "",
+      "",
+      "3:00",
+      "",
+      "",
+      "6:00",
+      "",
+      "",
+      "9:00",
+      "",
+      "",
+      "12:00",
+      "",
+      "",
+      "15:00"
+    ],
+    "values": [
+      2,
+      1,
+      1,
+      1,
+      2,
+      4,
+      9,
+      18,
+      31,
+      36,
+      38,
+      35,
+      29,
+      33,
+      36,
+      34
+    ]
+  },
+  "modelHealthItems": [
+    {
+      "label": "Reason",
+      "note": "Pool A 1.9 s",
+      "health": "ok"
+    },
+    {
+      "label": "Swift",
+      "note": "Pool B 0.6 s",
+      "health": "ok"
+    },
+    {
+      "label": "Vision",
+      "note": "Pool B 1.1 s",
+      "health": "ok"
+    },
+    {
+      "label": "Embed",
+      "note": "Pool B (shared) 40 ms",
+      "health": "ok"
+    },
+    {
+      "label": "Rank",
+      "note": "Pool B (shared) 55 ms",
+      "health": "ok"
+    },
+    {
+      "label": "Bhasha",
+      "value": "2.6 s",
+      "note": "Pool C",
+      "health": "warn"
+    }
+  ],
+  "usageDepartment": [
+    {
+      "label": "Commercial",
+      "value": "31%",
+      "pct": 100
+    },
+    {
+      "label": "HR",
+      "value": "18%",
+      "pct": 58
+    },
+    {
+      "label": "IT",
+      "value": "14%",
+      "pct": 45
+    },
+    {
+      "label": "Operations",
+      "value": "12%",
+      "pct": 39
+    },
+    {
+      "label": "Finance",
+      "value": "9%",
+      "pct": 29
+    },
+    {
+      "label": "Customer Care",
+      "value": "8%",
+      "pct": 26
+    },
+    {
+      "label": "Others",
+      "value": "8%",
+      "pct": 26
+    }
+  ]
+}

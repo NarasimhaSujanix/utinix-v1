@@ -1,0 +1,173 @@
+{
+  "stats": [
+    {
+      "label": "Questions today (+12% vs last week)",
+      "value": "1,84,320",
+      "tone": "pri"
+    },
+    {
+      "label": "Active staff, 30 days",
+      "value": "6,940",
+      "tone": "sec"
+    },
+    {
+      "label": "p95 time to first word",
+      "value": "1.8 s",
+      "tone": "ok"
+    },
+    {
+      "label": "Requests blocked by guardrails today",
+      "value": "14",
+      "tone": "warn"
+    }
+  ],
+  "pipeline": [
+    {
+      "label": "Keystone",
+      "value": "1,84,320",
+      "note": "Signed in"
+    },
+    {
+      "label": "Shield in",
+      "value": "1,84,306",
+      "note": "Checked"
+    },
+    {
+      "label": "Vault",
+      "value": "1,62,410",
+      "note": "Searched"
+    },
+    {
+      "label": "Conduit",
+      "value": "1,84,306",
+      "note": "Routed"
+    },
+    {
+      "label": "Forge",
+      "value": "1,84,290",
+      "note": "Generated"
+    },
+    {
+      "label": "Shield out",
+      "value": "1,84,290",
+      "note": "Verified"
+    },
+    {
+      "label": "Pulse",
+      "value": "1,84,320",
+      "note": "Recorded"
+    }
+  ],
+  "everyRequestTodayItems": [
+    {
+      "label": "Open guardrails",
+      "note": "2,914 personal-data masks · 412 regenerated for groundedness · 14 blocked",
+      "status": "Redact",
+      "to": "/guardrails/overview"
+    }
+  ],
+  "questionsPerDaySeries": {
+    "labels": [
+      "D-29",
+      "",
+      "",
+      "",
+      "",
+      "D-24",
+      "",
+      "",
+      "",
+      "",
+      "D-19",
+      "",
+      "",
+      "",
+      "",
+      "D-14",
+      "",
+      "",
+      "",
+      "",
+      "D-9",
+      "",
+      "",
+      "",
+      "",
+      "D-4",
+      "",
+      "",
+      "",
+      ""
+    ],
+    "values": [
+      41,
+      44,
+      46,
+      45,
+      49,
+      22,
+      18,
+      52,
+      55,
+      54,
+      57,
+      56,
+      24,
+      19,
+      58,
+      61,
+      60,
+      63,
+      62,
+      27,
+      21,
+      64,
+      66,
+      65,
+      68,
+      67,
+      29,
+      23,
+      69,
+      72
+    ]
+  },
+  "budgetsMonth": [
+    {
+      "label": "Commercial",
+      "value": "86%",
+      "pct": 86
+    },
+    {
+      "label": "HR",
+      "value": "54%",
+      "pct": 54
+    },
+    {
+      "label": "IT",
+      "value": "61%",
+      "pct": 61
+    }
+  ],
+  "gpuPools": [
+    {
+      "label": "Pool A · Reason",
+      "value": "72%",
+      "pct": 72
+    },
+    {
+      "label": "Pool B · Swift, Vision, Embed, Rank",
+      "value": "58%",
+      "pct": 58
+    },
+    {
+      "label": "Pool C · Bhasha (speech)",
+      "value": "91%",
+      "pct": 91
+    }
+  ],
+  "notice": {
+    "title": "Guardrail maturity: Level 3 – Enforced",
+    "text": "Every request is checked in code and logged. Reach Level 4 by running red-team suites on every change."
+  }
+}

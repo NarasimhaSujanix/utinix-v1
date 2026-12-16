@@ -1,5 +1,5 @@
-# One entry point for humans, agents and CI. The self-hosted runner runs exactly these targets,
-# so a CI outage never means merging unchecked code: `make ci` passes locally first.
+# One entry point for humans, agents and CI. CI runs exactly these targets, so a CI outage
+# never means merging unchecked code: `make ci` passes locally first.
 
 SHELL := /usr/bin/env bash
 .SHELLFLAGS := -euo pipefail -c
@@ -23,7 +23,7 @@ setup: ## Install backend venv, web deps and git hooks
 
 # ------------------------------------------------------------------ the PR pipeline
 .PHONY: ci
-ci: lint typecheck walls test web-ci ## Full PR pipeline (what the runner enforces)
+ci: lint typecheck walls test forge-check web-ci ## Full PR pipeline (what the runner enforces)
 
 .PHONY: lint
 lint: ## ruff lint + format check
@@ -56,6 +56,91 @@ web-ci: ## Web typecheck, lint and build
 	$(PNPM) lint
 	$(PNPM) build
 
+# ------------------------------------------------------------------ forge (model servers)
+CATALOGUE := deploy/cortex/catalogue.yaml
+
+.PHONY: forge-up
+forge-up: ## Start the model servers as local vLLM processes, one at a time (127.0.0.1:18000-18002)
+	deploy/cortex/run-local.sh start
+
+.PHONY: forge-down
+forge-down: ## Stop the model servers and wait until their memory is free
+	deploy/cortex/run-local.sh stop
+
+.PHONY: forge-status
+forge-status: ## Model server pids, health and free memory
+	deploy/cortex/run-local.sh status
+
+.PHONY: forge-check
+forge-check: ## Validate the model catalogue and the single-Spark memory budget
+	$(UV) run python -m utinix.cortex.budget ../$(CATALOGUE)
+
+.PHONY: forge-render
+forge-render: ## Render Forge k3s manifests from the catalogue (for later: ADR 0003)
+	@$(UV) run python -m utinix.cortex.manifests ../$(CATALOGUE)
+
+.PHONY: forge-smoke
+forge-smoke: ## Smoke + latency check against running model servers; reports to Pulse if it is up
+	UTINIX_METRICS_PORT=19465 UTINIX_OTLP_ENDPOINT=http://127.0.0.1:14318 \
+	  $(UV) run python -m utinix.cortex.bench ../$(CATALOGUE)
+
+# ------------------------------------------------------------------ pulse (observability)
+export UTINIX_LOG_DIR   ?= $(HOME)/.local/state/utinix/logs
+export UTINIX_STATE_DIR ?= $(HOME)/.local/state/utinix/pulse
+# Grafana is read-only for the office LAN (no login to view); the firewall limits who reaches it.
+export UTINIX_GRAFANA_ADDR ?= 0.0.0.0
+export UTINIX_GRAFANA_URL  ?= http://$(shell hostname -I | awk '{print $$1}'):13000
+# Alert email: settings and the SMTP password stay on this machine, never in the repo.
+export UTINIX_ALERTING_ENV       ?= $(HOME)/.config/utinix/alerting.env
+export UTINIX_SMTP_PASSWORD_FILE ?= $(HOME)/.config/utinix/smtp-password
+export UTINIX_ALERTMANAGER_DIR   := $(UTINIX_STATE_DIR)/alertmanager-config
+export UTINIX_SMTP_PASSWORD_MOUNT := $(if $(wildcard $(UTINIX_SMTP_PASSWORD_FILE)),$(UTINIX_SMTP_PASSWORD_FILE),/dev/null)
+PULSE    := docker compose -f deploy/pulse/compose.yaml
+DOCKER1  := docker run --rm
+PROMTOOL := $(DOCKER1) --entrypoint promtool --volume $(CURDIR)/deploy/pulse/prometheus:/p:ro \
+            --workdir /p/tests prom/prometheus:v3.17.0
+OTELCOL  := $(DOCKER1) --volume $(CURDIR)/deploy/pulse/otelcol.yaml:/c.yaml:ro \
+            otel/opentelemetry-collector-contrib:0.167.0
+AMTOOL   := $(DOCKER1) --entrypoint amtool --volume
+AM_IMAGE := prom/alertmanager:v0.35.1 check-config /a/alertmanager.yml
+
+.PHONY: pulse-check
+pulse-check: ## Validate Prometheus config, alert rules (unit-tested) and the collector config
+	$(PROMTOOL) check config /p/prometheus.yml
+	$(PROMTOOL) check rules /p/rules/utinix.yml
+	$(PROMTOOL) test rules utinix_test.yml
+	$(OTELCOL) validate --config=/c.yaml
+	$(AMTOOL) $(CURDIR)/deploy/pulse/alertmanager:/a:ro $(AM_IMAGE)
+	$(UV) run python -m utinix.pulse.alerting --example $(CURDIR)/deploy/pulse/alertmanager \
+	  $(UTINIX_STATE_DIR)/alertmanager-example
+	$(AMTOOL) $(UTINIX_STATE_DIR)/alertmanager-example:/a:ro $(AM_IMAGE)
+
+.PHONY: pulse-up
+pulse-up: pulse-alerting ## Start the Pulse stack; Grafana read-only for the office on port 13000
+	mkdir -p $(UTINIX_LOG_DIR) $(UTINIX_STATE_DIR)/otelcol $(UTINIX_STATE_DIR)/alertmanager
+	UTINIX_UID=$$(id -u) UTINIX_GID=$$(id -g) $(PULSE) up -d --wait
+	@curl -sf -X POST 127.0.0.1:19093/-/reload >/dev/null || { echo "alertmanager reload failed" >&2; exit 1; }
+
+.PHONY: pulse-alerting
+pulse-alerting: ## Render Alertmanager's config: email if ~/.config/utinix/alerting.env exists
+	$(UV) run python -m utinix.pulse.alerting $(CURDIR)/deploy/pulse/alertmanager \
+	  $(UTINIX_ALERTING_ENV) $(UTINIX_ALERTMANAGER_DIR)
+
+.PHONY: pulse-alert-test
+pulse-alert-test: ## Send a test alert through Alertmanager (an email, if email is set up)
+	@curl -sf -X POST -H 'Content-Type: application/json' 127.0.0.1:19093/api/v2/alerts -d \
+	  '[{"labels":{"alertname":"PulseTestAlert","severity":"warning"},"annotations":{"summary":"Test alert from make pulse-alert-test. No action needed.","runbook":"deploy/pulse/README.md#alert-email"},"endsAt":"'$$(date -u -d '+5 min' +%Y-%m-%dT%H:%M:%SZ)'"}]' \
+	  && echo "test alert sent; email (if set up) arrives after the 30 s group wait"
+
+.PHONY: pulse-down
+pulse-down: ## Stop the Pulse stack (data volumes are kept)
+	$(PULSE) down
+
+.PHONY: pulse-status
+pulse-status: ## Container state and Prometheus target health
+	$(PULSE) ps
+	@curl -s 127.0.0.1:19090/api/v1/targets | $(UV) run python -m utinix.pulse.targets
+
 # ------------------------------------------------------------------ fixes and dev
 .PHONY: fmt
 fmt: ## Auto-format and auto-fix
@@ -63,8 +148,8 @@ fmt: ## Auto-format and auto-fix
 	$(UV) run ruff format .
 
 .PHONY: dev-api
-dev-api: ## Run the API on :8000 with reload
-	$(UV) run uvicorn utinix.api.app:create_app --factory --reload --port 8000
+dev-api: ## Run the API on :8000 with Pulse (metrics on 127.0.0.1:19464, traces to the collector)
+	UTINIX_METRICS_PORT=19464 UTINIX_OTLP_ENDPOINT=http://127.0.0.1:14318 $(UV) run utinix-api
 
 .PHONY: mock-api
 mock-api: ## Prism mock of the chat contract on :4010 for web work before endpoints land

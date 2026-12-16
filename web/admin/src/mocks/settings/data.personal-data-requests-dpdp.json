@@ -1,0 +1,32 @@
+{
+  "items": [
+    {
+      "id": "dsr-0142",
+      "request": "DSR-0142",
+      "type": "Access",
+      "from": "Contract employee, Division 2",
+      "received": "Dec 8",
+      "due": "Dec 22",
+      "status": "In progress"
+    },
+    {
+      "id": "dsr-0141",
+      "request": "DSR-0141",
+      "type": "Erasure",
+      "from": "Former employee (left Nov 30)",
+      "received": "Dec 2",
+      "due": "Dec 16",
+      "status": "Completed"
+    },
+    {
+      "id": "dsr-0139",
+      "request": "DSR-0139",
+      "type": "Correction",
+      "from": "Wrong name in memory",
+      "received": "Nov 26",
+      "due": "Dec 10",
+      "status": "Completed"
+    }
+  ],
+  "total": 3
+}

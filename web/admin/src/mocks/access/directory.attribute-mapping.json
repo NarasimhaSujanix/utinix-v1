@@ -1,0 +1,35 @@
+{
+  "items": [
+    {
+      "id": "department",
+      "utinixField": "Department",
+      "directoryAttribute": "department",
+      "used": "Assistants, budgets"
+    },
+    {
+      "id": "office",
+      "utinixField": "Office",
+      "directoryAttribute": "physicalDeliveryOfficeName",
+      "used": "Access templates"
+    },
+    {
+      "id": "grade",
+      "utinixField": "Grade",
+      "directoryAttribute": "extensionAttribute3",
+      "used": "Confidential access"
+    },
+    {
+      "id": "region-circle",
+      "utinixField": "Region / circle",
+      "directoryAttribute": "l (locality)",
+      "used": "Circle and division scope"
+    },
+    {
+      "id": "manager",
+      "utinixField": "Manager",
+      "directoryAttribute": "manager",
+      "used": "Access reviews"
+    }
+  ],
+  "total": 5
+}

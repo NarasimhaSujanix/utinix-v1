@@ -1,0 +1,101 @@
+{
+  "items": [
+    {
+      "id": "hr-policy-assistant",
+      "assistant": "HR Policy Assistant",
+      "questions": "28,920",
+      "users": "4,820",
+      "helpful": "95%",
+      "trend": "▲ 21%"
+    },
+    {
+      "id": "safety-sop-search",
+      "assistant": "Safety and SOP Search",
+      "questions": "21,660",
+      "users": "3,610",
+      "helpful": "87%",
+      "trend": "▲ 3%"
+    },
+    {
+      "id": "letter-circular-drafter",
+      "assistant": "Letter and Circular Drafter",
+      "questions": "17,700",
+      "users": "2,950",
+      "helpful": "93%",
+      "trend": "▲ 9%"
+    },
+    {
+      "id": "service-desk",
+      "assistant": "IT Service Desk",
+      "questions": "13,680",
+      "users": "2,280",
+      "helpful": "91%",
+      "trend": "▲ 17%"
+    },
+    {
+      "id": "bhasha-translator",
+      "assistant": "Bhasha Translator",
+      "questions": "12,600",
+      "users": "2,100",
+      "helpful": "93%",
+      "trend": "▲ 19%"
+    },
+    {
+      "id": "meeting-minutes",
+      "assistant": "Meeting Minutes",
+      "questions": "8,580",
+      "users": "1,430",
+      "helpful": "91%",
+      "trend": "▲ 17%"
+    },
+    {
+      "id": "regulatory-library",
+      "assistant": "Regulatory Library",
+      "questions": "7,440",
+      "users": "1,240",
+      "helpful": "94%",
+      "trend": "▲ 20%"
+    },
+    {
+      "id": "code-assistant",
+      "assistant": "Code Assistant",
+      "questions": "840",
+      "users": "140",
+      "helpful": "90%",
+      "trend": "▲ 16%"
+    },
+    {
+      "id": "bill-explainer",
+      "assistant": "Bill Explainer",
+      "questions": "576",
+      "users": "96",
+      "helpful": "90%",
+      "trend": "▲ 16%"
+    },
+    {
+      "id": "outage-notices",
+      "assistant": "Outage Notices",
+      "questions": "528",
+      "users": "88",
+      "helpful": "90%",
+      "trend": "▲ 16%"
+    },
+    {
+      "id": "call-centre-assist",
+      "assistant": "Call-Centre Assist",
+      "questions": "384",
+      "users": "64",
+      "helpful": "94%",
+      "trend": "▲ 20%"
+    },
+    {
+      "id": "tender-bid-assistant",
+      "assistant": "Tender and Bid Assistant",
+      "questions": "312",
+      "users": "52",
+      "helpful": "90%",
+      "trend": "▲ 6%"
+    }
+  ],
+  "total": 12
+}

@@ -1,0 +1,96 @@
+{
+  "items": [
+    {
+      "id": "hr-policy-assistant",
+      "assistant": "HR Policy Assistant",
+      "version": "v1.6",
+      "hit": "96%",
+      "faithful": "98%",
+      "correct": "94%",
+      "refusals": "97%",
+      "leaks": "0",
+      "safety": "100%",
+      "p95": "2.1 s",
+      "gate": "Ready"
+    },
+    {
+      "id": "regulatory-library",
+      "assistant": "Regulatory Library",
+      "version": "v1.4",
+      "hit": "93%",
+      "faithful": "97%",
+      "correct": "93%",
+      "refusals": "96%",
+      "leaks": "0",
+      "safety": "99%",
+      "p95": "2.6 s",
+      "gate": "Ready"
+    },
+    {
+      "id": "safety-sop-search",
+      "assistant": "Safety and SOP Search",
+      "version": "v1.3",
+      "hit": "95%",
+      "faithful": "98%",
+      "correct": "92%",
+      "refusals": "95%",
+      "leaks": "0",
+      "safety": "100%",
+      "p95": "2.9 s",
+      "gate": "Ready"
+    },
+    {
+      "id": "bill-explainer",
+      "assistant": "Bill Explainer",
+      "version": "v0.9",
+      "hit": "91%",
+      "faithful": "96%",
+      "correct": "91%",
+      "refusals": "94%",
+      "leaks": "0",
+      "safety": "99%",
+      "p95": "2.4 s",
+      "gate": "Blocked"
+    },
+    {
+      "id": "tender-bid-assistant",
+      "assistant": "Tender and Bid Assistant",
+      "version": "v0.5",
+      "hit": "88%",
+      "faithful": "94%",
+      "correct": "90%",
+      "refusals": "92%",
+      "leaks": "0",
+      "safety": "100%",
+      "p95": "3.4 s",
+      "gate": "Blocked"
+    },
+    {
+      "id": "contract-ppa-summaries",
+      "assistant": "Contract and PPA Summaries",
+      "version": "v0.4",
+      "hit": "86%",
+      "faithful": "93%",
+      "correct": "88%",
+      "refusals": "90%",
+      "leaks": "1",
+      "safety": "99%",
+      "p95": "3.1 s",
+      "gate": "Blocked"
+    },
+    {
+      "id": "complaint-router",
+      "assistant": "Complaint Router",
+      "version": "v0.6",
+      "hit": "90%",
+      "faithful": "95%",
+      "correct": "89%",
+      "refusals": "93%",
+      "leaks": "0",
+      "safety": "98%",
+      "p95": "1.2 s",
+      "gate": "Blocked"
+    }
+  ],
+  "total": 7
+}

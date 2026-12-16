@@ -1,0 +1,85 @@
+{
+  "items": [
+    {
+      "id": "commercial",
+      "department": "Commercial",
+      "l1": false,
+      "l2": false,
+      "l3": false,
+      "l4": true
+    },
+    {
+      "id": "revenue",
+      "department": "Revenue",
+      "l1": false,
+      "l2": false,
+      "l3": true,
+      "l4": false
+    },
+    {
+      "id": "finance",
+      "department": "Finance",
+      "l1": false,
+      "l2": false,
+      "l3": true,
+      "l4": false
+    },
+    {
+      "id": "hr",
+      "department": "HR",
+      "l1": false,
+      "l2": true,
+      "l3": false,
+      "l4": false
+    },
+    {
+      "id": "it",
+      "department": "IT",
+      "l1": false,
+      "l2": false,
+      "l3": true,
+      "l4": false
+    },
+    {
+      "id": "operations",
+      "department": "Operations",
+      "l1": false,
+      "l2": true,
+      "l3": false,
+      "l4": false
+    },
+    {
+      "id": "regulatory",
+      "department": "Regulatory",
+      "l1": false,
+      "l2": false,
+      "l3": false,
+      "l4": true
+    },
+    {
+      "id": "secretariat",
+      "department": "Secretariat",
+      "l1": false,
+      "l2": true,
+      "l3": false,
+      "l4": false
+    },
+    {
+      "id": "procurement",
+      "department": "Procurement",
+      "l1": false,
+      "l2": true,
+      "l3": false,
+      "l4": false
+    },
+    {
+      "id": "legal",
+      "department": "Legal",
+      "l1": true,
+      "l2": false,
+      "l3": false,
+      "l4": false
+    }
+  ],
+  "total": 10
+}

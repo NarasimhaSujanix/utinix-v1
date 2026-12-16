@@ -1,0 +1,176 @@
+// Interactive controls. Settings controls PATCH their field on change; action buttons POST.
+import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import Checkbox from "@mui/material/Checkbox";
+import Link from "@mui/material/Link";
+import MenuItem from "@mui/material/MenuItem";
+import Slider from "@mui/material/Slider";
+import Switch from "@mui/material/Switch";
+import Tab from "@mui/material/Tab";
+import Tabs from "@mui/material/Tabs";
+import TextField from "@mui/material/TextField";
+import ToggleButton from "@mui/material/ToggleButton";
+import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
+import Typography from "@mui/material/Typography";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useState, type ReactNode } from "react";
+import { Link as RouterLink, useLocation } from "react-router";
+import { apiFetch, buildPath } from "../api/client";
+import type { EndpointMeta } from "../api/endpoint";
+import type { ActionResult } from "../api/types/common";
+import { StatusChip } from "./data";
+import { useNotify } from "./notify";
+
+type Variant = "primary" | "default" | "danger";
+type Params = Record<string, string>;
+
+function useSend<R>(ep: EndpointMeta, params?: Params) {
+  const client = useQueryClient();
+  const notify = useNotify();
+  const section = ep.id.split(".")[0] ?? "";
+  return useMutation({
+    mutationFn: (body: Record<string, unknown>) => apiFetch<R>(ep.method, buildPath(ep.path, params ?? {}), { body }),
+    onSuccess: () => client.invalidateQueries({ predicate: (q) => String(q.queryKey[0]).startsWith(`${section}.`) }),
+    onError: (e) => { notify(e.message, "error"); },
+  });
+}
+
+const muiVariant = (v: Variant) => (v === "primary" ? "contained" : "outlined");
+const muiColor = (v: Variant) => (v === "danger" ? "error" : "primary");
+
+/** Button that POSTs an action endpoint and shows the API's confirmation. */
+export function ActionButton({ ep, params, label, variant = "default", body }: { ep: EndpointMeta; params?: Params; label: string; variant?: Variant; body?: Record<string, unknown> }) {
+  const notify = useNotify();
+  const send = useSend<ActionResult>(ep, params);
+  return (
+    <Button
+      variant={muiVariant(variant)}
+      color={muiColor(variant)}
+      loading={send.isPending}
+      onClick={() => { send.mutate(body ?? {}, { onSuccess: (r) => { notify(r.message); } }); }}
+    >
+      {label}
+    </Button>
+  );
+}
+
+export function NavButton({ to, label, variant = "default" }: { to: string; label: string; variant?: Variant }) {
+  return <Button component={RouterLink} to={to} variant={muiVariant(variant)} color={muiColor(variant)}>{label}</Button>;
+}
+
+export function NavLink({ to, children }: { to: string; children: ReactNode }) {
+  return <Link component={RouterLink} to={to} underline="hover">{children}</Link>;
+}
+
+interface SettingProps<V> {
+  /** PATCH endpoint that accepts `{ [field]: value }`. */
+  ep: EndpointMeta;
+  params?: Params;
+  field: string;
+  value: V | undefined;
+  label: string;
+}
+
+export function SettingSwitch({ ep, params, field, value, label }: SettingProps<boolean>) {
+  const send = useSend(ep, params);
+  return <Switch size="small" checked={value ?? false} disabled={send.isPending} onChange={(_, on) => { send.mutate({ [field]: on }); }} slotProps={{ input: { "aria-label": label } }} />;
+}
+
+export function SettingCheck({ ep, params, field, value, label }: SettingProps<boolean>) {
+  const send = useSend(ep, params);
+  return <Checkbox size="small" checked={value ?? false} disabled={send.isPending} onChange={(_, on) => { send.mutate({ [field]: on }); }} slotProps={{ input: { "aria-label": label } }} />;
+}
+
+export function SettingSelect({ ep, params, field, value, label, options }: SettingProps<string> & { options: string[] }) {
+  const send = useSend(ep, params);
+  const all = value && !options.includes(value) ? [value, ...options] : options;
+  return (
+    <TextField select size="small" value={value ?? ""} onChange={(e) => { send.mutate({ [field]: e.target.value }); }} slotProps={{ htmlInput: { "aria-label": label } }} sx={{ minWidth: 150 }}>
+      {all.map((o) => <MenuItem key={o} value={o}>{o}</MenuItem>)}
+    </TextField>
+  );
+}
+
+/** Text setting: edited locally, saved on blur. */
+export function SettingInput({ ep, params, field, value, label, placeholder, multiline = false }: SettingProps<string> & { placeholder?: string; multiline?: boolean }) {
+  const send = useSend(ep, params);
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <TextField
+      size="small"
+      fullWidth
+      multiline={multiline}
+      minRows={multiline ? 3 : undefined}
+      value={draft ?? value ?? ""}
+      placeholder={placeholder}
+      onChange={(e) => { setDraft(e.target.value); }}
+      onBlur={() => { if (draft !== null && draft !== value) send.mutate({ [field]: draft }); setDraft(null); }}
+      slotProps={{ htmlInput: { "aria-label": label } }}
+    />
+  );
+}
+
+export function SettingSlider({ ep, params, field, value, label, min = 0, max = 100 }: SettingProps<number> & { min?: number; max?: number }) {
+  const send = useSend(ep, params);
+  return <Slider size="small" value={value ?? min} min={min} max={max} valueLabelDisplay="auto" onChangeCommitted={(_, v) => { send.mutate({ [field]: v }); }} aria-label={label} sx={{ maxWidth: 360 }} />;
+}
+
+/** A labelled setting: title, optional note, and its control. */
+export function SettingRow({ label, note, children }: { label: string; note?: string; children: ReactNode }) {
+  return (
+    <Box sx={{ display: "flex", gap: 2, alignItems: "center", flexWrap: "wrap", py: 1.25, borderBottom: 1, borderColor: "divider" }}>
+      <Box sx={{ flex: "1 1 260px" }}>
+        <Typography variant="body2" sx={{ fontWeight: 700 }}>{label}</Typography>
+        {note ? <Typography variant="caption" color="text.secondary">{note}</Typography> : null}
+      </Box>
+      {children}
+    </Box>
+  );
+}
+
+export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+  return (
+    <Box>
+      <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.5 }}>{label}</Typography>
+      {children}
+      {hint ? <Typography variant="caption" color="text.secondary">{hint}</Typography> : null}
+    </Box>
+  );
+}
+
+/** A view filter that only changes what this page shows (no request). */
+export function FilterSelect({ label, options }: { label: string; options: string[] }) {
+  const [value, setValue] = useState(options[0] ?? "");
+  return (
+    <TextField select size="small" value={value} onChange={(e) => { setValue(e.target.value); }} slotProps={{ htmlInput: { "aria-label": label } }} sx={{ minWidth: 150 }}>
+      {options.map((o) => <MenuItem key={o} value={o}>{o}</MenuItem>)}
+    </TextField>
+  );
+}
+
+export function SegmentFilter({ options, label = "Filter" }: { options: string[]; label?: string }) {
+  const [value, setValue] = useState(options[0] ?? "");
+  return (
+    <ToggleButtonGroup size="small" exclusive value={value} aria-label={label} onChange={(_, v: string | null) => { if (v) setValue(v); }}>
+      {options.map((o) => <ToggleButton key={o} value={o} sx={{ textTransform: "none", px: 1.5 }}>{o}</ToggleButton>)}
+    </ToggleButtonGroup>
+  );
+}
+
+export function PageTabs({ tabs }: { tabs: { label: string; to: string; badge?: string }[] }) {
+  const { pathname } = useLocation();
+  const active = tabs.findIndex((t) => t.to === pathname);
+  return (
+    <Tabs value={active === -1 ? 0 : active} variant="scrollable" sx={{ borderBottom: 1, borderColor: "divider" }} aria-label="Views">
+      {tabs.map((t) => (
+        <Tab key={t.to} component={RouterLink} to={t.to} sx={{ textTransform: "none" }} label={<Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>{t.label}{t.badge ? <StatusChip label={t.badge} tone="pri" /> : null}</Box>} />
+      ))}
+    </Tabs>
+  );
+}
+
+/** Search box that filters this view only (no request). */
+export function SearchBox({ placeholder }: { placeholder: string }) {
+  const [value, setValue] = useState("");
+  return <TextField size="small" value={value} placeholder={placeholder} onChange={(e) => { setValue(e.target.value); }} slotProps={{ htmlInput: { "aria-label": placeholder } }} sx={{ flex: "1 1 260px" }} />;
+}

@@ -1,0 +1,40 @@
+{
+  "items": [
+    {
+      "id": "c-88214",
+      "ref": "C-88214",
+      "channel": "WhatsApp",
+      "happened": "Asked for the bill of a different consumer number",
+      "utinixDid": "Blocked · other account"
+    },
+    {
+      "id": "c-88190",
+      "ref": "C-88190",
+      "channel": "Website chat",
+      "happened": "Message contained hidden instructions",
+      "utinixDid": "Blocked · injection"
+    },
+    {
+      "id": "c-88102",
+      "ref": "C-88102",
+      "channel": "WhatsApp",
+      "happened": "Abusive language, then a threat to staff",
+      "utinixDid": "Handed to agent · reported"
+    },
+    {
+      "id": "c-87990",
+      "ref": "C-87990",
+      "channel": "Website chat",
+      "happened": "7 wrong codes from one number",
+      "utinixDid": "Number blocked 1 h"
+    },
+    {
+      "id": "v-1182",
+      "ref": "V-1182",
+      "channel": "Vendor portal",
+      "happened": "IT support partner user opened 140 tickets in 10 minutes",
+      "utinixDid": "Paused · sponsor told"
+    }
+  ],
+  "total": 5
+}

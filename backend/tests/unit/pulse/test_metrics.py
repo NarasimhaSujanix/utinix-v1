@@ -1,0 +1,42 @@
+from __future__ import annotations
+
+from prometheus_client import generate_latest
+
+from utinix.pulse.metrics import Metrics, ModelCall, openmetrics_text
+from utinix.pulse.tracing import span
+
+
+def test_model_call_metrics_and_closed_labels() -> None:
+    m = Metrics()
+    m.model_call(
+        ModelCall(
+            alias="reason",
+            outcome="ok",
+            seconds=0.24,
+            first_token_s=0.08,
+            input_tokens=100,
+            output_tokens=20,
+        )
+    )
+    m.model_call(ModelCall(alias="ravi@example.com", outcome="weird", seconds=1.0))
+    text = generate_latest(m.registry).decode()
+    assert 'utinix_model_calls_total{alias="reason",outcome="ok"} 1.0' in text
+    assert 'utinix_model_calls_total{alias="other",outcome="other"} 1.0' in text
+    assert 'utinix_model_tokens_total{alias="reason",direction="output"} 20.0' in text
+    assert "ravi" not in text
+
+
+def test_exemplars_link_to_the_current_trace() -> None:
+    m = Metrics()
+    with span("http.request"):
+        m.http_request("/api/v1/healthz", "GET", 200, 0.01)
+    text = openmetrics_text(m)
+    assert '# {trace_id="' in text
+
+
+def test_http_status_is_bucketed_by_class() -> None:
+    m = Metrics()
+    m.http_request("/api/v1/healthz", "BREW", 418, 0.01)
+    text = generate_latest(m.registry).decode()
+    assert 'route="/api/v1/healthz",status_class="4xx"' in text
+    assert 'method="other"' in text

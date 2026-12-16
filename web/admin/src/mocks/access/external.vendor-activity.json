@@ -1,0 +1,55 @@
+{
+  "items": [
+    {
+      "id": "vd1",
+      "to": "/vendor/vd1",
+      "organisation": "Meter reading agency – Eastern Region",
+      "peopleActive": "6",
+      "questions": "212",
+      "blocked": "3",
+      "budgetUsed": "44%",
+      "budgetUsedPct": 44
+    },
+    {
+      "id": "vd2",
+      "to": "/vendor/vd2",
+      "organisation": "Handheld device supplier",
+      "peopleActive": "2",
+      "questions": "48",
+      "blocked": "9",
+      "budgetUsed": "71%",
+      "budgetUsedPct": 71
+    },
+    {
+      "id": "vd3",
+      "to": "/vendor/vd3",
+      "organisation": "IT support partner",
+      "peopleActive": "1",
+      "questions": "31",
+      "blocked": "0",
+      "budgetUsed": "12%",
+      "budgetUsedPct": 12
+    },
+    {
+      "id": "vd4",
+      "to": "/vendor/vd4",
+      "organisation": "Statutory auditors",
+      "peopleActive": "1",
+      "questions": "64",
+      "blocked": "1",
+      "budgetUsed": "38%",
+      "budgetUsedPct": 38
+    },
+    {
+      "id": "vd5",
+      "to": "/vendor/vd5",
+      "organisation": "Tender consultant – RDSS",
+      "peopleActive": "2",
+      "questions": "27",
+      "blocked": "0",
+      "budgetUsed": "20%",
+      "budgetUsedPct": 20
+    }
+  ],
+  "total": 5
+}

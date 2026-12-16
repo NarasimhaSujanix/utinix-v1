@@ -1,0 +1,41 @@
+{
+  "items": [
+    {
+      "id": "regulatory-library",
+      "assistant": "Regulatory Library",
+      "comment": "Cited the 2023 tariff order instead of 2026",
+      "reason": "Wrong source",
+      "from": "Ananya",
+      "fromPerson": "Ananya Ghosh",
+      "when": "1h ago"
+    },
+    {
+      "id": "hr-policy-assistant",
+      "assistant": "HR Policy Assistant",
+      "comment": "Didn’t know contract leave encashment rule",
+      "reason": "Didn’t answer",
+      "from": "Rina",
+      "fromPerson": "Rina Mondal",
+      "when": "3h ago"
+    },
+    {
+      "id": "bill-explainer",
+      "assistant": "Bill Explainer",
+      "comment": "Explanation was correct but too long",
+      "reason": "Too long",
+      "from": "Priya",
+      "fromPerson": "Priya Sen",
+      "when": "Yesterday"
+    },
+    {
+      "id": "safety-sop-search",
+      "assistant": "Safety and SOP Search",
+      "comment": "Hindi answer used an English term for earthing",
+      "reason": "Language",
+      "from": "Tapas",
+      "fromPerson": "Tapas Dutta",
+      "when": "Yesterday"
+    }
+  ],
+  "total": 4
+}

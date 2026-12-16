@@ -1,0 +1,100 @@
+{
+  "vd1": {
+    "items": [
+      {
+        "id": "rakesh-jena",
+        "person": "Rakesh Jena",
+        "emailMobile": "rakesh.j@mr-agency.example",
+        "lastActive": "1h ago",
+        "secondFactorTrend": "up",
+        "status": "Active"
+      },
+      {
+        "id": "sanjay-behera",
+        "person": "Sanjay Behera",
+        "emailMobile": "sanjay.b@mr-agency.example",
+        "lastActive": "Dec 1",
+        "secondFactorTrend": "up",
+        "status": "Suspended"
+      },
+      {
+        "id": "field-team-lead-zone",
+        "person": "Field team lead – Zone 3",
+        "emailMobile": "+91 94•••• 2217",
+        "lastActive": "Today",
+        "secondFactorTrend": "up",
+        "status": "Active"
+      }
+    ],
+    "total": 3
+  },
+  "vd3": {
+    "items": [
+      {
+        "id": "ajay-kulkarni",
+        "person": "Ajay Kulkarni",
+        "emailMobile": "ajay.k@itpartner.example",
+        "lastActive": "12 min ago",
+        "secondFactorTrend": "up",
+        "status": "Active"
+      },
+      {
+        "id": "kiran-patil",
+        "person": "Kiran Patil",
+        "emailMobile": "kiran.p@itpartner.example",
+        "lastActive": "—",
+        "secondFactorTrend": "down",
+        "status": "Invited"
+      }
+    ],
+    "total": 2
+  },
+  "vd4": {
+    "items": [
+      {
+        "id": "p-agarwal-ca",
+        "person": "P. Agarwal (CA)",
+        "emailMobile": "p.agarwal@auditors.example",
+        "lastActive": "Dec 10",
+        "secondFactorTrend": "up",
+        "status": "Active"
+      }
+    ],
+    "total": 1
+  },
+  "vd2": {
+    "items": [
+      {
+        "id": "shreya-menon",
+        "person": "Shreya Menon",
+        "emailMobile": "shreya.m@hhd-vendor.example",
+        "lastActive": "Yesterday",
+        "secondFactorTrend": "up",
+        "status": "Active"
+      }
+    ],
+    "total": 1
+  },
+  "vd5": {
+    "items": [
+      {
+        "id": "nitin-shah",
+        "person": "Nitin Shah",
+        "emailMobile": "nitin.s@consult.example",
+        "lastActive": "2h ago",
+        "secondFactorTrend": "up",
+        "status": "Active"
+      }
+    ],
+    "total": 1
+  },
+  "vd6": {
+    "items": [
+      {
+        "id": "row-1",
+        "person": "No one invited yet."
+      }
+    ],
+    "total": 1
+  }
+}

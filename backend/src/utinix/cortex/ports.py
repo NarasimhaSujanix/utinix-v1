@@ -1,0 +1,147 @@
+"""Ports: the only way other layers reach a model.
+
+Callers name an alias (``reason``, ``draft``, ``swift``, ``embed``, ``rerank``), never a model,
+a URL or a vendor. Swapping the model behind an alias is a catalogue change plus a Proof run;
+no caller changes. Every port has a fake in ``fakes.py`` for unit tests.
+"""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator, Mapping, Sequence
+from dataclasses import dataclass, field
+from enum import StrEnum
+from typing import Any, Literal, Protocol, runtime_checkable
+
+type JsonSchema = Mapping[str, Any]
+type Vector = tuple[float, ...]
+
+
+class ChatAlias(StrEnum):
+    """Generation aliases. All three run on the same model server with different settings."""
+
+    REASON = "reason"  # grounded answers: thinking off, short output, first word fast
+    DRAFT = "draft"  # letters, tables, files: thinking capped, long output
+    SWIFT = "swift"  # small classification and rewrite tasks: tiny output
+
+
+Role = Literal["system", "user", "assistant"]
+
+
+@dataclass(frozen=True, slots=True)
+class Message:
+    role: Role
+    content: str
+
+
+@dataclass(frozen=True, slots=True)
+class OutputSchema:
+    """A JSON schema the model is constrained to by the engine (xgrammar), not by prompting."""
+
+    name: str
+    schema: JsonSchema
+
+
+@dataclass(frozen=True, slots=True)
+class Usage:
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class TextDelta:
+    """A piece of visible output. Hidden reasoning is never surfaced or logged."""
+
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class Finished:
+    finish_reason: str
+    usage: Usage
+    model: str
+
+
+type ChatEvent = TextDelta | Finished
+
+
+@dataclass(frozen=True, slots=True)
+class ChatResult:
+    text: str
+    finish_reason: str
+    usage: Usage
+    model: str
+
+
+@dataclass(frozen=True, slots=True)
+class RerankHit:
+    index: int  # position in the documents passed in
+    score: float
+
+
+Outcome = Literal["ok", "timeout", "overloaded", "unavailable", "bad_output", "cancelled", "error"]
+
+
+@dataclass(frozen=True, slots=True)
+class CallRecord:
+    """Telemetry for one model call. Numbers and ids only: never prompts, answers or names (I-1)."""
+
+    alias: str
+    model: str
+    outcome: Outcome
+    latency_ms: float
+    first_token_ms: float | None = None
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    items: int = 0  # texts embedded or documents reranked
+    extra: Mapping[str, str] = field(default_factory=dict[str, str])
+
+
+@runtime_checkable
+class ChatModelPort(Protocol):
+    def stream(
+        self,
+        alias: ChatAlias,
+        messages: Sequence[Message],
+        *,
+        output: OutputSchema | None = None,
+        max_tokens: int | None = None,
+    ) -> AsyncIterator[ChatEvent]:
+        """Yield visible text as it is generated, then exactly one ``Finished``."""
+        ...
+
+    async def complete(
+        self,
+        alias: ChatAlias,
+        messages: Sequence[Message],
+        *,
+        output: OutputSchema | None = None,
+        max_tokens: int | None = None,
+    ) -> ChatResult: ...
+
+
+@runtime_checkable
+class EmbedderPort(Protocol):
+    async def embed(
+        self, texts: Sequence[str], *, kind: Literal["query", "document"]
+    ) -> list[Vector]: ...
+
+
+@runtime_checkable
+class RerankerPort(Protocol):
+    async def rerank(
+        self, query: str, documents: Sequence[str], *, top_n: int | None = None
+    ) -> list[RerankHit]:
+        """Return hits ordered by score, highest first."""
+        ...
+
+
+@runtime_checkable
+class CallObserver(Protocol):
+    """Implemented by Pulse. Cortex reports every call; it never decides where metrics go."""
+
+    def record(self, call: CallRecord) -> None: ...
+
+
+class NullObserver:
+    def record(self, call: CallRecord) -> None:
+        del call

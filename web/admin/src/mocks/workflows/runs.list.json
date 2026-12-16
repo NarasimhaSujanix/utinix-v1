@@ -1,0 +1,105 @@
+{
+  "items": [
+    {
+      "id": "w-1046",
+      "run": "W-1046",
+      "runLink": "/wfrun/W-1046",
+      "workflow": "New connection application check",
+      "started": "Consumer portal · APP/26/8812",
+      "startedNote": "Today 10:12",
+      "now": "Approve the estimate",
+      "due": "Dec 18",
+      "status": "Waiting for approval"
+    },
+    {
+      "id": "w-1045",
+      "run": "W-1045",
+      "runLink": "/wfrun/W-1045",
+      "workflow": "Billing complaint routing",
+      "started": "Call centre · CMP-55120",
+      "startedNote": "Today 09:40",
+      "now": "Section officer resolves",
+      "due": "Dec 17",
+      "status": "Waiting for input"
+    },
+    {
+      "id": "w-1044",
+      "run": "W-1044",
+      "runLink": "/wfrun/W-1044",
+      "workflow": "RTI reply",
+      "started": "e-Office · RTI/2026/431",
+      "startedNote": "Nov 14",
+      "now": "Approve the reply",
+      "due": "Today",
+      "dueTrend": "down",
+      "status": "Overdue"
+    },
+    {
+      "id": "w-1043",
+      "run": "W-1043",
+      "runLink": "/wfrun/W-1043",
+      "workflow": "Arrears notice",
+      "started": "Schedule",
+      "startedNote": "Dec 1 08:00",
+      "now": "Wait 15 days",
+      "due": "Dec 20",
+      "status": "Running"
+    },
+    {
+      "id": "w-1042",
+      "run": "W-1042",
+      "runLink": "/wfrun/W-1042",
+      "workflow": "New connection application check",
+      "started": "Workspace form · Rina Mondal",
+      "startedNote": "Dec 12 15:20",
+      "now": "Finished",
+      "due": "Dec 21",
+      "status": "Completed"
+    },
+    {
+      "id": "w-1041",
+      "run": "W-1041",
+      "runLink": "/wfrun/W-1041",
+      "workflow": "Invoice three-way match",
+      "started": "Schedule",
+      "startedNote": "Yesterday 18:00",
+      "now": "Draft payment notes",
+      "due": "Dec 15",
+      "status": "Failed"
+    },
+    {
+      "id": "w-1040",
+      "run": "W-1040",
+      "runLink": "/wfrun/W-1040",
+      "workflow": "Billing complaint routing",
+      "started": "Consumer portal · CMP-55031",
+      "startedNote": "Dec 11 12:05",
+      "now": "Draft the reply to the consumer",
+      "due": "—",
+      "status": "Stopped by guardrail"
+    },
+    {
+      "id": "w-1039",
+      "run": "W-1039",
+      "runLink": "/wfrun/W-1039",
+      "workflow": "New connection application check",
+      "started": "Consumer portal · APP/26/8790",
+      "startedNote": "Dec 10 11:30",
+      "now": "Finished",
+      "due": "Dec 19",
+      "status": "Completed"
+    },
+    {
+      "id": "w-1038",
+      "run": "W-1038",
+      "runLink": "/wfrun/W-1038",
+      "workflow": "Tender compliance check",
+      "started": "Collection · Tender documents",
+      "startedNote": "Dec 9 10:00",
+      "now": "Committee member reviews",
+      "due": "Dec 16",
+      "status": "Waiting for input"
+    }
+  ],
+  "total": 9
+}

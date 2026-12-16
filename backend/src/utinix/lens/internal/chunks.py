@@ -1,0 +1,172 @@
+"""Turn a masked document into citable chunks.
+
+Chunks are built as character ranges over `MaskedDocument.text()` and the text is then sliced
+out of it, so `document.text()[chunk.span.start:chunk.span.end] == chunk.text` holds for every
+chunk without exception, overlap included. That identity is what answer-time quote
+verification depends on (invariant I-4): a citation shows a quote, and the quote has to be
+recoverable from the stored span rather than approximately reconstructed.
+
+The input is a `MaskedDocument` and never a `ParsedDocument`, which is how the type system
+enforces that masking ran first. Masking after chunking would let an identifier split across a
+boundary match no pattern in either chunk and reach the store intact.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from utinix.lens.internal.model import Block, BlockKind, MaskedDocument, Span
+
+DEFAULT_TARGET_CHARS = 1800
+DEFAULT_OVERLAP_CHARS = 200
+BLOCK_SEPARATOR_LENGTH = 2  # len("\n\n"), how blocks are joined in MaskedDocument.text()
+
+# Checked longest-first so "? " is not mistaken for a bare newline boundary.
+_SENTENCE_ENDINGS = (". ", "! ", "? ", ".\n", "\n")
+
+
+@dataclass(frozen=True, slots=True)
+class Chunk:
+    """One unit of retrieval, carrying everything a citation needs."""
+
+    ordinal: int
+    text: str
+    breadcrumb: tuple[str, ...]
+    page: int | None
+    span: Span
+
+
+@dataclass(frozen=True, slots=True)
+class _Region:
+    """A character range of the document plus the provenance of the block it came from."""
+
+    start: int
+    end: int
+    breadcrumb: tuple[str, ...]
+    page: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class _Placed:
+    """A block with its absolute offsets into the joined document text."""
+
+    block: Block
+    start: int
+    end: int
+
+
+def _place(document: MaskedDocument) -> list[_Placed]:
+    """Give every non-empty block its absolute offsets into `document.text()`."""
+    placed: list[_Placed] = []
+    offset = 0
+    for index, block in enumerate(document.blocks):
+        if index:
+            offset += BLOCK_SEPARATOR_LENGTH
+        if block.text.strip():
+            placed.append(_Placed(block=block, start=offset, end=offset + len(block.text)))
+        offset += len(block.text)
+    return placed
+
+
+def _split_long(placed: _Placed, target_chars: int, overlap_chars: int) -> list[_Region]:
+    """Split one oversized block on sentence boundaries, extending each piece back by overlap."""
+    text = placed.block.text
+    regions: list[_Region] = []
+    cursor = 0
+    while cursor < len(text):
+        limit = min(cursor + target_chars, len(text))
+        cut = limit
+        if limit < len(text):
+            # Only boundaries actually found count: rfind returns -1 when absent, and adding
+            # len(ending) to that would fabricate a cut a character or two into the chunk.
+            found = [
+                position + len(ending)
+                for ending in _SENTENCE_ENDINGS
+                if (position := text.rfind(ending, cursor, limit)) != -1
+            ]
+            if found and max(found) > cursor:
+                cut = max(found)
+        start = cursor if not regions else max(0, cursor - overlap_chars)
+        regions.append(
+            _Region(
+                start=placed.start + start,
+                end=placed.start + cut,
+                breadcrumb=placed.block.path,
+                page=placed.block.page,
+            )
+        )
+        cursor = cut
+    return regions
+
+
+def _regions(placed: list[_Placed], target_chars: int, overlap_chars: int) -> list[_Region]:
+    """Group placed blocks into chunk-sized regions.
+
+    A table is always its own region: splitting it loses the header that makes its rows
+    meaningful, and packing it with prose buries it.
+    """
+    regions: list[_Region] = []
+    pending: list[_Placed] = []
+
+    def flush() -> None:
+        if not pending:
+            return
+        regions.append(
+            _Region(
+                start=pending[0].start,
+                end=pending[-1].end,
+                breadcrumb=pending[0].block.path,
+                page=pending[0].block.page,
+            )
+        )
+        pending.clear()
+
+    for item in placed:
+        if item.block.kind is BlockKind.TABLE:
+            flush()
+            regions.append(
+                _Region(
+                    start=item.start,
+                    end=item.end,
+                    breadcrumb=item.block.path,
+                    page=item.block.page,
+                )
+            )
+            continue
+
+        if len(item.block.text) > target_chars:
+            flush()
+            regions.extend(_split_long(item, target_chars, overlap_chars))
+            continue
+
+        incompatible = pending and (
+            pending[0].block.path != item.block.path or pending[0].block.page != item.block.page
+        )
+        too_long = pending and (item.end - pending[0].start) > target_chars
+        if incompatible or too_long:
+            flush()
+        pending.append(item)
+
+    flush()
+    return regions
+
+
+def chunk_document(
+    document: MaskedDocument,
+    *,
+    target_chars: int = DEFAULT_TARGET_CHARS,
+    overlap_chars: int = DEFAULT_OVERLAP_CHARS,
+) -> tuple[Chunk, ...]:
+    """Chunk an already-masked document, preserving structure and exact provenance."""
+    text = document.text()
+    regions = _regions(_place(document), target_chars, overlap_chars)
+    return tuple(
+        Chunk(
+            ordinal=ordinal,
+            text=text[region.start : region.end],
+            breadcrumb=region.breadcrumb,
+            page=region.page,
+            span=Span(start=region.start, end=region.end),
+        )
+        for ordinal, region in enumerate(regions)
+    )

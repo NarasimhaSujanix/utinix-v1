@@ -75,7 +75,7 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
-      - run: pnpm --dir web install --frozen-lockfile
+      - run: pnpm --dir web install --frozen-lockfile --allow-build=esbuild
       - run: make web-ci
 
   # The single required status check. Add new jobs to `needs` instead of editing the ruleset.

@@ -28,13 +28,18 @@ stored, embedded, logged or sent to a model (CH-33). It applies fixed rules (Tie
 | Bank account | 9 to 18 digits within 40 characters of a bank word and no consumer word (English, Hindi, Bengali) | last 4 kept |
 | Consumer number | 9 to 18 digits otherwise (WBSEDCL consumer IDs have 9 digits) | `XXXXX6789` |
 | Long number | more than 18 digits | last 4 kept |
+| Email | `name@domain` shape, checked first | `[EMAIL]` |
+| Name | after a cue: "my name is", "mera naam", "myself", "Name:", "Shri", "Smt", "S/o", Hindi and Bengali cues | `[NAME]` |
+| Address | after "my address is" or "ঠিকানা", form labels (Vill, P.O., P.S., Dist, PIN), streets ("12 Lake Road"), "Kolkata - 700001" | `[ADDRESS]` |
 
 Before matching, Indian digits become ASCII digits, invisible characters that could split a
 number are removed, and Unicode tag characters are shown as `[hidden text: ...]`. Masks keep at
 most the last four characters. Nothing is kept that could reverse a mask: no token vault, no
 salted hash, no mapping table. Admins can add custom patterns (AD-SF-06); they run after Tier-0
 on already masked text, so they can only mask more, and publishing them goes through a
-four-eyes ChangeRequest (I-9). The answer is masked again before it is shown. A seeded-identifier
+four-eyes ChangeRequest (I-9). The answer is masked again before it is shown, for identifiers only:
+names, emails and addresses in answers come from documents (an officer's name, a helpdesk mail) and stay.
+Names with no cue need a model; Presidio sits behind an `EntityDetector` port. A seeded-identifier
 scan across stores proves the result: the target is zero hits.
 
 ## Alternatives considered

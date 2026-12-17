@@ -184,7 +184,7 @@ class Shield:
 
     async def check_output(self, request: OutputRequest) -> Verdict:
         """Check the model's answer. ``Verdict.text`` is the masked answer to show (I-6)."""
-        masked = mask_text(request.answer)
+        masked = mask_text(request.answer, personal=False)  # names in documents stay
         item = PreparedOutput(request, masked)
         verdict = await self._run(Stage.OUTPUT).run(request.context, self.output_rails(), item)
         text = verdict.text or masked.text.value  # a rail's rewrite starts from the masked text

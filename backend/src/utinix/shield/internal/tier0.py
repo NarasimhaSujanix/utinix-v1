@@ -17,6 +17,7 @@ from collections.abc import Callable
 from types import MappingProxyType
 
 from utinix.contracts.text import MaskedText
+from utinix.shield.internal.personal import mask_email, mask_names_and_addresses
 from utinix.shield.ports import IdentifierKind, MaskReport
 
 _KEEP = 4
@@ -97,8 +98,9 @@ def _only_digits(raw: str) -> str:
     return "".join(c for c in raw if c.isdigit())
 
 
-def mask_text(text: str) -> MaskReport:
-    """Mask every Tier-0 identifier in ``text`` and count them by kind."""
+def mask_text(text: str, *, personal: bool = True) -> MaskReport:
+    """Mask every Tier-0 identifier in ``text`` and count them by kind. ``personal`` also masks
+    names, emails and addresses (user text); answers keep the ones that come from documents."""
     counts: Counter[IdentifierKind] = Counter()
 
     def hit(kind: IdentifierKind, masked: str) -> str:
@@ -135,8 +137,12 @@ def mask_text(text: str) -> MaskReport:
         (_DIGIT_RUN, digit_run),
     )
     masked = _normalise(text)
+    if personal:
+        masked = mask_email(masked, hit)  # first, so digits in an address are not a phone
     for pattern, rule in rules:
         masked = _apply(pattern, rule, masked)
+    if personal:
+        masked = mask_names_and_addresses(masked, hit)
     return MaskReport(MaskedText(masked), MappingProxyType(dict(counts)))
 
 

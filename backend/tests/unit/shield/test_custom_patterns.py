@@ -90,6 +90,9 @@ def test_every_pack_example_is_masked_by_its_own_detector() -> None:
         "pan",
         "bank_account",
         "long_number",
+        "email",
+        "name",
+        "address",
     ]
     for detector in pack:
         preview = try_masking(detector.example)

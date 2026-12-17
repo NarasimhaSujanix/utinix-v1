@@ -26,6 +26,9 @@ class IdentifierKind(StrEnum):
     PAN = "pan"
     BANK_ACCOUNT = "bank_account"
     LONG_NUMBER = "long_number"  # 19+ digits, masked so no identifier can hide inside
+    EMAIL = "email"
+    NAME = "name"  # after a cue ("my name is", "Shri"); other names need EntityDetector
+    ADDRESS = "address"
 
 
 @dataclass(frozen=True, slots=True)

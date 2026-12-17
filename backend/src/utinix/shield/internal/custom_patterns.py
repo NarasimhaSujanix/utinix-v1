@@ -180,4 +180,11 @@ INDIA_PII_PACK = (
         "A/c 001234567890",
     ),
     DetectorInfo("long_number", "Long number", "more than 18 digits", "1234567890123456789012"),
+    DetectorInfo("email", "Email address", "name@domain shape", "ravi.k@example.com"),
+    DetectorInfo(
+        "name", "Person name", "after a cue: my name is, mera naam, Shri, S/o", "Smt Sunita Devi"
+    ),
+    DetectorInfo(
+        "address", "Postal address", "after a cue, a form label, or a street", "Vill: Rampur"
+    ),
 )

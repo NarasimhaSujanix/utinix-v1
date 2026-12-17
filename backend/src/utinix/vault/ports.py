@@ -465,11 +465,42 @@ class IngestionQueue(Protocol):
         ...
 
 
+OwnerKind = Literal["document_version", "message", "project", "artifact", "test_set", "export"]
+
+
+@dataclass(frozen=True, slots=True)
+class ObjectOwner:
+    """The row an object belongs to; reading the object needs read access to this row."""
+
+    kind: OwnerKind
+    id: UUID
+
+
+@dataclass(frozen=True, slots=True)
+class ObjectUsage:
+    """Live objects one person uploaded: what "files 38/200" in the UI counts."""
+
+    files: int
+    bytes: int
+
+
 class ObjectStore(Protocol):
     """Uploaded files, addressed by `storage.stored_object` id. New files land in quarantine."""
 
-    async def put(self, data: bytes, *, mime: str, privacy_class: PrivacyClass) -> UUID:
-        """Store bytes once per organisation and content; the same bytes return the same id."""
+    async def put(  # noqa: PLR0913 - the row's metadata, all keyword-only
+        self,
+        data: bytes,
+        *,
+        mime: str,
+        privacy_class: PrivacyClass,
+        owner: ObjectOwner | None = None,
+        display_name: MaskedText | None = None,
+        created_by: UUID | None = None,
+        retention_until: datetime | None = None,
+    ) -> UUID:
+        """One row per owner, privacy class and content: putting the same bytes for the same
+        owner again returns the same id; another owner gets its own row (and its own
+        deletion), while the bytes are stored once. `display_name` is the masked file name."""
         ...
 
     async def get(self, object_id: UUID) -> bytes:
@@ -508,6 +539,10 @@ class ObjectLifecycle(Protocol):
         """Clean: copy to `move_to` and leave quarantine. Blocked: stays in quarantine, with a
         `reason` (required for a block, refused for clean). `engine` names the scanner and
         signature version, e.g. `clamav:1.4/27512`. Final."""
+        ...
+
+    async def usage(self, created_by: UUID) -> ObjectUsage:
+        """Count and size of the live objects this person uploaded in this organisation."""
         ...
 
     async def release(self, object_id: UUID) -> bool:

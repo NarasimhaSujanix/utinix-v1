@@ -35,6 +35,8 @@ from utinix.vault.ports import (
     MessageRef,
     NewChunk,
     NewIngestionJob,
+    ObjectOwner,
+    ObjectUsage,
     PrivacyClass,
     Requester,
     RetrievalScope,
@@ -465,24 +467,40 @@ class FakeIngestionQueue:
 @dataclass
 class FakeObjectStore:
     """`ObjectStore` and `ObjectLifecycle` in memory, with the adapters' rules: one id per
-    content, bytes checked on the way out, verdicts final, holds block release, links only for
-    clean `PUB`/`ORG` objects. Role checks are the database's and are not modelled here."""
+    owner, privacy class and content; verdicts final and explained; holds block release; links
+    only for clean `PUB`/`ORG` objects. Role checks are the database's and are not modelled."""
 
     objects: dict[UUID, bytes] = field(default_factory=lambda: {})
     privacy: dict[UUID, PrivacyClass] = field(default_factory=lambda: {})
     buckets: dict[UUID, str] = field(default_factory=lambda: {})
     status: dict[UUID, str] = field(default_factory=lambda: {})
     holds: set[UUID] = field(default_factory=set[UUID])
+    identity: dict[UUID, tuple[object, ...]] = field(default_factory=lambda: {})
+    uploader: dict[UUID, UUID | None] = field(default_factory=lambda: {})
     reasons: dict[UUID, BlockReason | None] = field(default_factory=lambda: {})
 
-    async def put(self, data: bytes, *, mime: str, privacy_class: PrivacyClass) -> UUID:
+    async def put(  # noqa: PLR0913 - mirrors the port
+        self,
+        data: bytes,
+        *,
+        mime: str,
+        privacy_class: PrivacyClass,
+        owner: ObjectOwner | None = None,
+        display_name: MaskedText | None = None,
+        created_by: UUID | None = None,
+        retention_until: datetime | None = None,
+    ) -> UUID:
         if not MIME.fullmatch(mime):
             raise ValueError("mime must look like type/subtype")
-        digest = hashlib.sha256(data).hexdigest()
-        for object_id, stored in self.objects.items():
-            if hashlib.sha256(stored).hexdigest() == digest:
+        if display_name is not None:
+            require_masked(display_name, "file name")
+        same = (owner, privacy_class, hashlib.sha256(data).hexdigest())
+        for object_id, identity in self.identity.items():
+            if identity == same and object_id in self.objects:
                 return object_id
         object_id = uuid.uuid4()
+        self.identity[object_id] = same
+        self.uploader[object_id] = created_by
         self.objects[object_id] = data
         self.privacy[object_id] = privacy_class
         self.buckets[object_id] = "ut-quarantine"
@@ -515,6 +533,10 @@ class FakeObjectStore:
         self.reasons[object_id] = reason
         if verdict == "clean":
             self.buckets[object_id] = move_to
+
+    async def usage(self, created_by: UUID) -> ObjectUsage:
+        mine = [data for i, data in self.objects.items() if self.uploader.get(i) == created_by]
+        return ObjectUsage(files=len(mine), bytes=sum(len(data) for data in mine))
 
     async def release(self, object_id: UUID) -> bool:
         await self.get(object_id)

@@ -23,6 +23,7 @@ import uuid
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Protocol, cast
 
@@ -32,14 +33,18 @@ from botocore.exceptions import ClientError
 from sqlalchemy import text as sql
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from utinix.contracts.text import MaskedText
 from utinix.vault.ports import (
     LINK_SECONDS_MAX,
     MIME,
     SCAN_ENGINE,
     BlockReason,
     CleanBucket,
+    ObjectOwner,
+    ObjectUsage,
     PrivacyClass,
     ScanVerdict,
+    require_masked,
 )
 
 if TYPE_CHECKING:
@@ -47,6 +52,7 @@ if TYPE_CHECKING:
 
 QUARANTINE: Final = "ut-quarantine"
 BUCKETS: Final = ("ut-quarantine", "ut-documents", "ut-derived", "ut-user-files", "ut-artifacts")
+MAX_NAME: Final = 255  # the column's length check
 MAX_OBJECT_BYTES: Final = 200 * 1024 * 1024  # the upload limit shown to staff (200 MB a file)
 
 
@@ -103,37 +109,79 @@ class _RecordedObjectStore:
         self._bytes = store
         self._roles = tuple(roles)
 
-    async def put(self, data: bytes, *, mime: str, privacy_class: PrivacyClass) -> uuid.UUID:
+    async def put(  # noqa: PLR0913 - the row's metadata, all keyword-only
+        self,
+        data: bytes,
+        *,
+        mime: str,
+        privacy_class: PrivacyClass,
+        owner: ObjectOwner | None = None,
+        display_name: MaskedText | None = None,
+        created_by: uuid.UUID | None = None,
+        retention_until: datetime | None = None,
+    ) -> uuid.UUID:
         if not MIME.fullmatch(mime):
             raise ValueError("mime must look like type/subtype")
         if len(data) > MAX_OBJECT_BYTES:
             raise ValueError("object is larger than the upload limit")
+        if display_name is not None:
+            require_masked(display_name, "file name")
+            if not 1 <= len(display_name) <= MAX_NAME:
+                raise ValueError("a file name is 1 to 255 characters")
         digest = hashlib.sha256(data).hexdigest()
-        key = object_key(digest)
+        same: dict[str, object] = {
+            "o": self._org,
+            "s": digest,
+            "p": privacy_class,
+            "ok": owner.kind if owner else None,
+            "oi": owner.id if owner else None,
+        }
         async with _scoped(self._engine, self._org, self._roles) as conn:
-            found = (
+            if (found := await self._same(conn, same)) is not None:
+                return found
+            await self._bytes.write(QUARANTINE, object_key(digest), data)
+            created = (
                 await conn.execute(
                     sql(
-                        "SELECT id FROM storage.stored_object WHERE org_id = :o "
-                        "AND sha256 = :s AND deleted_at IS NULL ORDER BY created_at LIMIT 1"
+                        "INSERT INTO storage.stored_object (org_id, bucket, object_key, sha256, "
+                        "size_bytes, sniffed_mime, privacy_class, owner_kind, owner_id, "
+                        "display_name, created_by, retention_until) VALUES (:o, :b, :k, :s, :n, "
+                        ":m, :p, :ok, :oi, :d, :c, :r) ON CONFLICT (org_id, owner_kind, owner_id, "
+                        "privacy_class, sha256) WHERE deleted_at IS NULL DO NOTHING RETURNING id"
                     ),
-                    {"o": self._org, "s": digest},
+                    same
+                    | {
+                        "b": QUARANTINE,
+                        "k": object_key(digest),
+                        "n": len(data),
+                        "m": mime,
+                        "d": display_name.value if display_name else None,
+                        "c": created_by,
+                        "r": retention_until,
+                    },
                 )
             ).first()
-            if found is not None:
-                return cast("uuid.UUID", found.id)
-            await self._bytes.write(QUARANTINE, key, data)
-            created = uuid.uuid4()
+            if created is not None:
+                return cast("uuid.UUID", created.id)
+            found = await self._same(conn, same)  # a concurrent put won the race
+            if found is None:
+                raise LookupError("object vanished during upload")
+            return found
+
+    @staticmethod
+    async def _same(conn: AsyncConnection, same: dict[str, object]) -> uuid.UUID | None:
+        """The live row for this owner, privacy class and content, if any."""
+        found = (
             await conn.execute(
                 sql(
-                    "INSERT INTO storage.stored_object (id, org_id, bucket, object_key, sha256, "
-                    "size_bytes, sniffed_mime, privacy_class) VALUES (:i, :o, :b, :k, :s, :n, "
-                    ":m, :p)"
+                    "SELECT id FROM storage.stored_object WHERE org_id = :o AND sha256 = :s "
+                    "AND privacy_class = :p AND owner_kind IS NOT DISTINCT FROM :ok "
+                    "AND owner_id IS NOT DISTINCT FROM :oi AND deleted_at IS NULL"
                 ),
-                {"i": created, "o": self._org, "b": QUARANTINE, "k": key, "s": digest,
-                 "n": len(data), "m": mime, "p": privacy_class},
-            )  # fmt: skip
-            return created
+                same,
+            )
+        ).first()
+        return None if found is None else cast("uuid.UUID", found.id)
 
     async def get(self, object_id: uuid.UUID) -> bytes:
         async with _scoped(self._engine, self._org, self._roles) as conn:
@@ -214,6 +262,20 @@ class _RecordedObjectStore:
             )  # fmt: skip
             if await self._releasable(conn, QUARANTINE, key):
                 await self._bytes.delete(QUARANTINE, key)
+
+    async def usage(self, created_by: uuid.UUID) -> ObjectUsage:
+        async with _scoped(self._engine, self._org, self._roles) as conn:
+            row = (
+                await conn.execute(
+                    sql(
+                        "SELECT count(*) AS files, coalesce(sum(size_bytes), 0) AS bytes "
+                        "FROM storage.stored_object WHERE org_id = :o AND created_by = :c "
+                        "AND deleted_at IS NULL"
+                    ),
+                    {"o": self._org, "c": created_by},
+                )
+            ).one()
+        return ObjectUsage(files=int(row.files), bytes=int(row.bytes))
 
     async def release(self, object_id: uuid.UUID) -> bool:
         async with _scoped(self._engine, self._org, self._roles) as conn:

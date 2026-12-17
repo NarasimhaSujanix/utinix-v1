@@ -21,12 +21,14 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from testcontainers.core.container import DockerContainer
 from types_boto3_s3 import S3Client
 
+from utinix.contracts.text import MaskedText
 from utinix.vault.api import (
     create_object_store_from_env,
     create_s3_object_store,
     prepare_object_buckets,
 )
 from utinix.vault.internal.objects import LocalObjectStore, s3_client
+from utinix.vault.ports import ObjectOwner, ObjectUsage
 
 ENGINE = "clamav:1.4/27512"
 
@@ -276,6 +278,57 @@ async def test_local_store_keeps_the_bytes_a_clean_row_still_needs(
     assert await scanner.download_link(object_id) is None  # no links from a folder
     assert await LocalObjectStore(worker_engine, org_id, tmp_path).release(object_id) is True
     assert not (tmp_path / key_of(data)).exists()
+
+
+async def test_same_file_in_two_chats_is_two_rows_with_separate_deletion(
+    api_engine: AsyncEngine, worker_engine: AsyncEngine, seaweed: dict[str, str], client: S3Client
+) -> None:
+    org_id, data = uuid.uuid4(), b"Meter photo " + secrets.token_bytes(8)
+    api = create_s3_object_store(api_engine, org_id, **seaweed)
+    chat_a = ObjectOwner("message", uuid.uuid4())
+    in_a = await api.put(data, mime="image/jpeg", privacy_class="ORG", owner=chat_a)
+    in_b = await api.put(
+        data, mime="image/jpeg", privacy_class="ORG", owner=ObjectOwner("message", uuid.uuid4())
+    )
+    assert in_a != in_b
+    assert await api.put(data, mime="image/jpeg", privacy_class="ORG", owner=chat_a) == in_a
+    janitor = create_s3_object_store(worker_engine, org_id, **seaweed)
+    assert await janitor.release(in_a) is False  # chat B still uses the bytes
+    assert await api.get(in_b) == data
+    assert exists(client, "ut-quarantine", key_of(data))
+
+
+async def test_a_stricter_privacy_class_never_reuses_a_linkable_row(
+    api_engine: AsyncEngine, worker_engine: AsyncEngine, seaweed: dict[str, str]
+) -> None:
+    org_id, data = uuid.uuid4(), b"Pay slip " + secrets.token_bytes(8)
+    api = create_s3_object_store(api_engine, org_id, **seaweed)
+    scanner = create_s3_object_store(worker_engine, org_id, roles=("scanner",), **seaweed)
+    as_org = await api.put(data, mime="text/plain", privacy_class="ORG")
+    as_personal = await api.put(data, mime="text/plain", privacy_class="PER")
+    assert as_org != as_personal
+    for object_id in (as_org, as_personal):
+        await scanner.record_verdict(object_id, "clean", move_to="ut-user-files", engine=ENGINE)
+    assert await api.download_link(as_org) is not None
+    assert await api.download_link(as_personal) is None
+
+
+async def test_usage_counts_live_uploads_and_names_are_masked_only(
+    api_engine: AsyncEngine, worker_engine: AsyncEngine, seaweed: dict[str, str]
+) -> None:
+    org_id, person = uuid.uuid4(), uuid.uuid4()
+    api = create_s3_object_store(api_engine, org_id, **seaweed)
+    first = await api.put(b"a" * 100 + secrets.token_bytes(8), mime="text/plain",
+                          privacy_class="ORG", created_by=person,
+                          display_name=MaskedText("leave-form.pdf"))  # fmt: skip
+    await api.put(b"b" * 50 + secrets.token_bytes(8), mime="text/plain", privacy_class="ORG",
+                  created_by=person)  # fmt: skip
+    assert await api.usage(person) == ObjectUsage(files=2, bytes=166)
+    await create_s3_object_store(worker_engine, org_id, **seaweed).release(first)
+    assert await api.usage(person) == ObjectUsage(files=1, bytes=58)
+    with pytest.raises(TypeError, match="MaskedText"):
+        await api.put(b"c", mime="text/plain", privacy_class="ORG",
+                      display_name="Priya Sen payslip.pdf")  # type: ignore[arg-type]  # fmt: skip
 
 
 async def test_a_block_needs_a_known_reason_and_an_engine(

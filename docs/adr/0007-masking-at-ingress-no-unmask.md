@@ -25,8 +25,8 @@ stored, embedded, logged or sent to a model (CH-33). It applies fixed rules (Tie
 | Aadhaar | 12 digits from 2-9, spaces or dashes allowed, Verhoeff check digit | `XXXX XXXX 2346` |
 | Phone | 10 digits from 6-9, optional `+91`, `91` or `0` | `XXXXXX3210` |
 | PAN | 5 letters (4th is the holder type), 4 digits, 1 letter | `XXXXX1234X` |
-| Bank account | 9 to 18 digits within 40 characters of a bank word (English, Hindi, Bengali) | last 4 kept |
-| Consumer number | 10 digits with no bank word near | `XXXXXX7890` |
+| Bank account | 9 to 18 digits within 40 characters of a bank word and no consumer word (English, Hindi, Bengali) | last 4 kept |
+| Consumer number | 9 to 18 digits otherwise (WBSEDCL consumer IDs have 9 digits) | `XXXXX6789` |
 | Long number | more than 18 digits | last 4 kept |
 
 Before matching, Indian digits become ASCII digits, invisible characters that could split a
@@ -50,14 +50,14 @@ scan across stores proves the result: the target is zero hits.
 
 Revisit if (a) a workflow must look up a consumer by number inside the assistant (then the lookup
 goes through a tool that receives the number directly from the user's form, never through model
-text), or (b) the over-masking of 10-digit figures (amounts in paise, meter serials) shows up as
+text), or (b) the over-masking of 9- to 18-digit figures (amounts in paise, meter serials) shows up as
 more than 1% of answers judged wrong because of a mask in the golden set.
 
 ## Consequences
 
 - The model never sees a full identifier, so it cannot repeat or leak one; it also cannot quote a
   user's full consumer number back to them. Answers that need it must come from a tool.
-- Any 10-digit figure without a bank word is masked as a consumer number. This over-masks on
+- Any run of 9 or more digits is masked, as a consumer number unless only a bank word is near. This over-masks on
   purpose; the golden set measures the cost.
 - Weave and Relay call `mask()` first; other layers accept `MaskedText`, never `str`, for user text.
 - The seeded-identifier scan (`scan_for_identifiers`) must run in the P0 gate with zero hits, and

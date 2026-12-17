@@ -167,11 +167,17 @@ INDIA_PII_PACK = (
         "phone", "Mobile number", "10 digits from 6-9, optional +91 or 0", "+91 98765 43210"
     ),
     DetectorInfo(
-        "consumer_number", "Consumer number", "10 digits, no bank word near", "1234567890"
+        "consumer_number",
+        "Consumer number",
+        "9 to 18 digits, unless only a bank word is near",
+        "123456789",
     ),
     DetectorInfo("pan", "PAN", "5 letters (4th is holder type), 4 digits, 1 letter", "ABCPE1234F"),
     DetectorInfo(
-        "bank_account", "Bank account", "9 to 18 digits near a bank word", "A/c 001234567890"
+        "bank_account",
+        "Bank account",
+        "9 to 18 digits near a bank word, no consumer word",
+        "A/c 001234567890",
     ),
     DetectorInfo("long_number", "Long number", "more than 18 digits", "1234567890123456789012"),
 )

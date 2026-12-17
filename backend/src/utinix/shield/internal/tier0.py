@@ -2,8 +2,8 @@
 
 Each match becomes a mask that keeps at most the last four characters, as the India PII pack
 shows them (AD-SF-04), e.g. ``XXXX XXXX 2346``. Nothing is kept that could unmask it. The rules
-over-mask rather than miss: a 10-digit figure with no bank word nearby is treated as a consumer
-number, and every unchecked run of 11 or more digits is masked.
+over-mask rather than miss: every run of 9 or more digits is masked, as a consumer number
+unless a bank word is near and no consumer word is.
 
 Owner: Shield + Proof (Kartick).
 """
@@ -60,6 +60,10 @@ _PHONE = re.compile(_L + r"(?:\+91[ -]?|91[ -]?|0)?[6-9](?:[ -]?[0-9]){9}" + _R)
 _PAN = re.compile(_L + r"[A-Za-z]{3}[ABCFGHJLPTabcfghjlpt][A-Za-z][0-9]{4}[A-Za-z]" + _R)
 _DIGIT_RUN = re.compile(_L + r"[0-9]{9,}" + _R)
 _BANK_WORDS = re.compile(r"bank|account|a/c|acct|खाता|बैंक|ব্যাংক|হিসাব", re.IGNORECASE)
+# A consumer word wins over a bank word ("consumer account no" is a consumer number).
+_CONSUMER_WORDS = re.compile(
+    r"consumer|customer|cons\.? ?no|\bcid\b|उपभोक्ता|ग्राहक|গ্রাহক|কনজিউমার", re.IGNORECASE
+)
 
 Rule = Callable[[re.Match[str], str], str]
 
@@ -116,12 +120,11 @@ def mask_text(text: str) -> MaskReport:
     def digit_run(m: re.Match[str], current: str) -> str:
         digits = m[0]
         window = (max(0, m.start() - _BANK_CONTEXT), m.end() + _BANK_CONTEXT)
-        near_bank = _BANK_WORDS.search(current, *window) is not None
         if len(digits) > _LONGEST_ACCOUNT:
             return hit(IdentifierKind.LONG_NUMBER, _keep_last(digits))
-        if len(digits) == 9 and not near_bank:  # 9 digits: an account only next to a bank word
-            return digits
-        if len(digits) == 10 and not near_bank:  # phones are already masked
+        near_consumer = _CONSUMER_WORDS.search(current, *window) is not None
+        if near_consumer or not _BANK_WORDS.search(current, *window):
+            # WBSEDCL consumer IDs have 9 digits, other DISCOMs 10 to 12 (phones are masked first)
             return hit(IdentifierKind.CONSUMER_NUMBER, _keep_last(digits))
         return hit(IdentifierKind.BANK_ACCOUNT, _keep_last(digits))
 

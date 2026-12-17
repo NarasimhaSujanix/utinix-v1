@@ -33,13 +33,18 @@ MASKED = [
     ("call 98765\u200b43210", K.PHONE, "XXXXXX3210"),
     (f"phone {'9876543210'.translate(BENGALI)}", K.PHONE, "XXXXXX3210"),
     ("consumer no 1234567890", K.CONSUMER_NUMBER, "XXXXXX7890"),
+    ("consumer id 123456789", K.CONSUMER_NUMBER, "XXXXX6789"),
+    ("LPMT 123456789", K.CONSUMER_NUMBER, "XXXXX6789"),
+    ("consumer account no 123456789", K.CONSUMER_NUMBER, "XXXXX6789"),
+    ("উপভোক্তা নং ১২৩৪৫৬৭৮৯", K.CONSUMER_NUMBER, "XXXXX6789"),
+    ("customer id 12345678901", K.CONSUMER_NUMBER, "XXXXXXX8901"),
     ("PAN ABCPE1234F", K.PAN, "XXXXX1234X"),
     ("pan abcpe1234f", K.PAN, "XXXXX1234X"),
     ("account number 123456789", K.BANK_ACCOUNT, "XXXXX6789"),
     ("123456789 is my account number", K.BANK_ACCOUNT, "XXXXX6789"),
     ("bank a/c 1234567890", K.BANK_ACCOUNT, "XXXXXX7890"),
     ("a/c 12345678901234", K.BANK_ACCOUNT, "XXXXXXXXXX1234"),
-    (f"typo {AADHAAR[:-1]}7", K.BANK_ACCOUNT, "XXXXXXXX2347"),
+    (f"typo {AADHAAR[:-1]}7", K.CONSUMER_NUMBER, "XXXXXXXX2347"),
     ("ref 1234567890123456789012", K.LONG_NUMBER, "X" * 18 + "9012"),
 ]
 
@@ -63,7 +68,7 @@ def test_several_identifiers_in_one_message() -> None:
     "text",
     [
         "Leave rules from circular 2026/45 dated 15-12-2026",
-        "Bill of Rs 1,250.50 due; 123456789 is the bill number",
+        "Bill of Rs 1,250.50 due; bill number 12345678",
         "Meter MTR12349921, IFSC SBIN0001234, GSTIN 22AAAAA0000A1Z5",
         "Tariff slab LT-D 0-100 units",
     ],

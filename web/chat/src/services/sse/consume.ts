@@ -15,7 +15,14 @@ export const consumeEventStream = async (
 ): Promise<void> => {
   const res = await fetch(input, { ...init, signal });
   if (!res.ok || !res.body) {
-    throw new Error(`stream failed: ${String(res.status)}`);
+    let title = "";
+    try {
+      const problem = (await res.json()) as { title?: unknown };
+      if (typeof problem.title === "string") title = problem.title;
+    } catch {
+      // body was not a Problem document; fall back to the status alone
+    }
+    throw new Error(title || `stream failed: ${String(res.status)}`);
   }
   const reader = res.body.getReader();
   const decoder = new TextDecoder("utf-8");
@@ -24,7 +31,8 @@ export const consumeEventStream = async (
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
-    buffer += decoder.decode(value, { stream: true });
+    // Proxies and sse-starlette may frame with CRLF; normalise so a blank line always matches.
+    buffer = (buffer + decoder.decode(value, { stream: true })).replace(/\r\n?/g, "\n");
     let idx: number;
     while ((idx = buffer.indexOf("\n\n")) !== -1) {
       const frame = buffer.slice(0, idx);

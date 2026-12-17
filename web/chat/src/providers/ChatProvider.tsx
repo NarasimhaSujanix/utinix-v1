@@ -374,7 +374,9 @@ const ChatProvider = ({ children }: { children: ReactNode }): JSX.Element => {
         break;
       case "citation": {
         const ref = Number(d.ref);
-        const sourceId = String(d.document_version_id);
+        // Several citations can point at the same document version (different clauses), so
+        // the ref is part of the key; otherwise [1] would show [2]'s quote.
+        const sourceId = `${String(d.document_version_id)}#${String(d.ref)}`;
         const source: Source = {
           id: sourceId,
           title: str(d.title, sourceId),
@@ -420,11 +422,19 @@ const ChatProvider = ({ children }: { children: ReactNode }): JSX.Element => {
       handleRef.current?.abort();
       const handle = apiSendMessage(chatId, body, appendSSEEvent);
       handleRef.current = handle;
-      handle.wait.catch((e: unknown) => {
-        if (isAbort(e) || handleRef.current !== handle) return;
-        log.warn("stream failed", e);
-        dispatch({ type: "fail", code: "stream_failed" });
-      });
+      handle.wait.then(
+        () => {
+          // The stream closed cleanly but no terminal event arrived: do not stay on "Stop".
+          if (handleRef.current === handle && stateRef.current.streamingMessageId !== null) {
+            dispatch({ type: "fail", code: "stream_incomplete" });
+          }
+        },
+        (e: unknown) => {
+          if (isAbort(e) || handleRef.current !== handle) return;
+          log.warn("stream failed", e);
+          dispatch({ type: "fail", code: "stream_failed" });
+        },
+      );
     },
     [appendSSEEvent],
   );
@@ -731,6 +741,9 @@ const ChatProvider = ({ children }: { children: ReactNode }): JSX.Element => {
 };
 
 export default ChatProvider;
+
+// Exposed for unit tests only.
+export { reducer as chatReducer, initial as initialChatState };
 
 export const useChat = (): ChatCtx => {
   const v = useContext(Ctx);

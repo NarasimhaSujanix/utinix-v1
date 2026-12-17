@@ -1,3 +1,4 @@
+import { csrfToken } from "lib/csrf";
 import axios from "../axios/axiosInstance";
 import { consumeEventStream, type SseEnvelope } from "../sse/consume";
 import { apiBase } from "config";
@@ -62,6 +63,8 @@ export const sendMessage = (
 ): SendMessageHandle => {
   const abort = new AbortController();
   const headers: Record<string, string> = { "content-type": "application/json" };
+  const token = csrfToken();
+  if (token) headers["X-CSRF-Token"] = token;
   if (lastSeq !== undefined) {
     headers["Last-Event-ID"] = String(lastSeq);
   }
@@ -69,7 +72,8 @@ export const sendMessage = (
     `${apiBase}/chats/${chatId}/messages`,
     {
       method: "POST",
-      body: JSON.stringify(body),
+      // chat.yaml NewMessage is { content } only (additionalProperties: false).
+      body: JSON.stringify({ content: body.text }),
       headers,
     },
     onEvent,

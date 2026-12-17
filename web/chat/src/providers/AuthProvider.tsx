@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo } from "reac
 import type { ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
 import useSWR, { mutate as globalMutate } from "swr";
+import { mockEnabled } from "config";
 import { axiosInstance } from "services/axios/client";
 import type { Me, UserRef, Workspace } from "services/api/types";
 
@@ -28,13 +29,28 @@ export const AuthProvider = ({ children }: { children: ReactNode }): JSX.Element
   });
 
   useEffect(() => {
-    if (!isPublic && error !== undefined) {
+    if (isPublic || error === undefined) return;
+    const status = (error as { status?: number }).status;
+    if (mockEnabled) {
       void nav("/sign-in", { replace: true });
+    } else if (status === 401) {
+      // Real BFF: Keystone owns sign-in. Come back to the page the user wanted.
+      window.location.assign(`/auth/login?return_to=${encodeURIComponent(location.pathname + location.search)}`);
     }
-  }, [error, isPublic, nav]);
+  }, [error, isPublic, nav, location.pathname, location.search]);
 
   const signOut = useCallback(async (): Promise<void> => {
-    await axiosInstance.post("/auth/sign-out");
+    if (mockEnabled) {
+      await axiosInstance.post("/auth/sign-out");
+    } else {
+      // Real route is POST /auth/logout (outside /api/v1); the CSRF header is added by the interceptor.
+      const res = await axiosInstance.post<{ logout_url?: string }>("/auth/logout", undefined, { baseURL: "" });
+      await mutate(undefined, false);
+      if (res.data.logout_url) {
+        window.location.assign(res.data.logout_url);
+        return;
+      }
+    }
     await mutate(undefined, false);
     await nav("/signed-out", { replace: true });
   }, [mutate, nav]);

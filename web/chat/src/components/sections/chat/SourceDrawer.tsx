@@ -75,7 +75,7 @@ const SourceDrawer = ({ openId, onClose }: Props): JSX.Element => {
               Retrieved {new Date(data.retrievedAt).toLocaleString()}
             </Typography>
 
-            {data.deepLinkUrl ? (
+            {data.deepLinkUrl && /^https?:\/\//i.test(data.deepLinkUrl) ? (
               <Button
                 variant="outlined"
                 startIcon={<Icon icon="material-symbols:open-in-new-rounded" width={16} />}

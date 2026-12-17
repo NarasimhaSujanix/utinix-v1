@@ -1,5 +1,6 @@
 import axios, { type AxiosInstance } from "axios";
 import { apiBase } from "config";
+import { csrfToken, needsCsrf } from "lib/csrf";
 import type { ApiError } from "services/api/types";
 
 // BFF cookie flow. No Authorization header anywhere. withCredentials ensures the
@@ -10,19 +11,18 @@ export const axiosInstance: AxiosInstance = axios.create({
   headers: { Accept: "application/json" },
 });
 
+axiosInstance.interceptors.request.use((config) => {
+  if (needsCsrf(config.method)) {
+    const token = csrfToken();
+    if (token) config.headers.set("X-CSRF-Token", token);
+  }
+  return config;
+});
+
 axiosInstance.interceptors.response.use(
-  (res) => {
-    const body = res.data as unknown;
-    if (
-      body !== null &&
-      typeof body === "object" &&
-      "data" in body &&
-      Object.keys(body).length <= 2
-    ) {
-      return { ...res, data: (body).data };
-    }
-    return res;
-  },
+  // Pass every body through untouched: unwrapping `{data}` would drop sibling fields
+  // such as nextCursor or meta, and callers would see different shapes.
+  (res) => res,
   (err: unknown) => {
     const e = err as {
       response?: {

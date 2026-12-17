@@ -20,6 +20,7 @@ interface ScriptStep {
 }
 
 interface SendBody {
+  content?: string;
   text?: string;
   research?: boolean;
 }
@@ -59,7 +60,7 @@ const blocksFor = (text: string): Block[] => {
 const tokens = (text: string): string[] => text.split(/(?<=\s)/);
 
 const buildScript = (messageId: string, body: SendBody): ScriptStep[] => {
-  const text = body.text ?? "";
+  const text = body.content ?? body.text ?? "";
   const steps: ScriptStep[] = [];
   let seq = 0;
   const push = (event: string, data: Record<string, unknown>, delayMs: number): void => {
@@ -165,26 +166,6 @@ export const streamHandlers = [
   }),
   http.post(api("/messages/:mid/actions/:idx\\:cancel"), () => new HttpResponse(null, { status: 204 })),
   http.patch(api("/messages/:mid/actions/:idx"), () => HttpResponse.json({ ok: true })),
-  http.get(api("/runs/:id/stream"), () => {
-    const messageId = `agent-${Math.random().toString(36).slice(2, 8)}`;
-    const script: ScriptStep[] = [
-      { delayMs: 10, frame: sse("run.started", { runId: messageId }, "1") },
-      { delayMs: 300, frame: sse("step.update", { title: "Fetching yesterday's readings", state: "done" }, "2") },
-      { delayMs: 300, frame: sse("step.update", { title: "Joining OCR confidence", state: "done" }, "3") },
-      { delayMs: 300, frame: sse("step.update", { title: "Posting summary to Teams", state: "waiting" }, "4") },
-      { delayMs: 200, frame: sse("waiting.approval", { reason: "needs user sign-off" }, "5") },
-    ];
-    return streamResponse(script);
-  }),
-  http.get(api("/ingestion/:collectionId/stream"), () => {
-    const script: ScriptStep[] = [
-      { delayMs: 50, frame: sse("doc.parse.started", {}, "1") },
-      { delayMs: 300, frame: sse("doc.parse.progress", { pct: 20 }, "2") },
-      { delayMs: 300, frame: sse("doc.parse.progress", { pct: 70 }, "3") },
-      { delayMs: 300, frame: sse("doc.parse.completed", { pages: 8, status: "live" }, "4") },
-    ];
-    return streamResponse(script);
-  }),
   // Health check so startup can confirm MSW is attached
   http.get(api("/healthz"), () => HttpResponse.json({ ok: true, mock: true })),
 ];

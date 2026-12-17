@@ -124,13 +124,6 @@ const Composer = ({ placeholder = "Ask Utinix", onSend }: Props): JSX.Element =>
         ) : null}
         <Box sx={{ flex: 1 }} />
         <ModelDropdown />
-        <Tooltip title="Voice (coming soon)">
-          <span>
-            <IconButton size="small" disabled aria-label="Voice input">
-              <Icon icon="material-symbols:mic-outline-rounded" width={20} />
-            </IconButton>
-          </span>
-        </Tooltip>
         <IconButton
           onClick={chat.isStreaming ? chat.stopMessage : doSend}
           disabled={!chat.isStreaming && text.trim().length === 0}

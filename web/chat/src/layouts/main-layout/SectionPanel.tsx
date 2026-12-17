@@ -329,7 +329,8 @@ const STATIC_PANELS: Partial<Record<SectionKey, SimpleDef>> = {
     groups: [
       {
         items: [
-          { to: "/agents/gallery", label: "Ready-made agents", icon: "material-symbols:grid-view-outline-rounded" },
+          { to: "/agents/gallery", label: "My agents", icon: "material-symbols:grid-view-outline-rounded" },
+          { to: "/agents/templates", label: "Ready-made", icon: "material-symbols:auto-awesome-outline-rounded" },
           { to: "/agents/runs", label: "Runs", icon: "material-symbols:monitor-heart-outline-rounded" },
         ],
       },

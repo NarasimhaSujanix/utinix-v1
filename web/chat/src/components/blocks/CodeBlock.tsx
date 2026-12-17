@@ -9,7 +9,11 @@ const CodeBlock = ({ block }: { block: CodeBlockData }): JSX.Element => {
   const [copied, setCopied] = useState(false);
   const code = block.code ?? "";
   const copy = async (): Promise<void> => {
-    await navigator.clipboard.writeText(code);
+    try {
+      await navigator.clipboard.writeText(code);
+    } catch {
+      // Clipboard can be denied (insecure context, iframe, user choice); still show feedback.
+    }
     setCopied(true);
     window.setTimeout(() => { setCopied(false); }, 1500);
   };

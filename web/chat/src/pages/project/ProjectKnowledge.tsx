@@ -139,7 +139,7 @@ const ProjectKnowledge = ({
             </TableHead>
             <TableBody>
               {files.map((f) => (
-                <TableRow key={f.id} hover onClick={() => { onOpenFile(f); }} sx={{ cursor: "pointer" }}>
+                <TableRow key={f.id} hover onClick={() => { onOpenFile(f); }} tabIndex={0} role="link" onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpenFile(f); } }} sx={{ cursor: "pointer" }}>
                   <TableCell>
                     <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
                       <FileBox type={f.type} />

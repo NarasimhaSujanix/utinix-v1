@@ -59,7 +59,7 @@ const AgentCard = ({ a }: { a: AgentCardData }): JSX.Element => (
         <Icon icon="material-symbols:smart-toy-outline-rounded" width={22} />
       </Box>
       <Stack sx={{ flex: 1, minWidth: 0 }}>
-        <Typography sx={{ fontWeight: 600 }} noWrap>{a.name}</Typography>
+        <Typography sx={{ fontWeight: 600, lineHeight: 1.3, overflowWrap: "anywhere" }}>{a.name}</Typography>
         <Typography variant="caption" sx={{ color: "text.secondary" }}>{a.dept}</Typography>
       </Stack>
       <AgentLevelChip level={a.level} />

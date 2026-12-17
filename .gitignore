@@ -30,6 +30,8 @@ age.key
 *.safetensors
 *.gguf
 models/
+# ...but web source folders named models (the admin Models pages) are code, not weights
+!web/**/models/
 # Local personal
 /narasimha/
 

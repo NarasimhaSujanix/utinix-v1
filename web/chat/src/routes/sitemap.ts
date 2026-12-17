@@ -1,3 +1,5 @@
+import { mockEnabled } from "config";
+
 export type SectionKey =
   | "new"
   | "chats"
@@ -26,7 +28,7 @@ export interface SitemapGroup {
 }
 
 // Left-rail order follows the reference design: daily use first, then occasional tools.
-export const railItems: SitemapItem[] = [
+const allRailItems: SitemapItem[] = [
   { key: "new", label: "New chat", icon: "material-symbols:add-rounded", path: "/", group: "pin" },
   { key: "chats", label: "Chats", icon: "material-symbols:chat-bubble-outline-rounded", path: "/chats", group: "pin" },
   { key: "assistants", label: "Assistants", icon: "material-symbols:grid-view-outline-rounded", path: "/assistants", group: "build" },
@@ -38,6 +40,13 @@ export const railItems: SitemapItem[] = [
   { key: "scheduled", label: "Scheduled", icon: "material-symbols:schedule-outline-rounded", path: "/scheduled/active", group: "build" },
   { key: "connectors", label: "Connectors", icon: "material-symbols:power-outline-rounded", path: "/connectors", group: "data" },
 ];
+
+// P0 serves chat only; every other section waits for its backend (DNR-06, ADR 0019).
+const P0_SECTIONS = new Set<SectionKey>(["new", "chats", "settings"]);
+
+export const railItems: SitemapItem[] = mockEnabled
+  ? allRailItems
+  : allRailItems.filter((i) => P0_SECTIONS.has(i.key));
 
 const GROUP_LABEL: Record<SitemapGroup["id"], string> = {
   pin: "Pinned",

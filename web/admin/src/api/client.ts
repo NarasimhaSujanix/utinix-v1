@@ -49,7 +49,12 @@ export async function apiFetch<T>(method: Method, path: string, options: { query
 
   const headers: Record<string, string> = { Accept: "application/json" };
   if (options.body !== undefined) headers["Content-Type"] = "application/json";
-  if (method !== "GET") headers["Idempotency-Key"] = crypto.randomUUID();
+  if (method !== "GET") {
+    headers["Idempotency-Key"] = crypto.randomUUID();
+    // Double-submit CSRF: echo the readable __Host-utinix_csrf cookie (never stored elsewhere, I-3).
+    const csrf = document.cookie.split(";").map((c) => c.trim()).find((c) => c.startsWith("__Host-utinix_csrf="));
+    if (csrf) headers["X-CSRF-Token"] = decodeURIComponent(csrf.slice(csrf.indexOf("=") + 1));
+  }
 
   const res = await transport(
     new Request(url, {

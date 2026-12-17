@@ -169,7 +169,7 @@ const ScheduledPage = (): JSX.Element => {
           </TableHead>
           <TableBody>
             {(data?.items ?? []).map((r) => (
-              <TableRow key={r.id} hover onClick={() => { setOpenId(r.id); }} sx={{ cursor: "pointer" }}>
+              <TableRow key={r.id} hover onClick={() => { setOpenId(r.id); }} tabIndex={0} role="link" onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setOpenId(r.id); } }} sx={{ cursor: "pointer" }}>
                 <TableCell>
                   <Typography sx={{ fontWeight: 600 }}>{r.name}</Typography>
                   <Typography variant="caption" sx={{ color: "text.secondary" }}>

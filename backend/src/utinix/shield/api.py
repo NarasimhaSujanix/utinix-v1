@@ -16,6 +16,12 @@ from utinix.shield.internal.input_rails import (
     InjectionRail,
     ScoreRail,
 )
+from utinix.shield.internal.output_rails import (
+    AnswerScoreRail,
+    FormatRail,
+    PiiOutRail,
+    PreparedOutput,
+)
 from utinix.shield.internal.prepare import PreparedInput, guess_language, prepare
 from utinix.shield.internal.tier0 import mask_text
 from utinix.shield.internal.topic_rails import TopicRail, TopicRailRegistry
@@ -25,6 +31,7 @@ from utinix.shield.ports import (
     InputRequest,
     LanguageIdentifier,
     MaskReport,
+    OutputRequest,
     RailMode,
     Stage,
     TextScorer,
@@ -65,6 +72,7 @@ class ShieldPorts:
     abuse: TextScorer | None = None  # granite-guardian-hap-38m
     indic_safety: TextScorer | None = None  # IndicGuard; OFF until its ADR is accepted
     topic_judge: TopicJudge | None = None  # AD-SF-07, a later-phase feature: OFF by default
+    output_safety: TextScorer | None = None  # Granite Guardian 4.1, log-only first
 
 
 class Shield:
@@ -112,3 +120,17 @@ class Shield:
         item = PreparedInput(request, prepared, language)
         verdict = await self._run(Stage.INPUT).run(request.context, self.input_rails(), item)
         return replace(verdict, language=language.code)
+
+    def output_rails(self) -> list[Rail[PreparedOutput]]:
+        """Rails run on every answer before it is shown."""
+        rails: list[Rail[PreparedOutput]] = [PiiOutRail(), FormatRail()]
+        if self._ports.output_safety:
+            rails.append(AnswerScoreRail(self._ports.output_safety))
+        return rails
+
+    async def check_output(self, request: OutputRequest) -> Verdict:
+        """Check the model's answer. ``Verdict.text`` is the masked answer to show (I-6)."""
+        masked = mask_text(request.answer)
+        item = PreparedOutput(request, masked)
+        verdict = await self._run(Stage.OUTPUT).run(request.context, self.output_rails(), item)
+        return replace(verdict, text=None if verdict.blocked else masked.text.value)

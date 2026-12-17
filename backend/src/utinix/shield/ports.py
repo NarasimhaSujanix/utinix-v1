@@ -188,6 +188,23 @@ class TopicJudge(Protocol):
     ) -> TopicJudgement: ...
 
 
+@dataclass(frozen=True, slots=True)
+class OutputRequest:
+    """An output check: the model's answer to a masked question, before it is shown."""
+
+    context: CheckContext
+    question: MaskedText
+    answer: str = field(repr=False)
+    output_format: Literal["text", "json", "sms"] = "text"
+    required_keys: tuple[str, ...] = ()
+    attempt: int = 1
+    max_attempts: int = 2
+
+    @property
+    def final_attempt(self) -> bool:
+        return self.attempt >= self.max_attempts
+
+
 class RailUnavailable(Exception):
     """Raised by a scorer adapter when its model cannot answer. The rail's fail mode decides."""
 

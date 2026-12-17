@@ -44,7 +44,7 @@ requires = ["hatchling>=1.25"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/utinix", "src/utinix_server"]
+packages = ["src/utinix", "src/utinix_server", "src/utinix_synth"]
 # The OCR lab is a tracked experiment (model bake-off scripts), not shipped code.
 exclude = ["src/utinix/lens/ocr_lab"]
 
@@ -77,6 +77,9 @@ ignore = ["PLR2004"]
 "tests/unit/fixtures/unicode_quotes.py" = ["RUF001"]
 "tests/unit/test_weave_events.py" = ["RUF001"]
 "tests/unit/test_weave_fsm.py" = ["RUF001"]
+# Synthetic data must be reproducible from a seed: random.Random is the point, not a weakness.
+"src/utinix_synth/**" = ["S311"]
+"tests/unit/test_synth_*.py" = ["S311"]
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "requests".msg = "Use httpx, and only inside utinix.cortex or utinix.relay."

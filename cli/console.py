@@ -9,7 +9,14 @@ server writes no access log, and questions go straight to the model and back (I-
 Bound to 127.0.0.1: the question box and the model controls have no login, so the page is not
 for the office LAN. Model start, stop and switch run deploy/cortex/run-local.sh (the same checks
 as the CLI, memory floor included), one action at a time. Every request must name this host
-(no DNS rebinding) and every POST must carry the page's per-start token (no cross-site requests).
+(no DNS rebinding) and every POST must come from this console's own pages (no cross-site
+requests): the classic page sends its per-start token, the built page sends same-origin JSON.
+
+The page: when cli/console-ui/dist exists (`cli/utinix console build`) it is served at / and
+talks to the /api/v2 routes (the contract is cli/console-ui/src/api/types.ts); the older
+single-file page stays at /classic. The /api/v2 code lives beside this file: console_layers
+and console_docs (what the repo holds), console_ops (what is running), console_jobs (running
+`cli/utinix` commands), console_data (counts from the databases).
 """
 
 from __future__ import annotations
@@ -18,14 +25,14 @@ import argparse
 import asyncio
 import hmac
 import json
+import mimetypes
 import os
 import secrets
-import socket
 import subprocess
 import sys
 import threading
 import time
-import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -33,39 +40,67 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, cast
 
+import console_docs
+import console_jobs
+import console_layers
+import console_ops
 import yaml
+from console_ops import (
+    CATALOGUE,
+    CONSOLE_PORT,
+    OFFSET,
+    catalogue,
+    memory,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
-CATALOGUE = ROOT / "deploy" / "cortex" / "catalogue.yaml"
 PAGE = Path(__file__).with_name("console.html")
-OFFSET = 10000  # run-local.sh serves catalogue port + 10000 on 127.0.0.1
-CONSOLE_PORT = int(os.environ.get("UTINIX_CONSOLE_PORT", "13080"))
+# The built page (cli/console-ui). UTINIX_CONSOLE_DIST points at another build, for testing.
+UI_DIST = Path(os.environ.get("UTINIX_CONSOLE_DIST") or ROOT / "cli" / "console-ui" / "dist")
+DEV_UI_PORT = 5175  # `cli/utinix console dev`: Vite serves the page and proxies /api here
 CONSOLE_ADDR = os.environ.get("UTINIX_CONSOLE_ADDR", "127.0.0.1")
-LAN_IP = os.environ.get("UTINIX_LAN_IP", "192.168.0.127")
-FLOOR_GIB = 30
 MAX_QUESTION = 4000
+MAX_FOLLOWERS = 16
+NO_CONTROL = {
+    "bedrock.console": "the console cannot stop or pause itself; use `cli/utinix console` in a "
+    "terminal",
+    "weave.api-metrics": "the metrics endpoint is part of the API: start or stop the Chat API",
+}
+FOLLOW_MAX_S = 3600
 PLAYBOOK = (
     "https://github.com/SujanixPvtLtd/utinix-v1/blob/main/docs/playbook/lourdu-raju-e2e-playbook.md"
 )
 RUN_LOCAL = ROOT / "deploy" / "cortex" / "run-local.sh"
-FORGE_STATE = (
-    Path(os.environ.get("XDG_RUNTIME_DIR") or Path.home() / ".local/state") / "utinix-forge"
-)
 # A fresh secret per console start. Only a page served by this console knows it, so another
 # site open in the same browser cannot start or stop models through it.
 TOKEN = secrets.token_urlsafe(32)
 CSP = "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"
+# The built page: its own scripts and styles only, nothing from another site, never framed.
+UI_CSP = (
+    "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+    "font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; "
+    "form-action 'self'"
+)
+CONTENT_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".mjs": "text/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".json": "application/json",
+    ".map": "application/json",
+    ".svg": "image/svg+xml",
+    ".woff2": "font/woff2",
+    ".woff": "font/woff",
+    ".ico": "image/x-icon",
+    ".txt": "text/plain; charset=utf-8",
+    ".webmanifest": "application/manifest+json",
+}
 
 
 def out(text: str = "", *, end: str = "\n", err: bool = False) -> None:
     stream = sys.stderr if err else sys.stdout
     stream.write(text + end)
     stream.flush()
-
-
-def catalogue() -> dict[str, Any]:
-    data: dict[str, Any] = yaml.safe_load(CATALOGUE.read_text(encoding="utf-8"))
-    return data
 
 
 def services() -> list[dict[str, Any]]:
@@ -92,22 +127,10 @@ def services() -> list[dict[str, Any]]:
         ("API", "utinix-api", "everyone", 8000, "/api/v1/healthz", f"{local}:8000/api/v1/healthz"),
         ("API", "API metrics", "Lourdu (Pulse)", 19464, "/metrics", None),
         ("API", "bench metrics (smoke only)", "Lourdu (Pulse)", 19465, "/metrics", None),
-        (
-            "Pulse",
-            "Grafana (office LAN)",
-            "Lourdu + Indra",
-            13000,
-            "/api/health",
-            f"http://{LAN_IP}:13000",
+        *(
+            ("Pulse", name, "Lourdu + Indra", port, check, url)
+            for _, name, _, port, check, url in console_ops.PULSE
         ),
-        ("Pulse", "Prometheus", "Lourdu + Indra", 19090, "/-/ready", f"{local}:19090/alerts"),
-        ("Pulse", "Alertmanager", "Lourdu + Indra", 19093, "/-/ready", f"{local}:19093"),
-        ("Pulse", "Loki (logs, 180 d)", "Lourdu + Indra", 13100, "/ready", None),
-        ("Pulse", "Tempo (traces)", "Lourdu + Indra", 13200, "/ready", None),
-        ("Pulse", "OTel collector health", "Lourdu + Indra", 13133, "/", None),
-        ("Pulse", "OTLP gRPC in", "Lourdu + Indra", 14317, "tcp", None),
-        ("Pulse", "OTLP HTTP in", "Lourdu + Indra", 14318, "tcp", None),
-        ("Pulse", "node-exporter", "Lourdu + Indra", 19100, "/metrics", None),
         ("Console", "this console", "Lourdu", CONSOLE_PORT, "/api/ping", f"{local}:{CONSOLE_PORT}"),
     ]
     keys = ("group", "name", "owner", "port", "probe", "url")
@@ -118,42 +141,9 @@ def services() -> list[dict[str, Any]]:
 
 
 def probe(svc: dict[str, Any]) -> dict[str, Any]:
-    start = time.perf_counter()
-    try:
-        if svc["probe"] == "tcp":
-            with socket.create_connection(("127.0.0.1", svc["port"]), timeout=2):
-                code = 0
-        else:
-            req = urllib.request.Request(f"http://127.0.0.1:{svc['port']}{svc['probe']}")
-            with urllib.request.urlopen(req, timeout=3) as resp:  # noqa: S310 - fixed local URL
-                code = resp.status
-        up, detail = True, ("open" if code == 0 else f"HTTP {code}")
-    except urllib.error.HTTPError as exc:
-        # Loki and Tempo answer 503 for ~15 s after a start while their ingester settles.
-        up, detail = False, "starting" if exc.code == 503 else f"HTTP {exc.code}"
-    except OSError as exc:
-        up, detail = False, "refused" if isinstance(exc, ConnectionRefusedError) else "no answer"
-        if isinstance(exc, urllib.error.URLError) and isinstance(
-            exc.reason, ConnectionRefusedError
-        ):
-            detail = "refused"
-    ms = round((time.perf_counter() - start) * 1000, 1)
+    timeout = 2 if svc["probe"] == "tcp" else 3
+    up, detail, ms = console_ops.check(svc["port"], svc["probe"], timeout)
     return {**svc, "up": up, "detail": detail, "ms": ms}
-
-
-def memory() -> dict[str, float]:
-    info = dict(
-        line.split(":", 1) for line in Path("/proc/meminfo").read_text().splitlines() if ":" in line
-    )
-
-    def gib(key: str) -> float:
-        return round(int(info[key].split()[0]) / 1048576, 1)
-
-    return {
-        "available_gib": gib("MemAvailable"),
-        "total_gib": gib("MemTotal"),
-        "floor_gib": FLOOR_GIB,
-    }
 
 
 def status() -> dict[str, Any]:
@@ -164,11 +154,7 @@ def status() -> dict[str, Any]:
 
 def _pid_alive(name: str) -> bool:
     """True if run-local.sh's pid file for NAME points at a live vLLM process (pids are reused)."""
-    try:
-        pid = int((FORGE_STATE / f"{name}.pid").read_text().strip())
-        return b"vllm" in Path(f"/proc/{pid}/cmdline").read_bytes()
-    except (OSError, ValueError):
-        return False
+    return console_ops.model_pid(name) is not None
 
 
 def models() -> list[dict[str, Any]]:
@@ -195,6 +181,11 @@ def models() -> list[dict[str, Any]]:
         )
         for key in ("group", "probe", "detail", "up"):
             row.pop(key)
+        # ModelRow of cli/console-ui/src/api/types.ts, beside what the classic page reads.
+        row["role"] = row["kind"]
+        row["running"] = row["state"] != "stopped"
+        row["healthy"] = row["state"] == "running"
+        row["memory_gib"] = row["memory_limit_gib"]
     return checked
 
 
@@ -275,6 +266,44 @@ class ModelJobs:
 
 
 JOBS = ModelJobs()
+RUNNER = console_jobs.Runner()
+
+
+def _classic_busy() -> str | None:
+    """A model action started from the classic page, while it runs."""
+    job = JOBS.view()
+    if job is None or job["state"] != "running":
+        return None
+    return f"{job['action']} {job['name']} (classic page)"
+
+
+RUNNER.other_busy = _classic_busy
+RUNNER.on_finish.append(lambda _job, _output: console_ops.refresh())
+RUNNER.on_finish.append(lambda _job, output: console_docs.record_walls(output))
+console_ops.pending_actions = RUNNER.pending
+
+
+def overview() -> dict[str, Any]:
+    """GET /api/v2/overview. Polled every 5 s: probes run in parallel, the rest is cached."""
+    rows = console_ops.services()
+    return {
+        "host": console_ops.host(),
+        "git": console_layers.git_info(),
+        "layers": console_layers.summaries(rows),
+        "services": rows,
+    }
+
+
+def live_feed() -> dict[str, Any]:
+    """Is the synthetic feed running, and when did it last write (from its own log)."""
+    path = console_ops.log_files().get("synth-live")
+    last, ticks = console_ops.synth_feed(console_ops.tail_text(path) if path else "")
+    return {
+        # The overview's own answer for the service: "up" there is "running" here, always.
+        "running": console_ops.state_of("bedrock.synth-live") == "up",
+        "last_tick": last,
+        "ticks": ticks,
+    }
 
 
 def chat_aliases() -> dict[str, dict[str, Any]]:
@@ -396,7 +425,7 @@ def selftest() -> list[dict[str, Any]]:
 
     def record(name: str, start: float, ok: bool, detail: str) -> None:
         ms = round((time.perf_counter() - start) * 1000, 1)
-        checks.append({"check": name, "ok": ok, "detail": detail, "ms": ms})
+        checks.append({"check": name, "name": name, "ok": ok, "detail": detail, "ms": ms})
 
     async def via_cortex() -> None:
         cortex = VLLMCortex(load_catalogue(CATALOGUE))
@@ -539,6 +568,43 @@ COMPARE = [
 ]
 
 
+FOLLOWERS = threading.BoundedSemaphore(MAX_FOLLOWERS)
+
+
+def _aliases_view() -> dict[str, dict[str, Any]]:
+    return {
+        k: {
+            "thinking": bool(v.get("thinking")),
+            "max_tokens": v.get("max_tokens"),
+            "port": v["port"],
+            "candidate": bool(v.get("candidate")),
+        }
+        for k, v in chat_aliases().items()
+    }
+
+
+def static_target(dist: Path, path: str) -> Path | None:
+    """The file to serve for a page path: a real file under `dist`, or index.html for a route
+    the page handles itself. None when there is no build, the path leaves `dist`, or it names
+    a file that is not there (a missing script must be a 404, not a page of HTML)."""
+    index = dist / "index.html"
+    if not index.is_file():
+        return None
+    rel = path.lstrip("/")
+    if not rel:
+        return index
+    base = dist.resolve()
+    try:
+        target = (base / rel).resolve()
+    except (OSError, ValueError):
+        return None
+    if not target.is_relative_to(base):
+        return None
+    if target.is_file():
+        return target
+    return None if Path(rel).suffix or rel.startswith("assets/") else index
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "utinix-console"
 
@@ -555,22 +621,39 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _host_ok(self) -> bool:
-        """Only this console's own address: a rebound DNS name pointing here is refused."""
+        """Only this console's own address: a rebound DNS name pointing here is refused.
+        The page's dev server (`console dev`, loopback only) proxies here under its own name."""
         hosts = {f"{h}:{CONSOLE_PORT}" for h in (CONSOLE_ADDR, "127.0.0.1", "localhost")}
+        hosts |= {f"{h}:{DEV_UI_PORT}" for h in ("127.0.0.1", "localhost")}
         origin = self.headers.get("Origin")
         return self.headers.get("Host", "") in hosts and (
             origin is None or origin in {f"http://{h}" for h in hosts}
         )
 
     def _post_ok(self) -> bool:
-        token = self.headers.get("X-Console-Token", "")
-        return self._host_ok() and hmac.compare_digest(token.encode(), TOKEN.encode())
+        """A POST must come from one of this console's own pages.
 
-    def _body(self, limit: int) -> dict[str, Any] | None:
-        length = int(self.headers.get("Content-Length", "0"))
+        The classic page proves it with the per-start token. The built page is static files and
+        has no token: its POSTs are JSON, which a page on another site cannot send here without
+        a CORS preflight this server never answers, and the browser's own Sec-Fetch-Site header
+        must say same-origin when it is there (curl and scripts on this machine do not send it).
+        """
+        if not self._host_ok():
+            return False
+        token = self.headers.get("X-Console-Token", "")
+        if hmac.compare_digest(token.encode(), TOKEN.encode()):
+            return True
+        kind = self.headers.get("Content-Type", "").split(";")[0].strip().lower()
+        site = self.headers.get("Sec-Fetch-Site", "same-origin")
+        return kind == "application/json" and site == "same-origin"
+
+    def _body(self, limit: int, *, empty_ok: bool = False) -> dict[str, Any] | None:
+        length = int(self.headers.get("Content-Length") or "0")
         if length > limit:
             self._json({"error": "too long"}, 413)
             return None
+        if length == 0 and empty_ok:
+            return {}
         try:
             data = json.loads(self.rfile.read(length))
         except ValueError:
@@ -580,52 +663,228 @@ class Handler(BaseHTTPRequestHandler):
             return None
         return cast(dict[str, Any], data)
 
+    # ------------------------------------------------------------------ GET
     def do_GET(self) -> None:
         if not self._host_ok():
             self._json({"error": "wrong host"}, 403)
             return
-        if self.path == "/":
-            body = PAGE.read_bytes().replace(b"__CONSOLE_TOKEN__", TOKEN.encode())
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Security-Policy", CSP)
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-        elif self.path == "/api/ping":
-            self._json({"ok": True})
-        elif self.path == "/api/status":
-            self._json(status())
-        elif self.path == "/api/aliases":
-            self._json(
-                {
-                    k: {
-                        "thinking": bool(v.get("thinking")),
-                        "max_tokens": v.get("max_tokens"),
-                        "port": v["port"],
-                        "candidate": bool(v.get("candidate")),
-                    }
-                    for k, v in chat_aliases().items()
-                }
-            )
-        elif self.path == "/api/models":
-            self._json({"models": models(), "job": JOBS.view(), "memory": memory()})
+        url = urllib.parse.urlsplit(self.path)
+        if url.path.startswith("/api/"):
+            try:
+                self._api_get(url.path, urllib.parse.parse_qs(url.query))
+            except (OSError, yaml.YAMLError) as exc:
+                # A file this route reads is missing or unreadable. Never the message: it can
+                # hold a path, and nothing else about the machine belongs in a response.
+                self._json({"error": f"could not read the repository: {type(exc).__name__}"}, 500)
+        elif url.path == "/classic" or (url.path == "/" and not (UI_DIST / "index.html").is_file()):
+            self._classic()
+        else:
+            self._static(url.path)
+
+    def _api_get(self, path: str, query: dict[str, list[str]]) -> None:
+        fixed = {
+            "/api/ping": lambda: {"ok": True},
+            "/api/status": status,
+            "/api/aliases": _aliases_view,
+            "/api/v2/overview": overview,
+            "/api/v2/specs": console_docs.specs,
+            "/api/v2/commands": lambda: [c.spec() for c in console_jobs.COMMANDS],
+            "/api/v2/jobs": RUNNER.jobs,
+            "/api/v2/logs": console_ops.log_infos,
+        }
+        if path in fixed:
+            self._json(fixed[path]())
+            return
+        parts = [urllib.parse.unquote(part) for part in path.split("/")[2:]]
+        if path == "/api/models":
+            self._models()
+        elif path == "/api/v2/data":
+            import console_data  # noqa: PLC0415 - loads the database driver; only when asked
+
+            self._json(console_data.overview(live_feed))
+        elif path == "/api/v2/doc":
+            self._found(console_docs.read_doc(query.get("path", [""])[0]), "no such document")
+        elif parts[:2] == ["v2", "layers"] and len(parts) == 3:
+            detail = console_layers.detail(parts[2], console_ops.services())
+            self._found(detail, "no such layer")
+        elif parts[:2] == ["v2", "jobs"] and len(parts) == 3:
+            self._found(RUNNER.job(parts[2]), "no such job")
+        elif parts[:2] == ["v2", "logs"] and len(parts) in (3, 4):
+            self._log(parts[2], query, follow=parts[3:] == ["follow"], known=len(parts) == 3)
         else:
             self._json({"error": "not found"}, 404)
 
+    def _found(self, data: dict[str, Any] | None, missing: str) -> None:
+        if data is None:
+            self._json({"error": missing}, 404)
+        else:
+            self._json(data)
+
+    def _models(self) -> None:
+        """{models, job, memory}, as both pages read it. Each row also has the ModelRow fields
+        of the contract (role, running, healthy, memory_gib)."""
+        self._json({"models": models(), "job": JOBS.view(), "memory": memory()})
+
+    def _classic(self) -> None:
+        body = PAGE.read_bytes().replace(b"__CONSOLE_TOKEN__", TOKEN.encode())
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Security-Policy", CSP)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _static(self, path: str) -> None:
+        """The built page: a file under dist/, or index.html for a route the page handles."""
+        target = static_target(UI_DIST, urllib.parse.unquote(path))
+        if target is None:
+            self._json({"error": "not found"}, 404)
+            return
+        try:
+            body = target.read_bytes()
+        except OSError:
+            self._json({"error": "not found"}, 404)
+            return
+        kind = CONTENT_TYPES.get(target.suffix.lower()) or mimetypes.guess_type(target.name)[0]
+        hashed = target.parent.name == "assets"  # Vite puts a content hash in these names
+        self.send_response(200)
+        self.send_header("Content-Type", kind or "application/octet-stream")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header(
+            "Cache-Control", "public, max-age=31536000, immutable" if hashed else "no-cache"
+        )
+        self.send_header("Content-Security-Policy", UI_CSP)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.end_headers()
+        self.wfile.write(body)
+
+    # ------------------------------------------------------------------ streams
+    def _stream(self) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+
+    def _send(self, line: str) -> bool:
+        """One line of a stream, flushed. False when nobody is reading any more."""
+        try:
+            self.wfile.write((line + "\n").encode())
+            self.wfile.flush()
+        except OSError:
+            return False
+        return True
+
+    def _log(self, name: str, query: dict[str, list[str]], *, follow: bool, known: bool) -> None:
+        # The name is looked up in a listing of the two log folders; it is never part of a path.
+        path = console_ops.log_files().get(name)
+        if path is None or not (follow or known):
+            self._json({"error": "no such log"}, 404)
+            return
+        wanted = query.get("lines", ["0" if follow else "300"])[0]
+        lines = int(wanted) if wanted.isdigit() else 300
+        if not follow:
+            self._json({"name": name, "lines": console_ops.tail(path, lines)})
+            return
+        if not FOLLOWERS.acquire(blocking=False):
+            self._json({"error": "too many logs are being followed"}, 429)
+            return
+        try:
+            self._stream()
+            for line in console_ops.tail(path, lines) if lines else []:
+                if not self._send(json.dumps({"line": line}, ensure_ascii=False)):
+                    return
+            deadline = time.monotonic() + FOLLOW_MAX_S
+            quiet = 0
+            for line in console_ops.follow(path):
+                if line is not None:
+                    alive = self._send(json.dumps({"line": line}, ensure_ascii=False))
+                else:
+                    quiet += 1
+                    # An empty line every 2 s: the only way to learn that the page has gone.
+                    alive = quiet % 4 != 0 or self._send("")
+                if not alive or time.monotonic() > deadline:
+                    return
+        finally:
+            FOLLOWERS.release()
+
+    def _run_job(self, args: object) -> None:
+        """Start `cli/utinix <args>` and stream its JobEvents until it exits."""
+        try:
+            job = RUNNER.start(args)
+        except console_jobs.CommandError as exc:
+            self._json({"error": str(exc)}, 400)
+            return
+        except console_jobs.BusyError as exc:
+            self._json({"error": str(exc)}, 409)
+            return
+        self._stream()
+        while True:
+            event = job.events.get()
+            if not self._send(json.dumps(event, ensure_ascii=False)):
+                RUNNER.stop_listening(job)  # the command goes on; see GET /api/v2/jobs/{id}
+                return
+            if event["t"] == "exit":
+                return
+
+    # ------------------------------------------------------------------ POST
     def do_POST(self) -> None:
         if not self._post_ok():
             self._json({"error": "forbidden: use the console page"}, 403)
             return
-        if self.path == "/api/selftest":
-            self._json(selftest())
+        path = urllib.parse.urlsplit(self.path).path
+        routes = {
+            "/api/selftest": lambda: self._json(selftest()),
+            "/api/models": self._model_action,
+            "/api/trace": self._trace,
+            "/api/ask": self._ask,
+            "/api/v2/run": self._run,
+        }
+        route = routes.get(path)
+        if route is not None:
+            route()
             return
-        if self.path == "/api/models":
-            self._model_action()
-            return
-        if self.path != "/api/ask":
+        parts = [urllib.parse.unquote(part) for part in path.split("/")[2:]]
+        if parts[:2] == ["v2", "jobs"] and parts[3:] == ["cancel"]:
+            self._json({"ok": RUNNER.cancel(parts[2])})
+        elif parts[:2] == ["v2", "services"] and len(parts) == 4:
+            self._service_action(parts[2], parts[3])
+        else:
             self._json({"error": "not found"}, 404)
+
+    def _run(self) -> None:
+        req = self._body(64_000)
+        if req is not None:
+            self._run_job(req.get("args"))
+
+    def _service_action(self, service_id: str, action: str) -> None:
+        if self._body(1000, empty_ok=True) is None:
             return
+        row = next((r for r in console_ops.services() if r["id"] == service_id), None)
+        name = console_ops.control_name(service_id)
+        if row is None:
+            self._json({"error": f"no service {service_id!r}"}, 404)
+        elif action not in console_ops.ACTIONS:
+            self._json({"error": f"unknown action {action!r}"}, 400)
+        elif name is None:
+            self._json(
+                {"error": NO_CONTROL.get(service_id, f"{row['name']} has no controls here")}, 409
+            )
+        elif action not in row["actions"]:
+            possible = ", ".join(row["actions"]) or "nothing"
+            self._json(
+                {
+                    "error": f"cannot {action} {row['name']} while it is {row['state']} "
+                    f"(possible now: {possible})"
+                },
+                409,
+            )
+        else:
+            self._run_job(console_jobs.service_args(action, name))
+
+    def _ask(self) -> None:
         req = self._body(MAX_QUESTION * 4 + 200)
         if req is None:
             return
@@ -641,9 +900,39 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write((json.dumps(event) + "\n").encode())
             self.wfile.flush()
 
+    def _trace(self) -> None:
+        """Ask with documents: one grounded answer, each layer's step streamed as it happens."""
+        req = self._body(MAX_QUESTION * 4 + 200)
+        if req is None:
+            return
+        question = req.get("question")
+        if not isinstance(question, str) or not 0 < len(question.strip()) <= MAX_QUESTION:
+            self._json({"error": f"ask 1 to {MAX_QUESTION} characters"}, 400)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+
+        def emit(event: dict[str, Any]) -> None:
+            self.wfile.write((json.dumps(event, ensure_ascii=False) + "\n").encode())
+            self.wfile.flush()
+
+        import chat_trace  # noqa: PLC0415 - needs the dev database; only loaded when asked
+
+        try:
+            asyncio.run(chat_trace.trace(question.strip(), emit))
+        except (OSError, RuntimeError, ValueError) as exc:
+            message = f"{type(exc).__name__} (is `cli/utinix chat up` done?)"
+            emit({"t": "error", "v": message, "message": message})
+
     def _model_action(self) -> None:
         req = self._body(500)
         if req is None:
+            return
+        busy = RUNNER.busy()
+        if busy is not None:
+            self._json({"error": f"busy: {busy}"}, 409)
             return
         try:
             job = JOBS.submit(str(req.get("action")), str(req.get("name")))
@@ -688,6 +977,8 @@ def _print_status(wait_s: int = 0) -> int:
 
 def _cmd_serve(_: argparse.Namespace) -> int:
     server = ThreadingHTTPServer((CONSOLE_ADDR, CONSOLE_PORT), Handler)
+    # Count files and read git once now, so the first overview does not wait for it.
+    threading.Thread(target=console_layers.warm, daemon=True).start()
     out(f"utinix console on http://{CONSOLE_ADDR}:{CONSOLE_PORT}")
     server.serve_forever()
     return 0

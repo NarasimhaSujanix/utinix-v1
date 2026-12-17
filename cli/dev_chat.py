@@ -45,7 +45,7 @@ API_LOGIN = "utinix_dev_api"
 DEV = uuid.uuid5(uuid.NAMESPACE_URL, "https://utinix.ai/dev")
 ORG_ID = uuid.uuid5(DEV, "org")
 USER = "dev-user"
-GROUPS = "billing,field-staff"
+GROUPS = "all-staff,billing,field-staff"
 FORGE_PORT_OFFSET = 10000  # catalogue port 8000 -> local 18000 (cli/console.py OFFSET)
 
 # Made-up sample documents. Each paragraph is one clause and one chunk.
@@ -85,7 +85,7 @@ SAMPLES = [
 ]
 
 
-def _local_cortex() -> None:
+def local_cortex() -> None:
     """Point Cortex at the Forge servers on this machine, as ``cli/console.py`` does."""
     raw = yaml.safe_load((ROOT / "deploy/cortex/catalogue.yaml").read_text(encoding="utf-8"))
     for name, spec in raw["servers"].items():
@@ -95,7 +95,7 @@ def _local_cortex() -> None:
         )
 
 
-def _secret(name: str) -> str:
+def secret(name: str) -> str:
     RUNTIME.mkdir(parents=True, exist_ok=True)
     RUNTIME.chmod(0o700)
     path = RUNTIME / name
@@ -105,7 +105,7 @@ def _secret(name: str) -> str:
     return path.read_text(encoding="utf-8").strip()
 
 
-def _url(user: str, password: str) -> str:
+def db_url(user: str, password: str) -> str:
     return f"postgresql+psycopg://{user}:{password}@127.0.0.1:{PORT}/utinix"
 
 
@@ -114,7 +114,7 @@ def _docker(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
 
 
 def cmd_db() -> None:
-    admin = _secret("db-admin-password")
+    admin = secret("db-admin-password")
     state = _docker("inspect", "-f", "{{.State.Running}}", CONTAINER, check=False)
     if state.returncode != 0:
         _docker(
@@ -131,11 +131,11 @@ def cmd_db() -> None:
     else:
         sys.exit("Postgres did not become ready")
     time.sleep(1)
-    env = {**os.environ, "UTINIX_MIGRATOR_URL": _url("postgres", admin)}
+    env = {**os.environ, "UTINIX_MIGRATOR_URL": db_url("postgres", admin)}
     migrate = ["uv", "run", "--quiet", "alembic", "upgrade", "head"]
     subprocess.run(migrate, cwd=BACKEND, env=env, check=True)  # noqa: S603 - fixed argv
-    password = _secret("db-api-password")  # urlsafe characters only: safe inside quotes
-    with create_sync_engine(_url("postgres", admin)).begin() as conn:
+    password = secret("db-api-password")  # urlsafe characters only: safe inside quotes
+    with create_sync_engine(db_url("postgres", admin)).begin() as conn:
         exists = conn.execute(text("SELECT 1 FROM pg_roles WHERE rolname = :r"), {"r": API_LOGIN})
         verb = "ALTER" if exists.first() else "CREATE"
         conn.execute(text(f"{verb} ROLE {API_LOGIN} LOGIN PASSWORD '{password}'"))
@@ -144,8 +144,8 @@ def cmd_db() -> None:
 
 
 async def _seed() -> None:
-    _local_cortex()
-    engine = create_engine(_url("postgres", _secret("db-admin-password")))
+    local_cortex()
+    engine = create_engine(db_url("postgres", secret("db-admin-password")))
     cortex = VLLMCortex(load_catalogue(ROOT / "deploy/cortex/catalogue.yaml"))
     repo = create_chunk_repository(engine)
     collection = uuid.uuid5(DEV, "collection")
@@ -190,10 +190,10 @@ async def _seed() -> None:
 
 
 def cmd_api() -> None:
-    _local_cortex()
+    local_cortex()
     env = {
         **os.environ,
-        "UTINIX_DATABASE_URL": _url(API_LOGIN, _secret("db-api-password")),
+        "UTINIX_DATABASE_URL": db_url(API_LOGIN, secret("db-api-password")),
         "UTINIX_DEV_IDENTITY": "1",
         "UTINIX_DEV_USER": USER,
         "UTINIX_DEV_ORG_ID": str(ORG_ID),

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# utinix: one command for the Forge models, the API, Pulse and the console on Spark A.
+# utinix: one command for the Forge models, the API, Pulse, the databases and the console on Spark A.
 #   cli/utinix help        every command
 # Optional, to type `utinix` anywhere:  ln -s "$PWD/cli/utinix" ~/.local/bin/utinix
 # It wraps the make targets (the source of truth) and cli/console.py; it adds nothing they lack.
@@ -11,6 +11,9 @@ STATE="${XDG_RUNTIME_DIR:-$HOME/.local/state}/utinix-cli"
 FORGE_STATE="${XDG_RUNTIME_DIR:-$HOME/.local/state}/utinix-forge"
 CONSOLE_PORT="${UTINIX_CONSOLE_PORT:-13080}"
 API_PORT=8000
+UI_DEV_PORT=5175
+DEV_DB=utinix-dev-db
+SOURCES_DB=utinix-sources-db
 mkdir -p "$STATE" && chmod 700 "$STATE"
 
 console_py() { uv --directory "$ROOT/backend" run --quiet python "$ROOT/cli/console.py" "$@"; }
@@ -70,8 +73,60 @@ chat() {
   esac
 }
 
+synth() {
+  case "${1:-help}" in
+    up|reset|check|keys) uv --directory "$ROOT/backend" run --quiet python -m utinix_synth "$@" ;;
+    live) shift
+          if [[ -n "$(live_pids)" ]]; then echo "live feed already running"; return 0; fi
+          setsid nohup uv --directory "$ROOT/backend" run --quiet python -m utinix_synth live "$@" \
+            >"$STATE/synth-live.log" 2>&1 </dev/null &
+          echo "live feed started (log: $STATE/synth-live.log)" ;;
+    live-once) uv --directory "$ROOT/backend" run --quiet python -m utinix_synth live --once ;;
+    live-stop) local pids; pids="$(live_pids)"
+               # shellcheck disable=SC2086 # a list of pids
+               if [[ -n "$pids" ]]; then kill $pids && echo "live feed stopped"; else echo "live feed not running"; fi ;;
+    logs) tail -n "${2:-100}" "$STATE/synth-live.log" ;;
+    *) usage ;;
+  esac
+}
+
+# Node >= 22 and pnpm for the console page (cli/console-ui). Sets NODE and PNPM, or explains.
+find_node() {
+  local candidate major
+  NODE=""
+  for candidate in "${UTINIX_NODE:-}" "$HOME/.local/node22/bin/node" "$(command -v node || true)"; do
+    [[ -n "$candidate" && -x "$candidate" ]] || continue
+    major="$("$candidate" -p 'process.versions.node.split(".")[0]' 2>/dev/null || true)"
+    if [[ "$major" =~ ^[0-9]+$ ]] && ((major >= 22)); then NODE="$candidate"; break; fi
+  done
+  if [[ -z "$NODE" ]]; then
+    echo "the console page needs Node 22 or newer: none at ~/.local/node22/bin/node or on PATH" >&2
+    echo "(set UTINIX_NODE to a node binary to use another)" >&2; return 1
+  fi
+  PNPM="${UTINIX_PNPM:-}"
+  if [[ -z "$PNPM" ]]; then
+    # Newest pnpm that corepack has unpacked; version-sorted, so 12.29.0 beats 9.x.
+    PNPM="$(ls -d "$HOME"/.cache/node/corepack/v1/pnpm/*/bin/pnpm.mjs 2>/dev/null | sort -V | tail -1 || true)"
+  fi
+  if [[ -z "$PNPM" || ! -f "$PNPM" ]]; then
+    echo "pnpm not found under ~/.cache/node/corepack/v1/pnpm (run: corepack prepare pnpm@12.29.0)" >&2
+    echo "(set UTINIX_PNPM to a pnpm.mjs to use another)" >&2; return 1
+  fi
+}
+# Run pnpm in cli/console-ui with that Node first on PATH (the scripts call `tsc` and `vite`).
+ui_pnpm() { (cd "$ROOT/cli/console-ui" && PATH="$(dirname "$NODE"):$PATH" "$NODE" "$PNPM" "$@"); }
+
 console() {
   case "${1:-status}" in
+    build) find_node
+           [[ -d "$ROOT/cli/console-ui/node_modules" ]] || ui_pnpm install --frozen-lockfile
+           ui_pnpm build
+           echo "built cli/console-ui/dist; the console serves it at http://127.0.0.1:$CONSOLE_PORT (no restart needed)" ;;
+    dev) find_node
+         start_bg console-ui "$UI_DEV_PORT" env PATH="$(dirname "$NODE"):$PATH" \
+           "$NODE" "$PNPM" --dir "$ROOT/cli/console-ui" dev
+         echo "open http://127.0.0.1:$UI_DEV_PORT (it proxies /api to the console on :$CONSOLE_PORT)" ;;
+    dev-stop) stop_port console-ui "$UI_DEV_PORT" vite ;;
     start) start_bg console "$CONSOLE_PORT" uv --directory "$ROOT/backend" run --quiet python "$ROOT/cli/console.py" serve
            echo "open http://127.0.0.1:$CONSOLE_PORT" ;;
     stop) stop_port console "$CONSOLE_PORT" console.py ;;
@@ -110,6 +165,147 @@ pulse() {
   esac
 }
 
+# ---- one service by NAME: start, stop, restart, pause, resume ---------------------------------
+# NAME: a model (reason, embed, rerank or a candidate), api, synth-live, dev-db, sources-db,
+# pulse, console. start/stop/restart only pick the per-part command above. pause and resume
+# freeze a service in place: SIGSTOP/SIGCONT to the process group for local processes,
+# docker pause/unpause for containers. Only containers named utinix-* are ever touched.
+
+is_model() {
+  [[ "$1" =~ ^[a-z0-9][a-z0-9-]*$ ]] || return 1
+  awk -v n="$1" '/^servers:/ {s=1; next} /^[^ #]/ {s=0} s && $0 ~ "^  " n ":" {f=1} END {exit !f}' \
+    "$ROOT/deploy/cortex/catalogue.yaml"
+}
+
+# Pids of the live feed itself. `pgrep -f` alone also matches any shell or editor whose command
+# line merely mentions it, so each hit must have `-m utinix_synth live` as real arguments.
+live_pids() {
+  local pid
+  for pid in $(pgrep -f "utinix_synth live" || true); do
+    grep -qaP '(^|\x00)-m\x00utinix_synth\x00live(\x00|$)' "/proc/$pid/cmdline" 2>/dev/null && echo "$pid"
+  done
+  return 0
+}
+
+# The process-group ids behind NAME, one per line; nothing if it is not running.
+group_ids() {
+  local name="$1" pid pids=()
+  case "$name" in
+    api) pid="$(pid_on_port "$API_PORT")"
+         if [[ -n "$pid" ]] && grep -qa utinix-api "/proc/$pid/cmdline" 2>/dev/null; then pids=("$pid"); fi ;;
+    synth-live) mapfile -t pids < <(live_pids) ;;
+    *) pid="$(cat "$FORGE_STATE/$name.pid" 2>/dev/null || true)"
+       if [[ "$pid" =~ ^[0-9]+$ ]] && grep -qa vllm "/proc/$pid/cmdline" 2>/dev/null; then pids=("$pid"); fi ;;
+  esac
+  for pid in "${pids[@]}"; do ps -o pgid= -p "$pid" 2>/dev/null | tr -d ' '; done | sort -u
+}
+
+# signal_groups NAME SIGNAL: signal every process group of NAME; never our own group or init.
+signal_groups() {
+  local name="$1" sig="$2" gid mine found=0
+  mine="$(ps -o pgid= -p $$ | tr -d ' ')"
+  while read -r gid; do
+    [[ "$gid" =~ ^[0-9]+$ ]] && ((gid > 1)) && [[ "$gid" != "$mine" ]] || continue
+    kill "-$sig" -- "-$gid" && found=1
+  done < <(group_ids "$name")
+  ((found)) || { echo "$name is not running" >&2; return 1; }
+}
+
+# Our containers for NAME, one per line. The utinix- prefix is checked again before every use.
+containers_of() {
+  case "$1" in
+    dev-db) echo "$DEV_DB" ;;
+    sources-db) echo "$SOURCES_DB" ;;
+    pulse) docker ps -a --filter "label=com.docker.compose.project=utinix-pulse" --format '{{.Names}}' ;;
+  esac
+}
+
+# docker_each VERB FROM_STATE NAME: docker VERB every container of NAME that is in FROM_STATE.
+docker_each() {
+  local verb="$1" from="$2" name="$3" c state did=0
+  while read -r c; do
+    [[ "$c" == utinix-* ]] || continue
+    state="$(docker inspect -f '{{.State.Status}}' "$c" 2>/dev/null || true)"
+    [[ "$state" == "$from" ]] || continue
+    docker "$verb" "$c" >/dev/null && did=1
+  done < <(containers_of "$name")
+  ((did)) || { echo "$name: no container is $from" >&2; return 1; }
+}
+
+check_name() {
+  case "$1" in
+    api|synth-live|dev-db|sources-db|pulse|console) return 0 ;;
+    *) is_model "$1" || { echo "unknown name: $1 (a model, api, synth-live, dev-db, sources-db, pulse)" >&2; return 2; } ;;
+  esac
+}
+
+pause() {
+  local name="${1:?which: a model, api, synth-live, dev-db, sources-db or pulse}"
+  check_name "$name"
+  case "$name" in
+    console) echo "the console cannot be paused: nothing could resume it from the page" >&2; return 2 ;;
+    dev-db|sources-db|pulse) docker_each pause running "$name" ;;
+    *) signal_groups "$name" STOP ;;
+  esac
+  echo "$name paused (it keeps its memory and its port; \`utinix resume $name\` continues it)"
+}
+
+resume() {
+  local name="${1:?which: a model, api, synth-live, dev-db, sources-db or pulse}"
+  check_name "$name"
+  case "$name" in
+    console) echo "the console is not paused" >&2; return 2 ;;
+    dev-db|sources-db|pulse) docker_each unpause paused "$name" ;;
+    *) signal_groups "$name" CONT ;;
+  esac
+  echo "$name resumed"
+}
+
+start_named() {
+  local name="${1:?which: a model, api, synth-live, dev-db, sources-db, pulse or console}"
+  check_name "$name"
+  case "$name" in
+    api) chat start ;;            # the API with the dev identity: what the chat path needs
+    synth-live) synth live ;;
+    dev-db) chat db ;;            # also migrates; safe to repeat
+    sources-db)
+      if docker inspect "$SOURCES_DB" >/dev/null 2>&1; then
+        docker start "$SOURCES_DB" >/dev/null && echo "sources database started"
+      else
+        echo "the sources database is not built yet: run \`utinix synth up\`" >&2; return 1
+      fi ;;
+    pulse) pulse up ;;
+    console) console start ;;
+    *) models start "$name" ;;
+  esac
+}
+
+stop_named() {
+  local name="${1:?which: a model, api, synth-live, dev-db, sources-db, pulse or console}"
+  check_name "$name"
+  case "$name" in
+    api) chat stop ;;
+    synth-live) synth live-stop ;;
+    dev-db|sources-db) docker_each stop running "$name" && echo "$name stopped (its data is kept)" ;;
+    pulse) pulse down ;;
+    console) console stop ;;
+    *) models stop "$name" ;;
+  esac
+}
+
+restart_named() {
+  local name="${1:?which: a model, api, synth-live, dev-db, sources-db, pulse or console}"
+  check_name "$name"
+  case "$name" in
+    synth-live)
+      synth live-stop
+      for _ in $(seq 1 20); do [[ -z "$(live_pids)" ]] && break; sleep 0.5; done
+      synth live ;;
+    dev-db|sources-db) docker_each restart running "$name" && echo "$name restarted" ;;
+    *) stop_named "$name"; start_named "$name" ;;
+  esac
+}
+
 logs() {
   local what="${1:?which: api console reason embed rerank grafana prometheus alertmanager loki tempo otelcol}"
   case "$what" in
@@ -134,12 +330,19 @@ Everything
   urls                  every link worth opening
   check                 all code gates: lint, types, walls, tests, budget, Pulse configs
 
+One service by NAME (a model, api, synth-live, dev-db, sources-db, pulse)
+  start|stop|restart NAME   the per-part command for it (api = `chat start`, dev-db = `chat db`)
+  pause NAME            freeze it in place: it keeps its memory and port but answers nothing
+  resume NAME           let it run again (SIGSTOP/SIGCONT, or docker pause/unpause for utinix-*)
+
 Parts
   models up|down|restart|status|smoke|check|logs NAME [N]   (NAME: reason, embed, rerank)
   models start|stop NAME ...   one server, e.g. a candidate: gemma-e2b, gemma-e4b, granite-h-1b
   pulse  up|down|status|check|alert-test|logs NAME [N]       (NAME: grafana, prometheus, ...)
   api    start|stop|restart|status|logs [N]
   console start|stop|restart|status|open|logs [N]            (http://127.0.0.1:13080)
+  console build         build the page from cli/console-ui (needs Node 22 and pnpm); served at /
+  console dev|dev-stop  the page's Vite dev server on :5175, in the background
   logs NAME [N]         last N log lines of any of the above
 
 Chat path (dev only: sample documents, a fixed dev identity until Keystone lands)
@@ -147,6 +350,12 @@ Chat path (dev only: sample documents, a fixed dev identity until Keystone lands
   chat db|seed          start and migrate the local database / publish the sample documents
   chat start|stop       the API with the dev identity (`api start` runs it without chat)
   chat ask TEXT         ask through the real chat endpoint and print the streamed events
+
+Synthetic sources (dev only: an invented Odisha discom, 200 staff, 50,000 consumers)
+  synth up              build HRMS, billing, TrueRead (port 15433), sync staff, publish documents
+  synth reset           drop the three source databases and build them again
+  synth live [--speed N]   keep writing new events in the background (live-once, live-stop, logs)
+  synth check | keys    consistency checks / answer keys for the EX cases
 
 The console page and `ask` reach the raw model: no documents or citations yet (Weave), and
 nothing typed is logged. Model start-up takes about 2 minutes; `up` waits for each server.
@@ -173,7 +382,8 @@ case "$cmd" in
   compare) console_py compare "$@" ;;
   urls) console_py urls ;;
   check) make -s lint typecheck walls test forge-check pulse-check ;;
-  models|pulse|api|chat|console|logs) "$cmd" "$@" ;;
+  models|pulse|api|chat|synth|console|logs|pause|resume) "$cmd" "$@" ;;
+  start|stop|restart) "${cmd}_named" "$@" ;;
   help|-h|--help) usage ;;
   *) echo "unknown command: $cmd" >&2; usage >&2; exit 2 ;;
 esac

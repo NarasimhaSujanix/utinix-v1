@@ -29,7 +29,7 @@ from utinix.vault import api as vault
 REPO = Path(__file__).resolve().parents[3]
 
 
-class _DevLimits:
+class DevLimits:
     """Dev-only ``GatewayPolicyPort``: fixed generous limits until Vault serves policy values."""
 
     async def get(self, key: str, scope: str) -> Mapping[str, object]:
@@ -47,7 +47,7 @@ class _DevLimits:
 def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
     """Real adapters for the chat path, or ``None`` when ``UTINIX_DATABASE_URL`` is not set.
 
-    P0: identity is the dev principal (``dev_identity``), limits are fixed (``_DevLimits``),
+    P0: identity is the dev principal (``dev_identity``), limits are fixed (``DevLimits``),
     titles come from the dev seed's manifest, and the HMAC key is new on each start.
     """
     database_url = env.get("UTINIX_DATABASE_URL")
@@ -70,7 +70,7 @@ def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
     gateway = Gateway(
         GatewayConfig(hmac_key=hmac_key),
         model=cortex,
-        policy=_DevLimits(),
+        policy=DevLimits(),
         sink=sink if sink is not None else _NoSink(),
     )
     return ChatServices(

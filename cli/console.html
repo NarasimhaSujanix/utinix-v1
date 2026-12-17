@@ -63,6 +63,34 @@
   #answer:empty { display: none; }
   #stats { font-size: 12.5px; }
   .checks { margin-top: 10px; }
+  .layers { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-bottom: 12px; }
+  .layer { border: 1px solid var(--line); border-left: 4px solid var(--c); border-radius: 8px; padding: 9px 12px; font-size: 13px; }
+  .layer b { display: block; font-size: 13.5px; }
+  .badge { display: inline-block; min-width: 68px; text-align: center; font-size: 11px; font-weight: 650;
+           letter-spacing: .04em; text-transform: uppercase; color: var(--c); border: 1px solid var(--c);
+           border-radius: 999px; padding: 0 8px; margin-right: 8px; }
+  .l-keystone { --c: #6b7280; } .l-weave { --c: #7c3aed; } .l-conduit { --c: #d97706; }
+  .l-vault { --c: #0e9f6e; } .l-cortex { --c: #2f6feb; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+  .chips button { font-size: 12.5px; padding: 3px 10px; border-radius: 999px; }
+  #ganswer { margin-top: 14px; }
+  #ganswer:empty { display: none; }
+  .verdict { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .verdict.refused { border-color: var(--bad); }
+  .verdict .text { white-space: pre-wrap; font-size: 15px; }
+  .cite { margin-top: 10px; padding-left: 10px; border-left: 3px solid var(--line); font-size: 13px; }
+  .cite q { display: block; color: var(--muted); margin-top: 2px; }
+  #steps { margin-top: 14px; }
+  .step { padding: 7px 0; border-bottom: 1px solid var(--line); }
+  .step .head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+  .step .title { font-weight: 600; }
+  .step .ms { margin-left: auto; font: 12px ui-monospace, monospace; color: var(--muted); }
+  .step .result { margin-top: 2px; }
+  .step.running .result::after { content: "running…"; color: var(--muted); }
+  .step.bad .result { color: var(--bad); }
+  .step .detail { font-size: 12.5px; }
+  .step table td { font-size: 12.5px; padding: 3px 10px 3px 0; }
+  .step table td:first-child { white-space: nowrap; font-family: ui-monospace, monospace; color: var(--muted); }
   kbd { font-family: ui-monospace, monospace; font-size: 12px; border: 1px solid var(--line);
         border-radius: 4px; padding: 0 4px; }
 </style>
@@ -71,7 +99,7 @@
 <main>
   <header>
     <h1>Utinix console</h1>
-    <span class="muted">Spark A · Forge, Cortex, Pulse · Lourdu Raju</span>
+    <span class="muted">Spark A · Weave, Conduit, Vault, Cortex, Forge, Pulse · Lourdu Raju</span>
     <span class="grow"></span>
     <span class="muted" id="checked" aria-live="polite"></span>
     <button id="refresh">Refresh</button>
@@ -85,9 +113,34 @@
     <div class="card"><span class="muted">Playbook</span><b><a href="https://github.com/SujanixPvtLtd/utinix-v1/blob/main/docs/playbook/lourdu-raju-e2e-playbook.md">GitHub</a></b><span class="muted">stages 0–11</span></div>
   </div>
 
+  <h2>Ask with documents · Weave + Conduit</h2>
+  <section class="ask" aria-label="Ask with documents">
+    <div class="layers">
+      <div class="layer l-weave"><b>Weave · decides what is said</b>Sorts the question, gathers evidence, has
+        the model answer only from it, then checks every quote word for word. No proof, no answer: it refuses.</div>
+      <div class="layer l-conduit"><b>Conduit · the gate to the models</b>Every model call passes here:
+        checks the caller, applies token limits, and writes one log row per call with numbers only, never text.</div>
+      <div class="layer l-vault"><b>Vault · the documents</b>Keyword + vector search. Who may see what is
+        enforced in the SQL itself, so the model never sees a passage the user may not.</div>
+      <div class="layer l-cortex"><b>Cortex · the models</b>swift sorts, bge-m3 embeds, the reranker scores
+        passages, reason writes the answer as JSON forced to a schema.</div>
+    </div>
+    <label for="gq" class="muted">You are <b>dev-user</b> in groups billing, field-staff (a stand-in for
+      Keystone login). Three made-up sample documents are loaded. Nothing you type is logged.</label>
+    <textarea id="gq" placeholder="Ask about the sample documents… (Ctrl+Enter to send)"></textarea>
+    <div class="chips" id="examples" aria-label="Example questions"></div>
+    <div class="row">
+      <span class="muted" id="gstats"></span>
+      <span class="grow"></span>
+      <button id="gsend" class="primary">Ask with documents</button>
+    </div>
+    <div id="ganswer" aria-live="polite"></div>
+    <div id="steps" aria-label="Steps"></div>
+  </section>
+
   <h2>Ask the model</h2>
   <section class="ask" aria-label="Ask the model">
-    <label for="q" class="muted">Raw model, no documents or citations yet (that is Weave). Nothing you type is logged.</label>
+    <label for="q" class="muted">Straight to a model: no documents, no Conduit, no checks. For cited answers use the panel above. Nothing you type is logged.</label>
     <textarea id="q" placeholder="Ask anything… (Ctrl+Enter to send)"></textarea>
     <div class="row">
       <label for="alias" class="muted">Alias</label>
@@ -221,6 +274,89 @@ async function send() {
   $("send").disabled = false; $("stop").disabled = true; controller = null;
 }
 
+const EXAMPLES = [
+  "What is the penalty for meter tampering?",
+  "How long does a new domestic connection take?",
+  "मीटर से छेड़छाड़ पर क्या जुर्माना है?",
+  "What is the security deposit for a domestic connection?",
+  "What is the tariff for agricultural pumps?",
+  "How many days of earned leave can staff accumulate?",
+  "hello, how are you?",
+];
+for (const q of EXAMPLES) {
+  const b = el("button", q); b.type = "button"; b.onclick = () => { $("gq").value = q; ask(); }; $("examples").append(b);
+}
+
+function renderItems(box, items, raw) {
+  if (items.length) {
+    const d = el("details"); d.append(el("summary", items.length + " detail" + (items.length > 1 ? "s" : "")));
+    const t = el("table");
+    for (const it of items) { const tr = el("tr"); tr.append(el("td", it.label), el("td", it.value)); t.append(tr); }
+    d.append(t); box.append(d);
+  }
+  if (raw) {
+    const d = el("details"); d.append(el("summary", "what the model returned"), el("pre", raw)); box.append(d);
+  }
+}
+
+async function ask() {
+  const question = $("gq").value.trim(); if (!question) return;
+  $("gsend").disabled = true; $("ganswer").replaceChildren(); $("steps").replaceChildren();
+  $("gstats").textContent = "working…";
+  const open = new Map(), stack = [];
+  const t0 = performance.now();
+  let answer = "", cites = [], verdict = null;
+  const draw = () => {
+    const box = el("div", null, "verdict" + (verdict && verdict.outcome === "refused" ? " refused" : ""));
+    if (verdict && verdict.outcome === "refused") {
+      box.append(el("div", "Refused: " + (verdict.refusal_type || "").replace(/_/g, " "), "text"),
+        el("div", {not_found: "No document this user may see answers it with a verifiable quote.",
+                   out_of_scope: "Not a work question Utinix answers.",
+                   not_permitted: "The user is not allowed this."}[verdict.refusal_type] || "", "muted"));
+    } else {
+      box.append(el("div", answer, "text"));
+      for (const c of cites) {
+        const d = el("div", null, "cite"); d.append(el("b", "[" + c.ref + "] " + c.title), el("q", c.quote)); box.append(d);
+      }
+    }
+    $("ganswer").replaceChildren(box);
+  };
+  try {
+    const res = await post("/api/trace", {question});
+    if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.error || res.statusText); }
+    const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = "";
+    for (;;) {
+      const {value, done} = await reader.read(); if (done) break;
+      buf += dec.decode(value, {stream: true});
+      let i; while ((i = buf.indexOf("\n")) >= 0) {
+        const ev = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1);
+        if (ev.t === "begin") {
+          const row = el("div", null, "step running l-" + ev.layer);
+          row.style.marginLeft = (stack.length * 22) + "px";
+          const head = el("div", null, "head");
+          head.append(el("span", ev.layer, "badge"), el("span", ev.title, "title"), el("span", "", "ms"));
+          row.append(head, el("div", ev.detail, "detail muted"), el("div", "", "result"));
+          $("steps").append(row); open.set(ev.id, row); stack.push(ev.id);
+        } else if (ev.t === "end") {
+          const row = open.get(ev.id); if (!row) continue;
+          row.classList.remove("running"); if (!ev.ok) row.classList.add("bad");
+          row.querySelector(".ms").textContent = ev.ms + " ms";
+          row.querySelector(".result").textContent = ev.result;
+          renderItems(row, ev.items, ev.raw);
+          const at = stack.lastIndexOf(ev.id); if (at >= 0) stack.splice(at, 1);
+        } else if (ev.t === "event") {
+          const e = ev.event;
+          if (e.type === "text.delta") { answer += e.text; draw(); }
+          else if (e.type === "citation") { cites.push(e); draw(); }
+          else if (e.type === "message.completed") { verdict = e; draw(); }
+        } else if (ev.t === "error") { $("gstats").textContent = "Error: " + ev.v; }
+      }
+    }
+    if (verdict) $("gstats").textContent = verdict.outcome + " in " + ((performance.now() - t0) / 1000).toFixed(1) + " s";
+  } catch (e) { $("gstats").textContent = "Error: " + e.message; }
+  $("gsend").disabled = false;
+}
+
 let modelTimer = null, wasRunning = false;
 
 async function loadModels() {
@@ -286,6 +422,8 @@ async function modelAction(action, m) {
 $("refresh").onclick = () => { refresh(); loadModels(); };
 $("testall").onclick = testAll;
 $("send").onclick = send;
+$("gsend").onclick = ask;
+$("gq").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) ask(); });
 $("stop").onclick = () => controller && controller.abort();
 $("q").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) send(); });
 loadAliases().then(refresh); loadModels(); setInterval(refresh, 10000);

@@ -269,7 +269,8 @@ _ANSWER_PROMPT = (
     "addresses the question at all.\n"
     "If the sources answer the question, reply kind=answered with:\n"
     "- quotes: the exact sentences that support the answer, copied character for character "
-    "from one source each, with that source's label as chunk_id;\n"
+    "from one source each, with that source's label as chunk_id. Never shorten a quote with "
+    "'...' and never join pieces: quote a shorter exact part instead;\n"
     "- refs: the citation number of each quote, 1 for the first quote, 2 for the second;\n"
     "- answer: a short answer in the language of the question that cites with [1], [2].\n"
     "If the sources do not answer it, reply kind=refused, refusal_type=not_found, and a short "
@@ -277,7 +278,10 @@ _ANSWER_PROMPT = (
 )
 _HINTS = {
     "parse_failed": "Your last reply was not valid JSON for the schema.",
-    "verify_failed": "A quote in your last reply was not copied exactly from its source.",
+    "verify_failed": (
+        "A quote in your last reply was not copied exactly from its source. Copy each quote "
+        "exactly, with no '...'; drop a quote rather than refuse if another supports the answer."
+    ),
     "refs_quotes_mismatch": "Give exactly one ref for each quote.",
 }
 

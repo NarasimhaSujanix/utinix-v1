@@ -18,6 +18,7 @@ from utinix.shield.internal.input_rails import (
 )
 from utinix.shield.internal.prepare import PreparedInput, guess_language, prepare
 from utinix.shield.internal.tier0 import mask_text
+from utinix.shield.internal.topic_rails import TopicRail, TopicRailRegistry
 from utinix.shield.ports import (
     Clock,
     DecisionSink,
@@ -27,6 +28,7 @@ from utinix.shield.ports import (
     RailMode,
     Stage,
     TextScorer,
+    TopicJudge,
     Verdict,
 )
 
@@ -62,6 +64,7 @@ class ShieldPorts:
     injection: TextScorer | None = None  # Prompt Guard 2 86M
     abuse: TextScorer | None = None  # granite-guardian-hap-38m
     indic_safety: TextScorer | None = None  # IndicGuard; OFF until its ADR is accepted
+    topic_judge: TopicJudge | None = None  # AD-SF-07, a later-phase feature: OFF by default
 
 
 class Shield:
@@ -71,6 +74,7 @@ class Shield:
     def __init__(self, ports: ShieldPorts, modes: Mapping[str, RailMode] | None = None) -> None:
         self._ports = ports
         self._modes = dict(modes or {})
+        self.topic_rails = TopicRailRegistry()  # admins publish versions here (AD-SF-07)
 
     def _run(self, stage: Stage) -> StageRun:
         return StageRun(stage, self._ports.sink, self._ports.clock, self._modes)
@@ -92,6 +96,8 @@ class Shield:
                     default_mode=RailMode.OFF,
                 )
             )
+        if ports.topic_judge:
+            rails.append(TopicRail(self.topic_rails, ports.topic_judge))
         return rails
 
     async def check_input(self, request: InputRequest) -> Verdict:

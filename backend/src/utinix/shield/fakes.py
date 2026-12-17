@@ -11,7 +11,12 @@ from datetime import UTC, datetime
 
 from utinix.contracts.text import MaskedText
 from utinix.shield.internal.tier0 import mask_text
-from utinix.shield.ports import DecisionRecord, LanguageGuess, RailUnavailable
+from utinix.shield.ports import (
+    DecisionRecord,
+    LanguageGuess,
+    RailUnavailable,
+    TopicJudgement,
+)
 
 
 @dataclass
@@ -77,3 +82,21 @@ class FakeTextScorer:
             raise RailUnavailable("fake scorer is down")
         lowered = text.lower()
         return max((s for phrase, s in self.rules.items() if phrase in lowered), default=0.0)
+
+
+@dataclass
+class FakeTopicJudge:
+    """Implements ``TopicJudge``: the first rule whose phrase is in the question, else unclear.
+
+    It keeps the instructions it was given (admin text, not user text) for assertions.
+    """
+
+    rules: Mapping[str, TopicJudgement] = field(default_factory=dict[str, TopicJudgement])
+    last_instructions: str = ""
+
+    async def judge(
+        self, instructions: str, question: str, topic_ids: Sequence[str]
+    ) -> TopicJudgement:
+        self.last_instructions = instructions
+        lowered = question.lower()
+        return next((j for p, j in self.rules.items() if p in lowered), TopicJudgement("unclear"))

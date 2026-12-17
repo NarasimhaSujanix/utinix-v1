@@ -12,7 +12,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
-from typing import Protocol, runtime_checkable
+from typing import Literal, Protocol, runtime_checkable
 
 from utinix.contracts.text import MaskedText
 
@@ -170,6 +170,22 @@ class TextScorer(Protocol):
     """
 
     async def score(self, text: str) -> float: ...
+
+
+@dataclass(frozen=True, slots=True)
+class TopicJudgement:
+    """A topic judge's answer: ``topic_id`` is one of the ids it was given, or None."""
+
+    verdict: Literal["allowed", "blocked", "off_topic", "unclear"]
+    topic_id: str | None = None
+
+
+class TopicJudge(Protocol):
+    """Classifies a question against an assistant's topic list (a small LLM served by Cortex)."""
+
+    async def judge(
+        self, instructions: str, question: str, topic_ids: Sequence[str]
+    ) -> TopicJudgement: ...
 
 
 class RailUnavailable(Exception):

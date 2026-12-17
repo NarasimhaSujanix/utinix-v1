@@ -112,6 +112,11 @@ browser drops them and sign-in fails. Install the CA certificate once (system or
 store) or accept the warning; service workers (the admin console's mocks) need the CA trusted.
 To sign in, open `/auth/login?return_to=/` on the UI's own origin: Keystone sends the browser
 back to the origin it started from (`UTINIX_OIDC_REDIRECT_URI` lists one callback per origin).
+To work on a UI from your own machine, run its Vite dev server there (`localhost:5173` chat,
+`localhost:5174` admin) and proxy the API paths to the Spark with the forwarded host kept:
+`{ target: "https://<LAN IP>:8443", changeOrigin: true, secure: false, xfwd: true }` for `/api`,
+`/auth` (and `/admin/v1` for admin). Open `http://localhost:5174/auth/login?return_to=/`: the
+sign-in comes back to your localhost, where browsers accept the `Secure` cookies.
 Databases, model servers and the ops console are not exposed. The CA's key stays in
 `~/.local/share/utinix/lan-proxy/data` (mode 600); set `UTINIX_LAN_HOST` if the IP changes.
 

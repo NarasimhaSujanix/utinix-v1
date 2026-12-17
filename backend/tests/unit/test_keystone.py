@@ -428,3 +428,14 @@ def test_several_redirect_uris_come_from_one_comma_separated_setting() -> None:
     assert config is not None
     assert config.redirect_uri == "http://127.0.0.1:8000/auth/callback"
     assert config.redirect_uris == (LAN_ADMIN,)
+
+
+async def test_a_dev_proxys_forwarded_host_picks_the_localhost_callback() -> None:
+    local = "http://localhost:5174/auth/callback"
+    provider, store, _ = setup()
+    keystone = Keystone(replace(CONFIG, redirect_uris=(LAN_ADMIN, local)), provider, store)
+    async with client(keystone) as http:
+        start = await http.get(
+            "/auth/login", headers={"X-Forwarded-Host": "localhost:5174, 192.168.0.127:8443"}
+        )
+    assert parse_qs(urlparse(start.headers["location"]).query)["redirect_uri"] == [local]

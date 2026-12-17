@@ -89,6 +89,11 @@ https://{HOST}:{port} {{
 \tskip_install_trust
 \tdefault_sni {HOST}
 \tdefault_bind {HOST}
+\tservers {{
+\t\t# Keep X-Forwarded-Host from a developer's own Vite proxy on the LAN, so sign-in returns
+\t\t# to their localhost (Keystone only picks among its configured callbacks).
+\t\ttrusted_proxies static private_ranges
+\t}}
 }}
 
 https://{HOST}:{API_PORT} {{

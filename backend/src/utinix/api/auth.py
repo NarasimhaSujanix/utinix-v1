@@ -86,6 +86,16 @@ def _not_configured() -> JSONResponse:
     )
 
 
+def _origin_host(request: Request) -> str | None:
+    """The host the browser used: a dev proxy's X-Forwarded-Host (Vite, Caddy), else Host.
+
+    It only picks among the configured callbacks (`KeystoneConfig.redirect_for`), so a forged
+    value can at worst send a sign-in to another of this API's own callback URLs.
+    """
+    forwarded = request.headers.get("x-forwarded-host", "").split(",")[0].strip()
+    return forwarded or request.headers.get("host")
+
+
 @router.get("/auth/login", operation_id="startSignIn")
 async def start_sign_in(
     request: Request,
@@ -94,7 +104,7 @@ async def start_sign_in(
     keystone = _keystone(request)
     if keystone is None:
         return _not_configured()
-    start = await keystone.begin_sign_in(return_to, host=request.headers.get("host"))
+    start = await keystone.begin_sign_in(return_to, host=_origin_host(request))
     response = RedirectResponse(start.redirect_url, status_code=302)
     # Lax, not Strict: the provider sends the browser back here with a top-level GET, which
     # may be cross-site in production; the cookie must arrive with it.

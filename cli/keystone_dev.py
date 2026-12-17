@@ -45,7 +45,14 @@ LOCAL_DISCOVERY = f"{KC_URL}/realms/{REALM}/.well-known/openid-configuration"
 CLIENT_ID = "utinix-api"
 API_URL = "http://127.0.0.1:8000"
 REDIRECT_URI = f"{API_URL}/auth/callback"
-REDIRECT_URIS = (REDIRECT_URI, *lan_proxy.CALLBACKS)  # the first is the API's default
+# A web developer's own Vite dev server (chat :5173, admin :5174) proxying /api and /auth to
+# the Spark's API: sign-in comes back to their localhost, where Secure cookies are allowed.
+LOCAL_DEV_CALLBACKS = tuple(
+    f"http://{host}:{port}/auth/callback"
+    for host in ("localhost", "127.0.0.1")
+    for port in (5173, 5174)
+)
+REDIRECT_URIS = (REDIRECT_URI, *lan_proxy.CALLBACKS, *LOCAL_DEV_CALLBACKS)  # first: the default
 SESSION_COOKIE = "__Host-utinix_session"
 CSRF_COOKIE = "__Host-utinix_csrf"
 LOGIN_COOKIE = "__Host-utinix_login"

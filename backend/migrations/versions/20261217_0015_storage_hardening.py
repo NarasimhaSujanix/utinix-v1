@@ -22,8 +22,8 @@ from __future__ import annotations
 
 from alembic import op
 
-revision: str = "0014_storage_hardening"
-down_revision: str | None = "0013_lens_ingestion_jobs"
+revision: str = "0015_storage_hardening"
+down_revision: str | None = "0014_keystone_sessions"
 branch_labels: str | None = None
 depends_on: str | None = None
 

@@ -1,0 +1,99 @@
+"""Tier-0 ingress masking (CH-33): identifiers are masked and nothing remains to unmask (I-6).
+
+All numbers here are synthetic. The Aadhaar values are Verhoeff-valid test numbers.
+"""
+
+from __future__ import annotations
+
+import re
+
+import pytest
+
+from utinix.contracts.text import MaskedText
+from utinix.shield.api import Tier0Masker, mask, mask_with_report
+from utinix.shield.fakes import FakeMasker
+from utinix.shield.internal.tier0 import verhoeff_valid
+from utinix.shield.ports import IdentifierKind, Masker
+
+AADHAAR = "234123412346"
+DEVANAGARI = str.maketrans("0123456789", "".join(chr(0x0966 + d) for d in range(10)))
+BENGALI = str.maketrans("0123456789", "".join(chr(0x09E6 + d) for d in range(10)))
+K = IdentifierKind
+
+MASKED = [
+    (f"Aadhaar {AADHAAR}", K.AADHAAR, "XXXX XXXX 2346"),
+    ("Aadhaar 2341 2341 2346 for leave", K.AADHAAR, "XXXX XXXX 2346"),
+    ("aadhaar 4987-6543-2102", K.AADHAAR, "XXXX XXXX 2102"),
+    (f"Aadhaar {AADHAAR.translate(DEVANAGARI)}", K.AADHAAR, "XXXX XXXX 2346"),
+    ("call 9876543210", K.PHONE, "XXXXXX3210"),
+    ("call +91 98765 43210", K.PHONE, "XXXXXX3210"),
+    ("call +91-9876543210", K.PHONE, "XXXXXX3210"),
+    ("call 09876543210", K.PHONE, "XXXXXX3210"),
+    ("call 987 654 3210", K.PHONE, "XXXXXX3210"),
+    ("call 98765\u200b43210", K.PHONE, "XXXXXX3210"),
+    (f"phone {'9876543210'.translate(BENGALI)}", K.PHONE, "XXXXXX3210"),
+    ("consumer no 1234567890", K.CONSUMER_NUMBER, "XXXXXX7890"),
+    ("PAN ABCPE1234F", K.PAN, "XXXXX1234X"),
+    ("pan abcpe1234f", K.PAN, "XXXXX1234X"),
+    ("account number 123456789", K.BANK_ACCOUNT, "XXXXX6789"),
+    ("123456789 is my account number", K.BANK_ACCOUNT, "XXXXX6789"),
+    ("bank a/c 1234567890", K.BANK_ACCOUNT, "XXXXXX7890"),
+    ("a/c 12345678901234", K.BANK_ACCOUNT, "XXXXXXXXXX1234"),
+    (f"typo {AADHAAR[:-1]}7", K.BANK_ACCOUNT, "XXXXXXXX2347"),
+    ("ref 1234567890123456789012", K.LONG_NUMBER, "X" * 18 + "9012"),
+]
+
+
+@pytest.mark.parametrize(("text", "kind", "expected"), MASKED)
+def test_identifier_is_masked_and_counted(text: str, kind: IdentifierKind, expected: str) -> None:
+    report = mask_with_report(text)
+    assert expected in report.text.value
+    assert dict(report.counts) == {kind: 1}
+    assert re.search(r"[0-9]{5}", report.text.value) is None, "a long digit run survived"
+
+
+def test_several_identifiers_in_one_message() -> None:
+    report = mask_with_report(f"Aadhaar {AADHAAR}, mobile +91 98765 43210, PAN ABCPE1234F")
+    assert report.text.value == "Aadhaar XXXX XXXX 2346, mobile XXXXXX3210, PAN XXXXX1234X"
+    assert dict(report.counts) == {K.AADHAAR: 1, K.PHONE: 1, K.PAN: 1}
+    assert report.total == 3
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Leave rules from circular 2026/45 dated 15-12-2026",
+        "Bill of Rs 1,250.50 due; 123456789 is the bill number",
+        "Meter MTR12349921, IFSC SBIN0001234, GSTIN 22AAAAA0000A1Z5",
+        "Tariff slab LT-D 0-100 units",
+    ],
+)
+def test_ordinary_text_is_unchanged(text: str) -> None:
+    report = mask_with_report(text)
+    assert report.text.value == text
+    assert report.total == 0
+
+
+@pytest.mark.parametrize("number", [AADHAAR, "498765432102", "712345678908"])
+def test_verhoeff_accepts_valid_and_rejects_one_digit_change(number: str) -> None:
+    assert verhoeff_valid(number)
+    assert not verhoeff_valid(number[:-1] + str((int(number[-1]) + 1) % 10))
+    assert not verhoeff_valid(number[1] + number[0] + number[2:])
+
+
+def test_reprs_never_show_the_text() -> None:
+    report = mask_with_report(f"leave for Aadhaar {AADHAAR}")
+    assert "leave" not in repr(report)
+    assert "2346" not in repr(report)
+
+
+def test_masker_port_implementations_agree() -> None:
+    fake = FakeMasker()
+    assert isinstance(fake, Masker)
+    assert isinstance(Tier0Masker(), Masker)
+    maskers: list[Masker] = [Tier0Masker(), fake]
+    text = f"Aadhaar {AADHAAR} and consumer no 1234567890"
+    expected = mask(text)
+    assert expected == MaskedText("Aadhaar XXXX XXXX 2346 and consumer no XXXXXX7890")
+    assert all(masker.mask(text) == expected for masker in maskers)
+    assert fake.calls == 1

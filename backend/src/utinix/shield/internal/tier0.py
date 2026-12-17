@@ -1,0 +1,132 @@
+"""Tier-0 masking: patterns and checksums for Indian identifiers, no models (CH-33, I-6).
+
+Each match becomes a mask that keeps at most the last four characters, as the India PII pack
+shows them (AD-SF-04), e.g. ``XXXX XXXX 2346``. Nothing is kept that could unmask it. The rules
+over-mask rather than miss: a 10-digit figure with no bank word nearby is treated as a consumer
+number, and every unchecked run of 11 or more digits is masked.
+
+Owner: Shield + Proof (Kartick).
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from collections import Counter
+from collections.abc import Callable
+from types import MappingProxyType
+
+from utinix.contracts.text import MaskedText
+from utinix.shield.ports import IdentifierKind, MaskReport
+
+_KEEP = 4
+_BANK_CONTEXT = 40  # characters each side of a 9- or 10-digit run searched for a bank word
+_LONGEST_ACCOUNT = 18
+# Invisible characters that could split a number; ZWJ/ZWNJ stay because Indic text needs them.
+_INVISIBLE: dict[int, None] = {ord(c): None for c in "\u00ad\u200b\u2060\ufeff"}
+
+# Verhoeff tables (dihedral group D5): UIDAI's check digit for Aadhaar.
+_D = (
+    (0, 1, 2, 3, 4, 5, 6, 7, 8, 9),
+    (1, 2, 3, 4, 0, 6, 7, 8, 9, 5),
+    (2, 3, 4, 0, 1, 7, 8, 9, 5, 6),
+    (3, 4, 0, 1, 2, 8, 9, 5, 6, 7),
+    (4, 0, 1, 2, 3, 9, 5, 6, 7, 8),
+    (5, 9, 8, 7, 6, 0, 4, 3, 2, 1),
+    (6, 5, 9, 8, 7, 1, 0, 4, 3, 2),
+    (7, 6, 5, 9, 8, 2, 1, 0, 4, 3),
+    (8, 7, 6, 5, 9, 3, 2, 1, 0, 4),
+    (9, 8, 7, 6, 5, 4, 3, 2, 1, 0),
+)
+_P = (
+    (0, 1, 2, 3, 4, 5, 6, 7, 8, 9),
+    (1, 5, 7, 6, 2, 8, 3, 0, 9, 4),
+    (5, 8, 0, 3, 7, 9, 6, 1, 4, 2),
+    (8, 9, 1, 6, 0, 4, 3, 5, 2, 7),
+    (9, 4, 5, 3, 1, 2, 6, 8, 7, 0),
+    (4, 2, 8, 6, 5, 7, 3, 9, 0, 1),
+    (2, 7, 9, 3, 8, 0, 6, 4, 1, 5),
+    (7, 0, 4, 6, 9, 1, 3, 2, 5, 8),
+)
+
+_L = r"(?<![0-9A-Za-z])"
+_R = r"(?![0-9A-Za-z])"
+_AADHAAR = re.compile(r"(?<![0-9A-Za-z+])[2-9](?:[ -]?[0-9]){11}" + _R)  # "+91 ..." is a phone
+_PHONE = re.compile(_L + r"(?:\+91[ -]?|91[ -]?|0)?[6-9](?:[ -]?[0-9]){9}" + _R)
+_PAN = re.compile(_L + r"[A-Za-z]{3}[ABCFGHJLPTabcfghjlpt][A-Za-z][0-9]{4}[A-Za-z]" + _R)
+_DIGIT_RUN = re.compile(_L + r"[0-9]{9,}" + _R)
+_BANK_WORDS = re.compile(r"bank|account|a/c|acct|खाता|बैंक|ব্যাংক|হিসাব", re.IGNORECASE)
+
+Rule = Callable[[re.Match[str], str], str]
+
+
+def verhoeff_valid(digits: str) -> bool:
+    """True when the last digit is the Verhoeff check digit of the digits before it."""
+    check = 0
+    for i, ch in enumerate(reversed(digits)):
+        check = _D[check][_P[i % 8][int(ch)]]
+    return check == 0
+
+
+def _normalise(text: str) -> str:
+    """Drop invisible splitters; map Devanagari, Bengali and other digits to 0-9."""
+    text = text.translate(_INVISIBLE)
+    return "".join(
+        str(unicodedata.digit(c)) if c.isdecimal() and not c.isascii() else c for c in text
+    )
+
+
+def _keep_last(digits: str) -> str:
+    return "X" * (len(digits) - _KEEP) + digits[-_KEEP:]
+
+
+def _only_digits(raw: str) -> str:
+    return "".join(c for c in raw if c.isdigit())
+
+
+def mask_text(text: str) -> MaskReport:
+    """Mask every Tier-0 identifier in ``text`` and count them by kind."""
+    counts: Counter[IdentifierKind] = Counter()
+
+    def hit(kind: IdentifierKind, masked: str) -> str:
+        counts[kind] += 1
+        return masked
+
+    def aadhaar(m: re.Match[str], _: str) -> str:
+        digits = _only_digits(m[0])
+        if not verhoeff_valid(digits):
+            return m[0]  # not an Aadhaar; the digit-run rule still masks it if contiguous
+        return hit(IdentifierKind.AADHAAR, "XXXX XXXX " + digits[-_KEEP:])
+
+    def phone(m: re.Match[str], _: str) -> str:
+        return hit(IdentifierKind.PHONE, "XXXXXX" + _only_digits(m[0])[-_KEEP:])
+
+    def pan(m: re.Match[str], _: str) -> str:
+        return hit(IdentifierKind.PAN, "XXXXX" + m[0][5:9] + "X")
+
+    def digit_run(m: re.Match[str], current: str) -> str:
+        digits = m[0]
+        window = (max(0, m.start() - _BANK_CONTEXT), m.end() + _BANK_CONTEXT)
+        near_bank = _BANK_WORDS.search(current, *window) is not None
+        if len(digits) > _LONGEST_ACCOUNT:
+            return hit(IdentifierKind.LONG_NUMBER, _keep_last(digits))
+        if len(digits) == 9 and not near_bank:  # 9 digits: an account only next to a bank word
+            return digits
+        if len(digits) == 10 and not near_bank:  # phones are already masked
+            return hit(IdentifierKind.CONSUMER_NUMBER, _keep_last(digits))
+        return hit(IdentifierKind.BANK_ACCOUNT, _keep_last(digits))
+
+    rules: tuple[tuple[re.Pattern[str], Rule], ...] = (
+        (_AADHAAR, aadhaar),
+        (_PHONE, phone),
+        (_PAN, pan),
+        (_DIGIT_RUN, digit_run),
+    )
+    masked = _normalise(text)
+    for pattern, rule in rules:
+        masked = _apply(pattern, rule, masked)
+    return MaskReport(MaskedText(masked), MappingProxyType(dict(counts)))
+
+
+def _apply(pattern: re.Pattern[str], rule: Rule, text: str) -> str:
+    return pattern.sub(lambda m: rule(m, text), text)

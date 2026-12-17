@@ -21,6 +21,7 @@ from utinix.shield.internal.custom_patterns import (
     mask_all,
     validate,
 )
+from utinix.shield.internal.decision_log import DecisionLogRow, ingress_rows, to_log_row
 from utinix.shield.internal.dialog_rails import DisclaimerRail, HandoverRail, disclaimer, failed
 from utinix.shield.internal.engine import Rail, StageRun
 from utinix.shield.internal.grounding import GroundingRail
@@ -225,6 +226,7 @@ __all__ = [
     "CustomPattern",
     "CustomPatternRegistry",
     "CustomPatternSet",
+    "DecisionLogRow",
     "DetectorInfo",
     "FileTarget",
     "MaskPreview",
@@ -234,8 +236,10 @@ __all__ = [
     "TargetReport",
     "Tier0Masker",
     "india_pii_pack",
+    "ingress_rows",
     "mask",
     "mask_with_report",
     "scan_for_identifiers",
+    "to_log_row",
     "try_masking",
 ]

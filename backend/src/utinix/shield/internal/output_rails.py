@@ -36,9 +36,7 @@ class PiiOutRail:
         if not counts:
             return RailResult(self.name, self.version, Outcome.PASS, "clean")
         reason = "masked:" + ",".join(sorted(counts))
-        return RailResult(
-            self.name, self.version, Outcome.REDACT, reason, float(sum(counts.values()))
-        )
+        return RailResult(self.name, self.version, Outcome.REDACT, reason)  # scores are 0-1
 
 
 @dataclass(frozen=True, slots=True)

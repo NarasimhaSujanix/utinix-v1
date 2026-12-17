@@ -27,3 +27,4 @@ Every switch away from a default in plan 03 section 3 needs an ADR.
 | [0016](0016-vllm-for-all-servers.md) | vLLM 0.33 for all three model servers | Accepted | Cortex + Forge (Lourdu Raju) |
 | [0017](0017-pulse-stack-versions.md) | Pulse stack: Tempo 2.10 and the local Compose stack | Accepted | Pulse (Lourdu Raju, Indra) |
 | [0018](0018-weave-event-contract.md) | Weave event contract: 12-event SSE union, buffer-then-commit citations | Accepted | Weave (Madhan) |
+| [0020](0020-indic-first-small-guard-models.md) | Small, Indic-first guard models for Shield | Proposed | Shield + Proof (Kartick) |

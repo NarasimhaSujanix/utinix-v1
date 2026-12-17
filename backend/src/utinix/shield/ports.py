@@ -189,6 +189,15 @@ class TopicJudge(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
+class Source:
+    """A retrieved passage the answer may rely on. ``current`` is False for a superseded version."""
+
+    doc_id: str
+    text: str = field(repr=False)
+    current: bool = True
+
+
+@dataclass(frozen=True, slots=True)
 class OutputRequest:
     """An output check: the model's answer to a masked question, before it is shown."""
 
@@ -199,10 +208,17 @@ class OutputRequest:
     required_keys: tuple[str, ...] = ()
     attempt: int = 1
     max_attempts: int = 2
+    sources: tuple[Source, ...] | None = None  # None: no retrieval was used for this answer
 
     @property
     def final_attempt(self) -> bool:
         return self.attempt >= self.max_attempts
+
+
+class ClaimVerifier(Protocol):
+    """How well ``evidence`` supports ``claim``, from 0 to 1 (MiniCheck or Granite Guardian)."""
+
+    async def support(self, claim: str, evidence: Sequence[str]) -> float: ...
 
 
 class RailUnavailable(Exception):

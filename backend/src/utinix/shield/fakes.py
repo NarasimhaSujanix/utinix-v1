@@ -100,3 +100,20 @@ class FakeTopicJudge:
         self.last_instructions = instructions
         lowered = question.lower()
         return next((j for p, j in self.rules.items() if p in lowered), TopicJudgement("unclear"))
+
+
+@dataclass
+class FakeClaimVerifier:
+    """Implements ``ClaimVerifier``: 1.0 when a rule phrase is in both the claim and the evidence,
+    else ``default``. ``unavailable`` raises ``RailUnavailable``."""
+
+    phrases: tuple[str, ...] = ()
+    default: float = 0.0
+    unavailable: bool = False
+
+    async def support(self, claim: str, evidence: Sequence[str]) -> float:
+        if self.unavailable:
+            raise RailUnavailable("fake verifier is down")
+        joined = " ".join(evidence).lower()
+        hit = any(p in claim.lower() and p in joined for p in self.phrases)
+        return 1.0 if hit else self.default

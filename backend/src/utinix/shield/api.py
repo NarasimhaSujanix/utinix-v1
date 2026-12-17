@@ -10,6 +10,7 @@ from dataclasses import dataclass, replace
 
 from utinix.contracts.text import MaskedText
 from utinix.shield.internal.engine import Rail, StageRun
+from utinix.shield.internal.grounding import GroundingRail
 from utinix.shield.internal.input_rails import (
     INDIC_GUARD_LANGUAGES,
     HiddenTextRail,
@@ -26,6 +27,7 @@ from utinix.shield.internal.prepare import PreparedInput, guess_language, prepar
 from utinix.shield.internal.tier0 import mask_text
 from utinix.shield.internal.topic_rails import TopicRail, TopicRailRegistry
 from utinix.shield.ports import (
+    ClaimVerifier,
     Clock,
     DecisionSink,
     InputRequest,
@@ -73,6 +75,7 @@ class ShieldPorts:
     indic_safety: TextScorer | None = None  # IndicGuard; OFF until its ADR is accepted
     topic_judge: TopicJudge | None = None  # AD-SF-07, a later-phase feature: OFF by default
     output_safety: TextScorer | None = None  # Granite Guardian 4.1, log-only first
+    claim_verifier: ClaimVerifier | None = None  # MiniCheck; without it only numbers are checked
 
 
 class Shield:
@@ -123,7 +126,11 @@ class Shield:
 
     def output_rails(self) -> list[Rail[PreparedOutput]]:
         """Rails run on every answer before it is shown."""
-        rails: list[Rail[PreparedOutput]] = [PiiOutRail(), FormatRail()]
+        rails: list[Rail[PreparedOutput]] = [
+            PiiOutRail(),
+            FormatRail(),
+            GroundingRail(self._ports.claim_verifier),
+        ]
         if self._ports.output_safety:
             rails.append(AnswerScoreRail(self._ports.output_safety))
         return rails
@@ -133,4 +140,5 @@ class Shield:
         masked = mask_text(request.answer)
         item = PreparedOutput(request, masked)
         verdict = await self._run(Stage.OUTPUT).run(request.context, self.output_rails(), item)
-        return replace(verdict, text=None if verdict.blocked else masked.text.value)
+        text = verdict.text or masked.text.value  # a rail's rewrite starts from the masked text
+        return replace(verdict, text=None if verdict.blocked else text)

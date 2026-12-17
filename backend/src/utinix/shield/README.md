@@ -65,6 +65,11 @@ leaks 0); identifier scan zero hits; every rail's shadow rate on a dashboard.
 | Output: answer masking, safety (Granite Guardian), format, grounding, bill-dispute notice | `internal/output_rails.py`, `internal/grounding.py` | masking on, rest shadow |
 | Retrieved passages and tool results | `internal/passage_scan.py` | shadow |
 | Seeded-identifier scan | `internal/seeded_scan.py` | run in the P0 gate |
+| The console's eleven checks, decision labels, reasons, overview counts, maturity | `internal/checks.py` | - |
+| Tool permission and approval (I-7, I-8) | `internal/tool_rails.py` | enforced |
+| Personal data actions per identifier for prompts, answers and logs | `internal/pii_policy.py` | on |
+| Names, emails, addresses; Presidio for names with no cue | `internal/personal.py`, `internal/entities.py` | on |
+| Starting topic rails for four assistants | `internal/topic_seeds.py` | off |
 
 Every model sits behind a port in `ports.py` with a fake in `fakes.py`; Cortex provides the
 real adapters. Rails move from shadow to enforce only per plan 03 section 10.4.

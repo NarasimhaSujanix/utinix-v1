@@ -31,6 +31,16 @@ stored, embedded, logged or sent to a model (CH-33). It applies fixed rules (Tie
 | Email | `name@domain` shape, checked first | `[EMAIL]` |
 | Name | after a cue: "my name is", "mera naam", "myself", "Name:", "Shri", "Smt", "S/o", Hindi and Bengali cues | `[NAME]` |
 | Address | after "my address is" or "ঠিকানা", form labels (Vill, P.O., P.S., Dist, PIN), streets ("12 Lake Road"), "Kolkata - 700001" | `[ADDRESS]` |
+| IFSC | `AAAA0XXXXXX` | allowed in prompts and answers; `SBIN0XXXXXX` in logs |
+| Meter serial | make prefix + 8 digits | allowed in prompts and answers; `MTR-XXXX9921` in logs |
+| Voter ID (EPIC) | `AAA9999999` | `XXXXXX4567` |
+
+Each kind also has an action for answers and logs, as on the console's Personal data page
+(`internal/pii_policy.py`): bank accounts block an answer, addresses show only to users whose
+role permits, names stay in answers, emails stay for the utility's own domains, and logs mask
+everything. Aadhaar, phone, consumer number, PAN and bank account are locked to mask in prompts.
+The console's "tokenise" for consumer numbers is not built: a reversible token is an unmask
+path. Consumer numbers in answers are masked too (plan 03 section 5.1).
 
 Before matching, Indian digits become ASCII digits, invisible characters that could split a
 number are removed, and Unicode tag characters are shown as `[hidden text: ...]`. Masks keep at

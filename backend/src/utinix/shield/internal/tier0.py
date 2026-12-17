@@ -57,8 +57,12 @@ _P = (
 
 _L = r"(?<![0-9A-Za-z])"
 _R = r"(?![0-9A-Za-z])"
-_AADHAAR = re.compile(r"(?<![0-9A-Za-z+])[2-9](?:[ -]?[0-9]){11}" + _R)  # "+91 ..." is a phone
-_PHONE = re.compile(_L + r"(?:\+91[ -]?|91[ -]?|0)?[6-9](?:[ -]?[0-9]){9}" + _R)
+# Groups may be split by up to two spaces, dots or dashes ("2345.6789.0124", "98765  43210").
+# A letter may touch the number on the left ("Aadhaar234567890124", "Mob9876543210"): labels
+# are often typed without a space, and over-masking a code is safer than missing a number.
+_SEP = r"[ .-]{0,2}"
+_AADHAAR = re.compile(r"(?<![0-9+])[2-9](?:" + _SEP + r"[0-9]){11}" + _R)  # "+91 ..." is a phone
+_PHONE = re.compile(r"(?<![0-9])(?:\+91[ -]?|91[ -]?|0)?[6-9](?:" + _SEP + r"[0-9]){9}" + _R)
 _PAN = re.compile(_L + r"[A-Za-z]{3}[ABCFGHJLPTabcfghjlpt][A-Za-z][0-9]{4}[A-Za-z]" + _R)
 _IFSC = re.compile(_L + r"[A-Za-z]{4}0[A-Za-z0-9]{6}" + _R)
 _EPIC = re.compile(_L + r"[A-Za-z]{3}[0-9]{7}" + _R)

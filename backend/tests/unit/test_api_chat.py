@@ -130,6 +130,17 @@ async def test_a_grounded_answer_streams_text_then_a_verified_citation() -> None
     assert got[-1]["outcome"] == "answered"
 
 
+async def test_the_question_is_masked_before_any_model_sees_it() -> None:
+    chat = await services(LANE, answer())
+    response = await post(chat, {"content": f"{QUESTION}? My mobile is +91 98765 43210"})
+
+    assert response.status_code == 200
+    model = cast("FakeChatModel", cast("FakeGateway", chat.gateway).model)
+    prompts = " ".join(m.content for _, messages, _ in model.calls for m in messages)
+    assert "XXXXXX3210" in prompts
+    assert "98765" not in prompts
+
+
 async def test_a_quote_not_in_the_source_is_refused_after_one_retry() -> None:
     made_up = answer("The penalty is a fine of ten thousand rupees")
     response = await post(await services(LANE, made_up, made_up), {"content": QUESTION})

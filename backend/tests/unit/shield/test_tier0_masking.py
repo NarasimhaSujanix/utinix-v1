@@ -31,6 +31,12 @@ MASKED = [
     ("call 09876543210", K.PHONE, "XXXXXX3210"),
     ("call 987 654 3210", K.PHONE, "XXXXXX3210"),
     ("call 98765\u200b43210", K.PHONE, "XXXXXX3210"),
+    # Wider separators and labels typed without a space (audit 2026-12-17, #93).
+    ("Aadhaar 2341  2341  2346", K.AADHAAR, "XXXX XXXX 2346"),
+    ("aadhaar 2341.2341.2346", K.AADHAAR, "XXXX XXXX 2346"),
+    (f"Aadhaar{AADHAAR}", K.AADHAAR, "XXXX XXXX 2346"),
+    ("Mob9876543210", K.PHONE, "XXXXXX3210"),
+    ("phone 98765.43210", K.PHONE, "XXXXXX3210"),
     (f"phone {'9876543210'.translate(BENGALI)}", K.PHONE, "XXXXXX3210"),
     ("consumer no 1234567890", K.CONSUMER_NUMBER, "XXXXXX7890"),
     ("consumer id 123456789", K.CONSUMER_NUMBER, "XXXXX6789"),
@@ -71,6 +77,8 @@ def test_several_identifiers_in_one_message() -> None:
         "Bill of Rs 1,250.50 due; bill number 12345678",
         "Meter MTR12349921, IFSC SBIN0001234, GSTIN 22AAAAA0000A1Z5",
         "Tariff slab LT-D 0-100 units",
+        "Energy charge Rs 6.50 per kWh from 01.04.2026, version 2.4.1",
+        "IS 3043:2018 clause 4.2; circular C-17/2025",
     ],
 )
 def test_ordinary_text_is_unchanged(text: str) -> None:

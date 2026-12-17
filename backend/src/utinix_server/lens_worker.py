@@ -3,8 +3,8 @@
 Like ``main``, it sits outside the ``utinix`` package so it may build the real Vault engine and
 the Cortex client, then hands them to Lens through ports (``utinix.api.lens_adapters``).
 
-P0: one organisation per worker (the dev org), objects on a local folder, masking by Lens's
-``FakeMask`` until Shield lands. Several workers may run: the queue's claim skips locked jobs.
+P0: one organisation per worker (the dev org), objects on a local folder, masking by Shield's
+document view. Several workers may run: the queue's claim skips locked jobs.
 
 Environment:
     UTINIX_WORKER_DATABASE_URL  a login in ``utinix_worker``
@@ -113,7 +113,6 @@ async def run(env: Mapping[str, str]) -> None:
     loop = asyncio.get_running_loop()
     for signum in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(signum, stop.set)
-    # Masking is Lens's FakeMask (identifier patterns only) until Shield's port lands.
     _log.info("lens.worker.started")
     try:
         await work(deps, queue, stop)

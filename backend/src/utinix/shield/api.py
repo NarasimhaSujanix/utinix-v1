@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
+from types import MappingProxyType
 
 from utinix.contracts.text import MaskedText
 from utinix.shield.internal.checks import (
@@ -115,6 +116,30 @@ def mask_for_logs(text: str) -> MaskedText:
 def mask_with_report(text: str) -> MaskReport:
     """Like ``mask``, plus per-kind counts for the decision log. Counts carry no content (I-1)."""
     return mask_text(text)
+
+
+# A published document's names, addresses and emails are its content (an officer, an office,
+# a helpdesk address, "Dr B R Ambedkar Jayanti"), not a user's personal data. Every identifier
+# that the prompt policy locks to MASK is still masked (I-6).
+_DOCUMENT_KEEPS = (IdentifierKind.NAME, IdentifierKind.ADDRESS, IdentifierKind.EMAIL)
+_DOCUMENT = PiiView(
+    "prompt",
+    policy=MappingProxyType(
+        {
+            kind: replace(rule, prompt=PiiAction.ALLOW) if kind in _DOCUMENT_KEEPS else rule
+            for kind, rule in DEFAULT_POLICY.items()
+        }
+    ),
+)
+
+
+def mask_document(text: str) -> MaskReport:
+    """Mask identifiers in a document's text before Lens chunks, embeds and stores it (I-6).
+
+    Aadhaar, phone, consumer, PAN, bank, voter-id and long numbers are masked as in ``mask``;
+    names, addresses and emails are kept, because in a circular they are content.
+    """
+    return mask_text(text, _DOCUMENT)
 
 
 class Tier0Masker:
@@ -327,6 +352,7 @@ __all__ = [
     "india_pii_pack",
     "ingress_rows",
     "mask",
+    "mask_document",
     "mask_for_logs",
     "mask_with_report",
     "maturity_level",

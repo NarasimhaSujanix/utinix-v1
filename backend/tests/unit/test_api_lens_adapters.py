@@ -110,6 +110,21 @@ async def test_a_queued_file_becomes_retrievable_chunks_with_the_collections_aud
     assert manifest[str(row.document_version_id)]["title"] == "Pole rules"
 
 
+async def test_the_worker_masks_with_shield_keeping_a_documents_names(world: World) -> None:
+    await world.submit(
+        b"# Earthing\n\nRule 3. Report faults to Smt Sunita Devi, Mob9876543210, "
+        b"or Aadhaar 2341.2341.2346 holders at the office.\n"
+    )
+    await run_pending_job(world.deps)
+
+    text = " ".join(c.content for c in world.retrieval.chunks)
+    assert "Smt Sunita Devi" in text
+    assert "XXXXXX3210" in text
+    assert "9876543210" not in text
+    assert "XXXX XXXX 2346" in text
+    assert "2341.2341" not in text
+
+
 async def test_the_collection_may_be_named_or_given_by_id_and_both_land_in_one_family(
     world: World,
 ) -> None:

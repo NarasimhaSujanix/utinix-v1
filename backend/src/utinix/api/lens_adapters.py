@@ -8,7 +8,7 @@ Two processes use this module. The API creates and reads jobs (`build_api_deps`)
 ingests, so its other ports refuse. The Lens worker (`build_worker_deps`) claims and runs them.
 
 P0 gaps, on purpose:
-- Masking is Lens's `FakeMask` (identifier patterns only) until Shield's port lands (Kartick).
+- Masking is Shield's document view (`ShieldMask`): identifiers masked, names kept.
 - The audit record goes to the log, as ids and counts only, until the audit database is wired.
 - Titles for citations go to the dev manifest the chat API reads (`ManifestWriter`).
 - `effective_to` is kept on the job but not applied: Vault's `publish_version` has no end date.
@@ -44,7 +44,7 @@ from utinix.lens.api import (
     default_registry,
     document_family,
 )
-from utinix.lens.fakes import FakeMask
+from utinix.shield import api as shield
 from utinix.vault.ports import (
     ChunkRepository,
     IngestionJobRow,
@@ -355,6 +355,18 @@ class CortexDocumentEmbedder:
         return tuple(Embedding(dense=tuple(v), sparse={}) for v in vectors)
 
 
+class ShieldMask:
+    """Lens's ``MaskPort`` on Shield's document view (CH-33, I-6).
+
+    Identifiers are masked before anything is chunked, embedded or stored, and there is no
+    unmask. Names, addresses and emails in a published document are kept: they are its content.
+    """
+
+    async def mask(self, text: str) -> tuple[str, int]:
+        report = shield.mask_document(text)
+        return report.text.value, report.total
+
+
 @dataclass(frozen=True, slots=True)
 class VaultObjects:
     """`ObjectStorePort` over Vault's object store. An unknown ref is a bad document."""
@@ -470,11 +482,11 @@ def build_worker_deps(  # noqa: PLR0913 - keyword-only; one per port the worker 
     embedder: EmbedderPort,
     manifest: Path | None = None,
 ) -> IngestionDeps:
-    """The Lens worker: every port real except masking (Lens's FakeMask until Shield lands)."""
+    """The Lens worker, with every port real."""
     publications = Publications()
     return IngestionDeps(
         objects=VaultObjects(objects),
-        mask=FakeMask(),
+        mask=ShieldMask(),
         embedder=CortexDocumentEmbedder(embedder),
         chunks=VaultChunkStore(
             chunks,

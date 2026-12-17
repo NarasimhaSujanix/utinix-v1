@@ -73,6 +73,7 @@ from utinix.shield.internal.seeded_scan import scan as scan_for_identifiers
 from utinix.shield.internal.tier0 import mask_text
 from utinix.shield.internal.tool_rails import ToolPermissionRail
 from utinix.shield.internal.topic_rails import TopicRail, TopicRailRegistry
+from utinix.shield.internal.topic_seeds import TOPIC_RAIL_SEEDS, seed_topic_rails
 from utinix.shield.ports import (
     ClaimVerifier,
     Clock,
@@ -310,6 +311,7 @@ __all__ = [
     "DEFAULT_POLICY",
     "MATURITY_CRITERIA",
     "MATURITY_LEVELS",
+    "TOPIC_RAIL_SEEDS",
     "CheckId",
     "CheckInfo",
     "CustomPattern",
@@ -337,6 +339,7 @@ __all__ = [
     "mask_with_report",
     "maturity_level",
     "scan_for_identifiers",
+    "seed_topic_rails",
     "summarise",
     "to_log_row",
     "try_masking",

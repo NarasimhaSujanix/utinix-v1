@@ -20,8 +20,9 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import uuid
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Protocol, cast
 
@@ -31,7 +32,13 @@ from botocore.exceptions import ClientError
 from sqlalchemy import text as sql
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-from utinix.vault.ports import MIME, PrivacyClass
+from utinix.vault.ports import (
+    LINK_SECONDS_MAX,
+    MIME,
+    CleanBucket,
+    PrivacyClass,
+    ScanVerdict,
+)
 
 if TYPE_CHECKING:
     from types_boto3_s3 import S3Client
@@ -48,24 +55,51 @@ def object_key(digest: str) -> str:
 class _Bytes(Protocol):
     """Where the bytes go. Keys are content-addressed, so a second write of a key is a no-op."""
 
+    @property
+    def shared_by_buckets(self) -> bool:
+        """True when every bucket's copy of a key is the same bytes (one folder)."""
+        ...
+
     async def write(self, bucket: str, key: str, data: bytes) -> None: ...
     async def read(self, bucket: str, key: str) -> bytes: ...
+    async def copy(self, key: str, source: str, target: str) -> None: ...
+    async def delete(self, bucket: str, key: str) -> None: ...
+    async def link(self, bucket: str, key: str, seconds: int) -> str | None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class _State:
+    bucket: str
+    key: str
+    scan_status: str
+    privacy_class: str
+    legal_hold: bool
 
 
 @asynccontextmanager
-async def _scoped(engine: AsyncEngine, org_id: uuid.UUID) -> AsyncGenerator[AsyncConnection]:
+async def _scoped(
+    engine: AsyncEngine, org_id: uuid.UUID, roles: Sequence[str] = ()
+) -> AsyncGenerator[AsyncConnection]:
     async with engine.begin() as conn:
-        await conn.execute(sql("SELECT set_config('app.org_id', :o, true)"), {"o": str(org_id)})
+        await conn.execute(
+            sql(
+                "SELECT set_config('app.org_id', :o, true), set_config('app.user_roles', :r, true)"
+            ),
+            {"o": str(org_id), "r": ",".join(roles)},
+        )
         yield conn
 
 
 class _RecordedObjectStore:
     """`ObjectStore` bookkeeping in `storage.stored_object`, over any `_Bytes`."""
 
-    def __init__(self, engine: AsyncEngine, org_id: uuid.UUID, store: _Bytes) -> None:
+    def __init__(
+        self, engine: AsyncEngine, org_id: uuid.UUID, store: _Bytes, roles: Sequence[str] = ()
+    ) -> None:
         self._engine = engine
         self._org = org_id
         self._bytes = store
+        self._roles = tuple(roles)
 
     async def put(self, data: bytes, *, mime: str, privacy_class: PrivacyClass) -> uuid.UUID:
         if not MIME.fullmatch(mime):
@@ -74,7 +108,7 @@ class _RecordedObjectStore:
             raise ValueError("object is larger than the upload limit")
         digest = hashlib.sha256(data).hexdigest()
         key = object_key(digest)
-        async with _scoped(self._engine, self._org) as conn:
+        async with _scoped(self._engine, self._org, self._roles) as conn:
             found = (
                 await conn.execute(
                     sql(
@@ -100,7 +134,7 @@ class _RecordedObjectStore:
             return created
 
     async def get(self, object_id: uuid.UUID) -> bytes:
-        async with _scoped(self._engine, self._org) as conn:
+        async with _scoped(self._engine, self._org, self._roles) as conn:
             row = (
                 await conn.execute(
                     sql(
@@ -117,12 +151,106 @@ class _RecordedObjectStore:
             raise ValueError("stored bytes do not match their recorded sha256")
         return data
 
+    async def _row(self, conn: AsyncConnection, object_id: uuid.UUID) -> _State:
+        row = (
+            await conn.execute(
+                sql(
+                    "SELECT bucket, object_key, scan_status, privacy_class, legal_hold "
+                    "FROM storage.stored_object WHERE id = :i AND deleted_at IS NULL"
+                ),
+                {"i": object_id},
+            )
+        ).first()
+        if row is None:
+            raise LookupError("no such object")
+        return _State(
+            str(row.bucket), str(row.object_key), str(row.scan_status), str(row.privacy_class),
+            bool(row.legal_hold),
+        )  # fmt: skip
+
+    async def _releasable(self, conn: AsyncConnection, bucket: str, key: str) -> bool:
+        """No row in any org uses or holds these bytes. Where buckets share one copy, that
+        must hold in every bucket, or deleting one bucket's copy deletes another's."""
+        for each in BUCKETS if self._bytes.shared_by_buckets else (bucket,):
+            found = await conn.execute(
+                sql("SELECT storage.bytes_releasable(:b, :k)"), {"b": each, "k": key}
+            )
+            if not found.scalar_one():
+                return False
+        return True
+
+    async def record_verdict(
+        self, object_id: uuid.UUID, verdict: ScanVerdict, *, move_to: CleanBucket
+    ) -> None:
+        async with _scoped(self._engine, self._org, self._roles) as conn:
+            row = await self._row(conn, object_id)
+            if row.scan_status != "pending":
+                raise ValueError("a scan verdict is final")
+            key = row.key
+            if verdict == "blocked":
+                await conn.execute(
+                    sql("UPDATE storage.stored_object SET scan_status = 'blocked', "
+                        "scanned_at = now() WHERE id = :i"),
+                    {"i": object_id},
+                )  # fmt: skip
+                return
+            await self._bytes.copy(key, QUARANTINE, move_to)
+            await conn.execute(
+                sql("UPDATE storage.stored_object SET bucket = :b, scan_status = 'clean', "
+                    "scanned_at = now() WHERE id = :i"),
+                {"i": object_id, "b": move_to},
+            )  # fmt: skip
+            if await self._releasable(conn, QUARANTINE, key):
+                await self._bytes.delete(QUARANTINE, key)
+
+    async def release(self, object_id: uuid.UUID) -> bool:
+        async with _scoped(self._engine, self._org, self._roles) as conn:
+            row = await self._row(conn, object_id)
+            if row.legal_hold:
+                raise PermissionError("the object is under a legal hold")
+            await conn.execute(
+                sql("UPDATE storage.stored_object SET deleted_at = now() WHERE id = :i"),
+                {"i": object_id},
+            )
+            bucket, key = row.bucket, row.key
+            if not await self._releasable(conn, bucket, key):
+                return False
+        # After commit: a crash here leaves orphan bytes for the reconciler, never a live row
+        # without bytes.
+        await self._bytes.delete(bucket, key)
+        return True
+
+    async def set_legal_hold(self, object_id: uuid.UUID, held: bool) -> None:
+        async with _scoped(self._engine, self._org, self._roles) as conn:
+            done = await conn.execute(
+                sql("UPDATE storage.stored_object SET legal_hold = :h "
+                    "WHERE id = :i AND deleted_at IS NULL"),
+                {"i": object_id, "h": held},
+            )  # fmt: skip
+            if done.rowcount != 1:
+                raise LookupError("no such object, or not allowed to hold it")
+
+    async def download_link(
+        self, object_id: uuid.UUID, seconds: int = LINK_SECONDS_MAX
+    ) -> str | None:
+        if not 1 <= seconds <= LINK_SECONDS_MAX:
+            raise ValueError("a download link lives 1 to 300 seconds")
+        async with _scoped(self._engine, self._org, self._roles) as conn:
+            row = await self._row(conn, object_id)
+        if row.scan_status != "clean" or row.privacy_class not in {"PUB", "ORG"}:
+            return None
+        return await self._bytes.link(row.bucket, row.key, seconds)
+
 
 class _FolderBytes:
     """Bytes at `root/<key>`; the bucket is not part of the path (P0, one machine)."""
 
     def __init__(self, root: Path) -> None:
         self._root = root
+
+    @property
+    def shared_by_buckets(self) -> bool:
+        return True
 
     def _path(self, key: str) -> Path:
         path = (self._root / key).resolve()
@@ -146,12 +274,25 @@ class _FolderBytes:
     async def read(self, bucket: str, key: str) -> bytes:
         return await asyncio.to_thread(self._path(key).read_bytes)
 
+    async def copy(self, key: str, source: str, target: str) -> None:
+        return  # one folder for every bucket: the bytes are already there
+
+    async def delete(self, bucket: str, key: str) -> None:
+        await asyncio.to_thread(self._path(key).unlink, missing_ok=True)
+
+    async def link(self, bucket: str, key: str, seconds: int) -> str | None:
+        return None  # no links from a local folder: the API streams
+
 
 class _S3Bytes:
     """Bytes in an S3 bucket. boto3 is synchronous, so each call runs on a worker thread."""
 
     def __init__(self, client: S3Client) -> None:
         self._client = client
+
+    @property
+    def shared_by_buckets(self) -> bool:
+        return False
 
     def _exists(self, bucket: str, key: str) -> bool:
         try:
@@ -171,8 +312,30 @@ class _S3Bytes:
     def _read(self, bucket: str, key: str) -> bytes:
         return self._client.get_object(Bucket=bucket, Key=key)["Body"].read()
 
+    def _link(self, bucket: str, key: str, seconds: int) -> str:
+        return self._client.generate_presigned_url(
+            "get_object",
+            Params={"Bucket": bucket, "Key": key, "ResponseContentDisposition": "attachment",
+                    "ResponseContentType": "application/octet-stream"},
+            ExpiresIn=seconds,
+        )  # fmt: skip
+
     async def write(self, bucket: str, key: str, data: bytes) -> None:
         await asyncio.to_thread(self._write, bucket, key, data)
+
+    async def copy(self, key: str, source: str, target: str) -> None:
+        await asyncio.to_thread(
+            self._client.copy_object,
+            Bucket=target,
+            Key=key,
+            CopySource={"Bucket": source, "Key": key},
+        )
+
+    async def delete(self, bucket: str, key: str) -> None:
+        await asyncio.to_thread(self._client.delete_object, Bucket=bucket, Key=key)
+
+    async def link(self, bucket: str, key: str, seconds: int) -> str | None:
+        return await asyncio.to_thread(self._link, bucket, key, seconds)
 
     async def read(self, bucket: str, key: str) -> bytes:
         return await asyncio.to_thread(self._read, bucket, key)
@@ -181,15 +344,19 @@ class _S3Bytes:
 class LocalObjectStore(_RecordedObjectStore):
     """`ObjectStore` on a local folder. P0 only: one machine, no replication."""
 
-    def __init__(self, engine: AsyncEngine, org_id: uuid.UUID, root: Path) -> None:
-        super().__init__(engine, org_id, _FolderBytes(root))
+    def __init__(
+        self, engine: AsyncEngine, org_id: uuid.UUID, root: Path, roles: Sequence[str] = ()
+    ) -> None:
+        super().__init__(engine, org_id, _FolderBytes(root), roles)
 
 
 class S3ObjectStore(_RecordedObjectStore):
     """`ObjectStore` on SeaweedFS through its S3 API (ADR 0014)."""
 
-    def __init__(self, engine: AsyncEngine, org_id: uuid.UUID, client: S3Client) -> None:
-        super().__init__(engine, org_id, _S3Bytes(client))
+    def __init__(
+        self, engine: AsyncEngine, org_id: uuid.UUID, client: S3Client, roles: Sequence[str] = ()
+    ) -> None:
+        super().__init__(engine, org_id, _S3Bytes(client), roles)
 
 
 def s3_client(endpoint_url: str, access_key: str, secret_key: str) -> S3Client:
@@ -197,6 +364,7 @@ def s3_client(endpoint_url: str, access_key: str, secret_key: str) -> S3Client:
     per-bucket DNS); checksums only when an operation requires them, which every S3-compatible
     server accepts. Our own sha256 check on read covers integrity."""
     config = Config(
+        signature_version="s3v4",
         s3={"addressing_style": "path"},
         request_checksum_calculation="when_required",
         response_checksum_validation="when_required",

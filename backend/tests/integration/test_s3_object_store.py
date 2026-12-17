@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import re
 import secrets
 import time
+import urllib.request
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
@@ -14,6 +16,7 @@ from typing import Final
 import pytest
 from botocore.exceptions import BotoCoreError, ClientError
 from sqlalchemy import Engine, text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncEngine
 from testcontainers.core.container import DockerContainer
 from types_boto3_s3 import S3Client
@@ -141,3 +144,129 @@ def test_env_picks_the_store_and_refuses_half_a_config(
         create_object_store_from_env(
             api_engine, org_id, {"UTINIX_S3_ENDPOINT": "http://s3.internal:8333"}, tmp_path
         )
+
+
+def fetch(url: str) -> tuple[bytes, str]:
+    """GET a presigned link the way a browser would: no credentials, just the URL."""
+    with urllib.request.urlopen(url, timeout=10) as response:  # noqa: S310 - test container URL
+        return response.read(), str(response.headers.get("Content-Disposition", ""))
+
+
+def key_of(data: bytes) -> str:
+    digest = hashlib.sha256(data).hexdigest()
+    return f"sha256/{digest[:2]}/{digest[2:4]}/{digest}"
+
+
+def exists(client: S3Client, bucket: str, key: str) -> bool:
+    try:
+        client.head_object(Bucket=bucket, Key=key)
+    except ClientError:
+        return False
+    return True
+
+
+async def test_clean_verdict_moves_out_of_quarantine_and_only_the_scanner_may(
+    api_engine: AsyncEngine, worker_engine: AsyncEngine, seaweed: dict[str, str], client: S3Client
+) -> None:
+    org_id, data = uuid.uuid4(), b"Safety SOP: isolate the 11 kV feeder " + secrets.token_bytes(8)
+    object_id = await create_s3_object_store(api_engine, org_id, **seaweed).put(
+        data, mime="text/plain", privacy_class="ORG"
+    )
+    plain_worker = create_s3_object_store(worker_engine, org_id, **seaweed)
+    with pytest.raises(DBAPIError, match="only the scanner"):
+        await plain_worker.record_verdict(object_id, "clean", move_to="ut-documents")
+    scanner = create_s3_object_store(worker_engine, org_id, roles=("scanner",), **seaweed)
+    await scanner.record_verdict(object_id, "clean", move_to="ut-documents")
+    assert exists(client, "ut-documents", key_of(data))
+    assert not exists(client, "ut-quarantine", key_of(data))
+    assert await scanner.get(object_id) == data
+    with pytest.raises(ValueError, match="final"):
+        await scanner.record_verdict(object_id, "blocked", move_to="ut-documents")
+
+
+async def test_blocked_stays_in_quarantine_and_gets_no_link(
+    api_engine: AsyncEngine, worker_engine: AsyncEngine, seaweed: dict[str, str], client: S3Client
+) -> None:
+    org_id, data = uuid.uuid4(), b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR " + secrets.token_bytes(8)
+    api = create_s3_object_store(api_engine, org_id, **seaweed)
+    object_id = await api.put(data, mime="text/plain", privacy_class="ORG")
+    scanner = create_s3_object_store(worker_engine, org_id, roles=("scanner",), **seaweed)
+    await scanner.record_verdict(object_id, "blocked", move_to="ut-documents")
+    assert exists(client, "ut-quarantine", key_of(data))
+    assert not exists(client, "ut-documents", key_of(data))
+    assert await api.download_link(object_id) is None
+
+
+async def test_links_only_for_clean_public_or_org_files(
+    api_engine: AsyncEngine, worker_engine: AsyncEngine, seaweed: dict[str, str]
+) -> None:
+    org_id = uuid.uuid4()
+    api = create_s3_object_store(api_engine, org_id, **seaweed)
+    scanner = create_s3_object_store(worker_engine, org_id, roles=("scanner",), **seaweed)
+    org_data = b"ORG file " + secrets.token_bytes(8)
+    org_file = await api.put(org_data, mime="text/plain", privacy_class="ORG")
+    personal = await api.put(b"PER file " + secrets.token_bytes(8), mime="text/plain",
+                             privacy_class="PER")  # fmt: skip
+    for object_id in (org_file, personal):
+        await scanner.record_verdict(object_id, "clean", move_to="ut-user-files")
+    link = await api.download_link(org_file, seconds=60)
+    assert link is not None
+    body, disposition = await asyncio.to_thread(fetch, link)
+    assert body == org_data
+    assert disposition == "attachment"
+    assert await api.download_link(personal) is None  # personal data is always streamed
+    with pytest.raises(ValueError, match="300"):
+        await api.download_link(org_file, seconds=3600)
+
+
+async def test_release_keeps_shared_bytes_and_respects_legal_hold(
+    api_engine: AsyncEngine, worker_engine: AsyncEngine, seaweed: dict[str, str], client: S3Client
+) -> None:
+    data = b"Board note draft " + secrets.token_bytes(8)
+    first, second = uuid.uuid4(), uuid.uuid4()
+    one = await create_s3_object_store(api_engine, first, **seaweed).put(
+        data, mime="text/plain", privacy_class="ORG"
+    )
+    two = await create_s3_object_store(api_engine, second, **seaweed).put(
+        data, mime="text/plain", privacy_class="ORG"
+    )
+    admin = create_s3_object_store(api_engine, first, roles=("security_admin",), **seaweed)
+    await admin.set_legal_hold(one, True)
+    janitor_one = create_s3_object_store(worker_engine, first, **seaweed)
+    with pytest.raises(PermissionError, match="legal hold"):
+        await janitor_one.release(one)
+    await admin.set_legal_hold(one, False)
+    assert await janitor_one.release(one) is False  # the other org still uses the bytes
+    assert exists(client, "ut-quarantine", key_of(data))
+    with pytest.raises(LookupError):
+        await janitor_one.get(one)
+    janitor_two = create_s3_object_store(worker_engine, second, **seaweed)
+    assert await janitor_two.release(two) is True  # last user: bytes go
+    assert not exists(client, "ut-quarantine", key_of(data))
+
+
+async def test_only_a_security_admin_sets_a_hold(
+    api_engine: AsyncEngine, seaweed: dict[str, str]
+) -> None:
+    org_id = uuid.uuid4()
+    api = create_s3_object_store(api_engine, org_id, **seaweed)
+    object_id = await api.put(b"Vigilance file " + secrets.token_bytes(8), mime="text/plain",
+                              privacy_class="RST")  # fmt: skip
+    with pytest.raises(LookupError, match="not allowed"):
+        await api.set_legal_hold(object_id, True)
+
+
+async def test_local_store_keeps_the_bytes_a_clean_row_still_needs(
+    api_engine: AsyncEngine, worker_engine: AsyncEngine, tmp_path: Path
+) -> None:
+    """The folder store keeps one copy for every bucket: leaving quarantine must not delete it."""
+    org_id, data = uuid.uuid4(), b"Local SOP " + secrets.token_bytes(8)
+    object_id = await LocalObjectStore(api_engine, org_id, tmp_path).put(
+        data, mime="text/plain", privacy_class="ORG"
+    )
+    scanner = LocalObjectStore(worker_engine, org_id, tmp_path, roles=("scanner",))
+    await scanner.record_verdict(object_id, "clean", move_to="ut-documents")
+    assert await scanner.get(object_id) == data
+    assert await scanner.download_link(object_id) is None  # no links from a folder
+    assert await LocalObjectStore(worker_engine, org_id, tmp_path).release(object_id) is True
+    assert not (tmp_path / key_of(data)).exists()

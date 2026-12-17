@@ -1,6 +1,6 @@
 # My work, end to end: Madhan
 
-**Utinix v1 · Work playbook · version 2.1 · 16 Dec 2026**
+**Utinix v1 · Work playbook · version 2.2 · 17 Dec 2026**
 
 Role: **Weave** (owner), the answer engine and HTTP/SSE surface: the layer that turns a chat
 message into a verified answer or a typed refusal, one event at a time. Team
@@ -18,17 +18,17 @@ open it.
 | **Where** | `backend/src/utinix/weave/` (FSM), `backend/src/utinix/api/` (SSE surface + wiring to Conduit/Cortex/Vault), `backend/src/utinix_server/` (process start-up outside the walled package). Runs on Spark A. |
 | **Shape** | One async generator, `run_chat_answer(request, ports) -> AsyncIterator[WeaveEvent]`. Ports: `LaneClassifier`, `Retriever`, `Generator`, `QuoteVerifier`, `Clock`. State machine: CLASSIFY → RETRIEVE → SUFFICIENCY (POL-KN-04, 0.45) → GENERATE → PARSE → VERIFY → one REGENERATE on verify fail → FINAL. |
 | **Events** | 12-event SSE union, authored in `contracts/sse/events.schema.json`: `message.started/completed/stopped`, `error`, `thinking.delta`, `text.delta`, `block`, `citation`, `tool.started/finished`, `research.step`, `heartbeat`. Citations are buffered until `verify.ok`; dropped on fail (I-4). |
-| **Code** | WK1 (#37) + dev chat path (#55) are on main; G1 audit events are up for review (#63). 65+ Weave unit tests, 484 unit/contract passing, 116 integration passing. |
-| **Status** | Weave CH-32 chat-answer path is live on Spark A: English + Hindi answers in 1.5–3.5 s, permission filtering in SQL working, zero question text in logs. G1 audit is in review (#63); next up: G2 chat persistence (Vault ports #57/#58 landing), then G3 collections. |
+| **Code** | WK1 (#37) + dev chat path (#55) + G1 audit events (#63) are on main. 65+ Weave unit tests, 484 unit/contract passing, 116 integration passing. |
+| **Status** | Weave CH-32 chat-answer path is live on Spark A: English + Hindi answers in 1.5–3.5 s, permission filtering in SQL working, zero question text in logs, and every answer now audited to `utinix_audit` (#63, merged 17 Dec). Next up: **G2 chat persistence** — unblocked by Vault's Chat/Message ports + Postgres repositories (#57/#58, merged 17 Dec) — then G3 collections. |
 
 ## Who waits on me, and who I wait on
 
 | Person | Layer | Between us | Status |
 |---|---|---|---|
-| Ajith | Converse chat | Weave offers `POST /api/v1/chats/{chat_id}/messages` + the 12-event SSE stream; Ajith renders citations and will handle `Last-Event-ID` reconnect when WK4 ships | Contract live on main; reconnect lands with `weave_message_event` (WK4). His SPA scaffold (#64) got a changes-requested review: its `chat.yaml` drops the live `postChatMessage`/`NewMessage` and its mock SSE stream violates the frozen 12-event schema. Weave owns the reconciliation; handoff doc `04-chat-api-inventory.md` still to review against the P0 backend. |
+| Ajith | Converse chat | Weave offers `POST /api/v1/chats/{chat_id}/messages` + the 12-event SSE stream; Ajith renders citations and will handle `Last-Event-ID` reconnect when WK4 ships | Contract live on main; reconnect lands with `weave_message_event` (WK4). His SPA scaffold (#64) merged 17 Dec **after** my changes-requested review: the contract now keeps `postChatMessage`/`NewMessage` alongside the planned `SendMessage` (comment in `chat.yaml`: replaces when backend and route change together), and the mock SSE stream emits schema-conformant events. Still open on my side: review `04-chat-api-inventory.md` against the P0 backend. |
 | Dasharatha | Conduit | Weave calls `GatewayPort.stream` / `complete` through `api/wiring.py`; I turn `GatewayFailure` into an SSE `error` event | Live on main (P0 gateway, #35) |
-| Indra | Vault | `RetrievalPort.retrieve(principal, text, as_of)` returns evidence chunks the user is allowed to see (I-5). `AuditRepository.record` is where my audit events go | Live: KN-17 pgvector retrieval (#18-#22), `utinix_audit` hash-chained DB (#50-#52), conversation schema (#45). Weave now calls it via the `VaultAuditSink` adapter (#63, in review). Chat/Message ports + Postgres repositories (#57/#58) are landing — they unblock G2; review comments posted on both. |
-| Narashimha | Lens | rerank + pack; scores feed POL-KN-04 (0.45 sufficiency gate) | Ready behind the Lens port |
+| Indra | Vault | `RetrievalPort.retrieve(principal, text, as_of)` returns evidence chunks the user is allowed to see (I-5). `AuditRepository.record` is where my audit events go | Live: KN-17 pgvector retrieval (#18-#22), `utinix_audit` hash-chained DB (#50-#52), conversation schema (#45). Weave calls it via the `VaultAuditSink` adapter (#63, merged). Chat/Message ports (#57, `MaskedText`-only) + Postgres repositories (#58, RLS via `set_request_context`, `add_reply` writes message+citations in one transaction) merged 17 Dec — **G2 unblocked**. |
+| Narashimha | Lens | rerank + pack; scores feed POL-KN-04 (0.45 sufficiency gate) | Ready behind the Lens port. Ingestion worker landed 17 Dec (#62, LN-01…LN-10: detect, extract, mask, chunk, embed, store) — feeds Vault retrieval. |
 | Lourdu Raju | Cortex | `ChatModelPort.stream/complete`, structured output with xgrammar, tokeniser-aware limits. Also landed the Weave chat wiring in #55 under this hat | Ready; I consume it through Conduit |
 | Kartick | Shield + Proof | `shield.check_input/output`, `shield.mask`; Proof is my eval harness partner | Masking at ingress ready; eval runtime is WK5 |
 | Rajesh | Keystone | `keystone.current_user()` gives me `Principal`; identity never comes from the request body (I-2) | Stub today: `api/dev_identity.py` returns a fixed dev principal when `UTINIX_DEV_IDENTITY=1`. Real Keystone replaces it; shape stays the same. |
@@ -99,16 +99,16 @@ admin console (Stage 5+) can turn on. Pick one per branch, ≤ 400 lines each.
 
 | # | Gap | Where it lives | Rough shape |
 |---|---|---|---|
-| **G1** | **No audit events are written.** Every chat answer must land in `utinix_audit` (I-11 CERT-In, 180-day logs). | Weave + api.chat; Vault's `AuditRepository.record` already exists | **Done — PR #63 up, marked ready for review.** `AuditSink` port + `VaultAuditSink` adapter; awaiting `size/large-ok` label (948 vs 400 lines; the playbook doc change is 352 of them) and a reviewer. |
-| G2 | **Chats are not persisted.** Vault's conversation schema (#45) is there but Weave doesn't write to it. | Weave + api.chat; Vault's Chat/Message ports (#57) + Postgres repositories (#58) landing now | Write (chat_id, message_id, principal_hash) + the final outcome per run; never store the text (I-1). Review comments posted on #57/#58 re: citation shape vs SSE events, refusal persistence, and audit-vs-message ordering. |
+| ~~G1~~ | **No audit events are written.** Every chat answer must land in `utinix_audit` (I-11 CERT-In, 180-day logs). | Weave + api.chat; Vault's `AuditRepository.record` already exists | **DONE — PR #63 merged 17 Dec** (`d7f2a6c`, `size/large-ok` from the lead). `AuditSink` port + `VaultAuditSink` adapter; every answer run writes started/answered/refused rows. |
+| **G2** | **Chats are not persisted.** Vault's conversation schema (#45) is there but Weave doesn't write to it. | Weave + api.chat; Vault's Chat/Message ports (#57) + Postgres repositories (#58) **merged 17 Dec** | **NEXT TASK.** Write (chat_id, message_id, principal_hash) + the final outcome per run; never store the text (I-1). My review comments on #57/#58 (citation shape vs SSE events, refusal persistence with `refusal_type`, audit-vs-message ordering) should be checked against what actually merged. |
 | G3 | **Collections are not filtered.** `ChatAnswerRequest.collections` is accepted but not passed through the wiring in #55. | api/wiring.py | 10–20 lines; plumbing + one test. |
 | G4 | **`input_tokens` is always 0.** Conduit's per-call usage is not read back. | api/wiring.py + the `message.completed` usage dict | Ask Dasharatha for the right accessor; 30 lines. |
 | G5 | **Titles come from the dev seed manifest** instead of Vault's `search_chunks` provenance. | Vault (Indra) + api/wiring.py once his field is on the return type | Blocked on Indra's migration; raise it next standup. |
 
-## Stage 5A · G1 audit events · IN REVIEW (PR #63)
+## Stage 5A · G1 audit events · DONE (PR #63, merged 17 Dec as `d7f2a6c`)
 
 - **Who:** me, with Indra confirming the `AuditEvent` codes we use.
-- **What landed (commit `69358e6` + format fix `6c326dd`):**
+- **What landed (commits `69358e6` + format fix `6c326dd`, merged `d7f2a6c` with `size/large-ok`):**
   - `AuditSink` port in `utinix.weave.ports` (`record_started` / `record_answered` /
     `record_refused`) + `FakeAuditSink` and `NoopAuditSink` — keeps Weave's module wall.
   - `WeavePorts.audit` required; `ChatAnswerRequest.actor_hmac` carries Keystone's
@@ -122,51 +122,41 @@ admin console (Stage 5+) can turn on. Pick one per branch, ≤ 400 lines each.
     the SSE stream.
   - Tests: 6 FSM audit tests + 4 adapter tests; 471 unit tests pass; ruff, pyright
     strict, lint-imports (6/6 walls) green.
-- **Still open before merge:**
-  - `size/large-ok` label from a lead (948 countable lines vs the 400 limit; the
-    playbook doc update is 352 of them — can be split into a docs PR if the lead
-    prefers).
-  - A reviewer who is not the author (rules 5–6); CI `web` job is failing repo-wide
-    since #53 (pnpm install), which blocks `ci-ok` for everyone.
-- **Done when:** every chat run writes to `utinix_audit`, verified by an integration test
-  against the real audit DB (the PR's unit-level tests cover the shape; the integration
-  check rides with the first DB-backed run on Spark A).
+- **How it merged:** Lourdu Raju applied `size/large-ok` (948 countable lines vs the 400
+  limit; the playbook doc update was 352 of them) and merged 17 Dec 11:07.
+- **Follow-up:** confirm on Spark A that a live answer run writes the three `utinix_audit`
+  rows (started → answered/refused) — the integration-level check against the real audit
+  DB.
 
-## Stage 5B · G2 chat persistence · AFTER 5A · unblocked by #57/#58
+## Stage 5B · G2 chat persistence · NEXT (unblocked — #57/#58 merged 17 Dec)
 
 - Vault's Chat/Message ports (#57, `MaskedText`-only, with a fake) and the Postgres
   repositories (#58, RLS via `set_request_context`, `add_reply` writes message +
-  citations in one transaction) are landing now — review comments posted from the Weave
-  side (citation shape vs the SSE `citation` event, refusal persistence with
-  `refusal_type`, audit-vs-message ordering).
+  citations in one transaction) are on main. My Weave-side review comments (citation
+  shape vs the SSE `citation` event, refusal persistence with `refusal_type`,
+  audit-vs-message ordering) — check what survived the merge before building on them.
 - Write the chat row on first message, the message row per run; never the text.
-- One PR after G1 lands.
+- One PR, ≤ 400 lines. G1 is merged, so this is unblocked.
 
-## Review duty · Converse chat scaffold (PR #64) · IN PROGRESS
+## Review duty · Converse chat scaffold (PR #64) · REVIEWED, MERGED 17 DEC
 
 - **What happened:** Ajith raised the Aurora-based chat SPA scaffold (#64, +20,778
   lines, 284 files). Reviewed 16 Dec: **request changes** posted (review
-  `pullrequestreview-6369910075`, 7 inline comments).
-- **Two blockers:**
-  1. The branch's `chat.yaml` (107 paths) **deletes** `postChatMessage`/`NewMessage` —
-     the endpoint Weave serves today (`api/chat.py` validates `NewMessage`,
-     `extra="forbid"`). The SPA's `{text, modelId}` body would get a 400 from the real
-     backend. Contracts-first: main's contract must survive the rebase, or the
-     superseding change needs the `breaking` label + a backend update in the same effort.
-  2. The mock SSE stream (`mocks/handlers/stream.ts`) emits events outside the frozen
-     12-event union (`tool.result`, `block.appended`, `usage`, `run.started`,
-     `step.update`, `waiting.approval`, `doc.parse.*`) with wrong payload shapes —
-     while `ChatProvider` consumes the schema-conformant names. Mock and consumer
-     disagree with each other and with `events.schema.json`.
-- **Also flagged:** runtime bugs (infinite re-render loop in `ConversationPage`,
-  `handle` not a ref in `ChatProvider`, `:regenerate` vs `:retry` path mismatch,
-  `MeResponse` shape mismatch in `AuthProvider`), zero tests with the DoD checklist
-  checked anyway, no `size/large-ok` label, ADR 0019 still *Proposed* while taking four
-  waivers, `@mui/lab` beta pin, licences not listed.
-- **My follow-ups:** offer to mark which of the 107 contract paths are P0-real vs
-  scaffold-only (the P0 surface Weave serves is `postChatMessage` + the 12-event union);
-  review `docs/plans/04-chat-api-inventory.md` against the P0 backend; weigh in on
-  issue #54's mock-gating asks since #64 repeats the admin pattern (comment posted).
+  `pullrequestreview-6369910075`, 7 inline comments). Ajith addressed the findings and
+  Lourdu Raju merged it 17 Dec 10:52 with `size/large-ok`.
+- **The two blockers, resolved in the merged version:**
+  1. Contract: `chat.yaml` now keeps `postChatMessage`/`NewMessage` (what the P0 backend
+     serves) **and** adds the planned `SendMessage` with an explicit comment that it
+     replaces `NewMessage` only when the backend and route change together. The
+     contracts-first regression is fixed.
+  2. Mock SSE stream: now emits schema-conformant events (`tool.finished`, no
+     `tool.result`/`block.appended`/standalone `usage`).
+- **Also fixed before merge:** `:regenerate` → `:retry`, `handle` converted to `useRef`,
+  `ConversationPage` re-render loop reworked, `AuthProvider` uses the `Me` shape.
+- **Still open (mine):** review `docs/plans/04-chat-api-inventory.md` against the P0
+  backend; the zero-tests and DoD-checklist findings stand (no test files landed) —
+  raise with Ajith/lead if the scaffold surfaces get real backends without tests;
+  issue #54's mock-gating asks (repo-wide `dist/` CI check) still apply to this app.
 
 ## Stage 5C · reconnect buffer + feedback + thread list · AFTER WK4 Vault tables
 
@@ -241,8 +231,10 @@ Render this playbook to PDF (needs `markdown` and Chrome):
 | Repository | https://github.com/SujanixPvtLtd/utinix-v1 |
 | WK1 FSM PR (merged) | https://github.com/SujanixPvtLtd/utinix-v1/pull/37 |
 | Dev chat path PR (merged) | https://github.com/SujanixPvtLtd/utinix-v1/pull/55 |
-| G1 audit PR (in review) | https://github.com/SujanixPvtLtd/utinix-v1/pull/63 |
-| Chat scaffold PR (reviewed, changes requested) | https://github.com/SujanixPvtLtd/utinix-v1/pull/64 |
+| G1 audit PR (merged) | https://github.com/SujanixPvtLtd/utinix-v1/pull/63 |
+| Chat scaffold PR (reviewed; merged after fixes) | https://github.com/SujanixPvtLtd/utinix-v1/pull/64 |
+| Vault Chat/Message ports (G2 dependency) | https://github.com/SujanixPvtLtd/utinix-v1/pull/57 |
+| Vault Postgres chat repositories (G2 dependency) | https://github.com/SujanixPvtLtd/utinix-v1/pull/58 |
 | Admin follow-ups issue | https://github.com/SujanixPvtLtd/utinix-v1/issues/54 |
 | This playbook | https://github.com/SujanixPvtLtd/utinix-v1/blob/main/docs/playbook/madhan-weave-playbook.md |
 | Weave README | https://github.com/SujanixPvtLtd/utinix-v1/blob/main/backend/src/utinix/weave/README.md |

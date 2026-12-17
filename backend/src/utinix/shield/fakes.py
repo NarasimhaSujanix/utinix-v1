@@ -5,7 +5,7 @@ Owner: Shield + Proof (Kartick).
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
@@ -130,3 +130,15 @@ class FakeConversationState:
 
     async def record(self, conversation_id: str, *, failed: bool) -> None:
         self.counts[conversation_id] = self.counts.get(conversation_id, 0) + 1 if failed else 0
+
+
+@dataclass
+class FakeScanTarget:
+    """Implements ``ScanTarget`` over strings held in memory."""
+
+    name: str
+    rows: list[str] = field(default_factory=list[str])
+
+    async def chunks(self) -> AsyncIterator[str]:
+        for row in self.rows:
+            yield row

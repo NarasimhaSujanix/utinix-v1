@@ -8,7 +8,7 @@ Owner: Shield + Proof (Kartick).
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
@@ -254,6 +254,15 @@ class ConversationState(Protocol):
     async def record(self, conversation_id: str, *, failed: bool) -> None:
         """Count a failed turn, or reset the count after a good one."""
         ...
+
+
+class ScanTarget(Protocol):
+    """One store for the seeded-identifier scan. Adapters live with the store's owner."""
+
+    @property
+    def name(self) -> str: ...
+
+    def chunks(self) -> AsyncIterator[str]: ...
 
 
 class RailUnavailable(Exception):

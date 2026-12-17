@@ -33,6 +33,8 @@ from utinix.shield.internal.passage_scan import (
     visible,
 )
 from utinix.shield.internal.prepare import PreparedInput, guess_language, prepare
+from utinix.shield.internal.seeded_scan import FileTarget, SeedSet, TargetReport
+from utinix.shield.internal.seeded_scan import scan as scan_for_identifiers
 from utinix.shield.internal.tier0 import mask_text
 from utinix.shield.internal.topic_rails import TopicRail, TopicRailRegistry
 from utinix.shield.ports import (
@@ -190,3 +192,16 @@ class Shield:
             if not v.blocked
         )
         return PassageScan(tuple(verdicts), kept)
+
+
+__all__ = [
+    "FileTarget",
+    "SeedSet",
+    "Shield",
+    "ShieldPorts",
+    "TargetReport",
+    "Tier0Masker",
+    "mask",
+    "mask_with_report",
+    "scan_for_identifiers",
+]

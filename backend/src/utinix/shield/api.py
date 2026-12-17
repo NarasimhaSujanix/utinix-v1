@@ -62,6 +62,7 @@ from utinix.shield.internal.prepare import PreparedInput, guess_language, prepar
 from utinix.shield.internal.seeded_scan import FileTarget, SeedSet, TargetReport
 from utinix.shield.internal.seeded_scan import scan as scan_for_identifiers
 from utinix.shield.internal.tier0 import mask_text
+from utinix.shield.internal.tool_rails import ToolPermissionRail
 from utinix.shield.internal.topic_rails import TopicRail, TopicRailRegistry
 from utinix.shield.ports import (
     ClaimVerifier,
@@ -78,6 +79,7 @@ from utinix.shield.ports import (
     RailUnavailable,
     Stage,
     TextScorer,
+    ToolCall,
     ToolOutputRequest,
     TopicJudge,
     Verdict,
@@ -171,7 +173,12 @@ class Shield:
     def checks(self) -> list[tuple[CheckInfo, RailMode]]:
         """The console's checks with their current mode: ENFORCE if any of the check's rails
         enforces, SHADOW ("Monitor") if any records, OFF if none runs (e.g. no model wired)."""
-        rails = [*self.input_rails(), *self.output_rails(), *self.passage_rails()]
+        rails = [
+            *self.input_rails(),
+            *self.output_rails(),
+            *self.passage_rails(),
+            *self.tool_rails(),
+        ]
         modes = {r.name: self._modes.get(r.name, r.default_mode) for r in rails}
         modes |= {"tier0": RailMode.ENFORCE, "pii_out": modes.get("pii_out", RailMode.ENFORCE)}
         out: list[tuple[CheckInfo, RailMode]] = []
@@ -265,6 +272,13 @@ class Shield:
             if not v.blocked
         )
         return PassageScan(tuple(verdicts), kept)
+
+    def tool_rails(self) -> list[Rail[ToolCall]]:
+        return [ToolPermissionRail()]
+
+    async def check_tool_call(self, call: ToolCall) -> Verdict:
+        """Check a tool call before it runs: ``REQUIRE_APPROVAL`` pauses it for approval."""
+        return await self._run(Stage.TOOL_CALL).run(call.context, self.tool_rails(), call)
 
 
 __all__ = [

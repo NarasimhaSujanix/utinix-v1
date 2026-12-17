@@ -95,6 +95,7 @@ DECISION_LABEL: Mapping[Outcome, str] = MappingProxyType(
         Outcome.REDACT: "Redact",
         Outcome.FLAG: "Flag",
         Outcome.RETRY: "Retry",
+        Outcome.APPROVAL: "Require approval",
         Outcome.HANDOVER: "Hand over",
         Outcome.BLOCK: "Block",
     }
@@ -122,6 +123,12 @@ _REASONS = {
     "json_missing_keys": "Required field missing",
     "sms_too_long": "Too long for an SMS",
     "no_rails": "No topic rails set for this assistant",
+    "forbidden_tool": "Tool could touch OT, SCADA or supply; refused (I-7)",
+    "beyond_rights": "Tool is beyond the user's rights",
+    "read_allowed": "Read within the user's rights",
+    "write_needs_approval": "Write held for the user's approval",
+    "bulk_not_covered": "Bulk action held: approval does not cover every record",
+    "write_approved": "Write approved",
 }
 _FRACTION = re.compile(r"(removed_)?unsupported:(\d+)/(\d+)")
 

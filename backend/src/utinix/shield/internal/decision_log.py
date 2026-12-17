@@ -25,12 +25,14 @@ _STAGE: dict[Stage, LogStage] = {
     Stage.INPUT: "pre_model",
     Stage.OUTPUT: "post_model",
     Stage.TOOL_OUTPUT: "tool_output",
+    Stage.TOOL_CALL: "tool_output",  # no tool_call stage in the table yet; rule tells them apart
 }
 _ACTION: dict[Outcome, Action] = {
     Outcome.PASS: "log",
     Outcome.REDACT: "mask",
     Outcome.FLAG: "flag",
     Outcome.RETRY: "flag",
+    Outcome.APPROVAL: "flag",
     Outcome.HANDOVER: "flag",
     Outcome.BLOCK: "block",
 }

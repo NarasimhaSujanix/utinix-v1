@@ -61,6 +61,7 @@ class Stage(StrEnum):
     INPUT = "input"
     OUTPUT = "output"
     TOOL_OUTPUT = "tool_output"
+    TOOL_CALL = "tool_call"
 
 
 class Outcome(StrEnum):
@@ -70,6 +71,7 @@ class Outcome(StrEnum):
     REDACT = "redact"
     FLAG = "flag"
     RETRY = "retry"
+    APPROVAL = "require_approval"  # pause until the user (or an approver) approves
     HANDOVER = "handover"
     BLOCK = "block"
 
@@ -284,6 +286,20 @@ class EntityDetector(Protocol):
     Cortex). It only ever receives text already masked by the Tier-0 rules."""
 
     async def detect(self, text: str) -> Sequence[EntitySpan]: ...
+
+
+@dataclass(frozen=True, slots=True)
+class ToolCall:
+    """A tool call the model wants to make. ``granted_tools`` comes from the verified session
+    (Keystone, I-2); ``approval_id`` names an approved ActionRequest (I-8), checked by its owner."""
+
+    context: CheckContext
+    tool: str
+    writes: bool
+    granted_tools: frozenset[str]
+    items: int = 1  # records the call touches; more than 1 is a bulk action
+    approval_id: str | None = None
+    approved_items: int = 0
 
 
 class RailUnavailable(Exception):

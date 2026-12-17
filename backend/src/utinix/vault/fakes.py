@@ -21,9 +21,11 @@ from utinix.vault.ports import (
     LINK_SECONDS_MAX,
     MIME,
     RRF_K,
+    SCAN_ENGINE,
     SHA256,
     AssistantReply,
     AuditEvent,
+    BlockReason,
     ChatSummary,
     CleanBucket,
     CollectionRef,
@@ -471,6 +473,7 @@ class FakeObjectStore:
     buckets: dict[UUID, str] = field(default_factory=lambda: {})
     status: dict[UUID, str] = field(default_factory=lambda: {})
     holds: set[UUID] = field(default_factory=set[UUID])
+    reasons: dict[UUID, BlockReason | None] = field(default_factory=lambda: {})
 
     async def put(self, data: bytes, *, mime: str, privacy_class: PrivacyClass) -> UUID:
         if not MIME.fullmatch(mime):
@@ -493,12 +496,23 @@ class FakeObjectStore:
             raise LookupError("no such object") from None
 
     async def record_verdict(
-        self, object_id: UUID, verdict: ScanVerdict, *, move_to: CleanBucket
+        self,
+        object_id: UUID,
+        verdict: ScanVerdict,
+        *,
+        move_to: CleanBucket,
+        engine: str,
+        reason: BlockReason | None = None,
     ) -> None:
+        if not SCAN_ENGINE.fullmatch(engine):
+            raise ValueError("engine must name the scanner and signature version")
+        if (verdict == "blocked") != (reason is not None):
+            raise ValueError("a block needs a reason; a clean verdict has none")
         await self.get(object_id)
         if self.status[object_id] != "pending":
             raise ValueError("a scan verdict is final")
         self.status[object_id] = verdict
+        self.reasons[object_id] = reason
         if verdict == "clean":
             self.buckets[object_id] = move_to
 

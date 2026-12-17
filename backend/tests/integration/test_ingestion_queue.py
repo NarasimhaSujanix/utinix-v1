@@ -53,8 +53,9 @@ def seed_job(conn: Connection) -> tuple[uuid.UUID, uuid.UUID]:
     )  # fmt: skip
     obj = conn.execute(
         text("INSERT INTO storage.stored_object (org_id, bucket, object_key, sha256, size_bytes, "
-             "sniffed_mime, scan_status, scanned_at, privacy_class) VALUES (:o, 'ut-documents', "
-             ":k, :s, 1, 'application/pdf', 'clean', now(), 'ORG') RETURNING id"),
+             "sniffed_mime, scan_status, scanned_at, scan_engine, privacy_class) "
+             "VALUES (:o, 'ut-documents', :k, :s, 1, 'application/pdf', 'clean', now(), "
+             "'clamav:1.4', 'ORG') RETURNING id"),
         {"o": ORG, "s": sha, "k": f"sha256/{sha[:2]}/{sha[2:4]}/{sha}"},
     ).scalar_one()  # fmt: skip
     job = conn.execute(

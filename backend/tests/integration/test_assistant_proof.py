@@ -41,8 +41,9 @@ def seed(conn: Connection, passed: bool) -> tuple[uuid.UUID, uuid.UUID]:
     """Assistant + version + test set + eval run + release check; returns (version, check)."""
     sha = hashlib.sha256(uuid.uuid4().bytes).hexdigest()
     obj = scalar(conn, "INSERT INTO storage.stored_object (org_id, bucket, object_key, sha256, "
-        "size_bytes, sniffed_mime, scan_status, scanned_at, privacy_class) VALUES (:o, "
-        "'ut-artifacts', :k, :s, 1, 'application/json', 'clean', now(), 'ORG') RETURNING id",
+        "size_bytes, sniffed_mime, scan_status, scanned_at, scan_engine, privacy_class) "
+        "VALUES (:o, 'ut-artifacts', :k, :s, 1, 'application/json', 'clean', now(), "
+        "'clamav:1.4', 'ORG') RETURNING id",
         o=ORG, s=sha, k=f"sha256/{sha[:2]}/{sha[2:4]}/{sha}")  # fmt: skip
     act(conn, "utinix_api", OWNER, ["assistant_owner"])
     assistant = scalar(conn, "INSERT INTO assistant.assistant (org_id, slug, name, owner_user_id) "

@@ -478,6 +478,10 @@ class ObjectStore(Protocol):
 
 
 ScanVerdict = Literal["clean", "blocked"]
+BlockReason = Literal[
+    "malware", "active_content", "encrypted", "unsupported_type", "corrupt", "too_large", "policy"
+]
+SCAN_ENGINE = re.compile(r"[A-Za-z0-9._:/+-]{1,64}")
 CleanBucket = Literal["ut-documents", "ut-derived", "ut-user-files", "ut-artifacts"]
 LINK_SECONDS_MAX = 300  # ADR 0014: a download link lives at most 5 minutes
 
@@ -493,9 +497,17 @@ class ObjectLifecycle(Protocol):
     """
 
     async def record_verdict(
-        self, object_id: UUID, verdict: ScanVerdict, *, move_to: CleanBucket
+        self,
+        object_id: UUID,
+        verdict: ScanVerdict,
+        *,
+        move_to: CleanBucket,
+        engine: str,
+        reason: BlockReason | None = None,
     ) -> None:
-        """Clean: copy to `move_to` and leave quarantine. Blocked: stays in quarantine. Final."""
+        """Clean: copy to `move_to` and leave quarantine. Blocked: stays in quarantine, with a
+        `reason` (required for a block, refused for clean). `engine` names the scanner and
+        signature version, e.g. `clamav:1.4/27512`. Final."""
         ...
 
     async def release(self, object_id: UUID) -> bool:

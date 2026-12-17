@@ -73,7 +73,7 @@ def test_worker_marks_clean_and_the_verdict_is_final(conn: Connection) -> None:
     conn.execute(
         text(
             "UPDATE storage.stored_object SET scan_status = 'clean', scanned_at = now(), "
-            "bucket = 'ut-documents' WHERE id = :i"
+            "scan_engine = 'clamav:1.4/27512', bucket = 'ut-documents' WHERE id = :i"
         ),
         {"i": obj},
     )
@@ -165,3 +165,72 @@ def test_shared_bytes_are_kept_while_any_org_uses_or_holds_them(conn: Connection
     )
     act_as(conn, "utinix_worker", ORG_B)
     assert releasable() is True
+
+
+# Migration 0014: one row per owner, explained verdicts, no undelete.
+
+
+def insert(conn: Connection, sha: str, owner: uuid.UUID | None, privacy: str = "ORG") -> None:
+    conn.execute(
+        text(
+            "INSERT INTO storage.stored_object (org_id, bucket, object_key, sha256, size_bytes, "
+            "sniffed_mime, privacy_class, owner_kind, owner_id) VALUES (:o, 'ut-quarantine', :k, "
+            ":s, 10, 'application/pdf', :p, :ok, :oi)"
+        ),
+        {"o": ORG_A, "k": f"sha256/{sha[:2]}/{sha[2:4]}/{sha}", "s": sha, "p": privacy,
+         "ok": "message" if owner else None, "oi": owner},
+    )  # fmt: skip
+
+
+def test_one_live_row_per_owner_privacy_and_content(conn: Connection) -> None:
+    sha = hashlib.sha256(uuid.uuid4().bytes).hexdigest()
+    chat_a, chat_b = uuid.uuid4(), uuid.uuid4()
+    insert(conn, sha, chat_a)
+    insert(conn, sha, chat_b)  # another chat: its own row, same bytes
+    insert(conn, sha, chat_a, privacy="PER")  # another privacy class: its own row
+    insert(conn, sha, None)
+    for owner in (chat_a, None):  # NULL owners count as the same owner
+        with pytest.raises(IntegrityError, match="one_per_owner"), conn.begin_nested():
+            insert(conn, sha, owner)
+
+
+def test_a_released_row_cannot_be_restored(conn: Connection) -> None:
+    obj = upload(conn, ORG_A)
+    conn.execute(
+        text("UPDATE storage.stored_object SET deleted_at = now() WHERE id = :i"), {"i": obj}
+    )
+    with pytest.raises(DBAPIError, match="cannot be restored"):
+        conn.execute(
+            text("UPDATE storage.stored_object SET deleted_at = NULL WHERE id = :i"), {"i": obj}
+        )
+
+
+def test_a_verdict_names_its_engine_and_a_block_its_reason(conn: Connection) -> None:
+    obj = upload(conn, ORG_A)
+    act_as(conn, "utinix_worker", ORG_A, ["scanner"])
+    verdict = (
+        "UPDATE storage.stored_object SET scan_status = 'blocked', scanned_at = now(), "
+        "scan_engine = :e, scan_reason = :r WHERE id = :i"
+    )
+    for engine, reason in (
+        (None, "malware"),  # no engine
+        ("clamav:1.4/27512", None),  # a block without a reason
+        ("clamav:1.4/27512", "looked odd"),  # not a known reason
+    ):
+        with pytest.raises(IntegrityError), conn.begin_nested():
+            conn.execute(text(verdict), {"i": obj, "e": engine, "r": reason})
+    conn.execute(text(verdict), {"i": obj, "e": "clamav:1.4/27512", "r": "encrypted"})
+    with pytest.raises(DBAPIError, match="verdict is final"):
+        conn.execute(
+            text("UPDATE storage.stored_object SET scan_reason = 'policy' WHERE id = :i"),
+            {"i": obj},
+        )
+
+
+def test_only_the_scanner_explains_a_verdict(conn: Connection) -> None:
+    obj = upload(conn, ORG_A)
+    act_as(conn, "utinix_worker", ORG_A)
+    with pytest.raises(DBAPIError, match="only the scanner"):
+        conn.execute(
+            text("UPDATE storage.stored_object SET scan_engine = 'x' WHERE id = :i"), {"i": obj}
+        )

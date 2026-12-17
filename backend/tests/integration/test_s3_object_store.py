@@ -28,6 +28,8 @@ from utinix.vault.api import (
 )
 from utinix.vault.internal.objects import LocalObjectStore, s3_client
 
+ENGINE = "clamav:1.4/27512"
+
 pytestmark = pytest.mark.integration
 
 SEAWEEDFS_IMAGE: Final = "chrislusf/seaweedfs:4.58"  # Apache-2.0
@@ -174,14 +176,16 @@ async def test_clean_verdict_moves_out_of_quarantine_and_only_the_scanner_may(
     )
     plain_worker = create_s3_object_store(worker_engine, org_id, **seaweed)
     with pytest.raises(DBAPIError, match="only the scanner"):
-        await plain_worker.record_verdict(object_id, "clean", move_to="ut-documents")
+        await plain_worker.record_verdict(object_id, "clean", move_to="ut-documents", engine=ENGINE)
     scanner = create_s3_object_store(worker_engine, org_id, roles=("scanner",), **seaweed)
-    await scanner.record_verdict(object_id, "clean", move_to="ut-documents")
+    await scanner.record_verdict(object_id, "clean", move_to="ut-documents", engine=ENGINE)
     assert exists(client, "ut-documents", key_of(data))
     assert not exists(client, "ut-quarantine", key_of(data))
     assert await scanner.get(object_id) == data
     with pytest.raises(ValueError, match="final"):
-        await scanner.record_verdict(object_id, "blocked", move_to="ut-documents")
+        await scanner.record_verdict(
+            object_id, "blocked", move_to="ut-documents", engine=ENGINE, reason="malware"
+        )
 
 
 async def test_blocked_stays_in_quarantine_and_gets_no_link(
@@ -191,7 +195,9 @@ async def test_blocked_stays_in_quarantine_and_gets_no_link(
     api = create_s3_object_store(api_engine, org_id, **seaweed)
     object_id = await api.put(data, mime="text/plain", privacy_class="ORG")
     scanner = create_s3_object_store(worker_engine, org_id, roles=("scanner",), **seaweed)
-    await scanner.record_verdict(object_id, "blocked", move_to="ut-documents")
+    await scanner.record_verdict(
+        object_id, "blocked", move_to="ut-documents", engine=ENGINE, reason="malware"
+    )
     assert exists(client, "ut-quarantine", key_of(data))
     assert not exists(client, "ut-documents", key_of(data))
     assert await api.download_link(object_id) is None
@@ -208,7 +214,7 @@ async def test_links_only_for_clean_public_or_org_files(
     personal = await api.put(b"PER file " + secrets.token_bytes(8), mime="text/plain",
                              privacy_class="PER")  # fmt: skip
     for object_id in (org_file, personal):
-        await scanner.record_verdict(object_id, "clean", move_to="ut-user-files")
+        await scanner.record_verdict(object_id, "clean", move_to="ut-user-files", engine=ENGINE)
     link = await api.download_link(org_file, seconds=60)
     assert link is not None
     body, disposition = await asyncio.to_thread(fetch, link)
@@ -265,8 +271,27 @@ async def test_local_store_keeps_the_bytes_a_clean_row_still_needs(
         data, mime="text/plain", privacy_class="ORG"
     )
     scanner = LocalObjectStore(worker_engine, org_id, tmp_path, roles=("scanner",))
-    await scanner.record_verdict(object_id, "clean", move_to="ut-documents")
+    await scanner.record_verdict(object_id, "clean", move_to="ut-documents", engine=ENGINE)
     assert await scanner.get(object_id) == data
     assert await scanner.download_link(object_id) is None  # no links from a folder
     assert await LocalObjectStore(worker_engine, org_id, tmp_path).release(object_id) is True
     assert not (tmp_path / key_of(data)).exists()
+
+
+async def test_a_block_needs_a_known_reason_and_an_engine(
+    api_engine: AsyncEngine, worker_engine: AsyncEngine, seaweed: dict[str, str]
+) -> None:
+    org_id = uuid.uuid4()
+    object_id = await create_s3_object_store(api_engine, org_id, **seaweed).put(
+        b"locked.pdf " + secrets.token_bytes(8), mime="application/pdf", privacy_class="ORG"
+    )
+    scanner = create_s3_object_store(worker_engine, org_id, roles=("scanner",), **seaweed)
+    with pytest.raises(ValueError, match="reason"):
+        await scanner.record_verdict(object_id, "blocked", move_to="ut-documents", engine=ENGINE)
+    with pytest.raises(ValueError, match="engine"):
+        await scanner.record_verdict(
+            object_id, "blocked", move_to="ut-documents", engine="clam av", reason="encrypted"
+        )
+    await scanner.record_verdict(
+        object_id, "blocked", move_to="ut-documents", engine=ENGINE, reason="encrypted"
+    )

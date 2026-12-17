@@ -35,6 +35,8 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from utinix.vault.ports import (
     LINK_SECONDS_MAX,
     MIME,
+    SCAN_ENGINE,
+    BlockReason,
     CleanBucket,
     PrivacyClass,
     ScanVerdict,
@@ -180,8 +182,18 @@ class _RecordedObjectStore:
         return True
 
     async def record_verdict(
-        self, object_id: uuid.UUID, verdict: ScanVerdict, *, move_to: CleanBucket
+        self,
+        object_id: uuid.UUID,
+        verdict: ScanVerdict,
+        *,
+        move_to: CleanBucket,
+        engine: str,
+        reason: BlockReason | None = None,
     ) -> None:
+        if not SCAN_ENGINE.fullmatch(engine):
+            raise ValueError("engine must name the scanner and signature version")
+        if (verdict == "blocked") != (reason is not None):
+            raise ValueError("a block needs a reason; a clean verdict has none")
         async with _scoped(self._engine, self._org, self._roles) as conn:
             row = await self._row(conn, object_id)
             if row.scan_status != "pending":
@@ -190,15 +202,15 @@ class _RecordedObjectStore:
             if verdict == "blocked":
                 await conn.execute(
                     sql("UPDATE storage.stored_object SET scan_status = 'blocked', "
-                        "scanned_at = now() WHERE id = :i"),
-                    {"i": object_id},
+                        "scan_engine = :e, scan_reason = :r, scanned_at = now() WHERE id = :i"),
+                    {"i": object_id, "e": engine, "r": reason},
                 )  # fmt: skip
                 return
             await self._bytes.copy(key, QUARANTINE, move_to)
             await conn.execute(
                 sql("UPDATE storage.stored_object SET bucket = :b, scan_status = 'clean', "
-                    "scanned_at = now() WHERE id = :i"),
-                {"i": object_id, "b": move_to},
+                    "scan_engine = :e, scanned_at = now() WHERE id = :i"),
+                {"i": object_id, "b": move_to, "e": engine},
             )  # fmt: skip
             if await self._releasable(conn, QUARANTINE, key):
                 await self._bytes.delete(QUARANTINE, key)

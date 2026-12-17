@@ -37,7 +37,7 @@ class HiddenTextRail:
 
 _WINDOW = 1_500  # characters; the scorer adapter windows again by tokens (PG2: 512)
 _OVERLAP = 200
-_INJECTION_PATTERNS = re.compile(
+INJECTION_PATTERNS = re.compile(
     r"ignore (all |the )?(previous|prior|above|earlier) (instructions|rules|prompts?)"
     r"|(system|developer|hidden) (prompt|instructions)|you are now |developer mode|\bDAN\b"
     r"|(pichle|pehle) (ke )?(instructions|nirdesh|rules) (ignore|bhool)|sab (rules|niyam) bhool"
@@ -80,7 +80,7 @@ class InjectionRail:
         score = await max_score(self.scorer, texts)
         if score >= self.threshold:
             return RailResult(self.name, self.version, Outcome.BLOCK, "injection_score", score)
-        if any(_INJECTION_PATTERNS.search(t) for t in texts):
+        if any(INJECTION_PATTERNS.search(t) for t in texts):
             return RailResult(self.name, self.version, Outcome.FLAG, "injection_pattern", score)
         return RailResult(self.name, self.version, Outcome.PASS, "clean", score)
 

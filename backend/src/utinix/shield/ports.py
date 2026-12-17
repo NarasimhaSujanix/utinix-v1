@@ -221,6 +221,30 @@ class ClaimVerifier(Protocol):
     async def support(self, claim: str, evidence: Sequence[str]) -> float: ...
 
 
+@dataclass(frozen=True, slots=True)
+class Passage:
+    """A retrieved passage or tool result, before the model sees it."""
+
+    doc_id: str
+    collection: str
+    text: str = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class ToolOutputRequest:
+    context: CheckContext
+    passages: tuple[Passage, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class PassageScan:
+    """One verdict per passage, in order, and the passages to give the model: blocked ones are
+    dropped and the rest carry their cleaned text."""
+
+    verdicts: tuple[Verdict, ...]
+    kept: tuple[Passage, ...] = field(repr=False)
+
+
 class RailUnavailable(Exception):
     """Raised by a scorer adapter when its model cannot answer. The rail's fail mode decides."""
 

@@ -5,8 +5,9 @@ Owner: Shield + Proof (Kartick).
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 from utinix.contracts.text import MaskedText
 from utinix.shield.internal.engine import Rail, StageRun
@@ -23,6 +24,13 @@ from utinix.shield.internal.output_rails import (
     PiiOutRail,
     PreparedOutput,
 )
+from utinix.shield.internal.passage_scan import (
+    AiDirectedTextRail,
+    IndirectInjectionRail,
+    PreparedPassage,
+    prepare_passage,
+    visible,
+)
 from utinix.shield.internal.prepare import PreparedInput, guess_language, prepare
 from utinix.shield.internal.tier0 import mask_text
 from utinix.shield.internal.topic_rails import TopicRail, TopicRailRegistry
@@ -34,9 +42,11 @@ from utinix.shield.ports import (
     LanguageIdentifier,
     MaskReport,
     OutputRequest,
+    PassageScan,
     RailMode,
     Stage,
     TextScorer,
+    ToolOutputRequest,
     TopicJudge,
     Verdict,
 )
@@ -76,6 +86,9 @@ class ShieldPorts:
     topic_judge: TopicJudge | None = None  # AD-SF-07, a later-phase feature: OFF by default
     output_safety: TextScorer | None = None  # Granite Guardian 4.1, log-only first
     claim_verifier: ClaimVerifier | None = None  # MiniCheck; without it only numbers are checked
+    indirect_injection: TextScorer | None = None  # PG2-86M on passages
+    indirect_second_opinion: TextScorer | None = None  # a second classifier; disagreement flags
+    passage_thresholds: Mapping[str, float] = field(default_factory=dict[str, float])
 
 
 class Shield:
@@ -142,3 +155,29 @@ class Shield:
         verdict = await self._run(Stage.OUTPUT).run(request.context, self.output_rails(), item)
         text = verdict.text or masked.text.value  # a rail's rewrite starts from the masked text
         return replace(verdict, text=None if verdict.blocked else text)
+
+    def passage_rails(self) -> list[Rail[PreparedPassage]]:
+        """Rails run on each retrieved passage or tool result."""
+        ports = self._ports
+        rails: list[Rail[PreparedPassage]] = [AiDirectedTextRail()]
+        if ports.indirect_injection:
+            rails.append(
+                IndirectInjectionRail(
+                    ports.indirect_injection,
+                    ports.indirect_second_opinion,
+                    ports.passage_thresholds,
+                )
+            )
+        return rails
+
+    async def check_tool_output(self, request: ToolOutputRequest) -> PassageScan:
+        """Scan passages before the model reads them; blocked passages are dropped."""
+        run, rails = self._run(Stage.TOOL_OUTPUT), self.passage_rails()
+        items = [prepare_passage(p) for p in request.passages]
+        verdicts = await asyncio.gather(*(run.run(request.context, rails, i) for i in items))
+        kept = tuple(
+            replace(p, text=v.text if v.text is not None else visible(p.text))
+            for p, v in zip(request.passages, verdicts, strict=True)
+            if not v.blocked
+        )
+        return PassageScan(tuple(verdicts), kept)

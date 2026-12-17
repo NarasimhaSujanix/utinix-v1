@@ -15,6 +15,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Protocol
+from urllib.parse import urlsplit
 from uuid import UUID
 
 
@@ -39,7 +40,7 @@ class KeystoneConfig:
 
     issuer: str
     client_id: str
-    redirect_uri: str
+    redirect_uri: str  # the default callback, used when the request's origin is not listed
     org_id: UUID
     state_key: bytes  # signs the short-lived login-state cookie; random per deployment
     session_ttl: timedelta = timedelta(hours=8)
@@ -47,6 +48,24 @@ class KeystoneConfig:
     subject_claim: str = "sub"
     groups_claim: str = "groups"
     scopes: tuple[str, ...] = ("openid", "profile", "email")
+    # Callbacks on other origins this API is reached through (a LAN proxy per web app). The
+    # provider must allow each one; a sign-in comes back to the origin it started on.
+    redirect_uris: tuple[str, ...] = ()
+
+    def redirect_for(self, host: str | None) -> str:
+        """The callback on the origin the browser used, if it is allowed; else the default.
+
+        `host` is the request's Host header. It only chooses among configured URLs, so a forged
+        header can at worst send the sign-in to another of this API's own callbacks.
+        """
+        if host:
+            for uri in (self.redirect_uri, *self.redirect_uris):
+                if urlsplit(uri).netloc == host.lower():
+                    return uri
+        return self.redirect_uri
+
+    def allows_redirect(self, uri: str) -> bool:
+        return uri in (self.redirect_uri, *self.redirect_uris)
 
     def __post_init__(self) -> None:
         if len(self.state_key) < 32:

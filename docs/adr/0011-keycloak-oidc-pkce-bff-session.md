@@ -71,6 +71,11 @@ Keycloak brokers sign-in; the API is a backend-for-frontend.
 - The web apps must send `X-CSRF-Token` on mutations and handle 401 by going to `/auth/login`.
 - Signing out ends the Utinix session; the Keycloak session ends only if the page follows the
   returned `logout_url`.
+- One API may be reached on several origins (in P0 dev, a LAN proxy gives each web app its own
+  HTTPS origin). `UTINIX_OIDC_REDIRECT_URI` lists one callback per origin; the sign-in uses the
+  one whose host matches the request's Host header (else the first), seals it in the login
+  cookie and repeats it in the code exchange. Keycloak's browser-facing address is the LAN
+  proxy; the API reaches it there over TLS on the same host, trusting the proxy's local CA.
 - Dev Keycloak (`cli/utinix keystone up`) is a disposable container: `up` rebuilds the realm,
   client and test users every time. MFA and FIDO2 for admins (AD-SH-01) are Keycloak realm
   policy, to be set when the utility's directory is connected.

@@ -76,19 +76,22 @@ class Keystone:
         self._sessions = sessions
         self._clock = clock
 
-    async def begin_sign_in(self, return_to: str | None) -> SignInStart:
+    async def begin_sign_in(self, return_to: str | None, host: str | None = None) -> SignInStart:
+        """Start a sign-in that comes back to the origin in `host` (the Host header), if allowed."""
+        redirect_uri = self.config.redirect_for(host)
         login = LoginState(
             state=new_secret(),
             nonce=new_secret(),
             verifier=new_secret(),
             return_to=safe_return_to(return_to),
             issued_at=int(self._clock()),
+            redirect_uri=redirect_uri,
         )
         query = urllib.parse.urlencode(
             {
                 "response_type": "code",
                 "client_id": self.config.client_id,
-                "redirect_uri": self.config.redirect_uri,
+                "redirect_uri": redirect_uri,
                 "scope": " ".join(self.config.scopes),
                 "state": login.state,
                 "nonce": login.nonce,
@@ -110,9 +113,11 @@ class Keystone:
             raise SignInError("state_mismatch")
         if not code:
             raise SignInError("code_missing")
+        if not self.config.allows_redirect(login.redirect_uri):
+            raise SignInError("login_state_invalid")
         try:
             id_token = await self._oidc.exchange_code(
-                code=code, verifier=login.verifier, redirect_uri=self.config.redirect_uri
+                code=code, verifier=login.verifier, redirect_uri=login.redirect_uri
             )
         except PermissionError:
             raise SignInError("code_refused") from None

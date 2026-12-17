@@ -72,10 +72,14 @@ def keystone_config_from_env(env: Mapping[str, str]) -> KeystoneConfig | None:
     if missing:
         raise ValueError(f"UTINIX_OIDC_ISSUER is set but {', '.join(missing)} is not")
     key = env.get("UTINIX_STATE_KEY")
+    # One callback, or several separated by commas (the first is the default; the others are
+    # the same API reached through a LAN proxy, one per web app's origin).
+    redirects = [u.strip() for u in env["UTINIX_OIDC_REDIRECT_URI"].split(",") if u.strip()]
     return KeystoneConfig(
         issuer=issuer.rstrip("/"),
         client_id=env["UTINIX_OIDC_CLIENT_ID"],
-        redirect_uri=env["UTINIX_OIDC_REDIRECT_URI"],
+        redirect_uri=redirects[0],
+        redirect_uris=tuple(redirects[1:]),
         org_id=uuid.UUID(env["UTINIX_ORG_ID"]),
         state_key=bytes.fromhex(key) if key else secrets.token_bytes(32),
         session_ttl=timedelta(minutes=int(env.get("UTINIX_SESSION_TTL_MINUTES", "480"))),

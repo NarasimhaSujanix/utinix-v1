@@ -33,7 +33,7 @@ class FakeOidcProvider:
     client_id: str
     users: dict[str, dict[str, object]] = field(default_factory=lambda: {})
     next_user: str = ""
-    _codes: dict[str, tuple[str, str, str]] = field(default_factory=lambda: {})
+    _codes: dict[str, tuple[str, str, str, str]] = field(default_factory=lambda: {})
     exchanged: list[str] = field(default_factory=lambda: [])
 
     async def authorization_endpoint(self) -> str:
@@ -49,16 +49,22 @@ class FakeOidcProvider:
         if query.get("code_challenge_method") != "S256":
             raise ValueError("PKCE S256 is required")
         code = f"code-{len(self._codes)}"
-        self._codes[code] = (self.next_user, query["code_challenge"], query["nonce"])
+        self._codes[code] = (
+            self.next_user,
+            query["code_challenge"],
+            query["nonce"],
+            query["redirect_uri"],
+        )
         return code, query["state"]
 
     async def exchange_code(self, *, code: str, verifier: str, redirect_uri: str) -> str:
-        del redirect_uri
         from utinix.keystone.internal.oidc import pkce_challenge  # noqa: PLC0415
 
-        user, challenge, nonce = self._codes.pop(code)
+        user, challenge, nonce, sent_to = self._codes.pop(code)
         if pkce_challenge(verifier) != challenge:
             raise PermissionError("PKCE verifier does not match")
+        if redirect_uri != sent_to:  # as a provider does (RFC 6749 4.1.3)
+            raise PermissionError("redirect_uri does not match the authorization request")
         self.exchanged.append(code)
         now = int(time.time())
         return unsigned_id_token(

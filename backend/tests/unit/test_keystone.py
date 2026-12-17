@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import time
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlparse
 
@@ -26,6 +27,7 @@ from utinix.keystone.internal.oidc import (
     verify_id_token,
 )
 from utinix.vault.fakes import FakeSessionStore
+from utinix_server.main import keystone_config_from_env
 
 ORG = uuid.UUID("0b3db4f6-2afe-503f-bb1f-37e7ecd948d9")
 ISSUER = "http://idp.test/realms/utinix"
@@ -264,7 +266,9 @@ async def test_a_provider_error_is_not_echoed() -> None:
 
 
 def test_a_tampered_or_old_login_cookie_is_refused() -> None:
-    sealed = LoginState("s", "n", "v", "/", int(time.time())).seal(CONFIG.state_key)
+    sealed = LoginState("s", "n", "v", "/", int(time.time()), CONFIG.redirect_uri).seal(
+        CONFIG.state_key
+    )
     body, mac = sealed.split(".")
     with pytest.raises(SignInError, match="login_state_invalid"):
         LoginState.open(f"{body}x.{mac}", CONFIG.state_key)
@@ -361,3 +365,66 @@ def test_config_refuses_a_short_state_key_and_a_bad_timeout() -> None:
             ISSUER, CLIENT, "https://t/cb", ORG, state_key=b"s" * 32,
             idle_timeout=timedelta(hours=9),
         )  # fmt: skip
+
+
+# --- one API behind several origins (the LAN proxy gives each web app its own) ----------------
+LAN_ADMIN = "https://192.168.0.127:5444/auth/callback"
+LAN_CONFIG = replace(CONFIG, redirect_uris=("https://192.168.0.127:8443/auth/callback", LAN_ADMIN))
+
+
+@pytest.mark.parametrize(
+    ("host", "expected"),
+    [
+        ("192.168.0.127:5444", LAN_ADMIN),
+        ("192.168.0.127:8443", "https://192.168.0.127:8443/auth/callback"),
+        ("testserver", CONFIG.redirect_uri),
+        ("evil.test", CONFIG.redirect_uri),
+        (None, CONFIG.redirect_uri),
+    ],
+)
+def test_the_callback_follows_the_origin_only_among_configured_ones(
+    host: str | None, expected: str
+) -> None:
+    assert LAN_CONFIG.redirect_for(host) == expected
+
+
+async def test_a_sign_in_started_on_a_lan_origin_comes_back_to_it_and_completes() -> None:
+    provider = FakeOidcProvider(ISSUER, CLIENT, users=USERS, next_user="hr-staff")
+    store = FakeSessionStore(known_groups=KNOWN)
+    keystone = Keystone(LAN_CONFIG, provider, store)
+    transport = httpx.ASGITransport(app=create_app(keystone=keystone))
+    async with httpx.AsyncClient(
+        transport=transport, base_url="https://192.168.0.127:5444"
+    ) as http:
+        start = await http.get("/auth/login", params={"return_to": "/ingestion"})
+        sent = parse_qs(urlparse(start.headers["location"]).query)
+        assert sent["redirect_uri"] == [LAN_ADMIN]
+        code, state = provider.authorize(start.headers["location"])
+        done = await http.get("/auth/callback", params={"code": code, "state": state})
+    assert done.status_code == 200
+    assert "/ingestion" in done.text
+    assert SESSION_COOKIE in done.headers.get("set-cookie", "")
+
+
+async def test_a_login_cookie_naming_an_unlisted_callback_is_refused() -> None:
+    provider, _, keystone = setup()
+    provider.next_user = "hr-staff"
+    sealed = LoginState("s", "n", "v", "/", int(time.time()), "https://evil.test/cb").seal(
+        CONFIG.state_key
+    )
+    with pytest.raises(SignInError, match="login_state_invalid"):
+        await keystone.complete_sign_in(code="c", state="s", login_cookie=sealed)
+
+
+def test_several_redirect_uris_come_from_one_comma_separated_setting() -> None:
+    config = keystone_config_from_env(
+        {
+            "UTINIX_OIDC_ISSUER": ISSUER,
+            "UTINIX_OIDC_CLIENT_ID": CLIENT,
+            "UTINIX_OIDC_REDIRECT_URI": f"http://127.0.0.1:8000/auth/callback, {LAN_ADMIN}",
+            "UTINIX_ORG_ID": str(ORG),
+        }
+    )
+    assert config is not None
+    assert config.redirect_uri == "http://127.0.0.1:8000/auth/callback"
+    assert config.redirect_uris == (LAN_ADMIN,)

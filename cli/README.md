@@ -58,7 +58,8 @@ time the console starts and only the console's own page knows.
 | `console start\|stop\|restart\|status\|open\|logs` | this page |
 | `lens start\|stop\|restart\|status\|logs` | the Lens worker: queued files become searchable chunks |
 | `lens add FILE --collection NAME [--family ID] [--wait] [--as USER]` | store a file and queue it (`.md`, `.txt`, `.html`, `.csv`) |
-| `keystone up\|down\|status\|logs` | dev Keycloak (`utinix-keycloak`): realm, client, test users per group |
+| `keystone up\|down\|status\|logs` | the LAN proxy, then dev Keycloak (`utinix-keycloak`): realm, client, test users per group |
+| `lan up\|down\|status\|logs` | `utinix-lan-proxy`: HTTPS on the office LAN for the chat and admin UIs, the API and sign-in |
 | `keystone login USER` | sign in through the real login page and show `/api/v1/me` |
 | `chat ask [--as USER] TEXT` | ask as a test user through the real chat endpoint |
 | `lens jobs [--limit N]` | recent ingestion jobs: state, attempts, chunks, failure code |
@@ -77,19 +78,42 @@ owner (`--as knowledge-owner` by default with Keycloak up, else the dev user). T
 bge-m3 and publishes a new version of the document family. Who may read the chunks is the
 collection's `default_audience`. A file added again to the same `--family` with new content
 supersedes the old version; the same file twice is a no-op. Bad files are quarantined with a
-typed reason (`lens jobs`, `GET /admin/v1/ingestions/quarantine`). Until Shield lands, masking
-is Lens's identifier filter, and there is no PDF or Word extractor yet.
+typed reason (`lens jobs`, `GET /admin/v1/ingestions/quarantine`). Masking is Shield's document
+view: identifiers are masked, a document's names are kept. There is no PDF or Word extractor yet.
 
 ## Signing in (Keystone, dev only)
 
-`keystone up` starts Keycloak on 127.0.0.1:18080 and builds realm `utinix`: the directory groups
+`keystone up` starts the LAN proxy and Keycloak (127.0.0.1:18080, shown to browsers as
+`https://<LAN IP>:18443`) and builds realm `utinix`: the directory groups
 from the dev database, a confidential client `utinix-api` that must use PKCE, and five synthetic
 test users (`keystone status` lists them with their groups). After `chat restart` the API signs
 people in through Keycloak and keeps the session server-side; without Keycloak it falls back to
-the fixed dev user. In a browser, open `http://127.0.0.1:8000/auth/login?return_to=/api/v1/me`.
+the fixed dev user. In a browser on this machine, open
+`http://127.0.0.1:8000/auth/login?return_to=/api/v1/me`.
 From the terminal, `chat ask --as hr-staff ...` and `lens add --as knowledge-owner ...` sign in
 by filling the same login form. Passwords are random, in `$XDG_RUNTIME_DIR/utinix-dev`; the
-admin console is `http://127.0.0.1:18080/admin` (user `admin`).
+Keycloak admin console is `https://<LAN IP>:18443/admin` (user `admin`).
+
+## From another machine on the office LAN (dev only)
+
+`lan up` (also run by `keystone up`) starts `utinix-lan-proxy`, Caddy on the host network, with
+a certificate for the Spark's LAN IP from Caddy's own local CA. `lan status` prints the URLs:
+
+| URL | What |
+|---|---|
+| `https://<LAN IP>:5443` | chat UI; `/api` and `/auth` go to the API |
+| `https://<LAN IP>:5444` | admin UI; `/admin/v1`, `/api` and `/auth` go to the API |
+| `https://<LAN IP>:8443` | the API |
+| `https://<LAN IP>:18443` | Keycloak's login page |
+| `http://<LAN IP>:18889/utinix-dev-ca.crt` | the CA certificate to trust |
+
+HTTPS is needed because the session cookies are `Secure`; on plain http to a LAN address a
+browser drops them and sign-in fails. Install the CA certificate once (system or browser trust
+store) or accept the warning; service workers (the admin console's mocks) need the CA trusted.
+To sign in, open `/auth/login?return_to=/` on the UI's own origin: Keystone sends the browser
+back to the origin it started from (`UTINIX_OIDC_REDIRECT_URI` lists one callback per origin).
+Databases, model servers and the ops console are not exposed. The CA's key stays in
+`~/.local/share/utinix/lan-proxy/data` (mode 600); set `UTINIX_LAN_HOST` if the IP changes.
 
 ## Ports
 
@@ -97,7 +121,9 @@ admin console is `http://127.0.0.1:18080/admin` (user `admin`).
 |---|---|---|
 | 18000 / 18001 / 18002 | reason, embed, rerank (vLLM) | this machine |
 | 8000 | utinix-api | this machine |
-| 18080 | Keycloak (dev sign-in) | this machine |
+| 18080 | Keycloak (dev sign-in) | this machine (LAN through 18443) |
+| 5443 / 5444 / 8443 / 18443 | chat UI / admin UI / API / Keycloak over HTTPS (`lan up`) | office LAN |
+| 18889 | the LAN proxy's CA certificate (`lan up`) | office LAN |
 | 19464 / 19465 | API metrics / bench metrics (during smoke only) | this machine |
 | 13000 | Grafana | office LAN, view only |
 | 19090 / 19093 | Prometheus / Alertmanager | this machine |

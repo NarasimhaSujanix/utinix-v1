@@ -1,6 +1,6 @@
 """Dev-only Keycloak for Keystone on the Spark: one realm, test users per group, CLI sign-in.
 
-    cli/utinix keystone up       start Keycloak (utinix-keycloak, 127.0.0.1:18080), set up the realm
+    cli/utinix keystone up       start the LAN proxy and utinix-keycloak; set up the realm
     cli/utinix keystone down     stop and remove the container (the realm is rebuilt by `up`)
     cli/utinix keystone status   is it up; the test users and their groups
     cli/utinix keystone login U  sign in as test user U through the real login page; show /me
@@ -11,7 +11,11 @@ Keystone uses as the subject, so a sign-in finds the synthetic staff record and 
 
 Test users are synthetic staff. Passwords are random, kept in $XDG_RUNTIME_DIR/utinix-dev
 (tmpfs, mode 600), never printed: the CLI signs in with them by filling the login form, as a
-browser would. Everything here is local; nothing leaves 127.0.0.1.
+browser would.
+
+Keycloak listens on 127.0.0.1:18080 but tells browsers its LAN address (`lan_proxy`, HTTPS), so
+the login page works from any machine on the office LAN. The API reaches it on that address too
+and trusts the proxy's local CA (SSL_CERT_FILE); its token calls stay on the Spark.
 """
 
 from __future__ import annotations
@@ -26,6 +30,7 @@ from dataclasses import dataclass
 from urllib.parse import parse_qs, urlparse
 
 import httpx
+import lan_proxy  # same folder
 from dev_chat import ORG_ID, RUNTIME, db_url, secret  # same folder
 from sqlalchemy import create_engine as create_sync_engine
 from sqlalchemy import text
@@ -35,10 +40,12 @@ IMAGE = "quay.io/keycloak/keycloak:26.8.2"
 KC_PORT = 18080
 KC_URL = f"http://127.0.0.1:{KC_PORT}"
 REALM = "utinix"
-ISSUER = f"{KC_URL}/realms/{REALM}"
+ISSUER = f"{lan_proxy.KEYCLOAK_URL}/realms/{REALM}"  # what browsers and tokens see
+LOCAL_DISCOVERY = f"{KC_URL}/realms/{REALM}/.well-known/openid-configuration"
 CLIENT_ID = "utinix-api"
 API_URL = "http://127.0.0.1:8000"
 REDIRECT_URI = f"{API_URL}/auth/callback"
+REDIRECT_URIS = (REDIRECT_URI, *lan_proxy.CALLBACKS)  # the first is the API's default
 SESSION_COOKIE = "__Host-utinix_session"
 CSRF_COOKIE = "__Host-utinix_csrf"
 LOGIN_COOKIE = "__Host-utinix_login"
@@ -88,17 +95,25 @@ def _wait_ready(seconds: int = 120) -> None:
 
 
 def _start_container() -> None:
-    state = _docker("inspect", "-f", "{{.State.Running}}", CONTAINER, check=False)
-    if state.returncode == 0 and state.stdout.strip() == "true":
-        return
-    if state.returncode == 0:
-        _docker("start", CONTAINER)
+    public = lan_proxy.KEYCLOAK_URL
+    found = _docker(
+        "inspect", "-f", '{{.State.Running}} {{index .Config.Labels "utinix.hostname"}}',
+        CONTAINER, check=False,
+    )  # fmt: skip
+    running, _, hostname = found.stdout.strip().partition(" ")
+    if found.returncode == 0 and hostname != public:
+        _docker("rm", "-f", CONTAINER)  # made for another address: the realm is rebuilt anyway
+    elif found.returncode == 0:
+        if running != "true":
+            _docker("start", CONTAINER)
         return
     _docker(
         "run", "-d", "--name", CONTAINER, "-p", f"127.0.0.1:{KC_PORT}:8080",
+        "--label", f"utinix.hostname={public}",
         "-e", "KC_BOOTSTRAP_ADMIN_USERNAME=admin",
         "-e", f"KC_BOOTSTRAP_ADMIN_PASSWORD={secret(ADMIN_PASSWORD)}",
-        IMAGE, "start-dev", f"--hostname={KC_URL}",
+        IMAGE, "start-dev", f"--hostname={public}", "--hostname-backchannel-dynamic=true",
+        "--proxy-headers=xforwarded",
     )  # fmt: skip
 
 
@@ -225,11 +240,11 @@ def _client(admin: Admin) -> None:
         "implicitFlowEnabled": False,
         "directAccessGrantsEnabled": False,
         "serviceAccountsEnabled": False,
-        "redirectUris": [REDIRECT_URI],
+        "redirectUris": list(REDIRECT_URIS),
         "webOrigins": [],
         "attributes": {
             "pkce.code.challenge.method": "S256",
-            "post.logout.redirect.uris": f"{API_URL}/*",
+            "post.logout.redirect.uris": "+",  # the same list as redirectUris
         },
         "protocolMappers": mappers,
     }
@@ -287,6 +302,7 @@ def _users(admin: Admin) -> None:
 
 
 def cmd_up() -> None:
+    lan_proxy.cmd_up()  # Keycloak's public address is on the proxy
     _start_container()
     _wait_ready()
     admin = Admin()
@@ -295,7 +311,7 @@ def cmd_up() -> None:
     _groups(admin, _directory_groups())
     _users(admin)
     sys.stdout.write(
-        f"Keycloak ready: {ISSUER} (admin console {KC_URL}/admin, user admin)\n"
+        f"Keycloak ready: {ISSUER} (admin console {lan_proxy.KEYCLOAK_URL}/admin, user admin)\n"
         f"test users: {', '.join(u.username for u in USERS)}\n"
         "restart the API so it signs in through Keycloak: cli/utinix chat restart\n"
     )
@@ -308,7 +324,7 @@ def cmd_down() -> None:
 
 def is_up() -> bool:
     try:
-        return httpx.get(f"{ISSUER}/.well-known/openid-configuration", timeout=3).is_success
+        return httpx.get(LOCAL_DISCOVERY, timeout=3).is_success
     except httpx.HTTPError:
         return False
 
@@ -320,8 +336,9 @@ def cmd_status() -> None:
 
 
 # --- CLI sign-in: the real browser flow, with cookies handled by hand ------------------------
-# httpx (like any cookie jar) will not send a Secure cookie over plain http, and the API's and
-# Keycloak's cookies are all Secure. Both are on 127.0.0.1, so this script carries them itself.
+# httpx (like any cookie jar) will not send a Secure cookie over plain http, and the API's
+# cookies are Secure. This script talks to the API on 127.0.0.1, so it carries them itself;
+# Keycloak's login page is on the LAN proxy (HTTPS, the proxy's own CA).
 
 
 @dataclass(frozen=True)
@@ -348,7 +365,10 @@ def sign_in(username: str) -> Session:
     """Sign in as a test user through /auth/login, Keycloak's form and /auth/callback."""
     if username not in {u.username for u in USERS}:
         sys.exit(f"unknown test user {username}; one of: {', '.join(u.username for u in USERS)}")
-    with httpx.Client(timeout=20) as api, httpx.Client(timeout=20) as idp:
+    with (
+        httpx.Client(timeout=20) as api,
+        httpx.Client(timeout=20, verify=lan_proxy.ssl_context()) as idp,
+    ):
         start = api.get(f"{API_URL}/auth/login")
         if start.status_code != 302:
             sys.exit(f"the API did not start a sign-in (HTTP {start.status_code}): is Keystone on? "
@@ -399,7 +419,8 @@ def api_env() -> dict[str, str]:
         "UTINIX_OIDC_ISSUER": ISSUER,
         "UTINIX_OIDC_CLIENT_ID": CLIENT_ID,
         "UTINIX_OIDC_CLIENT_SECRET_FILE": str(RUNTIME / CLIENT_SECRET),
-        "UTINIX_OIDC_REDIRECT_URI": REDIRECT_URI,
+        "UTINIX_OIDC_REDIRECT_URI": ",".join(REDIRECT_URIS),
+        "SSL_CERT_FILE": str(lan_proxy.ca_file()),  # the issuer is behind the LAN proxy
         "UTINIX_OIDC_SUBJECT_CLAIM": "employee_id",
         "UTINIX_ORG_ID": str(ORG_ID),
     }

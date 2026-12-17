@@ -67,11 +67,19 @@ class LoginState:
     verifier: str
     return_to: str
     issued_at: int
+    redirect_uri: str  # the callback this sign-in was sent to; the code exchange must repeat it
 
     def seal(self, key: bytes) -> str:
         body = _b64(
             json.dumps(
-                [self.state, self.nonce, self.verifier, self.return_to, self.issued_at],
+                [
+                    self.state,
+                    self.nonce,
+                    self.verifier,
+                    self.return_to,
+                    self.issued_at,
+                    self.redirect_uri,
+                ],
                 separators=(",", ":"),
             ).encode()
         )
@@ -85,13 +93,15 @@ class LoginState:
         if not mac or not hmac.compare_digest(mac, expected):
             raise SignInError("login_state_invalid")
         try:
-            state, nonce, verifier, return_to, issued_at = json.loads(_unb64(body))
+            state, nonce, verifier, return_to, issued_at, redirect_uri = json.loads(_unb64(body))
         except (ValueError, TypeError):
             raise SignInError("login_state_invalid") from None
         current = time.time() if now is None else now
         if not isinstance(issued_at, int) or current - issued_at > LOGIN_STATE_SECONDS:
             raise SignInError("login_expired")
-        return cls(str(state), str(nonce), str(verifier), str(return_to), issued_at)
+        return cls(
+            str(state), str(nonce), str(verifier), str(return_to), issued_at, str(redirect_uri)
+        )
 
 
 @dataclass(frozen=True, slots=True)

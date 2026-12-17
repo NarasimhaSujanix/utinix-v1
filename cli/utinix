@@ -19,6 +19,7 @@ mkdir -p "$STATE" && chmod 700 "$STATE"
 console_py() { uv --directory "$ROOT/backend" run --quiet python "$ROOT/cli/console.py" "$@"; }
 chat_py() { uv --directory "$ROOT/backend" run --quiet python "$ROOT/cli/dev_chat.py" "$@"; }
 keystone_py() { uv --directory "$ROOT/backend" run --quiet python "$ROOT/cli/keystone_dev.py" "$@"; }
+lan_py() { uv --directory "$ROOT/backend" run --quiet python "$ROOT/cli/lan_proxy.py" "$@"; }
 say() { printf '\033[1m%s\033[0m\n' "$*"; }
 
 # The pid listening on a TCP port, if this user owns it.
@@ -80,6 +81,15 @@ keystone() {
     up|down|status) keystone_py "$1" ;;
     login) shift; keystone_py login "$@" ;;
     logs) docker logs --tail "${2:-100}" utinix-keycloak ;;
+    *) usage ;;
+  esac
+}
+
+# HTTPS on the office LAN for the web apps, the API and Keycloak (cli/lan_proxy.py).
+lan() {
+  case "${1:-status}" in
+    up|down|status) lan_py "$1" ;;
+    logs) docker logs --tail "${2:-100}" utinix-lan-proxy ;;
     *) usage ;;
   esac
 }
@@ -402,11 +412,14 @@ Chat path (dev only: sample documents; sign-in through Keycloak once `keystone u
   chat ask [--as USER] TEXT   ask as a test user through the real chat endpoint
 
 Keystone sign-in (dev only: Keycloak on 127.0.0.1:18080, realm utinix, synthetic test users)
-  keystone up|down|status   the utinix-keycloak container, realm, client and test users
+  keystone up|down|status   the LAN proxy, the utinix-keycloak container, realm, client and users
   keystone login USER   sign in through the real login page and show /me (hr-staff,
                         commercial-staff, hr-commercial, platform-admin, knowledge-owner)
 
-Lens ingestion (dev only: masking is Lens's identifier filter until Shield lands)
+Office LAN (dev only: HTTPS through utinix-lan-proxy; databases, models and console stay local)
+  lan up|down|status|logs   chat UI :5443, admin UI :5444, API :8443, Keycloak :18443, CA :18889
+
+Lens ingestion (dev only: masking by Shield's document view)
   lens start|stop|status|logs   the worker that turns queued files into searchable chunks
   lens add FILE --collection NAME [--family ID] [--wait] [--as USER]   store and queue a file
   lens jobs [--limit N]  recent jobs: state, attempts, chunk count, failure code (never content)
@@ -442,7 +455,7 @@ case "$cmd" in
   compare) console_py compare "$@" ;;
   urls) console_py urls ;;
   check) make -s lint typecheck walls test forge-check pulse-check ;;
-  models|pulse|api|chat|lens|synth|console|keystone|logs|pause|resume) "$cmd" "$@" ;;
+  models|pulse|api|chat|lan|lens|synth|console|keystone|logs|pause|resume) "$cmd" "$@" ;;
   start|stop|restart) "${cmd}_named" "$@" ;;
   help|-h|--help) usage ;;
   *) echo "unknown command: $cmd" >&2; usage >&2; exit 2 ;;

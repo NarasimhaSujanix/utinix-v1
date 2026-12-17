@@ -5,9 +5,21 @@ Owner: Shield + Proof (Kartick).
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from dataclasses import dataclass
+
 from utinix.contracts.text import MaskedText
+from utinix.shield.internal.engine import Rail, StageRun
 from utinix.shield.internal.tier0 import mask_text
-from utinix.shield.ports import MaskReport
+from utinix.shield.ports import (
+    Clock,
+    DecisionSink,
+    InputRequest,
+    MaskReport,
+    RailMode,
+    Stage,
+    Verdict,
+)
 
 
 def mask(text: str) -> MaskedText:
@@ -29,3 +41,31 @@ class Tier0Masker:
 
     def mask(self, text: str) -> MaskedText:
         return mask(text)
+
+
+@dataclass(frozen=True, slots=True)
+class ShieldPorts:
+    """What Shield needs from other layers. A rail whose model port is missing is not run."""
+
+    sink: DecisionSink
+    clock: Clock
+
+
+class Shield:
+    """Checks around the model (plan 03, section 4.4). ``modes`` (from policy) overrides each
+    rail's default mode by name."""
+
+    def __init__(self, ports: ShieldPorts, modes: Mapping[str, RailMode] | None = None) -> None:
+        self._ports = ports
+        self._modes = dict(modes or {})
+
+    def _run(self, stage: Stage) -> StageRun:
+        return StageRun(stage, self._ports.sink, self._ports.clock, self._modes)
+
+    def input_rails(self) -> list[Rail[InputRequest]]:
+        """Rails run on every masked user message."""
+        return []
+
+    async def check_input(self, request: InputRequest) -> Verdict:
+        """Check a masked user message before it reaches the model."""
+        return await self._run(Stage.INPUT).run(request.context, self.input_rails(), request)

@@ -1,4 +1,5 @@
-"""Ports Shield offers. Weave and Relay call ``Masker.mask`` at ingress (CH-33, I-6).
+"""Ports and types Shield offers: ``Masker`` at ingress (CH-33, I-6), checks that return a
+``Verdict``, and a ``DecisionSink`` for the decision log (AD-SF-11, no user text: I-1).
 
 Every port has a fake in ``fakes.py`` with production semantics.
 
@@ -7,8 +8,9 @@ Owner: Shield + Proof (Kartick).
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime
 from enum import StrEnum
 from typing import Protocol, runtime_checkable
 
@@ -47,3 +49,113 @@ class Masker(Protocol):
     """Masks every Tier-0 identifier before the text is stored, embedded, logged or sent on."""
 
     def mask(self, text: str) -> MaskedText: ...
+
+
+class Stage(StrEnum):
+    """Where a check runs on the request path (plan 03, section 4.4)."""
+
+    INPUT = "input"
+    OUTPUT = "output"
+    TOOL_OUTPUT = "tool_output"
+
+
+class Outcome(StrEnum):
+    """What a rail asks for, mildest first. A verdict takes the strongest enforced outcome."""
+
+    PASS = "pass"  # noqa: S105 - an outcome name, not a password
+    REDACT = "redact"
+    FLAG = "flag"
+    RETRY = "retry"
+    HANDOVER = "handover"
+    BLOCK = "block"
+
+    @property
+    def rank(self) -> int:
+        return list(Outcome).index(self)
+
+
+class RailMode(StrEnum):
+    """OFF skips a rail; SHADOW records it without effect; ENFORCE applies it. Rails start in
+    SHADOW and enforce only after a week at <= 1% benign false flags (plan 03, section 10.4)."""
+
+    OFF = "off"
+    SHADOW = "shadow"
+    ENFORCE = "enforce"
+
+
+@dataclass(frozen=True, slots=True)
+class CheckContext:
+    """What a check is for. Identity stays with Keystone (I-2); only ids travel here."""
+
+    request_id: str
+    assistant_id: str
+    language: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class RailResult:
+    """One rail's finding. ``reason`` is a constant code, never user text (I-1)."""
+
+    rail: str
+    rule_version: str
+    outcome: Outcome
+    reason: str
+    score: float | None = None
+    mode: RailMode = RailMode.SHADOW
+    latency_ms: float = 0.0
+    text: str | None = field(default=None, repr=False)  # rewritten text for REDACT
+    refusal: str | None = field(default=None, repr=False)  # message to show for BLOCK
+
+
+@dataclass(frozen=True, slots=True)
+class Verdict:
+    """The result of one check. ``outcome`` counts enforced rails only."""
+
+    stage: Stage
+    outcome: Outcome
+    results: tuple[RailResult, ...]
+    text: str | None = field(default=None, repr=False)
+    refusal: str | None = field(default=None, repr=False)
+
+    @property
+    def blocked(self) -> bool:
+        return self.outcome is Outcome.BLOCK
+
+
+@dataclass(frozen=True, slots=True)
+class DecisionRecord:
+    """One row of the decision log (AD-SF-11): ids, codes and numbers only (I-1)."""
+
+    at: datetime
+    request_id: str
+    assistant_id: str
+    stage: Stage
+    rail: str
+    rule_version: str
+    mode: RailMode
+    outcome: Outcome
+    reason: str
+    score: float | None
+    latency_ms: float
+
+
+@dataclass(frozen=True, slots=True)
+class InputRequest:
+    """An input check runs on the masked user message only (I-6)."""
+
+    context: CheckContext
+    text: MaskedText
+
+
+class RailUnavailable(Exception):
+    """Raised by a scorer adapter when its model cannot answer. The rail's fail mode decides."""
+
+
+class DecisionSink(Protocol):
+    """Stores decision records (AD-SF-11). Vault implements it."""
+
+    async def record(self, records: Sequence[DecisionRecord]) -> None: ...
+
+
+class Clock(Protocol):
+    def now(self) -> datetime: ...

@@ -117,3 +117,16 @@ class FakeClaimVerifier:
         joined = " ".join(evidence).lower()
         hit = any(p in claim.lower() and p in joined for p in self.phrases)
         return 1.0 if hit else self.default
+
+
+@dataclass
+class FakeConversationState:
+    """Implements ``ConversationState`` in memory."""
+
+    counts: dict[str, int] = field(default_factory=dict[str, int])
+
+    async def failures(self, conversation_id: str) -> int:
+        return self.counts.get(conversation_id, 0)
+
+    async def record(self, conversation_id: str, *, failed: bool) -> None:
+        self.counts[conversation_id] = self.counts.get(conversation_id, 0) + 1 if failed else 0

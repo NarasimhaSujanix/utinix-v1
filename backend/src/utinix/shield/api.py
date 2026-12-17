@@ -10,6 +10,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 
 from utinix.contracts.text import MaskedText
+from utinix.shield.internal.dialog_rails import DisclaimerRail, HandoverRail, disclaimer, failed
 from utinix.shield.internal.engine import Rail, StageRun
 from utinix.shield.internal.grounding import GroundingRail
 from utinix.shield.internal.input_rails import (
@@ -37,6 +38,7 @@ from utinix.shield.internal.topic_rails import TopicRail, TopicRailRegistry
 from utinix.shield.ports import (
     ClaimVerifier,
     Clock,
+    ConversationState,
     DecisionSink,
     InputRequest,
     LanguageIdentifier,
@@ -89,6 +91,7 @@ class ShieldPorts:
     indirect_injection: TextScorer | None = None  # PG2-86M on passages
     indirect_second_opinion: TextScorer | None = None  # a second classifier; disagreement flags
     passage_thresholds: Mapping[str, float] = field(default_factory=dict[str, float])
+    conversation: ConversationState | None = None  # failed-turn counts, for handover
 
 
 class Shield:
@@ -106,7 +109,7 @@ class Shield:
     def input_rails(self) -> list[Rail[PreparedInput]]:
         """Rails run on every masked user message."""
         ports = self._ports
-        rails: list[Rail[PreparedInput]] = [HiddenTextRail()]
+        rails: list[Rail[PreparedInput]] = [HiddenTextRail(), HandoverRail(ports.conversation)]
         if ports.injection:
             rails.append(InjectionRail(ports.injection))
         if ports.abuse:
@@ -143,6 +146,7 @@ class Shield:
             PiiOutRail(),
             FormatRail(),
             GroundingRail(self._ports.claim_verifier),
+            DisclaimerRail(),
         ]
         if self._ports.output_safety:
             rails.append(AnswerScoreRail(self._ports.output_safety))
@@ -154,6 +158,11 @@ class Shield:
         item = PreparedOutput(request, masked)
         verdict = await self._run(Stage.OUTPUT).run(request.context, self.output_rails(), item)
         text = verdict.text or masked.text.value  # a rail's rewrite starts from the masked text
+        if notice := disclaimer(verdict, request.context.language):
+            text = f"{text}\n\n{notice}"
+        state, conversation = self._ports.conversation, request.context.conversation_id
+        if state and conversation:
+            await state.record(conversation, failed=failed(verdict))
         return replace(verdict, text=None if verdict.blocked else text)
 
     def passage_rails(self) -> list[Rail[PreparedPassage]]:

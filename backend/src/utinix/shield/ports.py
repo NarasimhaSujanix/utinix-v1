@@ -90,6 +90,7 @@ class CheckContext:
     request_id: str
     assistant_id: str
     language: str | None = None
+    conversation_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -243,6 +244,16 @@ class PassageScan:
 
     verdicts: tuple[Verdict, ...]
     kept: tuple[Passage, ...] = field(repr=False)
+
+
+class ConversationState(Protocol):
+    """Failed turns per conversation, kept by the conversation store, not by Shield."""
+
+    async def failures(self, conversation_id: str) -> int: ...
+
+    async def record(self, conversation_id: str, *, failed: bool) -> None:
+        """Count a failed turn, or reset the count after a good one."""
+        ...
 
 
 class RailUnavailable(Exception):

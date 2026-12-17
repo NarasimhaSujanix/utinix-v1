@@ -10,6 +10,17 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 
 from utinix.contracts.text import MaskedText
+from utinix.shield.internal.custom_patterns import (
+    INDIA_PII_PACK,
+    CustomPattern,
+    CustomPatternRegistry,
+    CustomPatternSet,
+    DetectorInfo,
+    MaskPreview,
+    compile_set,
+    mask_all,
+    validate,
+)
 from utinix.shield.internal.dialog_rails import DisclaimerRail, HandoverRail, disclaimer, failed
 from utinix.shield.internal.engine import Rail, StageRun
 from utinix.shield.internal.grounding import GroundingRail
@@ -71,10 +82,26 @@ def mask_with_report(text: str) -> MaskReport:
 
 
 class Tier0Masker:
-    """Production ``Masker``: the Tier-0 rules."""
+    """Production ``Masker``: the Tier-0 rules, then the live custom patterns, if any."""
+
+    def __init__(self, patterns: CustomPatternRegistry | None = None) -> None:
+        self.patterns = patterns
 
     def mask(self, text: str) -> MaskedText:
-        return mask(text)
+        return mask_all(text, self.patterns.live if self.patterns else None).text
+
+
+def india_pii_pack() -> tuple[DetectorInfo, ...]:
+    """The built-in detectors, read-only (AD-SF-04)."""
+    return INDIA_PII_PACK
+
+
+def try_masking(text: str, draft: CustomPatternSet | None = None) -> MaskPreview:
+    """Test masking (AD-SF-05): mask ``text`` with the built-in rules and a draft pattern set,
+    without publishing it. An invalid draft returns its errors and only the built-in result."""
+    errors = validate(draft) if draft else []
+    preview = mask_all(text, compile_set(draft) if draft and not errors else None)
+    return MaskPreview(preview.text, preview.counts, tuple(errors))
 
 
 @dataclass(frozen=True, slots=True)
@@ -195,13 +222,20 @@ class Shield:
 
 
 __all__ = [
+    "CustomPattern",
+    "CustomPatternRegistry",
+    "CustomPatternSet",
+    "DetectorInfo",
     "FileTarget",
+    "MaskPreview",
     "SeedSet",
     "Shield",
     "ShieldPorts",
     "TargetReport",
     "Tier0Masker",
+    "india_pii_pack",
     "mask",
     "mask_with_report",
     "scan_for_identifiers",
+    "try_masking",
 ]

@@ -38,6 +38,8 @@ from utinix.vault.ports import (
     RetrievalScope,
     RetrievedChunk,
     ScanVerdict,
+    SessionRecord,
+    SignIn,
     StoredMessage,
     ToolCall,
     check_new_job,
@@ -552,3 +554,51 @@ class FakeKnowledgeIntake:
             return False
         version = self.chunks.current_version(document_id)
         return version is not None and self.chunks.version_sha256.get(version) == sha256
+
+
+@dataclass
+class FakeSessionStore:
+    """`SessionStore` in memory, with migration 0014's rules: directory groups replace the
+    user's idp groups, unknown groups map to nothing, inactive users get no session, and a
+    session ends at its expiry or after its idle timeout."""
+
+    known_groups: frozenset[str]
+    roles: dict[str, frozenset[str]] = field(default_factory=lambda: {})  # subject -> roles
+    inactive: set[str] = field(default_factory=set[str])  # subjects
+    users: dict[str, UUID] = field(default_factory=lambda: {})
+    sessions: dict[bytes, tuple[SignIn, UUID, datetime]] = field(default_factory=lambda: {})
+    now: datetime = field(default_factory=lambda: datetime.now(UTC))
+
+    async def sign_in(self, sign_in: SignIn) -> UUID | None:
+        if sign_in.subject in self.inactive:
+            return None
+        user = self.users.setdefault(sign_in.subject, uuid.uuid4())
+        self.sessions[sign_in.session_hash] = (sign_in, user, self.now)
+        return user
+
+    async def resolve(self, session_hash: bytes) -> SessionRecord | None:
+        found = self.sessions.get(session_hash)
+        if found is None:
+            return None
+        sign_in, user, last_seen = found
+        if (
+            sign_in.subject in self.inactive
+            or self.now >= sign_in.expires_at
+            or self.now >= last_seen + sign_in.idle_timeout
+        ):
+            return None
+        self.sessions[session_hash] = (sign_in, user, self.now)
+        return SessionRecord(
+            org_id=sign_in.org_id,
+            user_id=user,
+            subject=sign_in.subject,
+            display_name=sign_in.display_name,
+            department=None,
+            groups=sign_in.groups & self.known_groups,
+            roles=self.roles.get(sign_in.subject, frozenset()),
+            csrf_hash=sign_in.csrf_hash,
+            expires_at=sign_in.expires_at,
+        )
+
+    async def end(self, session_hash: bytes) -> bool:
+        return self.sessions.pop(session_hash, None) is not None

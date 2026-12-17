@@ -16,6 +16,7 @@ servers:
   - url: /
 
 tags:
+  - name: auth
   - name: me
   - name: workspace
   - name: chats
@@ -44,12 +45,68 @@ paths:
       responses:
         "200": { description: up, content: { application/json: { schema: { $ref: '#/components/schemas/Health' } } } }
 
+  # ----- auth (Keystone BFF: OIDC authorization code + PKCE) -------------
+  # The browser never sees a token: the API exchanges the code itself and sets an HttpOnly
+  # session cookie (I-3). These are browser navigations, not XHR calls.
+  /auth/login:
+    get:
+      tags: [auth]
+      operationId: startSignIn
+      summary: Redirect to the identity provider
+      security: []
+      parameters:
+        - name: return_to
+          in: query
+          required: false
+          description: Where to land after sign-in; a path on this site only (starts with one "/").
+          schema: { type: string, maxLength: 512 }
+      responses:
+        "302": { description: To the identity provider; sets the short-lived login-state cookie }
+        "503": { description: Sign-in is not configured, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /auth/callback:
+    get:
+      tags: [auth]
+      operationId: completeSignIn
+      summary: The identity provider returns here with a code
+      security: []
+      parameters:
+        - { name: code, in: query, required: false, schema: { type: string, maxLength: 4096 } }
+        - { name: state, in: query, required: false, schema: { type: string, maxLength: 512 } }
+        - { name: error, in: query, required: false, schema: { type: string, maxLength: 128 } }
+      responses:
+        "200":
+          description: |
+            Signed in. Sets __Host-utinix_session (HttpOnly) and __Host-utinix_csrf (readable by
+            the page, echoed in X-CSRF-Token), then moves the page to return_to.
+          content: { text/html: { schema: { type: string } } }
+        "400": { description: The sign-in could not be completed, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "403": { description: The account is not active in Utinix, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /auth/logout:
+    post:
+      tags: [auth]
+      operationId: signOut
+      summary: End the session
+      security: [{ session: [], csrf: [] }]
+      responses:
+        "200":
+          description: Signed out; the cookies are cleared
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  logout_url: { type: string, description: The identity provider's sign-out page, if any }
+        "401": { description: No valid session, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "403": { description: Missing or wrong X-CSRF-Token, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+
   # ----- me --------------------------------------------------------------
   /api/v1/me:
     get:
       tags: [me]
       operationId: getMe
-      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Me' } } } } }
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Me' } } } }
+        "401": { description: No valid session, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /api/v1/me/profile:
     patch:
       tags: [me]
@@ -937,6 +994,13 @@ components:
       in: cookie
       name: __Host-utinix_session
       description: HttpOnly, Secure, SameSite=Strict BFF session cookie (invariant I-3)
+    csrf:
+      type: apiKey
+      in: header
+      name: X-CSRF-Token
+      description: |
+        Required on every POST, PUT, PATCH and DELETE made with a session: the value of the
+        __Host-utinix_csrf cookie. A mismatch is 403 with code csrf_failed.
   parameters:
     IdPath:
       name: id

@@ -541,3 +541,59 @@ def check_new_job(job: NewIngestionJob) -> None:
         raise ValueError("source_ext must be 1 to 10 lowercase letters or digits")
     if not 1 <= job.max_attempts <= 20:
         raise ValueError("max_attempts must be 1 to 20")
+
+
+# Sessions for Keystone: the server side of the BFF cookie (migration 0014).
+
+
+@dataclass(frozen=True, slots=True)
+class SignIn:
+    """A verified sign-in, from the identity provider's ID token. Hashes only, never tokens."""
+
+    org_id: UUID
+    subject: str
+    display_name: str
+    email: str | None
+    groups: frozenset[str]
+    session_hash: bytes
+    csrf_hash: bytes
+    expires_at: datetime
+    idle_timeout: timedelta
+
+    def __post_init__(self) -> None:
+        require_aware(self.expires_at)
+        if len(self.session_hash) != 32 or len(self.csrf_hash) != 32:  # sha256
+            raise ValueError("session and CSRF hashes must be sha256 digests")
+        if not 1 <= len(self.subject) <= 255:
+            raise ValueError("subject must be 1 to 255 characters")
+        if self.idle_timeout <= timedelta(0):
+            raise ValueError("idle_timeout must be positive")
+
+
+@dataclass(frozen=True, slots=True)
+class SessionRecord:
+    """The verified caller behind a live session."""
+
+    org_id: UUID
+    user_id: UUID
+    subject: str
+    display_name: str
+    department: str | None
+    groups: frozenset[str]
+    roles: frozenset[str]
+    csrf_hash: bytes
+    expires_at: datetime
+
+
+class SessionStore(Protocol):
+    """Sessions in `identity.session`, only through migration 0014's functions (`utinix_api`)."""
+
+    async def sign_in(self, sign_in: SignIn) -> UUID | None:
+        """Sync the user and their directory groups, open a session. None: user not active."""
+        ...
+
+    async def resolve(self, session_hash: bytes) -> SessionRecord | None:
+        """The live session for this hash (moves its idle clock), or None."""
+        ...
+
+    async def end(self, session_hash: bytes) -> bool: ...

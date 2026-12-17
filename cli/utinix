@@ -18,6 +18,7 @@ mkdir -p "$STATE" && chmod 700 "$STATE"
 
 console_py() { uv --directory "$ROOT/backend" run --quiet python "$ROOT/cli/console.py" "$@"; }
 chat_py() { uv --directory "$ROOT/backend" run --quiet python "$ROOT/cli/dev_chat.py" "$@"; }
+keystone_py() { uv --directory "$ROOT/backend" run --quiet python "$ROOT/cli/keystone_dev.py" "$@"; }
 say() { printf '\033[1m%s\033[0m\n' "$*"; }
 
 # The pid listening on a TCP port, if this user owns it.
@@ -69,6 +70,16 @@ chat() {
     stop) stop_port api "$API_PORT" utinix-api ;;
     restart) chat stop; chat start ;;
     up) models up; chat_py db; chat_py seed; chat stop >/dev/null; chat start ;;
+    *) usage ;;
+  esac
+}
+
+# Keystone's dev Keycloak: realm, test users per group, sign-in from the CLI (cli/keystone_dev.py).
+keystone() {
+  case "${1:-status}" in
+    up|down|status) keystone_py "$1" ;;
+    login) shift; keystone_py login "$@" ;;
+    logs) docker logs --tail "${2:-100}" utinix-keycloak ;;
     *) usage ;;
   esac
 }
@@ -248,6 +259,7 @@ containers_of() {
   case "$1" in
     dev-db) echo "$DEV_DB" ;;
     sources-db) echo "$SOURCES_DB" ;;
+    keycloak) echo utinix-keycloak ;;
     pulse) docker ps -a --filter "label=com.docker.compose.project=utinix-pulse" --format '{{.Names}}' ;;
   esac
 }
@@ -266,7 +278,7 @@ docker_each() {
 
 check_name() {
   case "$1" in
-    api|lens-worker|synth-live|dev-db|sources-db|pulse|console) return 0 ;;
+    api|lens-worker|synth-live|dev-db|sources-db|pulse|console|keycloak) return 0 ;;
     *) is_model "$1" || { echo "unknown name: $1 (a model, api, synth-live, dev-db, sources-db, pulse)" >&2; return 2; } ;;
   esac
 }
@@ -276,7 +288,7 @@ pause() {
   check_name "$name"
   case "$name" in
     console) echo "the console cannot be paused: nothing could resume it from the page" >&2; return 2 ;;
-    dev-db|sources-db|pulse) docker_each pause running "$name" ;;
+    dev-db|sources-db|pulse|keycloak) docker_each pause running "$name" ;;
     *) signal_groups "$name" STOP ;;
   esac
   echo "$name paused (it keeps its memory and its port; \`utinix resume $name\` continues it)"
@@ -287,7 +299,7 @@ resume() {
   check_name "$name"
   case "$name" in
     console) echo "the console is not paused" >&2; return 2 ;;
-    dev-db|sources-db|pulse) docker_each unpause paused "$name" ;;
+    dev-db|sources-db|pulse|keycloak) docker_each unpause paused "$name" ;;
     *) signal_groups "$name" CONT ;;
   esac
   echo "$name resumed"
@@ -308,6 +320,7 @@ start_named() {
         echo "the sources database is not built yet: run \`utinix synth up\`" >&2; return 1
       fi ;;
     pulse) pulse up ;;
+    keycloak) keystone up ;;
     console) console start ;;
     *) models start "$name" ;;
   esac
@@ -321,6 +334,7 @@ stop_named() {
     lens-worker) lens stop ;;
     synth-live) synth live-stop ;;
     dev-db|sources-db) docker_each stop running "$name" && echo "$name stopped (its data is kept)" ;;
+    keycloak) docker_each stop running "$name" && echo "keycloak stopped" ;;
     pulse) pulse down ;;
     console) console stop ;;
     *) models stop "$name" ;;
@@ -335,7 +349,7 @@ restart_named() {
       synth live-stop
       for _ in $(seq 1 20); do [[ -z "$(live_pids)" ]] && break; sleep 0.5; done
       synth live ;;
-    dev-db|sources-db) docker_each restart running "$name" && echo "$name restarted" ;;
+    dev-db|sources-db|keycloak) docker_each restart running "$name" && echo "$name restarted" ;;
     *) stop_named "$name"; start_named "$name" ;;
   esac
 }
@@ -345,6 +359,7 @@ logs() {
   case "$what" in
     api|console) "$what" logs "${2:-100}" ;;
     lens-worker) lens logs "${2:-100}" ;;
+    keycloak) keystone logs "${2:-100}" ;;
     reason|embed|rerank) models logs "$what" "${2:-100}" ;;
     *) pulse logs "$what" "${2:-100}" ;;
   esac
@@ -365,7 +380,7 @@ Everything
   urls                  every link worth opening
   check                 all code gates: lint, types, walls, tests, budget, Pulse configs
 
-One service by NAME (a model, api, synth-live, dev-db, sources-db, pulse)
+One service by NAME (a model, api, synth-live, dev-db, sources-db, pulse, keycloak)
   start|stop|restart NAME   the per-part command for it (api = `chat start`, dev-db = `chat db`)
   pause NAME            freeze it in place: it keeps its memory and port but answers nothing
   resume NAME           let it run again (SIGSTOP/SIGCONT, or docker pause/unpause for utinix-*)
@@ -380,15 +395,20 @@ Parts
   console dev|dev-stop  the page's Vite dev server on :5175, in the background
   logs NAME [N]         last N log lines of any of the above
 
-Chat path (dev only: sample documents, a fixed dev identity until Keystone lands)
+Chat path (dev only: sample documents; sign-in through Keycloak once `keystone up` has run)
   chat up               models, local database, sample documents, then the API in the background
   chat db|seed          start and migrate the local database / publish the sample documents
-  chat start|stop       the API with the dev identity (`api start` runs it without chat)
-  chat ask TEXT         ask through the real chat endpoint and print the streamed events
+  chat start|stop       the API (Keystone sessions with Keycloak up, else the fixed dev user)
+  chat ask [--as USER] TEXT   ask as a test user through the real chat endpoint
+
+Keystone sign-in (dev only: Keycloak on 127.0.0.1:18080, realm utinix, synthetic test users)
+  keystone up|down|status   the utinix-keycloak container, realm, client and test users
+  keystone login USER   sign in through the real login page and show /me (hr-staff,
+                        commercial-staff, hr-commercial, platform-admin, knowledge-owner)
 
 Lens ingestion (dev only: masking is Lens's identifier filter until Shield lands)
   lens start|stop|status|logs   the worker that turns queued files into searchable chunks
-  lens add FILE --collection NAME [--family ID] [--wait]   store a file and queue it
+  lens add FILE --collection NAME [--family ID] [--wait] [--as USER]   store and queue a file
   lens jobs [--limit N]  recent jobs: state, attempts, chunk count, failure code (never content)
 
 Synthetic sources (dev only: an invented Odisha discom, 200 staff, 50,000 consumers)
@@ -422,7 +442,7 @@ case "$cmd" in
   compare) console_py compare "$@" ;;
   urls) console_py urls ;;
   check) make -s lint typecheck walls test forge-check pulse-check ;;
-  models|pulse|api|chat|lens|synth|console|logs|pause|resume) "$cmd" "$@" ;;
+  models|pulse|api|chat|lens|synth|console|keystone|logs|pause|resume) "$cmd" "$@" ;;
   start|stop|restart) "${cmd}_named" "$@" ;;
   help|-h|--help) usage ;;
   *) echo "unknown command: $cmd" >&2; usage >&2; exit 2 ;;

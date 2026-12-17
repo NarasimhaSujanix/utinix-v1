@@ -15,17 +15,19 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
+from collections.abc import Callable
 from datetime import date
 from typing import Annotated
 
-from fastapi import APIRouter, Header, Query, Response, status
+from fastapi import APIRouter, Header, Query, Request, Response, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from utinix.lens.api import FailureReason, IngestionDeps, IngestionJob, JobState
+from utinix.api.auth import authenticate, forbidden
+from utinix.api.problems import Problem, problem_response
+from utinix.keystone import Principal
+from utinix.lens.api import FailureReason, IngestionDeps, IngestionJob, JobState, JobStorePort
 
-PROBLEM_MEDIA_TYPE = "application/problem+json"
-PROBLEM_TYPE_BASE = "https://utinix.invalid/problems"
 QUARANTINE_PATH = "/admin/v1/ingestions/quarantine"
 
 # admin.yaml constrains the Idempotency-Key header; the bounds live here so the 400 can say
@@ -84,39 +86,6 @@ class QuarantineList(BaseModel):
     items: list[IngestionStatus]
 
 
-class Problem(BaseModel):
-    """RFC 9457 problem details. `code` is the stable key clients branch on, not `title`."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    type: str
-    title: str
-    status: int
-    detail: str | None = None
-    code: str
-
-
-def problem_response(*, status_code: int, title: str, code: str, detail: str) -> JSONResponse:
-    """RFC 9457 problem details with a stable machine-readable code.
-
-    Shared with the app-wide exception handlers so that a hand-written refusal and a framework
-    rejection are the same shape on the wire. `detail` is written by the caller of this
-    function and must never contain request content (invariant I-1).
-    """
-    body = Problem(
-        type=f"{PROBLEM_TYPE_BASE}/{code}",
-        title=title,
-        status=status_code,
-        detail=detail,
-        code=code,
-    )
-    return JSONResponse(
-        status_code=status_code,
-        media_type=PROBLEM_MEDIA_TYPE,
-        content=body.model_dump(exclude_none=True),
-    )
-
-
 def request_fingerprint(request: IngestionRequest) -> str:
     """A stable hash of the whole request body, for comparing two uses of one key.
 
@@ -152,9 +121,56 @@ def _to_status(job: IngestionJob) -> IngestionStatus:
     )
 
 
-def build_router(deps: IngestionDeps) -> APIRouter:
-    """Wire the ingest routes to one set of adapters."""
+def _key_problem(idempotency_key: str | None) -> JSONResponse | None:
+    """Why an Idempotency-Key cannot be used, or None."""
+    if idempotency_key is None:
+        return problem_response(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            title="Idempotency-Key is required",
+            code="idempotency_key_required",
+            detail="Mutating admin calls must carry an Idempotency-Key header.",
+        )
+    if not IDEMPOTENCY_KEY_MIN <= len(idempotency_key) <= IDEMPOTENCY_KEY_MAX:
+        # Present but unusable, including the empty string: malformed, not missing. A
+        # caller told "it is missing" would retry with the same broken key forever.
+        return problem_response(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            title="Idempotency-Key is malformed",
+            code="idempotency_key_malformed",
+            detail=(
+                f"Idempotency-Key must be {IDEMPOTENCY_KEY_MIN} to "
+                f"{IDEMPOTENCY_KEY_MAX} characters long."
+            ),
+        )
+    return None
+
+
+JobsFor = Callable[[Principal], JobStorePort]
+WRITERS = ("knowledge_owner", "platform_admin")
+READERS = (*WRITERS, "auditor")
+
+
+def build_router(deps: IngestionDeps, jobs_for: JobsFor | None = None) -> APIRouter:
+    """Wire the ingest routes to one set of adapters.
+
+    The caller comes from `authenticate` (I-2) and needs a knowledge owner's or a platform
+    admin's role (an auditor may read). `jobs_for` scopes the job store to the caller's
+    organisation and roles, so Vault's row-level security checks the same roles again. Without
+    a caller at all (no Keystone, no dev principal: the in-memory fakes) the routes stay open,
+    as they were before Keystone, for local tests only.
+    """
     router = APIRouter()
+
+    async def jobs(request: Request, roles: tuple[str, ...]) -> JobStorePort | JSONResponse:
+        app = request.app.state
+        if getattr(app, "keystone", None) is None and getattr(app, "dev_principal", None) is None:
+            return deps.jobs
+        who = await authenticate(request)
+        if isinstance(who, JSONResponse):
+            return who
+        if not who.has_any_role(*roles):
+            return forbidden("Ingestion needs the knowledge owner or platform admin role.")
+        return jobs_for(who) if jobs_for is not None else deps.jobs
 
     @router.post(
         "/admin/v1/ingestions",
@@ -163,32 +179,20 @@ def build_router(deps: IngestionDeps) -> APIRouter:
         response_model=IngestionAccepted,
     )
     async def create_ingestion(
+        http: Request,
         request: IngestionRequest,
         response: Response,
         idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
     ) -> IngestionAccepted | JSONResponse:
-        if idempotency_key is None:
-            return problem_response(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                title="Idempotency-Key is required",
-                code="idempotency_key_required",
-                detail="Mutating admin calls must carry an Idempotency-Key header.",
-            )
-        if not IDEMPOTENCY_KEY_MIN <= len(idempotency_key) <= IDEMPOTENCY_KEY_MAX:
-            # Present but unusable, including the empty string: malformed, not missing. A
-            # caller told "it is missing" would retry with the same broken key forever.
-            return problem_response(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                title="Idempotency-Key is malformed",
-                code="idempotency_key_malformed",
-                detail=(
-                    f"Idempotency-Key must be {IDEMPOTENCY_KEY_MIN} to "
-                    f"{IDEMPOTENCY_KEY_MAX} characters long."
-                ),
-            )
-
+        store = await jobs(http, WRITERS)
+        if isinstance(store, JSONResponse):
+            return store
+        bad_key = _key_problem(idempotency_key)
+        if bad_key is not None:
+            return bad_key
+        assert idempotency_key is not None  # noqa: S101 - _key_problem rejected None
         fingerprint = request_fingerprint(request)
-        existing = await deps.jobs.find_by_key(idempotency_key)
+        existing = await store.find_by_key(idempotency_key)
         if existing is not None:
             if existing.request_fingerprint != fingerprint:
                 # Returning the first job here would silently drop this document.
@@ -213,7 +217,7 @@ def build_router(deps: IngestionDeps) -> APIRouter:
             request_fingerprint=fingerprint,
         )
         try:
-            created = await deps.jobs.create(job, idempotency_key=idempotency_key)
+            created = await store.create(job, idempotency_key=idempotency_key)
         except LookupError:
             # The job store could not resolve collection_id or object_ref for this org. Which
             # one is said, but not the value: it is caller input (I-1).
@@ -233,10 +237,14 @@ def build_router(deps: IngestionDeps) -> APIRouter:
         response_model_exclude_none=True,
     )
     async def list_quarantined(
+        http: Request,
         limit: Annotated[int, Query(ge=1, le=200)] = 50,
-    ) -> QuarantineList:
-        jobs = await deps.jobs.list_quarantined(limit=limit)
-        return QuarantineList(items=[_to_status(job) for job in jobs])
+    ) -> QuarantineList | JSONResponse:
+        store = await jobs(http, READERS)
+        if isinstance(store, JSONResponse):
+            return store
+        held = await store.list_quarantined(limit=limit)
+        return QuarantineList(items=[_to_status(job) for job in held])
 
     @router.get(
         "/admin/v1/ingestions/{job_id}",
@@ -244,8 +252,11 @@ def build_router(deps: IngestionDeps) -> APIRouter:
         response_model=IngestionStatus,
         response_model_exclude_none=True,
     )
-    async def get_ingestion(job_id: str) -> IngestionStatus | JSONResponse:
-        job = await deps.jobs.get(job_id)
+    async def get_ingestion(http: Request, job_id: str) -> IngestionStatus | JSONResponse:
+        store = await jobs(http, READERS)
+        if isinstance(store, JSONResponse):
+            return store
+        job = await store.get(job_id)
         if job is None:
             return problem_response(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -263,6 +274,7 @@ __all__ = [
     "IngestionFailure",
     "IngestionRequest",
     "IngestionStatus",
+    "JobsFor",
     "Problem",
     "QuarantineList",
     "build_router",

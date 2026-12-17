@@ -1,0 +1,72 @@
+"""What Keystone offers and what it needs.
+
+Offers: `Principal`, the verified caller (I-2). Every route takes identity from here and nowhere
+else: never from a body, a query or a header the client sets.
+
+Needs: an `OidcClient` that talks HTTP to the identity provider. Keystone is a domain layer and
+may not import httpx (module walls), so the HTTP client lives in the composition root
+(`utinix_server`) and arrives as this port.
+
+Owner: Keystone (Rajesh).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import timedelta
+from typing import Protocol
+from uuid import UUID
+
+
+@dataclass(frozen=True, slots=True)
+class Principal:
+    """The verified caller. Satisfies ``conduit.ports.Caller`` structurally."""
+
+    user_id: str
+    org_id: UUID
+    groups: frozenset[str]
+    department: str | None = None
+    roles: frozenset[str] = field(default_factory=frozenset[str])
+    display_name: str = ""
+
+    def has_any_role(self, *roles: str) -> bool:
+        return not self.roles.isdisjoint(roles)
+
+
+@dataclass(frozen=True, slots=True)
+class KeystoneConfig:
+    """One organisation signing in through one OIDC provider (P0, AD-US-28)."""
+
+    issuer: str
+    client_id: str
+    redirect_uri: str
+    org_id: UUID
+    state_key: bytes  # signs the short-lived login-state cookie; random per deployment
+    session_ttl: timedelta = timedelta(hours=8)
+    idle_timeout: timedelta = timedelta(minutes=30)
+    subject_claim: str = "sub"
+    groups_claim: str = "groups"
+    scopes: tuple[str, ...] = ("openid", "profile", "email")
+
+    def __post_init__(self) -> None:
+        if len(self.state_key) < 32:
+            raise ValueError("state_key must be at least 32 random bytes")
+        if self.idle_timeout <= timedelta(0) or self.session_ttl <= self.idle_timeout:
+            raise ValueError("need 0 < idle_timeout < session_ttl")
+
+
+class OidcClient(Protocol):
+    """The identity provider's endpoints, over a back channel the browser never sees."""
+
+    async def authorization_endpoint(self) -> str: ...
+
+    async def exchange_code(self, *, code: str, verifier: str, redirect_uri: str) -> str:
+        """Trade the code (with the PKCE verifier) for tokens; return the raw ID token.
+
+        The access and refresh tokens are dropped: Utinix calls no API as the user (P0).
+        Raises `PermissionError` when the provider refuses the code, `ConnectionError` when it
+        cannot be reached.
+        """
+        ...
+
+    async def end_session_endpoint(self) -> str | None: ...

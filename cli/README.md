@@ -57,7 +57,10 @@ time the console starts and only the console's own page knows.
 | `api start\|stop\|restart\|status\|logs` | `make dev-api` in the background |
 | `console start\|stop\|restart\|status\|open\|logs` | this page |
 | `lens start\|stop\|restart\|status\|logs` | the Lens worker: queued files become searchable chunks |
-| `lens add FILE --collection NAME [--family ID] [--wait]` | store a file and queue it (`.md`, `.txt`, `.html`, `.csv`) |
+| `lens add FILE --collection NAME [--family ID] [--wait] [--as USER]` | store a file and queue it (`.md`, `.txt`, `.html`, `.csv`) |
+| `keystone up\|down\|status\|logs` | dev Keycloak (`utinix-keycloak`): realm, client, test users per group |
+| `keystone login USER` | sign in through the real login page and show `/api/v1/me` |
+| `chat ask [--as USER] TEXT` | ask as a test user through the real chat endpoint |
 | `lens jobs [--limit N]` | recent ingestion jobs: state, attempts, chunks, failure code |
 | `logs NAME [N]` | last N lines of any of the above |
 | `check` | lint, types, import walls, tests, memory budget, Pulse configs |
@@ -69,13 +72,24 @@ here are in `$XDG_RUNTIME_DIR/utinix-cli/`; model logs in `$XDG_RUNTIME_DIR/utin
 ## Adding documents (Lens, dev only)
 
 `lens add` stores the file under `~/.local/share/utinix/objects` (recorded in
-`storage.stored_object`) and queues it through `POST /admin/v1/ingestions` as the dev user
-(a knowledge owner). The worker claims the job, extracts, masks identifiers, chunks, embeds with
+`storage.stored_object`) and queues it through `POST /admin/v1/ingestions` as a knowledge
+owner (`--as knowledge-owner` by default with Keycloak up, else the dev user). The worker claims the job, extracts, masks identifiers, chunks, embeds with
 bge-m3 and publishes a new version of the document family. Who may read the chunks is the
 collection's `default_audience`. A file added again to the same `--family` with new content
 supersedes the old version; the same file twice is a no-op. Bad files are quarantined with a
 typed reason (`lens jobs`, `GET /admin/v1/ingestions/quarantine`). Until Shield lands, masking
 is Lens's identifier filter, and there is no PDF or Word extractor yet.
+
+## Signing in (Keystone, dev only)
+
+`keystone up` starts Keycloak on 127.0.0.1:18080 and builds realm `utinix`: the directory groups
+from the dev database, a confidential client `utinix-api` that must use PKCE, and five synthetic
+test users (`keystone status` lists them with their groups). After `chat restart` the API signs
+people in through Keycloak and keeps the session server-side; without Keycloak it falls back to
+the fixed dev user. In a browser, open `http://127.0.0.1:8000/auth/login?return_to=/api/v1/me`.
+From the terminal, `chat ask --as hr-staff ...` and `lens add --as knowledge-owner ...` sign in
+by filling the same login form. Passwords are random, in `$XDG_RUNTIME_DIR/utinix-dev`; the
+admin console is `http://127.0.0.1:18080/admin` (user `admin`).
 
 ## Ports
 
@@ -83,6 +97,7 @@ is Lens's identifier filter, and there is no PDF or Word extractor yet.
 |---|---|---|
 | 18000 / 18001 / 18002 | reason, embed, rerank (vLLM) | this machine |
 | 8000 | utinix-api | this machine |
+| 18080 | Keycloak (dev sign-in) | this machine |
 | 19464 / 19465 | API metrics / bench metrics (during smoke only) | this machine |
 | 13000 | Grafana | office LAN, view only |
 | 19090 / 19093 | Prometheus / Alertmanager | this machine |

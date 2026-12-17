@@ -1,0 +1,428 @@
+"""Dev-only Keycloak for Keystone on the Spark: one realm, test users per group, CLI sign-in.
+
+    cli/utinix keystone up       start Keycloak (utinix-keycloak, 127.0.0.1:18080), set up the realm
+    cli/utinix keystone down     stop and remove the container (the realm is rebuilt by `up`)
+    cli/utinix keystone status   is it up; the test users and their groups
+    cli/utinix keystone login U  sign in as test user U through the real login page; show /me
+
+The realm `utinix` has the organisation's directory groups (read from the dev database), a
+confidential client `utinix-api` that must use PKCE S256, and an `employee_id` attribute that
+Keystone uses as the subject, so a sign-in finds the synthetic staff record and its roles.
+
+Test users are synthetic staff. Passwords are random, kept in $XDG_RUNTIME_DIR/utinix-dev
+(tmpfs, mode 600), never printed: the CLI signs in with them by filling the login form, as a
+browser would. Everything here is local; nothing leaves 127.0.0.1.
+"""
+
+from __future__ import annotations
+
+import argparse
+import html
+import re
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from urllib.parse import parse_qs, urlparse
+
+import httpx
+from dev_chat import ORG_ID, RUNTIME, db_url, secret  # same folder
+from sqlalchemy import create_engine as create_sync_engine
+from sqlalchemy import text
+
+CONTAINER = "utinix-keycloak"
+IMAGE = "quay.io/keycloak/keycloak:26.8.2"
+KC_PORT = 18080
+KC_URL = f"http://127.0.0.1:{KC_PORT}"
+REALM = "utinix"
+ISSUER = f"{KC_URL}/realms/{REALM}"
+CLIENT_ID = "utinix-api"
+API_URL = "http://127.0.0.1:8000"
+REDIRECT_URI = f"{API_URL}/auth/callback"
+SESSION_COOKIE = "__Host-utinix_session"
+CSRF_COOKIE = "__Host-utinix_csrf"
+LOGIN_COOKIE = "__Host-utinix_login"
+ADMIN_PASSWORD = "keycloak-admin-password"  # noqa: S105 - the name of a runtime file
+CLIENT_SECRET = "keycloak-client-secret"  # noqa: S105 - the name of a runtime file
+
+
+@dataclass(frozen=True)
+class TestUser:
+    username: str
+    employee_id: str
+    groups: tuple[str, ...]
+
+
+# Directory groups each test user is in. hr-commercial is in both; groups the database does not
+# know map to nothing on sign-in.
+USERS = (
+    TestUser("hr-staff", "KP00047", ("all-staff", "hr")),
+    TestUser("commercial-staff", "KP00014", ("all-staff", "commercial")),
+    TestUser("hr-commercial", "KP00052", ("all-staff", "hr", "commercial")),
+    TestUser("platform-admin", "KP00114", ("all-staff", "it")),
+    TestUser("knowledge-owner", "KP00109", ("all-staff", "field-staff", "safety")),
+)
+
+
+def _docker(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["docker", *args], check=check, capture_output=True, text=True)  # noqa: S603, S607 - fixed argv
+
+
+def password(user: str) -> str:
+    return secret(f"keycloak-{user}-password")
+
+
+def _wait_ready(seconds: int = 120) -> None:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            ready = httpx.get(f"{KC_URL}/realms/master", timeout=3).status_code == 200
+        except httpx.HTTPError:
+            ready = False  # not listening yet: Keycloak is still starting
+        if ready:
+            return
+        time.sleep(2)
+    sys.exit(
+        f"Keycloak did not answer on {KC_URL} within {seconds} s; see `docker logs {CONTAINER}`"
+    )
+
+
+def _start_container() -> None:
+    state = _docker("inspect", "-f", "{{.State.Running}}", CONTAINER, check=False)
+    if state.returncode == 0 and state.stdout.strip() == "true":
+        return
+    if state.returncode == 0:
+        _docker("start", CONTAINER)
+        return
+    _docker(
+        "run", "-d", "--name", CONTAINER, "-p", f"127.0.0.1:{KC_PORT}:8080",
+        "-e", "KC_BOOTSTRAP_ADMIN_USERNAME=admin",
+        "-e", f"KC_BOOTSTRAP_ADMIN_PASSWORD={secret(ADMIN_PASSWORD)}",
+        IMAGE, "start-dev", f"--hostname={KC_URL}",
+    )  # fmt: skip
+
+
+class Admin:
+    """Keycloak's admin REST API, as the bootstrap admin."""
+
+    def __init__(self) -> None:
+        token = httpx.post(
+            f"{KC_URL}/realms/master/protocol/openid-connect/token",
+            data={"grant_type": "password", "client_id": "admin-cli", "username": "admin",
+                  "password": secret(ADMIN_PASSWORD)},
+            timeout=10,
+        )  # fmt: skip
+        token.raise_for_status()
+        self.http = httpx.Client(
+            base_url=f"{KC_URL}/admin/realms",
+            headers={"Authorization": f"Bearer {token.json()['access_token']}"},
+            timeout=20,
+        )
+
+    def ensure(self, path: str, body: dict[str, object], find: str | None = None) -> str | None:
+        """Create at `path`; on conflict update the existing one found by `find` (a GET path)."""
+        created = self.http.post(path, json=body)
+        if created.status_code == 409 and find is not None:
+            [existing] = self.http.get(find).json()
+            self.http.put(f"{path}/{existing['id']}", json=body).raise_for_status()
+            return str(existing["id"])
+        created.raise_for_status()
+        location = created.headers.get("location", "")
+        return location.rsplit("/", 1)[-1] or None
+
+
+def _directory_groups() -> list[str]:
+    engine = create_sync_engine(db_url("postgres", secret("db-admin-password")))
+    try:
+        with engine.connect() as conn:
+            rows = conn.execute(
+                text(
+                    "SELECT name FROM identity.user_group WHERE org_id = :o AND source = 'idp' "
+                    "ORDER BY name"
+                ),
+                {"o": ORG_ID},
+            )
+            return [str(r[0]) for r in rows]
+    finally:
+        engine.dispose()
+
+
+def _staff_names(employee_ids: list[str]) -> dict[str, str]:
+    engine = create_sync_engine(db_url("postgres", secret("db-admin-password")))
+    try:
+        with engine.connect() as conn:
+            rows = conn.execute(
+                text(
+                    "SELECT idp_subject, display_name FROM identity.app_user "
+                    "WHERE org_id = :o AND idp_subject = ANY(:s)"
+                ),
+                {"o": ORG_ID, "s": employee_ids},
+            )
+            return {str(r[0]): str(r[1]) for r in rows}
+    finally:
+        engine.dispose()
+
+
+def _realm(admin: Admin) -> None:
+    realm: dict[str, object] = {
+        "realm": REALM,
+        "enabled": True,
+        "displayName": "Utinix (dev)",
+        "loginWithEmailAllowed": False,
+        "registrationAllowed": False,
+        "resetPasswordAllowed": False,
+        "bruteForceProtected": True,
+        "ssoSessionIdleTimeout": 1800,
+        "ssoSessionMaxLifespan": 28800,
+        "accessTokenLifespan": 300,
+    }
+    created = admin.http.post("", json=realm)
+    if created.status_code == 409:
+        admin.http.put(f"/{REALM}", json=realm).raise_for_status()
+    else:
+        created.raise_for_status()
+
+    # employee_id: set by admins only, never by the user; Keystone's subject.
+    profile = admin.http.get(f"/{REALM}/users/profile").json()
+    attributes = [a for a in profile["attributes"] if a["name"] != "employee_id"]
+    attributes.append(
+        {
+            "name": "employee_id",
+            "displayName": "Employee ID",
+            "permissions": {"view": ["admin"], "edit": ["admin"]},
+            "validations": {"length": {"min": 1, "max": 64}},
+        }
+    )
+    profile["attributes"] = attributes
+    admin.http.put(f"/{REALM}/users/profile", json=profile).raise_for_status()
+
+
+def _client(admin: Admin) -> None:
+    mappers = [
+        {
+            "name": "groups",
+            "protocol": "openid-connect",
+            "protocolMapper": "oidc-group-membership-mapper",
+            "config": {"claim.name": "groups", "full.path": "false", "id.token.claim": "true",
+                       "access.token.claim": "false", "userinfo.token.claim": "true"},
+        },
+        {
+            "name": "employee_id",
+            "protocol": "openid-connect",
+            "protocolMapper": "oidc-usermodel-attribute-mapper",
+            "config": {"user.attribute": "employee_id", "claim.name": "employee_id",
+                       "jsonType.label": "String", "id.token.claim": "true",
+                       "access.token.claim": "false", "userinfo.token.claim": "true"},
+        },
+    ]  # fmt: skip
+    client: dict[str, object] = {
+        "clientId": CLIENT_ID,
+        "name": "Utinix API (BFF)",
+        "protocol": "openid-connect",
+        "publicClient": False,
+        "secret": secret(CLIENT_SECRET),
+        "standardFlowEnabled": True,
+        "implicitFlowEnabled": False,
+        "directAccessGrantsEnabled": False,
+        "serviceAccountsEnabled": False,
+        "redirectUris": [REDIRECT_URI],
+        "webOrigins": [],
+        "attributes": {
+            "pkce.code.challenge.method": "S256",
+            "post.logout.redirect.uris": f"{API_URL}/*",
+        },
+        "protocolMappers": mappers,
+    }
+    found = admin.http.get(f"/{REALM}/clients", params={"clientId": CLIENT_ID}).json()
+    if found:
+        client_id = found[0]["id"]
+        admin.http.put(f"/{REALM}/clients/{client_id}", json=client).raise_for_status()
+        existing = {m["name"]: m["id"] for m in found[0].get("protocolMappers", [])}
+        for mapper in mappers:
+            if mapper["name"] in existing:
+                admin.http.put(
+                    f"/{REALM}/clients/{client_id}/protocol-mappers/models/"
+                    f"{existing[mapper['name']]}",
+                    json={**mapper, "id": existing[mapper["name"]]},
+                ).raise_for_status()
+            else:
+                admin.http.post(
+                    f"/{REALM}/clients/{client_id}/protocol-mappers/models", json=mapper
+                ).raise_for_status()
+    else:
+        admin.http.post(f"/{REALM}/clients", json=client).raise_for_status()
+
+
+def _groups(admin: Admin, names: list[str]) -> None:
+    existing = {g["name"] for g in admin.http.get(f"/{REALM}/groups", params={"max": 500}).json()}
+    for name in names:
+        if name not in existing:
+            admin.http.post(f"/{REALM}/groups", json={"name": name}).raise_for_status()
+
+
+def _users(admin: Admin) -> None:
+    names = _staff_names([u.employee_id for u in USERS])
+    for user in USERS:
+        display = names.get(user.employee_id, user.username.replace("-", " ").title())
+        first, _, last = display.partition(" ")
+        body: dict[str, object] = {
+            "username": user.username,
+            "enabled": True,
+            "firstName": first,
+            "lastName": last or first,
+            "email": f"{user.username}@utinix-dev.invalid",
+            "emailVerified": True,
+            "attributes": {"employee_id": [user.employee_id]},
+            "groups": [f"/{g}" for g in user.groups],
+            "credentials": [{"type": "password", "value": password(user.username),
+                             "temporary": False}],
+            "requiredActions": [],
+        }  # fmt: skip
+        found = admin.http.get(
+            f"/{REALM}/users", params={"username": user.username, "exact": "true"}
+        ).json()
+        for old in found:  # rebuild: groups and password always match this file
+            admin.http.delete(f"/{REALM}/users/{old['id']}").raise_for_status()
+        admin.http.post(f"/{REALM}/users", json=body).raise_for_status()
+
+
+def cmd_up() -> None:
+    _start_container()
+    _wait_ready()
+    admin = Admin()
+    _realm(admin)
+    _client(admin)
+    _groups(admin, _directory_groups())
+    _users(admin)
+    sys.stdout.write(
+        f"Keycloak ready: {ISSUER} (admin console {KC_URL}/admin, user admin)\n"
+        f"test users: {', '.join(u.username for u in USERS)}\n"
+        "restart the API so it signs in through Keycloak: cli/utinix chat restart\n"
+    )
+
+
+def cmd_down() -> None:
+    _docker("rm", "-f", CONTAINER, check=False)
+    sys.stdout.write(f"{CONTAINER} removed\n")
+
+
+def is_up() -> bool:
+    try:
+        return httpx.get(f"{ISSUER}/.well-known/openid-configuration", timeout=3).is_success
+    except httpx.HTTPError:
+        return False
+
+
+def cmd_status() -> None:
+    sys.stdout.write(f"keycloak {'up' if is_up() else 'down'} ({ISSUER})\n")
+    for user in USERS:
+        sys.stdout.write(f"  {user.username:17} {user.employee_id}  {', '.join(user.groups)}\n")
+
+
+# --- CLI sign-in: the real browser flow, with cookies handled by hand ------------------------
+# httpx (like any cookie jar) will not send a Secure cookie over plain http, and the API's and
+# Keycloak's cookies are all Secure. Both are on 127.0.0.1, so this script carries them itself.
+
+
+@dataclass(frozen=True)
+class Session:
+    cookie: str  # value of __Host-utinix_session
+    csrf: str  # value of __Host-utinix_csrf
+
+    def headers(self, *, mutating: bool = False) -> dict[str, str]:
+        found = {"Cookie": f"{SESSION_COOKIE}={self.cookie}"}
+        if mutating:
+            found["X-CSRF-Token"] = self.csrf
+        return found
+
+
+def _set_cookies(response: httpx.Response) -> dict[str, str]:
+    found: dict[str, str] = {}
+    for header in response.headers.get_list("set-cookie"):
+        name, _, rest = header.partition("=")
+        found[name.strip()] = rest.split(";", 1)[0]
+    return found
+
+
+def sign_in(username: str) -> Session:
+    """Sign in as a test user through /auth/login, Keycloak's form and /auth/callback."""
+    if username not in {u.username for u in USERS}:
+        sys.exit(f"unknown test user {username}; one of: {', '.join(u.username for u in USERS)}")
+    with httpx.Client(timeout=20) as api, httpx.Client(timeout=20) as idp:
+        start = api.get(f"{API_URL}/auth/login")
+        if start.status_code != 302:
+            sys.exit(f"the API did not start a sign-in (HTTP {start.status_code}): is Keystone on? "
+                     "`cli/utinix keystone up`, then `cli/utinix chat restart`")  # fmt: skip
+        login_cookie = _set_cookies(start)[LOGIN_COOKIE]
+        page = idp.get(start.headers["location"])
+        # Keycloak's own cookies are Secure too: carry them by hand as well.
+        kc_cookies = "; ".join(f"{k}={v}" for k, v in _set_cookies(page).items())
+        action = re.search(r'<form[^>]*id="kc-form-login"[^>]*action="([^"]+)"', page.text)
+        if action is None:
+            sys.exit(f"no login form at Keycloak (HTTP {page.status_code})")
+        done = idp.post(
+            html.unescape(action.group(1)),
+            data={"username": username, "password": password(username), "credentialId": ""},
+            headers={"Cookie": kc_cookies},
+        )
+        target = done.headers.get("location", "")
+        if done.status_code != 302 or not target.startswith(REDIRECT_URI):
+            sys.exit(f"Keycloak did not accept the sign-in (HTTP {done.status_code})")
+        query = {k: v[0] for k, v in parse_qs(urlparse(target).query).items()}
+        callback = api.get(
+            f"{API_URL}/auth/callback",
+            params={"code": query.get("code", ""), "state": query.get("state", "")},
+            headers={"Cookie": f"{LOGIN_COOKIE}={login_cookie}"},
+        )
+        if callback.status_code != 200:
+            sys.exit(f"the API refused the sign-in: HTTP {callback.status_code} {callback.text}")
+        cookies = _set_cookies(callback)
+        return Session(cookies[SESSION_COOKIE], cookies[CSRF_COOKIE])
+
+
+def cmd_login(username: str) -> None:
+    session = sign_in(username)
+    me = httpx.get(f"{API_URL}/api/v1/me", headers=session.headers(), timeout=10)
+    body = me.json()
+    sys.stdout.write(
+        f"signed in as {username}: user {body['user']['id']}, role {body['user']['role']}\n"
+        f"  groups {', '.join(body['flags']['groups'])}\n"
+        f"  roles  {', '.join(body['flags']['roles']) or '-'}\n"
+    )
+
+
+def api_env() -> dict[str, str]:
+    """The API's Keystone settings, when Keycloak is set up; else empty (dev identity)."""
+    if not (RUNTIME / CLIENT_SECRET).exists() or not is_up():
+        return {}
+    return {
+        "UTINIX_OIDC_ISSUER": ISSUER,
+        "UTINIX_OIDC_CLIENT_ID": CLIENT_ID,
+        "UTINIX_OIDC_CLIENT_SECRET_FILE": str(RUNTIME / CLIENT_SECRET),
+        "UTINIX_OIDC_REDIRECT_URI": REDIRECT_URI,
+        "UTINIX_OIDC_SUBJECT_CLAIM": "employee_id",
+        "UTINIX_ORG_ID": str(ORG_ID),
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("up")
+    sub.add_parser("down")
+    sub.add_parser("status")
+    login = sub.add_parser("login")
+    login.add_argument("user")
+    args = parser.parse_args()
+    if args.cmd == "up":
+        cmd_up()
+    elif args.cmd == "down":
+        cmd_down()
+    elif args.cmd == "status":
+        cmd_status()
+    else:
+        cmd_login(args.user)
+
+
+if __name__ == "__main__":
+    main()

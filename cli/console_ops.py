@@ -377,6 +377,13 @@ def definitions() -> list[ServiceDef]:
             True, "chat db", control="dev-db", container="utinix-dev-db",
         ),
         ServiceDef(
+            "keystone.keycloak", "keystone", "Keycloak (dev sign-in)",
+            "Signs users in for Keystone: realm utinix, test users per group (keystone login U)",
+            "container", "Rajesh", 18080, "/realms/utinix/.well-known/openid-configuration",
+            f"{local}:18080/admin",
+            False, "keystone up", control="keycloak", container="utinix-keycloak",
+        ),
+        ServiceDef(
             "bedrock.sources-db", "bedrock", "Sources database (synthetic)",
             "The invented utility's HRMS, billing and TrueRead systems, apart from Utinix's own",
             "container", "Lourdu Raju", 15433, "tcp", None,

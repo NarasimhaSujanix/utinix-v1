@@ -20,6 +20,7 @@ Every switch away from a default in plan 03 section 3 needs an ADR.
 | 0009 | Judge model (different family, pinned by hash) | Due P0 | Shield + Proof (Kartick) |
 | [0010](0010-langfuse-off-the-serving-box.md) | Langfuse off the serving box, and not before masking | Accepted | Pulse (Lourdu Raju, Indra) |
 | 0011 | Identity: Keycloak, OIDC + PKCE, BFF session cookie | Due P0 | Keystone (Rajesh) |
+| [0011](0011-keycloak-oidc-pkce-bff-session.md) | Keycloak, OIDC code + PKCE, server-side BFF session | Proposed | Keystone (Rajesh) |
 | [0012](0012-conduit-in-process-gateway.md) | Conduit as an in-process module (no LiteLLM) | Proposed | Conduit (Dasharatha) |
 | [0013](0013-databases-schemas-and-roles.md) | Databases, schemas and roles | Proposed | Vault (Indra) |
 | [0014](0014-object-storage-for-files-and-artifacts.md) | Object storage for uploaded files and artifacts | Proposed | Vault (Indra) + Bedrock |

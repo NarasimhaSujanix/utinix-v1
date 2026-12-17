@@ -18,10 +18,13 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from utinix import __version__
+from utinix.api.auth import router as auth_router
 from utinix.api.chat import router as chat_router
+from utinix.api.ingestion import JobsFor
 from utinix.api.ingestion import build_router as build_ingestion_router
-from utinix.api.ingestion import problem_response
+from utinix.api.problems import problem_response
 from utinix.api.wiring import ChatServices, build_ingestion_deps
+from utinix.keystone import Keystone
 from utinix.lens.api import IngestionDeps
 from utinix.pulse import TelemetryMiddleware
 
@@ -126,13 +129,19 @@ async def get_admin_health() -> dict[str, str]:
 
 
 def create_app(
-    chat: ChatServices | None = None, ingestion_deps: IngestionDeps | None = None
+    chat: ChatServices | None = None,
+    ingestion_deps: IngestionDeps | None = None,
+    *,
+    keystone: Keystone | None = None,
+    jobs_for: JobsFor | None = None,
 ) -> FastAPI:
     """Build the API.
 
     `chat` and `ingestion_deps` are injectable so tests and future deployments choose their own
     adapters; omitted, the chat endpoint answers 503 and the ingestion routes use the fakes in
-    `wiring`.
+    `wiring`. With `keystone`, every route takes its caller from a signed-in session; without
+    it, from the dev principal in `chat` (server configuration). `jobs_for` gives the ingestion
+    routes a job store scoped to each caller's organisation and roles.
     """
     app = FastAPI(
         title="Utinix AI",
@@ -155,8 +164,11 @@ def create_app(
     app.add_exception_handler(StarletteHTTPException, _on_http_error)
     app.add_exception_handler(Exception, _on_unhandled_error)
     app.include_router(health)
+    app.include_router(auth_router)
     app.include_router(chat_router)
-    app.include_router(build_ingestion_router(ingestion_deps or build_ingestion_deps()))
+    app.include_router(build_ingestion_router(ingestion_deps or build_ingestion_deps(), jobs_for))
     app.state.chat = chat  # None: the chat endpoint answers 503
+    app.state.keystone = keystone
+    app.state.dev_principal = None if keystone is not None or chat is None else chat.principal
     app.add_middleware(TelemetryMiddleware)
     return app

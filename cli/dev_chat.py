@@ -2,14 +2,17 @@
 
     cli/utinix chat db        start Postgres on 127.0.0.1:15432, migrate, create the API login
     cli/utinix chat seed      embed the sample documents with Forge and publish them in Vault
-    cli/utinix chat api       run the API with the dev identity (foreground; `chat start` = bg)
-    cli/utinix chat ask TEXT  ask through POST /api/v1/chats/{id}/messages and print the events
+    cli/utinix chat api       run the API (foreground; `chat start` = bg): it signs users in through
+                              Keycloak when `keystone up` has run, else uses the dev identity
+    cli/utinix chat ask [--as USER] TEXT   ask through POST /api/v1/chats/{id}/messages
     cli/utinix lens worker    run the Lens worker (foreground; `lens start` = background)
     cli/utinix lens add FILE --collection NAME   store a file and queue it for ingestion
     cli/utinix lens jobs      recent ingestion jobs (ids, states, counts; never content)
 
 Everything here is local and synthetic. The documents are made-up samples, not regulations.
-The dev identity (one fixed user, org and groups) stands in for Keystone until it lands.
+With Keycloak up, the CLI signs in as a test user (`cli/keystone_dev.py`) and sends the
+session cookie and CSRF token like a browser; otherwise the dev identity (one fixed user, org
+and groups) answers every request.
 Passwords are random, kept in $XDG_RUNTIME_DIR/utinix-dev (tmpfs, mode 600), never printed.
 """
 
@@ -202,16 +205,39 @@ async def _seed() -> None:
     manifest_path.write_text(json.dumps(manifest, indent=1), encoding="utf-8")
 
 
-def cmd_api() -> None:
-    local_cortex()
-    env = {
-        **os.environ,
-        "UTINIX_DATABASE_URL": db_url(API_LOGIN, secret("db-api-password")),
+def _identity_env() -> dict[str, str]:
+    """Keystone's settings when Keycloak is set up, else the dev identity."""
+    from keystone_dev import api_env  # noqa: PLC0415 - it imports this module
+
+    keystone = api_env()
+    if keystone:
+        sys.stderr.write("identity: Keystone sessions through Keycloak\n")
+        return keystone
+    sys.stderr.write("identity: the fixed dev user (run `cli/utinix keystone up` for sign-in)\n")
+    return {
         "UTINIX_DEV_IDENTITY": "1",
         "UTINIX_DEV_USER": USER,
         "UTINIX_DEV_ORG_ID": str(ORG_ID),
         "UTINIX_DEV_GROUPS": GROUPS,
         "UTINIX_DEV_ROLES": DEV_ROLES,
+    }
+
+
+def _auth(user: str | None, *, mutating: bool) -> dict[str, str]:
+    """Headers for a request as `user`: a fresh Keystone session, or none (dev identity)."""
+    from keystone_dev import api_env, sign_in  # noqa: PLC0415 - it imports this module
+
+    if not api_env():
+        return {}
+    return sign_in(user or "knowledge-owner").headers(mutating=mutating)
+
+
+def cmd_api() -> None:
+    local_cortex()
+    env = {
+        **os.environ,
+        "UTINIX_DATABASE_URL": db_url(API_LOGIN, secret("db-api-password")),
+        **_identity_env(),
         "UTINIX_DEV_SOURCES": str(RUNTIME / "sources.json"),
         "UTINIX_METRICS_PORT": "19464",
         "UTINIX_OTLP_ENDPOINT": "http://127.0.0.1:14318",
@@ -235,8 +261,8 @@ def cmd_lens_worker() -> None:
 TERMINAL = {"succeeded", "quarantined"}
 
 
-async def _lens_add(
-    name: str, data: bytes, collection: str, family: str | None, *, wait: bool
+async def _lens_add(  # noqa: PLR0913 - keyword-only after the file
+    name: str, data: bytes, collection: str, family: str | None, *, wait: bool, user: str | None
 ) -> None:
     """Store FILE as the dev user, then queue it through the real admin endpoint."""
     # Imported here: the worker module pulls in the Cortex client this command does not need.
@@ -255,7 +281,8 @@ async def _lens_add(
         body["doc_family_id"] = family
     # Same file, collection and family: same key, so re-running `lens add` never duplicates.
     key = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:40]
-    async with httpx.AsyncClient(base_url=API_URL, timeout=30) as client:
+    auth = _auth(user, mutating=True)
+    async with httpx.AsyncClient(base_url=API_URL, timeout=30, headers=auth) as client:
         response = await client.post(
             "/admin/v1/ingestions", json=body, headers={"Idempotency-Key": key}
         )
@@ -291,11 +318,12 @@ def cmd_lens_jobs(limit: int) -> None:
                          f"{r[6]}{failure}\n")  # fmt: skip
 
 
-async def _ask(question: str) -> None:
+async def _ask(question: str, user: str | None) -> None:
     url = f"http://127.0.0.1:8000/api/v1/chats/{uuid.uuid4()}/messages"
+    auth = _auth(user, mutating=True)
     started = time.monotonic()
     async with (
-        httpx.AsyncClient(timeout=120) as client,
+        httpx.AsyncClient(timeout=120, headers=auth) as client,
         client.stream("POST", url, json={"content": question}) as response,
     ):
         if response.status_code != 200:
@@ -325,6 +353,7 @@ def main() -> None:
     sub.add_parser("seed")
     sub.add_parser("api")
     ask = sub.add_parser("ask")
+    ask.add_argument("--as", dest="user", help="Keycloak test user, e.g. hr-staff")
     ask.add_argument("text", nargs="+")
     sub.add_parser("lens-worker")
     add = sub.add_parser("lens-add")
@@ -332,6 +361,7 @@ def main() -> None:
     add.add_argument("--collection", required=True, help="collection name or id, e.g. HR")
     add.add_argument("--family", help="document family id; a new file in it supersedes the old")
     add.add_argument("--wait", action="store_true", help="wait for the worker and show the result")
+    add.add_argument("--as", dest="user", help="Keycloak test user (default knowledge-owner)")
     jobs = sub.add_parser("lens-jobs")
     jobs.add_argument("--limit", type=int, default=20)
     args = parser.parse_args()
@@ -345,11 +375,15 @@ def main() -> None:
         cmd_lens_worker()
     elif args.cmd == "lens-add":
         data = args.file.read_bytes()
-        asyncio.run(_lens_add(args.file.name, data, args.collection, args.family, wait=args.wait))
+        asyncio.run(
+            _lens_add(
+                args.file.name, data, args.collection, args.family, wait=args.wait, user=args.user
+            )
+        )
     elif args.cmd == "lens-jobs":
         cmd_lens_jobs(args.limit)
     else:
-        asyncio.run(_ask(" ".join(args.text)))
+        asyncio.run(_ask(" ".join(args.text), args.user))
 
 
 if __name__ == "__main__":

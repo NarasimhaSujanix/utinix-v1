@@ -33,6 +33,10 @@ class PiiOutRail:
 
     async def check(self, request: PreparedOutput) -> RailResult:
         counts = request.masked.counts
+        if blocked := request.masked.blocked:
+            reason = "blocked:" + ",".join(blocked)
+            refusal = "I can't share bank account or similar details in an answer."
+            return RailResult(self.name, self.version, Outcome.BLOCK, reason, refusal=refusal)
         if not counts:
             return RailResult(self.name, self.version, Outcome.PASS, "clean")
         reason = "masked:" + ",".join(sorted(counts))

@@ -58,6 +58,15 @@ from utinix.shield.internal.passage_scan import (
     prepare_passage,
     visible,
 )
+from utinix.shield.internal.pii_policy import (
+    DEFAULT_POLICY,
+    LOG,
+    Audience,
+    PiiAction,
+    PiiRule,
+    PiiView,
+    validate_policy,
+)
 from utinix.shield.internal.prepare import PreparedInput, guess_language, prepare
 from utinix.shield.internal.seeded_scan import FileTarget, SeedSet, TargetReport
 from utinix.shield.internal.seeded_scan import scan as scan_for_identifiers
@@ -70,6 +79,7 @@ from utinix.shield.ports import (
     ConversationState,
     DecisionSink,
     EntityDetector,
+    IdentifierKind,
     InputRequest,
     LanguageIdentifier,
     MaskReport,
@@ -93,6 +103,12 @@ def mask(text: str) -> MaskedText:
     logged or sent to a model. There is no unmask.
     """
     return mask_text(text).text
+
+
+def mask_for_logs(text: str) -> MaskedText:
+    """Mask every kind, IFSC and meter serials included, for a free-text field that must be
+    logged (I-1). Logs normally carry no user text at all."""
+    return mask_text(text, LOG).text
 
 
 def mask_with_report(text: str) -> MaskReport:
@@ -142,6 +158,8 @@ class ShieldPorts:
     conversation: ConversationState | None = None  # failed-turn counts, for handover
     entities: EntityDetector | None = None  # Presidio: names and addresses with no cue
     entity_threshold: float = 0.6
+    internal_domains: frozenset[str] = frozenset()  # the utility's own email domains
+    pii_policy: Mapping[IdentifierKind, PiiRule] = DEFAULT_POLICY  # edited only via I-9
 
 
 class Shield:
@@ -156,11 +174,15 @@ class Shield:
     def _run(self, stage: Stage) -> StageRun:
         return StageRun(stage, self._ports.sink, self._ports.clock, self._modes)
 
+    def _view(self, audience: Audience, *, permitted: bool = False) -> PiiView:
+        ports = self._ports
+        return PiiView(audience, ports.pii_policy, permitted, ports.internal_domains)
+
     async def mask_message(self, text: str) -> MaskReport:
         """Ingress masking with the Tier-0 rules, then the entity detector when wired in. Use
         this where the caller can await; ``mask()`` is the rules alone. If the detector is
         down, the rules' result is returned with ``complete=False`` (count it; do not block)."""
-        report = mask_text(text)
+        report = mask_text(text, self._view("prompt"))
         detector = self._ports.entities
         if detector is None:
             return report
@@ -236,7 +258,8 @@ class Shield:
 
     async def check_output(self, request: OutputRequest) -> Verdict:
         """Check the model's answer. ``Verdict.text`` is the masked answer to show (I-6)."""
-        masked = mask_text(request.answer, personal=False)  # names in documents stay
+        view = self._view("answer", permitted=request.may_see_personal)
+        masked = mask_text(request.answer, view)  # per the Personal data policy for answers
         item = PreparedOutput(request, masked)
         verdict = await self._run(Stage.OUTPUT).run(request.context, self.output_rails(), item)
         text = verdict.text or masked.text.value  # a rail's rewrite starts from the masked text
@@ -284,6 +307,7 @@ class Shield:
 __all__ = [
     "CHECKS",
     "DECISION_LABEL",
+    "DEFAULT_POLICY",
     "MATURITY_CRITERIA",
     "MATURITY_LEVELS",
     "CheckId",
@@ -296,6 +320,9 @@ __all__ = [
     "DetectorInfo",
     "FileTarget",
     "MaskPreview",
+    "PiiAction",
+    "PiiRule",
+    "PiiView",
     "SeedSet",
     "Shield",
     "ShieldPorts",
@@ -306,10 +333,12 @@ __all__ = [
     "india_pii_pack",
     "ingress_rows",
     "mask",
+    "mask_for_logs",
     "mask_with_report",
     "maturity_level",
     "scan_for_identifiers",
     "summarise",
     "to_log_row",
     "try_masking",
+    "validate_policy",
 ]

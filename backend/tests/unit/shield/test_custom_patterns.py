@@ -12,17 +12,21 @@ from utinix.shield.api import (
     CustomPatternSet,
     Tier0Masker,
     india_pii_pack,
+    mask_for_logs,
+    mask_with_report,
     try_masking,
 )
 from utinix.shield.internal.custom_patterns import validate
+from utinix.shield.internal.pii_policy import LOG
+from utinix.shield.internal.tier0 import mask_text
 
-VOTER = CustomPattern(
+VOTER = CustomPattern(  # a ration card number: a kind the built-in rules do not know
     "voter_id",
     "VOTER_ID",
-    r"\b[A-Z]{3}[0-9]{7}\b",
+    r"\bRC[0-9]{7}\b",
     keep_last=3,
-    should_match=("EPIC ABC1234567",),
-    should_not_match=("ABCD1234567", "AB1234567"),
+    should_match=("card RC1234567",),
+    should_not_match=("RCX1234567", "RC123456"),
 )
 STAFF = CustomPattern("staff", "STAFF_NO", r"\bWB-EMP-[0-9]{5}\b", should_match=("WB-EMP-00123",))
 V1 = CustomPatternSet(1, (VOTER,))
@@ -31,8 +35,8 @@ V1 = CustomPatternSet(1, (VOTER,))
 def test_built_in_rules_run_first_then_custom_patterns() -> None:
     registry = CustomPatternRegistry()
     masker = Tier0Masker(registry)
-    text = "Voter ID ABC1234567, phone 9876543210, staff WB-EMP-00123"
-    assert masker.mask(text).value == "Voter ID ABC1234567, phone XXXXXX3210, staff WB-EMP-00123"
+    text = "Voter ID RC1234567, phone 9876543210, staff WB-EMP-00123"
+    assert masker.mask(text).value == "Voter ID RC1234567, phone XXXXXX3210, staff WB-EMP-00123"
     assert registry.publish(V1) == []
     assert masker.mask(text).value == (
         "Voter ID [VOTER_ID ending 567], phone XXXXXX3210, staff WB-EMP-00123"
@@ -56,7 +60,7 @@ def test_built_in_rules_run_first_then_custom_patterns() -> None:
         ({"keep_last": 5}, "voter_id:keep_last_out_of_range"),
         ({"should_match": ()}, "voter_id:no_examples"),
         ({"should_match": ("ID 12",)}, "voter_id:example_not_matched"),
-        ({"should_not_match": ("XYZ7654321",)}, "voter_id:negative_example_matched"),
+        ({"should_not_match": ("RC7654321",)}, "voter_id:negative_example_matched"),
     ],
 )
 def test_bad_patterns_are_rejected(change: dict[str, object], error: str) -> None:
@@ -72,29 +76,47 @@ def test_duplicate_ids_are_rejected() -> None:
 
 
 def test_try_masking_previews_a_draft_without_publishing() -> None:
-    preview = try_masking("EPIC ABC1234567, Aadhaar 2341 2341 2346", CustomPatternSet(9, (VOTER,)))
-    assert preview.text.value == "EPIC [VOTER_ID ending 567], Aadhaar XXXX XXXX 2346"
+    preview = try_masking("card RC1234567, Aadhaar 2341 2341 2346", CustomPatternSet(9, (VOTER,)))
+    assert preview.text.value == "card [VOTER_ID ending 567], Aadhaar XXXX XXXX 2346"
     assert dict(preview.counts) == {"aadhaar": 1, "voter_id": 1}
     assert preview.errors == ()
-    bad = try_masking("ABC1234567", CustomPatternSet(9, (replace(VOTER, regex="(a+)+"),)))
+    bad = try_masking("RC1234567", CustomPatternSet(9, (replace(VOTER, regex="(a+)+"),)))
     assert bad.errors == ("voter_id:slow_pattern",)
-    assert bad.text.value == "ABC1234567"
+    assert bad.text.value == "RC1234567"
 
 
 def test_every_pack_example_is_masked_by_its_own_detector() -> None:
     pack = india_pii_pack()
-    assert [d.id for d in pack] == [
-        "aadhaar",
-        "phone",
-        "consumer_number",
-        "pan",
-        "bank_account",
-        "long_number",
-        "email",
-        "name",
-        "address",
+    assert [d.label for d in pack] == [
+        "Aadhaar number",
+        "PAN",
+        "Mobile number",
+        "Bank account",
+        "IFSC code",
+        "Consumer number",
+        "Meter serial",
+        "Voter ID (EPIC)",
+        "Email address",
+        "Postal address",
+        "Person name",
+        "Long number",
     ]
     for detector in pack:
-        preview = try_masking(detector.example)
-        assert dict(preview.counts) == {detector.id: 1}, detector.id
-        assert detector.example_masked == preview.text.value != detector.example
+        logged = mask_text(detector.example, LOG)
+        assert {str(k): v for k, v in logged.counts.items()} == {detector.id: 1}, detector.id
+        assert detector.example_masked == logged.text.value != detector.example
+
+
+@pytest.mark.parametrize(
+    ("text", "prompt", "log"),
+    [
+        ("IFSC SBIN0001234", "IFSC SBIN0001234", "IFSC SBIN0XXXXXX"),
+        ("meter MTR12349921", "meter MTR12349921", "meter MTR-XXXX9921"),
+        ("EPIC ABC1234567", "EPIC XXXXXX4567", "EPIC XXXXXX4567"),
+    ],
+)
+def test_ifsc_and_meter_stay_in_prompts_and_are_masked_in_logs(
+    text: str, prompt: str, log: str
+) -> None:
+    assert mask_with_report(text).text.value == prompt
+    assert mask_for_logs(text).value == log

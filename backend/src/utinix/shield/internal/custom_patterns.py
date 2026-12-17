@@ -19,7 +19,9 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 
 from utinix.contracts.text import MaskedText
+from utinix.shield.internal.pii_policy import DEFAULT_POLICY, LOG, PiiAction, PiiRule
 from utinix.shield.internal.tier0 import mask_text
+from utinix.shield.ports import IdentifierKind
 
 MAX_PATTERNS = 50
 MAX_REGEX = 200
@@ -149,42 +151,27 @@ def mask_all(text: str, custom: CompiledPatterns | None) -> MaskPreview:
 
 @dataclass(frozen=True, slots=True)
 class DetectorInfo:
-    """One built-in detector of the India PII pack, as the admin console lists it."""
+    """One row of the console's Personal data page: the built-in detector and its actions."""
 
     id: str
     label: str
     check: str
+    prompt: PiiAction
+    answer: PiiAction
+    log: PiiAction
     example: str
 
     @property
     def example_masked(self) -> str:
-        return mask_text(self.example).text.value
+        """The example as a log shows it (logs mask every kind)."""
+        return mask_text(self.example, LOG).text.value
 
 
-INDIA_PII_PACK = (
-    DetectorInfo("aadhaar", "Aadhaar number", "12 digits, Verhoeff check digit", "2341 2341 2346"),
-    DetectorInfo(
-        "phone", "Mobile number", "10 digits from 6-9, optional +91 or 0", "+91 98765 43210"
-    ),
-    DetectorInfo(
-        "consumer_number",
-        "Consumer number",
-        "9 to 18 digits, unless only a bank word is near",
-        "123456789",
-    ),
-    DetectorInfo("pan", "PAN", "5 letters (4th is holder type), 4 digits, 1 letter", "ABCPE1234F"),
-    DetectorInfo(
-        "bank_account",
-        "Bank account",
-        "9 to 18 digits near a bank word, no consumer word",
-        "A/c 001234567890",
-    ),
-    DetectorInfo("long_number", "Long number", "more than 18 digits", "1234567890123456789012"),
-    DetectorInfo("email", "Email address", "name@domain shape", "ravi.k@example.com"),
-    DetectorInfo(
-        "name", "Person name", "after a cue: my name is, mera naam, Shri, S/o", "Smt Sunita Devi"
-    ),
-    DetectorInfo(
-        "address", "Postal address", "after a cue, a form label, or a street", "Vill: Rampur"
-    ),
-)
+def pii_pack(policy: Mapping[IdentifierKind, PiiRule] = DEFAULT_POLICY) -> tuple[DetectorInfo, ...]:
+    return tuple(
+        DetectorInfo(str(r.kind), r.label, r.detection, r.prompt, r.answer, r.log, r.example)
+        for r in policy.values()
+    )
+
+
+INDIA_PII_PACK = pii_pack()

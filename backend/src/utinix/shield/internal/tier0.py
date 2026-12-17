@@ -18,6 +18,7 @@ from types import MappingProxyType
 
 from utinix.contracts.text import MaskedText
 from utinix.shield.internal.personal import mask_email, mask_names_and_addresses
+from utinix.shield.internal.pii_policy import PROMPT, PiiAction, PiiView
 from utinix.shield.ports import IdentifierKind, MaskReport
 
 _KEEP = 4
@@ -59,6 +60,9 @@ _R = r"(?![0-9A-Za-z])"
 _AADHAAR = re.compile(r"(?<![0-9A-Za-z+])[2-9](?:[ -]?[0-9]){11}" + _R)  # "+91 ..." is a phone
 _PHONE = re.compile(_L + r"(?:\+91[ -]?|91[ -]?|0)?[6-9](?:[ -]?[0-9]){9}" + _R)
 _PAN = re.compile(_L + r"[A-Za-z]{3}[ABCFGHJLPTabcfghjlpt][A-Za-z][0-9]{4}[A-Za-z]" + _R)
+_IFSC = re.compile(_L + r"[A-Za-z]{4}0[A-Za-z0-9]{6}" + _R)
+_EPIC = re.compile(_L + r"[A-Za-z]{3}[0-9]{7}" + _R)
+_METER = re.compile(_L + r"(?P<make>[A-Za-z]{2,5})-?(?P<digits>[0-9]{8})" + _R)
 _DIGIT_RUN = re.compile(_L + r"[0-9]{9,}" + _R)
 _BANK_WORDS = re.compile(r"bank|account|a/c|acct|खाता|बैंक|ব্যাংক|হিসাব", re.IGNORECASE)
 # A consumer word wins over a bank word ("consumer account no" is a consumer number).
@@ -98,52 +102,69 @@ def _only_digits(raw: str) -> str:
     return "".join(c for c in raw if c.isdigit())
 
 
-def mask_text(text: str, *, personal: bool = True) -> MaskReport:
-    """Mask every Tier-0 identifier in ``text`` and count them by kind. ``personal`` also masks
-    names, emails and addresses (user text); answers keep the ones that come from documents."""
+def mask_text(text: str, view: PiiView = PROMPT) -> MaskReport:
+    """Mask every identifier in ``text`` that ``view`` (prompt, answer or log, from the Personal
+    data policy) does not keep, and count them by kind."""
     counts: Counter[IdentifierKind] = Counter()
+    blocked: set[IdentifierKind] = set()
 
-    def hit(kind: IdentifierKind, masked: str) -> str:
+    def hit(kind: IdentifierKind, masked: str, original: str) -> str:
+        if view.keeps(kind, original):
+            return original
         counts[kind] += 1
+        if view.action(kind) is PiiAction.BLOCK:
+            blocked.add(kind)
         return masked
 
     def aadhaar(m: re.Match[str], _: str) -> str:
         digits = _only_digits(m[0])
         if not verhoeff_valid(digits):
             return m[0]  # not an Aadhaar; the digit-run rule still masks it if contiguous
-        return hit(IdentifierKind.AADHAAR, "XXXX XXXX " + digits[-_KEEP:])
+        return hit(IdentifierKind.AADHAAR, "XXXX XXXX " + digits[-_KEEP:], m[0])
 
     def phone(m: re.Match[str], _: str) -> str:
-        return hit(IdentifierKind.PHONE, "XXXXXX" + _only_digits(m[0])[-_KEEP:])
+        return hit(IdentifierKind.PHONE, "XXXXXX" + _only_digits(m[0])[-_KEEP:], m[0])
 
     def pan(m: re.Match[str], _: str) -> str:
-        return hit(IdentifierKind.PAN, "XXXXX" + m[0][5:9] + "X")
+        return hit(IdentifierKind.PAN, "XXXXX" + m[0][5:9] + "X", m[0])
+
+    def ifsc(m: re.Match[str], _: str) -> str:
+        return hit(IdentifierKind.IFSC, m[0][:5].upper() + "XXXXXX", m[0])
+
+    def epic(m: re.Match[str], _: str) -> str:
+        return hit(IdentifierKind.VOTER_ID, _keep_last(m[0]), m[0])
+
+    def meter(m: re.Match[str], _: str) -> str:
+        masked = f"{m['make'].upper()}-XXXX{m['digits'][-_KEEP:]}"
+        return hit(IdentifierKind.METER_SERIAL, masked, m[0])
 
     def digit_run(m: re.Match[str], current: str) -> str:
         digits = m[0]
         window = (max(0, m.start() - _BANK_CONTEXT), m.end() + _BANK_CONTEXT)
         if len(digits) > _LONGEST_ACCOUNT:
-            return hit(IdentifierKind.LONG_NUMBER, _keep_last(digits))
+            return hit(IdentifierKind.LONG_NUMBER, _keep_last(digits), digits)
         near_consumer = _CONSUMER_WORDS.search(current, *window) is not None
         if near_consumer or not _BANK_WORDS.search(current, *window):
             # WBSEDCL consumer IDs have 9 digits, other DISCOMs 10 to 12 (phones are masked first)
-            return hit(IdentifierKind.CONSUMER_NUMBER, _keep_last(digits))
-        return hit(IdentifierKind.BANK_ACCOUNT, _keep_last(digits))
+            return hit(IdentifierKind.CONSUMER_NUMBER, _keep_last(digits), digits)
+        return hit(IdentifierKind.BANK_ACCOUNT, _keep_last(digits), digits)
 
     rules: tuple[tuple[re.Pattern[str], Rule], ...] = (
         (_AADHAAR, aadhaar),
         (_PHONE, phone),
         (_PAN, pan),
+        (_IFSC, ifsc),
+        (_EPIC, epic),
+        (_METER, meter),
         (_DIGIT_RUN, digit_run),
     )
     masked = _normalise(text)
-    if personal:
-        masked = mask_email(masked, hit)  # first, so digits in an address are not a phone
+    masked = mask_email(masked, hit)  # first, so digits in an address are not a phone
     for pattern, rule in rules:
         masked = _apply(pattern, rule, masked)
-    if personal:
-        masked = mask_names_and_addresses(masked, hit)
-    return MaskReport(MaskedText(masked), MappingProxyType(dict(counts)))
+    masked = mask_names_and_addresses(masked, hit)
+    kinds = tuple(sorted(blocked))
+    return MaskReport(MaskedText(masked), MappingProxyType(dict(counts)), blocked=kinds)
 
 
 def _apply(pattern: re.Pattern[str], rule: Rule, text: str) -> str:

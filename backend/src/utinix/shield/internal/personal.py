@@ -15,7 +15,7 @@ from collections.abc import Callable
 
 from utinix.shield.ports import IdentifierKind
 
-Hit = Callable[[IdentifierKind, str], str]
+Hit = Callable[[IdentifierKind, str, str], str]  # kind, mask, original
 
 EMAIL = re.compile(
     r"(?<![\w.+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}(?![\w-])"
@@ -64,14 +64,15 @@ _CITY_PIN = re.compile(
 
 
 def mask_email(text: str, hit: Hit) -> str:
-    return EMAIL.sub(lambda _: hit(IdentifierKind.EMAIL, "[EMAIL]"), text)
+    return EMAIL.sub(lambda m: hit(IdentifierKind.EMAIL, "[EMAIL]", m[0]), text)
 
 
 def mask_names_and_addresses(text: str, hit: Hit) -> str:
     def group(name: str, kind: IdentifierKind, mask: str) -> Callable[[re.Match[str]], str]:
         def sub(m: re.Match[str]) -> str:
             start, end = m.span(name)
-            return m[0][: start - m.start()] + hit(kind, mask) + m[0][end - m.start() :]
+            value = hit(kind, mask, m[name])
+            return m[0][: start - m.start()] + value + m[0][end - m.start() :]
 
         return sub
 
@@ -81,5 +82,5 @@ def mask_names_and_addresses(text: str, hit: Hit) -> str:
         text = pattern.sub(name, text)
     text = _ADDRESS_CUE.sub(address, text)
     text = _ADDRESS_FIELD.sub(address, text)
-    text = _STREET.sub(lambda _: hit(IdentifierKind.ADDRESS, "[ADDRESS]"), text)
-    return _CITY_PIN.sub(lambda _: hit(IdentifierKind.ADDRESS, "[ADDRESS]"), text)
+    text = _STREET.sub(lambda m: hit(IdentifierKind.ADDRESS, "[ADDRESS]", m[0]), text)
+    return _CITY_PIN.sub(lambda m: hit(IdentifierKind.ADDRESS, "[ADDRESS]", m[0]), text)

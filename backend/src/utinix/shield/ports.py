@@ -29,6 +29,9 @@ class IdentifierKind(StrEnum):
     EMAIL = "email"
     NAME = "name"  # after a cue ("my name is", "Shri"); other names need EntityDetector
     ADDRESS = "address"
+    IFSC = "ifsc"
+    METER_SERIAL = "meter_serial"
+    VOTER_ID = "voter_id"
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,6 +45,7 @@ class MaskReport:
     text: MaskedText
     counts: Mapping[IdentifierKind, int]
     complete: bool = True  # False when the entity detector was down and only rules ran
+    blocked: tuple[IdentifierKind, ...] = ()  # kinds whose action here is BLOCK (answers)
 
     @property
     def total(self) -> int:
@@ -216,6 +220,7 @@ class OutputRequest:
     attempt: int = 1
     max_attempts: int = 2
     sources: tuple[Source, ...] | None = None  # None: no retrieval was used for this answer
+    may_see_personal: bool = False  # the user's role allows "show to permitted" data (Keystone)
 
     @property
     def final_attempt(self) -> bool:

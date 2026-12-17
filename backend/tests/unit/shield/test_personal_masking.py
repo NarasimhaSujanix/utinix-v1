@@ -67,7 +67,8 @@ def test_ordinary_text_is_not_masked(text: str) -> None:
 
 
 async def test_answers_keep_names_and_emails_from_documents() -> None:
-    shield = Shield(ShieldPorts(FakeDecisionSink(), FakeClock()))
+    ports = ShieldPorts(FakeDecisionSink(), FakeClock(), internal_domains=frozenset({"example.in"}))
+    shield = Shield(ports)
     answer = "Contact Shri A. K. Das at helpdesk@example.in or 9876543210."
     request = OutputRequest(CheckContext("r", "billing"), mask("whom to contact?"), answer)
     verdict = await shield.check_output(request)

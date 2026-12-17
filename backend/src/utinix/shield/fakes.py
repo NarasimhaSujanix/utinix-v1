@@ -8,6 +8,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from typing import Literal
 
 from utinix.contracts.text import MaskedText
 from utinix.shield.internal.tier0 import mask_text
@@ -17,6 +18,8 @@ from utinix.shield.ports import (
     IdentifierKind,
     LanguageGuess,
     RailUnavailable,
+    SafetyLevel,
+    SafetyResult,
     TopicJudgement,
 )
 
@@ -170,3 +173,26 @@ class FakeEntityDetector:
                 spans.append(EntitySpan(kind, start, start + len(phrase), self.score))
                 start = text.find(phrase, start + 1)
         return spans
+
+
+@dataclass
+class FakeSafetyClassifier:
+    """Implements ``SafetyClassifier``: the first rule whose phrase is in the text, else safe.
+
+    ``calls`` keeps the role and question of each call; ``unavailable`` raises
+    ``RailUnavailable`` like a down model server.
+    """
+
+    rules: Mapping[str, SafetyResult] = field(default_factory=dict[str, SafetyResult])
+    unavailable: bool = False
+    calls: list[tuple[str, str | None]] = field(default_factory=list[tuple[str, str | None]])
+
+    async def classify(
+        self, text: str, *, role: Literal["prompt", "response"], question: str | None = None
+    ) -> SafetyResult:
+        if self.unavailable:
+            raise RailUnavailable("fake safety model is down")
+        self.calls.append((role, question))
+        lowered = text.lower()
+        hit = next((r for p, r in self.rules.items() if p in lowered), None)
+        return hit or SafetyResult(SafetyLevel.SAFE)

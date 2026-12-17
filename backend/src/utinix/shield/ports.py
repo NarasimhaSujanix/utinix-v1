@@ -307,6 +307,29 @@ class ToolCall:
     approved_items: int = 0
 
 
+class SafetyLevel(StrEnum):
+    SAFE = "safe"
+    CONTROVERSIAL = "controversial"
+    UNSAFE = "unsafe"
+
+
+@dataclass(frozen=True, slots=True)
+class SafetyResult:
+    """A safety model's judgement: level and the model's own category names."""
+
+    level: SafetyLevel
+    categories: tuple[str, ...] = ()
+
+
+class SafetyClassifier(Protocol):
+    """Judges a user prompt or a model response for harm, in any language (Qwen3Guard-Gen-0.6B,
+    served by Cortex). ``question`` is the user's masked question when judging a response."""
+
+    async def classify(
+        self, text: str, *, role: Literal["prompt", "response"], question: str | None = None
+    ) -> SafetyResult: ...
+
+
 class RailUnavailable(Exception):
     """Raised by a scorer adapter when its model cannot answer. The rail's fail mode decides."""
 

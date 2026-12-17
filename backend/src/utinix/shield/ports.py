@@ -116,6 +116,7 @@ class Verdict:
     results: tuple[RailResult, ...]
     text: str | None = field(default=None, repr=False)
     refusal: str | None = field(default=None, repr=False)
+    language: str | None = None
 
     @property
     def blocked(self) -> bool:
@@ -145,6 +146,21 @@ class InputRequest:
 
     context: CheckContext
     text: MaskedText
+
+
+@dataclass(frozen=True, slots=True)
+class LanguageGuess:
+    """BCP 47 code ("bn", "hi-Latn"), confidence 0-1 and which identifier said so."""
+
+    code: str
+    confidence: float
+    source: str
+
+
+class LanguageIdentifier(Protocol):
+    """Names the language and script of a message (IndicLID, served outside Shield)."""
+
+    async def identify(self, text: str) -> LanguageGuess: ...
 
 
 class RailUnavailable(Exception):

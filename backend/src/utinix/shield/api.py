@@ -6,15 +6,18 @@ Owner: Shield + Proof (Kartick).
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from utinix.contracts.text import MaskedText
 from utinix.shield.internal.engine import Rail, StageRun
+from utinix.shield.internal.input_rails import HiddenTextRail
+from utinix.shield.internal.prepare import PreparedInput, guess_language, prepare
 from utinix.shield.internal.tier0 import mask_text
 from utinix.shield.ports import (
     Clock,
     DecisionSink,
     InputRequest,
+    LanguageIdentifier,
     MaskReport,
     RailMode,
     Stage,
@@ -49,6 +52,7 @@ class ShieldPorts:
 
     sink: DecisionSink
     clock: Clock
+    language: LanguageIdentifier | None = None
 
 
 class Shield:
@@ -62,10 +66,19 @@ class Shield:
     def _run(self, stage: Stage) -> StageRun:
         return StageRun(stage, self._ports.sink, self._ports.clock, self._modes)
 
-    def input_rails(self) -> list[Rail[InputRequest]]:
+    def input_rails(self) -> list[Rail[PreparedInput]]:
         """Rails run on every masked user message."""
-        return []
+        return [HiddenTextRail()]
 
     async def check_input(self, request: InputRequest) -> Verdict:
         """Check a masked user message before it reaches the model."""
-        return await self._run(Stage.INPUT).run(request.context, self.input_rails(), request)
+        prepared = prepare(request.text.value)
+        identifier = self._ports.language
+        language = (
+            await identifier.identify(prepared.scan_text)
+            if identifier
+            else guess_language(prepared)
+        )
+        item = PreparedInput(request, prepared, language)
+        verdict = await self._run(Stage.INPUT).run(request.context, self.input_rails(), item)
+        return replace(verdict, language=language.code)

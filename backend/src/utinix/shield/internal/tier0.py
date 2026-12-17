@@ -24,6 +24,10 @@ _BANK_CONTEXT = 40  # characters each side of a 9- or 10-digit run searched for 
 _LONGEST_ACCOUNT = 18
 # Invisible characters that could split a number; ZWJ/ZWNJ stay because Indic text needs them.
 _INVISIBLE: dict[int, None] = {ord(c): None for c in "\u00ad\u200b\u2060\ufeff"}
+# Unicode tag characters carry invisible ASCII ("ASCII smuggling"). They are revealed, so the
+# masker sees any identifier inside and later rails see any instruction; nothing stays hidden.
+HIDDEN_MARK = "[hidden text: "
+_TAGS = re.compile("[" + chr(0xE0000) + "-" + chr(0xE007F) + "]+")
 
 # Verhoeff tables (dihedral group D5): UIDAI's check digit for Aadhaar.
 _D = (
@@ -69,11 +73,16 @@ def verhoeff_valid(digits: str) -> bool:
 
 
 def _normalise(text: str) -> str:
-    """Drop invisible splitters; map Devanagari, Bengali and other digits to 0-9."""
-    text = text.translate(_INVISIBLE)
+    """Reveal tag text; drop invisible splitters; map Devanagari, Bengali and other digits."""
+    text = _TAGS.sub(_reveal, text).translate(_INVISIBLE)
     return "".join(
         str(unicodedata.digit(c)) if c.isdecimal() and not c.isascii() else c for c in text
     )
+
+
+def _reveal(m: re.Match[str]) -> str:
+    hidden = "".join(chr(ord(c) - 0xE0000) for c in m[0] if 0xE0020 <= ord(c) <= 0xE007E)
+    return f"{HIDDEN_MARK}{hidden}]" if hidden else ""
 
 
 def _keep_last(digits: str) -> str:

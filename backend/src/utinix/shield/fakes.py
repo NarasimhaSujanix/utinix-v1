@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 
 from utinix.contracts.text import MaskedText
 from utinix.shield.internal.tier0 import mask_text
-from utinix.shield.ports import DecisionRecord
+from utinix.shield.ports import DecisionRecord, LanguageGuess
 
 
 @dataclass
@@ -46,3 +46,15 @@ class FakeClock:
 
     def now(self) -> datetime:
         return self.at
+
+
+@dataclass
+class FakeLanguageIdentifier:
+    """Implements ``LanguageIdentifier``: returns the configured guess and counts calls."""
+
+    guess: LanguageGuess = field(default_factory=lambda: LanguageGuess("en", 0.99, "fake"))
+    calls: int = 0
+
+    async def identify(self, text: str) -> LanguageGuess:
+        self.calls += 1
+        return self.guess

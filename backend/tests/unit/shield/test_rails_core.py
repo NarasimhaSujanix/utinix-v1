@@ -105,7 +105,9 @@ async def test_decision_records_carry_ids_and_codes_not_text() -> None:
     assert "rewritten" not in repr(sink.records)
 
 
-async def test_shield_without_rails_passes_and_logs_nothing() -> None:
+async def test_shield_records_one_row_per_input_rail() -> None:
     sink = FakeDecisionSink()
-    verdict = await Shield(ShieldPorts(sink, FakeClock())).check_input(REQUEST)
-    assert (verdict.outcome, verdict.results, sink.records) == (Outcome.PASS, (), [])
+    shield = Shield(ShieldPorts(sink, FakeClock()))
+    verdict = await shield.check_input(REQUEST)
+    assert verdict.outcome is Outcome.PASS
+    assert [r.rail for r in sink.records] == [r.name for r in shield.input_rails()]

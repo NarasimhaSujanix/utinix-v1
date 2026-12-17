@@ -10,6 +10,19 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 
 from utinix.contracts.text import MaskedText
+from utinix.shield.internal.checks import (
+    CHECKS,
+    DECISION_LABEL,
+    MATURITY_CRITERIA,
+    MATURITY_LEVELS,
+    CheckId,
+    CheckInfo,
+    DecisionSummary,
+    check_of,
+    explain,
+    maturity_level,
+    summarise,
+)
 from utinix.shield.internal.custom_patterns import (
     INDIA_PII_PACK,
     CustomPattern,
@@ -155,6 +168,19 @@ class Shield:
             return replace(report, complete=False)
         return apply_spans(report, spans, self._ports.entity_threshold)
 
+    def checks(self) -> list[tuple[CheckInfo, RailMode]]:
+        """The console's checks with their current mode: ENFORCE if any of the check's rails
+        enforces, SHADOW ("Monitor") if any records, OFF if none runs (e.g. no model wired)."""
+        rails = [*self.input_rails(), *self.output_rails(), *self.passage_rails()]
+        modes = {r.name: self._modes.get(r.name, r.default_mode) for r in rails}
+        modes |= {"tier0": RailMode.ENFORCE, "pii_out": modes.get("pii_out", RailMode.ENFORCE)}
+        out: list[tuple[CheckInfo, RailMode]] = []
+        for check in CHECKS:
+            present = {modes[r] for r in check.rails if r in modes}
+            mode = max(present, key=list(RailMode).index, default=RailMode.OFF)
+            out.append((check, mode))
+        return out
+
     def input_rails(self) -> list[Rail[PreparedInput]]:
         """Rails run on every masked user message."""
         ports = self._ports
@@ -242,10 +268,17 @@ class Shield:
 
 
 __all__ = [
+    "CHECKS",
+    "DECISION_LABEL",
+    "MATURITY_CRITERIA",
+    "MATURITY_LEVELS",
+    "CheckId",
+    "CheckInfo",
     "CustomPattern",
     "CustomPatternRegistry",
     "CustomPatternSet",
     "DecisionLogRow",
+    "DecisionSummary",
     "DetectorInfo",
     "FileTarget",
     "MaskPreview",
@@ -254,11 +287,15 @@ __all__ = [
     "ShieldPorts",
     "TargetReport",
     "Tier0Masker",
+    "check_of",
+    "explain",
     "india_pii_pack",
     "ingress_rows",
     "mask",
     "mask_with_report",
+    "maturity_level",
     "scan_for_identifiers",
+    "summarise",
     "to_log_row",
     "try_masking",
 ]

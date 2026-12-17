@@ -72,6 +72,12 @@ def test_sse_error_event_matches_the_contract(err: GatewayError) -> None:
     assert ("retry_after_s" in event) == (err.retry_after_s is not None)
 
 
+def test_model_timeout_and_bad_output_payloads_are_stable_for_weave() -> None:
+    """Pinned for Weave integration: gateway failure codes are matched structurally."""
+    assert UpstreamTimeout().sse_error() == {"type": "error", "code": "model_timeout"}
+    assert UpstreamBadOutput().sse_error() == {"type": "error", "code": "model_bad_output"}
+
+
 @pytest.mark.parametrize("cls", list(WIRE))
 def test_every_error_crosses_the_layer_wall_structurally(cls: type[GatewayError]) -> None:
     err: GatewayFailure = cls(retry_after_s=3)

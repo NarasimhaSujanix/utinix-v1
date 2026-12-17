@@ -11,8 +11,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 
-from utinix.shield.internal.input_rails import DOMAIN_OVERRIDES, max_score, windows
-from utinix.shield.ports import MaskReport, Outcome, OutputRequest, RailMode, RailResult, TextScorer
+from utinix.shield.ports import MaskReport, Outcome, OutputRequest, RailMode, RailResult
 
 SMS_MAX_PARTS = 2
 _GSM_EXTENSION = frozenset("^{}[]~|\\")  # GSM-7 characters that take two septets
@@ -41,28 +40,6 @@ class PiiOutRail:
             return RailResult(self.name, self.version, Outcome.PASS, "clean")
         reason = "masked:" + ",".join(sorted(counts))
         return RailResult(self.name, self.version, Outcome.REDACT, reason)  # scores are 0-1
-
-
-@dataclass(frozen=True, slots=True)
-class AnswerScoreRail:
-    """Harm or policy-criteria score on the answer (Granite Guardian, log-only first)."""
-
-    scorer: TextScorer
-    name: str = "output_safety"
-    threshold: float = 0.5
-    override_threshold: float = 0.9
-    version: str = "v1.0"
-    default_mode: RailMode = RailMode.SHADOW
-    fail_closed: bool = False
-
-    async def check(self, request: PreparedOutput) -> RailResult:
-        answer = request.masked.text.value
-        score = await max_score(self.scorer, windows(answer))
-        if score < self.threshold:
-            return RailResult(self.name, self.version, Outcome.PASS, "clean", score)
-        if DOMAIN_OVERRIDES.search(answer) and score < self.override_threshold:
-            return RailResult(self.name, self.version, Outcome.FLAG, "domain_override", score)
-        return RailResult(self.name, self.version, Outcome.BLOCK, f"{self.name}_score", score)
 
 
 @dataclass(frozen=True, slots=True)

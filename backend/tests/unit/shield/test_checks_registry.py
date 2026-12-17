@@ -55,7 +55,7 @@ def test_current_modes_follow_ports_and_policy() -> None:
     assert modes[CheckId.PERSONAL_DATA_IN] is RailMode.ENFORCE
     assert modes[CheckId.PERSONAL_DATA_OUT] is RailMode.ENFORCE
     assert modes[CheckId.GROUNDED] is RailMode.SHADOW
-    assert modes[CheckId.ABUSE] is RailMode.OFF  # no HAP model wired
+    assert modes[CheckId.ABUSE] is RailMode.OFF  # no abuse or safety model wired
     assert modes[CheckId.TOPIC] is RailMode.OFF
 
 

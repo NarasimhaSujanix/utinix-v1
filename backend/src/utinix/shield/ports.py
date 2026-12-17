@@ -175,7 +175,7 @@ class LanguageIdentifier(Protocol):
 
 
 class TextScorer(Protocol):
-    """Scores text 0-1 for one risk (Prompt Guard 2, HAP-38M, ...), served by Cortex.
+    """Scores text 0-1 for one risk (Prompt Guard 2, Indic abusive MuRIL), served by Cortex.
 
     Raises ``RailUnavailable`` when the model cannot answer.
     """
@@ -228,7 +228,7 @@ class OutputRequest:
 
 
 class ClaimVerifier(Protocol):
-    """How well ``evidence`` supports ``claim``, from 0 to 1 (MiniCheck or Granite Guardian)."""
+    """How well ``evidence`` supports ``claim``, 0 to 1 (multilingual NLI, mDeBERTa-v3 XNLI)."""
 
     async def support(self, claim: str, evidence: Sequence[str]) -> float: ...
 

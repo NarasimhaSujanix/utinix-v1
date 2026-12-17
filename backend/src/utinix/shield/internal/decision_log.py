@@ -37,7 +37,7 @@ _ACTION: dict[Outcome, Action] = {
     Outcome.BLOCK: "block",
 }
 _MODE: dict[RailMode, LogMode] = {RailMode.SHADOW: "shadow", RailMode.ENFORCE: "enforce"}
-LOG_ONLY_RAILS = frozenset({"output_safety"})  # Granite Guardian: log-only in P0
+LOG_ONLY_RAILS = frozenset({"output_safety"})  # answer harm check: log-only in P0
 
 
 @dataclass(frozen=True, slots=True)

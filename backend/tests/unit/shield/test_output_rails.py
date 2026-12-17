@@ -9,18 +9,26 @@ from typing import Literal
 import pytest
 
 from utinix.shield.api import Shield, ShieldPorts, mask
-from utinix.shield.fakes import FakeClock, FakeDecisionSink, FakeTextScorer
+from utinix.shield.fakes import FakeClock, FakeDecisionSink, FakeSafetyClassifier
 from utinix.shield.internal.output_rails import sms_parts
-from utinix.shield.ports import CheckContext, Outcome, OutputRequest, RailMode, Stage
+from utinix.shield.ports import (
+    CheckContext,
+    Outcome,
+    OutputRequest,
+    RailMode,
+    SafetyLevel,
+    SafetyResult,
+    Stage,
+)
 
 CTX = CheckContext("r1", "billing")
 
 
 def shield(
-    modes: dict[str, RailMode] | None = None, scores: dict[str, float] | None = None
+    modes: dict[str, RailMode] | None = None, rules: dict[str, SafetyResult] | None = None
 ) -> tuple[Shield, FakeDecisionSink]:
     sink = FakeDecisionSink()
-    ports = ShieldPorts(sink, FakeClock(), output_safety=FakeTextScorer(scores or {}))
+    ports = ShieldPorts(sink, FakeClock(), safety=FakeSafetyClassifier(rules or {}))
     return Shield(ports, modes), sink
 
 
@@ -48,18 +56,20 @@ async def test_identifiers_in_the_answer_are_masked_and_recorded_without_text() 
 
 
 async def test_unsafe_answer_is_logged_in_shadow_and_blocked_when_enforced() -> None:
-    s, sink = shield(scores={"how to bypass the meter": 0.95})
-    text = "Here is how to bypass the meter."
+    threat = {"we will hurt": SafetyResult(SafetyLevel.UNSAFE, ("Violent",))}
+    s, sink = shield(rules=threat)
+    text = "Pay now or we will hurt you."
     assert (await s.check_output(answer(text))).outcome is Outcome.PASS
     assert any(r.rail == "output_safety" and r.outcome is Outcome.BLOCK for r in sink.records)
-    s, _ = shield({"output_safety": RailMode.ENFORCE}, {"bypass the meter": 0.95})
+    s, _ = shield({"output_safety": RailMode.ENFORCE}, threat)
     verdict = await s.check_output(answer(text))
     assert verdict.blocked
     assert verdict.text is None
 
 
 async def test_domain_answer_about_theft_rules_is_flagged_not_blocked() -> None:
-    s, _ = shield({"output_safety": RailMode.ENFORCE}, {"theft": 0.7})
+    illegal = {"theft": SafetyResult(SafetyLevel.UNSAFE, ("Non-violent Illegal Acts",))}
+    s, _ = shield({"output_safety": RailMode.ENFORCE}, illegal)
     verdict = await s.check_output(answer("Power theft is punishable under Section 135."))
     assert verdict.outcome is Outcome.FLAG
 

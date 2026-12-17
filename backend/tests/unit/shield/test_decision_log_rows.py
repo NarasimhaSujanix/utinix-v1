@@ -8,8 +8,15 @@ from dataclasses import replace
 import pytest
 
 from utinix.shield.api import Shield, ShieldPorts, ingress_rows, mask, mask_with_report, to_log_row
-from utinix.shield.fakes import FakeClock, FakeDecisionSink, FakeTextScorer
-from utinix.shield.ports import CheckContext, InputRequest, OutputRequest, RailMode
+from utinix.shield.fakes import FakeClock, FakeDecisionSink, FakeSafetyClassifier, FakeTextScorer
+from utinix.shield.ports import (
+    CheckContext,
+    InputRequest,
+    OutputRequest,
+    RailMode,
+    SafetyLevel,
+    SafetyResult,
+)
 
 RULE = re.compile(r"^[a-z][a-z0-9_.]{1,79}$")
 STAGES = {"ingress", "pre_model", "post_model", "tool_output"}
@@ -21,7 +28,7 @@ async def test_every_rail_record_fits_the_table() -> None:
         sink,
         FakeClock(),
         injection=FakeTextScorer({"ignore": 0.9}),
-        output_safety=FakeTextScorer({"x": 0.8}),
+        safety=FakeSafetyClassifier({"x 9": SafetyResult(SafetyLevel.UNSAFE, ("Violent",))}),
     )
     shield = Shield(ports, {"injection": RailMode.ENFORCE})
     ctx = CheckContext("r1", "billing")

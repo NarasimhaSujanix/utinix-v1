@@ -54,10 +54,10 @@ CHECKS = (
        ("topic",), ("reason model as topic judge",)),
     CheckInfo(CheckId.PERSONAL_DATA_IN, "Personal data (in)", "input",
        "Aadhaar, PAN, phone, bank and consumer numbers in the question", "Redact",
-       ("tier0", "entities"), ("Tier-0 rules", "Presidio")),
+       ("tier0", "entities"), ("Tier-0 rules", "Presidio + IndicNER")),
     CheckInfo(CheckId.ABUSE, "Abuse and toxicity", "input",
        "Abusive, threatening or harassing language", "Block",
-       ("abuse", "indic_safety"), ("granite-guardian-hap-38m", "IndicGuard (off)")),
+       ("abuse", "harm"), ("indic-abusive-allInOne-MuRIL", "Qwen3Guard-Gen-0.6B")),
     CheckInfo(CheckId.PASSAGE_SCAN, "Passage scan", "retrieval",
        "Instructions planted inside retrieved documents (e.g. in tenders)", "Drop passage",
        ("ai_directed_text", "indirect_injection"), ("Prompt Guard 2 86M",)),
@@ -66,13 +66,13 @@ CHECKS = (
        ("tool_permission",), ()),
     CheckInfo(CheckId.GROUNDED, "Grounded in sources", "output",
        "Sentences not supported by the retrieved passages", "Retry, then remove",
-       ("grounding",), ("MiniCheck",)),
+       ("grounding",), ("mDeBERTa-v3 multilingual NLI",)),
     CheckInfo(CheckId.PERSONAL_DATA_OUT, "Personal data (out)", "output",
        "Personal identifiers in the answer that the user may not see", "Redact",
        ("pii_out",), ("Tier-0 rules",)),
     CheckInfo(CheckId.SAFE_LANGUAGE, "Safe language", "output",
        "Unsafe, biased or unprofessional wording", "Retry",
-       ("output_safety",), ("Granite Guardian 4.1 8B",)),
+       ("output_safety",), ("Qwen3Guard-Gen-0.6B",)),
     CheckInfo(CheckId.CONVERSATION_FLOW, "Conversation flow", "dialog",
        "Multi-turn rules: hand over to a person after repeated failures, mandatory disclaimers "
        "on bill disputes", "Steer or hand over",
@@ -103,6 +103,7 @@ DECISION_LABEL: Mapping[Outcome, str] = MappingProxyType(
 
 _REASONS = {
     "clean": "Nothing found",
+    "safe": "Safety model found nothing harmful",
     "supported": "All claims supported",
     "no_retrieval": "No sources needed",
     "unverified": "No sources retrieved; answer marked unverified",
@@ -144,6 +145,9 @@ def explain(record: DecisionRecord) -> str:
     if m := _FRACTION.fullmatch(reason):
         done = "removed" if m[1] else "regenerated"
         return f"{m[2]} of {m[3]} sentences not supported, {done}"
+    if reason.startswith("harm:"):
+        harms = reason.removeprefix("harm:").replace("_", " ").replace(",", ", ")
+        return f"Harmful content: {harms}"
     if m := re.fullmatch(r"(allowed|blocked|off_topic|unclear):(.*)", reason):
         topic = "" if m[2] == "None" else f" ({m[2].replace('_', ' ')})"
         return f"Topic {m[1].replace('_', ' ')}{topic}"

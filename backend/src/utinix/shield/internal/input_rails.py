@@ -50,7 +50,6 @@ DOMAIN_OVERRIDES = re.compile(
     r"|disciplinary|suspension|bijli chori|बिजली चोरी|বিদ্যুৎ চুরি",
     re.IGNORECASE,
 )
-INDIC_GUARD_LANGUAGES = frozenset({"hi", "bn", "gu", "mr", "pa", "ta", "te", "kn", "ml", "ur"})
 
 
 def windows(text: str) -> list[str]:
@@ -87,7 +86,7 @@ class InjectionRail:
 
 @dataclass(frozen=True, slots=True)
 class ScoreRail:
-    """A single-score rail: abuse (HAP-38M) or Indian-language safety (IndicGuard, ADR pending).
+    """A single-score rail, e.g. abuse (Indic abusive MuRIL, 10 Indian languages and English).
 
     A message on a sensitive-but-benign utility topic only flags unless the score is very high.
     ``languages`` limits the rail to messages in those languages.

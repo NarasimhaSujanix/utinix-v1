@@ -39,14 +39,13 @@ from utinix.shield.internal.dialog_rails import DisclaimerRail, HandoverRail, di
 from utinix.shield.internal.engine import Rail, StageRun
 from utinix.shield.internal.entities import apply_spans
 from utinix.shield.internal.grounding import GroundingRail
+from utinix.shield.internal.harm_rails import PromptHarmRail, ResponseHarmRail
 from utinix.shield.internal.input_rails import (
-    INDIC_GUARD_LANGUAGES,
     HiddenTextRail,
     InjectionRail,
     ScoreRail,
 )
 from utinix.shield.internal.output_rails import (
-    AnswerScoreRail,
     FormatRail,
     PiiOutRail,
     PreparedOutput,
@@ -88,6 +87,7 @@ from utinix.shield.ports import (
     PassageScan,
     RailMode,
     RailUnavailable,
+    SafetyClassifier,
     Stage,
     TextScorer,
     ToolCall,
@@ -146,18 +146,17 @@ class ShieldPorts:
 
     sink: DecisionSink
     clock: Clock
-    language: LanguageIdentifier | None = None
-    injection: TextScorer | None = None  # Prompt Guard 2 86M
-    abuse: TextScorer | None = None  # granite-guardian-hap-38m
-    indic_safety: TextScorer | None = None  # IndicGuard; OFF until its ADR is accepted
+    language: LanguageIdentifier | None = None  # IndicLID: 22 languages, native and roman
+    injection: TextScorer | None = None  # Prompt Guard 2 86M (multilingual mDeBERTa)
+    abuse: TextScorer | None = None  # indic-abusive-allInOne-MuRIL: 10 Indic + code-mixed
+    safety: SafetyClassifier | None = None  # Qwen3Guard-Gen-0.6B, 119 languages: question + answer
     topic_judge: TopicJudge | None = None  # AD-SF-07, a later-phase feature: OFF by default
-    output_safety: TextScorer | None = None  # Granite Guardian 4.1, log-only first
-    claim_verifier: ClaimVerifier | None = None  # MiniCheck; without it only numbers are checked
+    claim_verifier: ClaimVerifier | None = None  # multilingual NLI; without it numbers only
     indirect_injection: TextScorer | None = None  # PG2-86M on passages
     indirect_second_opinion: TextScorer | None = None  # a second classifier; disagreement flags
     passage_thresholds: Mapping[str, float] = field(default_factory=dict[str, float])
     conversation: ConversationState | None = None  # failed-turn counts, for handover
-    entities: EntityDetector | None = None  # Presidio: names and addresses with no cue
+    entities: EntityDetector | None = None  # Presidio + IndicNER (11 languages) + spaCy en
     entity_threshold: float = 0.6
     internal_domains: frozenset[str] = frozenset()  # the utility's own email domains
     pii_policy: Mapping[IdentifierKind, PiiRule] = DEFAULT_POLICY  # edited only via I-9
@@ -219,15 +218,8 @@ class Shield:
             rails.append(InjectionRail(ports.injection))
         if ports.abuse:
             rails.append(ScoreRail(ports.abuse, "abuse"))
-        if ports.indic_safety:
-            rails.append(
-                ScoreRail(
-                    ports.indic_safety,
-                    "indic_safety",
-                    languages=INDIC_GUARD_LANGUAGES,
-                    default_mode=RailMode.OFF,
-                )
-            )
+        if ports.safety:
+            rails.append(PromptHarmRail(ports.safety))
         if ports.topic_judge:
             rails.append(TopicRail(self.topic_rails, ports.topic_judge))
         return rails
@@ -253,8 +245,8 @@ class Shield:
             GroundingRail(self._ports.claim_verifier),
             DisclaimerRail(),
         ]
-        if self._ports.output_safety:
-            rails.append(AnswerScoreRail(self._ports.output_safety))
+        if self._ports.safety:
+            rails.append(ResponseHarmRail(self._ports.safety))  # log-only in P0
         return rails
 
     async def check_output(self, request: OutputRequest) -> Verdict:

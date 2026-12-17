@@ -163,6 +163,15 @@ class LanguageIdentifier(Protocol):
     async def identify(self, text: str) -> LanguageGuess: ...
 
 
+class TextScorer(Protocol):
+    """Scores text 0-1 for one risk (Prompt Guard 2, HAP-38M, ...), served by Cortex.
+
+    Raises ``RailUnavailable`` when the model cannot answer.
+    """
+
+    async def score(self, text: str) -> float: ...
+
+
 class RailUnavailable(Exception):
     """Raised by a scorer adapter when its model cannot answer. The rail's fail mode decides."""
 

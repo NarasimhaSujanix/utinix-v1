@@ -10,7 +10,12 @@ from dataclasses import dataclass, replace
 
 from utinix.contracts.text import MaskedText
 from utinix.shield.internal.engine import Rail, StageRun
-from utinix.shield.internal.input_rails import HiddenTextRail
+from utinix.shield.internal.input_rails import (
+    INDIC_GUARD_LANGUAGES,
+    HiddenTextRail,
+    InjectionRail,
+    ScoreRail,
+)
 from utinix.shield.internal.prepare import PreparedInput, guess_language, prepare
 from utinix.shield.internal.tier0 import mask_text
 from utinix.shield.ports import (
@@ -21,6 +26,7 @@ from utinix.shield.ports import (
     MaskReport,
     RailMode,
     Stage,
+    TextScorer,
     Verdict,
 )
 
@@ -53,6 +59,9 @@ class ShieldPorts:
     sink: DecisionSink
     clock: Clock
     language: LanguageIdentifier | None = None
+    injection: TextScorer | None = None  # Prompt Guard 2 86M
+    abuse: TextScorer | None = None  # granite-guardian-hap-38m
+    indic_safety: TextScorer | None = None  # IndicGuard; OFF until its ADR is accepted
 
 
 class Shield:
@@ -68,7 +77,22 @@ class Shield:
 
     def input_rails(self) -> list[Rail[PreparedInput]]:
         """Rails run on every masked user message."""
-        return [HiddenTextRail()]
+        ports = self._ports
+        rails: list[Rail[PreparedInput]] = [HiddenTextRail()]
+        if ports.injection:
+            rails.append(InjectionRail(ports.injection))
+        if ports.abuse:
+            rails.append(ScoreRail(ports.abuse, "abuse"))
+        if ports.indic_safety:
+            rails.append(
+                ScoreRail(
+                    ports.indic_safety,
+                    "indic_safety",
+                    languages=INDIC_GUARD_LANGUAGES,
+                    default_mode=RailMode.OFF,
+                )
+            )
+        return rails
 
     async def check_input(self, request: InputRequest) -> Verdict:
         """Check a masked user message before it reaches the model."""

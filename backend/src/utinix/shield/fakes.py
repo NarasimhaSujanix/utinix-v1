@@ -5,13 +5,13 @@ Owner: Shield + Proof (Kartick).
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from utinix.contracts.text import MaskedText
 from utinix.shield.internal.tier0 import mask_text
-from utinix.shield.ports import DecisionRecord, LanguageGuess
+from utinix.shield.ports import DecisionRecord, LanguageGuess, RailUnavailable
 
 
 @dataclass
@@ -58,3 +58,22 @@ class FakeLanguageIdentifier:
     async def identify(self, text: str) -> LanguageGuess:
         self.calls += 1
         return self.guess
+
+
+@dataclass
+class FakeTextScorer:
+    """Implements ``TextScorer``: the highest score among rules whose phrase is in the text.
+
+    ``unavailable`` makes it raise ``RailUnavailable`` like a down model server.
+    """
+
+    rules: Mapping[str, float] = field(default_factory=dict[str, float])
+    unavailable: bool = False
+    calls: int = 0
+
+    async def score(self, text: str) -> float:
+        self.calls += 1
+        if self.unavailable:
+            raise RailUnavailable("fake scorer is down")
+        lowered = text.lower()
+        return max((s for phrase, s in self.rules.items() if phrase in lowered), default=0.0)

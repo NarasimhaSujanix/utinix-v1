@@ -15,7 +15,7 @@ Every switch away from a default in plan 03 section 3 needs an ADR.
 | [0004](0004-reason-model-and-memory-budget.md) | Reason model and memory budget | Accepted | Cortex + Forge (Lourdu Raju) |
 | 0005 | bge-m3 vs Qwen3-Embedding | Due P0 | Lens (Narashimha) + Vault (Indra) |
 | [0006](0006-retrieval-function-and-fail-closed-rules.md) | Retrieval function and fail-closed rules | Proposed | Vault (Indra) |
-| 0007 | Masking at ingress with no unmask | Due P0 | Shield + Proof (Kartick) |
+| [0007](0007-masking-at-ingress-no-unmask.md) | Masking at ingress with no unmask | Proposed | Shield + Proof (Kartick) |
 | 0008 | Gate numbers and one config value | Due P0 | Shield + Proof (Kartick) |
 | 0009 | Judge model (different family, pinned by hash) | Due P0 | Shield + Proof (Kartick) |
 | [0010](0010-langfuse-off-the-serving-box.md) | Langfuse off the serving box, and not before masking | Accepted | Pulse (Lourdu Raju, Indra) |

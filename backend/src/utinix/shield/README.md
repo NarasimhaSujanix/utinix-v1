@@ -54,6 +54,21 @@ I-6 (mask at ingress, no unmask), I-4 with Weave (measured as citation validity)
 Gate at P0 thresholds in `evals/gates.yaml` (80/10, refusal type ≥90%, recall@20 ≥90%, citations 100%,
 leaks 0); identifier scan zero hits; every rail's shadow rate on a dashboard.
 
+## What is built (Shield library)
+
+| Area | Where | Default |
+|---|---|---|
+| Tier-0 masking, custom patterns, PII pack, test masking (CH-33, AD-SF-04/05/06) | `internal/tier0.py`, `internal/custom_patterns.py` | on |
+| Rail engine, modes, decision records and log rows (AD-SF-11) | `internal/engine.py`, `internal/decision_log.py` | - |
+| Input: hidden text, injection (PG2), abuse (HAP-38M), Indic safety, handover | `internal/input_rails.py`, `internal/dialog_rails.py` | shadow (Indic safety off) |
+| Topic rails, editable and versioned (AD-SF-07) | `internal/topic_rails.py` | off |
+| Output: answer masking, safety (Granite Guardian), format, grounding, bill-dispute notice | `internal/output_rails.py`, `internal/grounding.py` | masking on, rest shadow |
+| Retrieved passages and tool results | `internal/passage_scan.py` | shadow |
+| Seeded-identifier scan | `internal/seeded_scan.py` | run in the P0 gate |
+
+Every model sits behind a port in `ports.py` with a fake in `fakes.py`; Cortex provides the
+real adapters. Rails move from shadow to enforce only per plan 03 section 10.4.
+
 ## First tasks
 
 1. ADRs 0007 (masking), 0008 (gate numbers, one config value), 0009 (judge model).

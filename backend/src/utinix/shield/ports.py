@@ -41,6 +41,7 @@ class MaskReport:
 
     text: MaskedText
     counts: Mapping[IdentifierKind, int]
+    complete: bool = True  # False when the entity detector was down and only rules ran
 
     @property
     def total(self) -> int:
@@ -266,6 +267,23 @@ class ScanTarget(Protocol):
     def name(self) -> str: ...
 
     def chunks(self) -> AsyncIterator[str]: ...
+
+
+@dataclass(frozen=True, slots=True)
+class EntitySpan:
+    """A name, address or email the detector found: character offsets into the text it got."""
+
+    kind: IdentifierKind
+    start: int
+    end: int
+    score: float
+
+
+class EntityDetector(Protocol):
+    """Finds names and addresses that have no cue (Presidio analyzer with an NER model, served by
+    Cortex). It only ever receives text already masked by the Tier-0 rules."""
+
+    async def detect(self, text: str) -> Sequence[EntitySpan]: ...
 
 
 class RailUnavailable(Exception):

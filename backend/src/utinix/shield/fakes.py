@@ -13,6 +13,8 @@ from utinix.contracts.text import MaskedText
 from utinix.shield.internal.tier0 import mask_text
 from utinix.shield.ports import (
     DecisionRecord,
+    EntitySpan,
+    IdentifierKind,
     LanguageGuess,
     RailUnavailable,
     TopicJudgement,
@@ -142,3 +144,29 @@ class FakeScanTarget:
     async def chunks(self) -> AsyncIterator[str]:
         for row in self.rows:
             yield row
+
+
+@dataclass
+class FakeEntityDetector:
+    """Implements ``EntityDetector``: a span for every place a rule phrase occurs.
+
+    ``seen`` keeps what it was sent (already masked text) so tests can check no identifier
+    reached it; ``unavailable`` raises ``RailUnavailable``.
+    """
+
+    rules: Mapping[str, IdentifierKind] = field(default_factory=dict[str, IdentifierKind])
+    score: float = 0.9
+    unavailable: bool = False
+    seen: list[str] = field(default_factory=list[str])
+
+    async def detect(self, text: str) -> Sequence[EntitySpan]:
+        if self.unavailable:
+            raise RailUnavailable("fake entity detector is down")
+        self.seen.append(text)
+        spans: list[EntitySpan] = []
+        for phrase, kind in self.rules.items():
+            start = text.find(phrase)
+            while start >= 0:
+                spans.append(EntitySpan(kind, start, start + len(phrase), self.score))
+                start = text.find(phrase, start + 1)
+        return spans

@@ -24,6 +24,7 @@ from utinix.shield.internal.custom_patterns import (
 from utinix.shield.internal.decision_log import DecisionLogRow, ingress_rows, to_log_row
 from utinix.shield.internal.dialog_rails import DisclaimerRail, HandoverRail, disclaimer, failed
 from utinix.shield.internal.engine import Rail, StageRun
+from utinix.shield.internal.entities import apply_spans
 from utinix.shield.internal.grounding import GroundingRail
 from utinix.shield.internal.input_rails import (
     INDIC_GUARD_LANGUAGES,
@@ -54,12 +55,14 @@ from utinix.shield.ports import (
     Clock,
     ConversationState,
     DecisionSink,
+    EntityDetector,
     InputRequest,
     LanguageIdentifier,
     MaskReport,
     OutputRequest,
     PassageScan,
     RailMode,
+    RailUnavailable,
     Stage,
     TextScorer,
     ToolOutputRequest,
@@ -122,6 +125,8 @@ class ShieldPorts:
     indirect_second_opinion: TextScorer | None = None  # a second classifier; disagreement flags
     passage_thresholds: Mapping[str, float] = field(default_factory=dict[str, float])
     conversation: ConversationState | None = None  # failed-turn counts, for handover
+    entities: EntityDetector | None = None  # Presidio: names and addresses with no cue
+    entity_threshold: float = 0.6
 
 
 class Shield:
@@ -135,6 +140,20 @@ class Shield:
 
     def _run(self, stage: Stage) -> StageRun:
         return StageRun(stage, self._ports.sink, self._ports.clock, self._modes)
+
+    async def mask_message(self, text: str) -> MaskReport:
+        """Ingress masking with the Tier-0 rules, then the entity detector when wired in. Use
+        this where the caller can await; ``mask()`` is the rules alone. If the detector is
+        down, the rules' result is returned with ``complete=False`` (count it; do not block)."""
+        report = mask_text(text)
+        detector = self._ports.entities
+        if detector is None:
+            return report
+        try:
+            spans = await detector.detect(report.text.value)
+        except RailUnavailable:
+            return replace(report, complete=False)
+        return apply_spans(report, spans, self._ports.entity_threshold)
 
     def input_rails(self) -> list[Rail[PreparedInput]]:
         """Rails run on every masked user message."""

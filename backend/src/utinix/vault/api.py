@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from utinix.vault.internal.audit import PostgresAuditRepository
 from utinix.vault.internal.chunks import PostgresChunkRepository
+from utinix.vault.internal.connections import PostgresConnectionStore
 from utinix.vault.internal.conversations import (
     PostgresChatRepository,
     PostgresMessageRepository,
@@ -32,6 +33,7 @@ from utinix.vault.ports import (
     AuditRepository,
     ChatRepository,
     ChunkRepository,
+    ConnectionStore,
     GatewayRequestRepository,
     IngestionQueue,
     KnowledgeIntake,
@@ -175,3 +177,8 @@ def create_kek_from_env(env: Mapping[str, str]) -> KeyEncryptionKey:
     except binascii.Error:
         raise ValueError("UTINIX_VAULT_KEK must be base64") from None
     return KeyEncryptionKey(key, env.get("UTINIX_VAULT_KEK_ID", "local-1"))
+
+
+def create_connection_store(engine: AsyncEngine, kek: KeyEncryptionKey) -> ConnectionStore:
+    """Connector connections. The `utinix_api` engine for people, `utinix_worker` for Relay."""
+    return PostgresConnectionStore(engine, kek)

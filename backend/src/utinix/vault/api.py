@@ -5,6 +5,8 @@ Owner: Vault (Indra).
 
 from __future__ import annotations
 
+import base64
+import binascii
 import uuid
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -17,6 +19,7 @@ from utinix.vault.internal.conversations import (
     PostgresChatRepository,
     PostgresMessageRepository,
 )
+from utinix.vault.internal.crypto import KeyEncryptionKey
 from utinix.vault.internal.gateway_requests import PostgresGatewayRequestRepository
 from utinix.vault.internal.identity import PostgresSessionStore
 from utinix.vault.internal.ingestion import (
@@ -154,3 +157,21 @@ def create_object_store_from_env(
 def prepare_object_buckets(*, endpoint_url: str, access_key: str, secret_key: str) -> list[str]:
     """Create the missing `ut-*` buckets (development and tests). Returns those created."""
     return ensure_buckets(s3_client(endpoint_url, access_key, secret_key))
+
+
+def create_kek_from_env(env: Mapping[str, str]) -> KeyEncryptionKey:
+    """The key-encryption key for `RST` columns (ADR 0013 rule 4).
+
+    `UTINIX_VAULT_KEK` is 32 random bytes in base64 (a deployment secret, e.g. from
+    `python -c "import os,base64;print(base64.b64encode(os.urandom(32)).decode())"`);
+    `UTINIX_VAULT_KEK_ID` names it (default `local-1`). There is no built-in default key: a
+    missing or malformed KEK is an error, never a fall back to plaintext.
+    """
+    raw = env.get("UTINIX_VAULT_KEK", "")
+    if not raw:
+        raise ValueError("UTINIX_VAULT_KEK is not set")
+    try:
+        key = base64.b64decode(raw, validate=True)
+    except binascii.Error:
+        raise ValueError("UTINIX_VAULT_KEK must be base64") from None
+    return KeyEncryptionKey(key, env.get("UTINIX_VAULT_KEK_ID", "local-1"))

@@ -181,6 +181,65 @@ async def test_an_unreadable_lane_reply_falls_back_to_the_grounded_lane() -> Non
     assert got[-1]["outcome"] == "answered"
 
 
+async def test_the_spa_body_streams_the_same_grounded_answer() -> None:
+    """The chat SPA posts ``{text, modelId, ...}``; it must stream the same grounded answer,
+    with the SPA's model and assistant recorded on ``message.started``."""
+    response = await post(
+        await services(LANE, answer()),
+        {"text": QUESTION, "modelId": "reason", "assistantId": "a1", "showThinking": True},
+    )
+    assert response.status_code == 200
+    got = events(response)
+    assert [e["type"] for e in got] == [
+        "message.started",
+        "text.delta",
+        "citation",
+        "message.completed",
+    ]
+    assert got[0]["model_alias"] == "reason"
+    assert got[0]["assistant_id"] == "a1"
+    assert got[-1]["outcome"] == "answered"
+
+
+async def test_text_alone_without_model_id_still_answers() -> None:
+    got = events(await post(await services(LANE, answer()), {"text": QUESTION}))
+    assert got[-1]["outcome"] == "answered"
+    assert got[0]["model_alias"] == "reason"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},  # no question at all
+        {"content": QUESTION, "text": "other"},  # ambiguous: both question fields
+        {"content": None},  # explicit null
+        {"text": ""},  # empty question
+        {"text": QUESTION, "research": True},  # not served yet: fail closed, never ignore
+        {"text": QUESTION, "files": []},  # not served yet
+    ],
+)
+async def test_bodies_we_cannot_honour_are_rejected(body: dict[str, object]) -> None:
+    response = await post(await services(LANE, answer()), body)
+    assert response.status_code == 400
+    assert response.headers["content-type"] == "application/problem+json"
+    assert response.json()["code"] == "invalid_request"
+
+
+def test_the_contract_takes_content_or_text() -> None:
+    spec = yaml.safe_load((REPO / "contracts/openapi/chat.yaml").read_text(encoding="utf-8"))
+    schema = spec["components"]["schemas"]["NewMessage"]
+    jsonschema.validate({"content": "x"}, schema)
+    jsonschema.validate({"text": "x", "modelId": "reason", "showThinking": True}, schema)
+    for bad in (
+        {},
+        {"content": "x", "text": "y"},
+        {"content": "x", "research": True},
+        {"content": None, "text": "x"},
+    ):
+        with pytest.raises(jsonschema.ValidationError):
+            jsonschema.validate(bad, schema)
+
+
 @pytest.mark.parametrize(
     ("chat", "body", "chat_id", "status", "code"),
     [

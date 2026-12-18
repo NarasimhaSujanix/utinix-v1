@@ -344,9 +344,11 @@ paths:
       responses: { "204": { description: deleted } }
 
   # ----- messages (SSE stream) -----------------------------------------
-  # The P0 backend serves postChatMessage with NewMessage. SendMessage (below) is the
-  # planned request body; it replaces NewMessage when the backend and this route change
-  # together.
+  # The P0 backend serves postChatMessage with NewMessage: the question as `content` (the CLI
+  # and the original contract) or `text` (the chat SPA's field name), plus the optional SPA
+  # fields modelId/assistantId/showThinking. SendMessage (below) is the planned full body; its
+  # remaining fields (files, research, styleId, connectors) arrive with their features and the
+  # route rejects them until then (fail closed, never silently ignored).
   /api/v1/chats/{chat_id}/messages:
     post:
       operationId: postChatMessage
@@ -1043,13 +1045,42 @@ components:
     NewMessage:
       type: object
       additionalProperties: false
-      required: [content]
+      description: >
+        The question, as `content` (the original field) or `text` (the chat SPA's field name);
+        exactly one of the two is required. The optional SPA fields are recorded on the answer
+        run; `modelId` does not switch models yet (P0 generates through the `reason` alias).
+        Fields Weave cannot honour yet (files, research, styleId, connectors) are rejected.
+        The question is never logged (I-1).
+      oneOf:
+        - required: [content]
+        - required: [text]
       properties:
         content:
           type: string
           minLength: 1
           maxLength: 4000
           description: The question. Never logged (I-1).
+        text:
+          type: string
+          minLength: 1
+          maxLength: 4000
+          description: The question, under the chat SPA's field name. Never logged (I-1).
+        modelId:
+          type: string
+          maxLength: 64
+          description: >
+            The model the SPA shows as selected. Recorded on the answer run; P0 routes every
+            generation through the `reason` alias, so this does not switch models yet.
+        assistantId:
+          type: string
+          maxLength: 64
+          description: The assistant the question was asked under, when the SPA has one.
+        showThinking:
+          type: boolean
+          default: false
+          description: >
+            Whether the SPA asked for thinking deltas. Accepted and recorded; P0 emits no
+            thinking.delta events yet (playbook: uncertain point, design §9).
     Problem:
       type: object
       description: RFC 9457 problem details with a stable machine-readable code
@@ -1266,6 +1297,11 @@ components:
       additionalProperties: true
     SendMessage:
       type: object
+      description: >
+        The planned full chat body for this route. P0 serves its question fields through
+        NewMessage (`text` plus modelId/assistantId/showThinking); files, research, styleId
+        and connectors are not served yet — postChatMessage rejects them until the matching
+        feature lands in Weave.
       required: [text, modelId]
       properties:
         text: { type: string }

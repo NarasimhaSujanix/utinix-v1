@@ -14,11 +14,12 @@ from __future__ import annotations
 import logging
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
+from typing import Self
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from utinix.api.auth import authenticate
 from utinix.api.wiring import ChatServices
@@ -32,11 +33,39 @@ router = APIRouter()
 
 
 class NewMessage(BaseModel):
-    """``#/components/schemas/NewMessage`` in the chat contract."""
+    """``#/components/schemas/NewMessage`` in the chat contract.
 
-    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    The question arrives as ``content`` (the CLI and the original contract) or ``text`` (the
+    chat SPA's field name); exactly one key is required and it must not be null. The optional
+    SPA fields are recorded on the answer run; ``modelId`` does not switch models yet (P0
+    generates through the ``reason`` alias). Fields Weave cannot honour yet (files, research,
+    styleId, connectors) are rejected, never silently dropped.
+    """
 
-    content: str = Field(min_length=1, max_length=4000)
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True, protected_namespaces=())
+
+    content: str | None = Field(default=None, min_length=1, max_length=4000)
+    text: str | None = Field(default=None, min_length=1, max_length=4000)
+    model_id: str | None = Field(default=None, max_length=64, alias="modelId")
+    assistant_id: str | None = Field(default=None, max_length=64, alias="assistantId")
+    show_thinking: bool = Field(default=False, alias="showThinking")
+
+    @model_validator(mode="after")
+    def _exactly_one_question(self) -> Self:
+        """Mirror the contract's oneOf: exactly one question key present, and not null."""
+        present = self.model_fields_set & {"content", "text"}
+        if len(present) != 1:
+            msg = "exactly one of content or text is required"
+            raise ValueError(msg)
+        if (self.content if "content" in present else self.text) is None:
+            msg = "the question must not be null"
+            raise ValueError(msg)
+        return self
+
+    @property
+    def question(self) -> str:
+        """The question, from whichever of the two fields the client used (validator-checked)."""
+        return self.content if self.content is not None else self.text or ""
 
 
 def problem(status: int, code: str, title: str) -> JSONResponse:
@@ -111,10 +140,13 @@ async def post_chat_message(chat_id: str, request: Request) -> Response:
         message_id=message_id,
         chat_id=chat,
         thread_id=chat,
-        query=shield.mask(body.content).value,
+        query=shield.mask(body.question).value,
+        assistant_id=body.assistant_id,
+        stream_thinking=body.show_thinking,
         user_hash=services.user_hash(principal),
         actor_hmac=services.actor_hmac(principal),
         groups=principal.groups,
+        model_alias=body.model_id or "reason",
     )
     events = run_chat_answer(
         request=answer, ports=services.ports_for(principal, request_id=message_id)

@@ -2,8 +2,8 @@
 
 The three source systems (HRMS, billing, TrueRead) are separate databases on their own Postgres
 server, ``utinix-sources-db`` on 127.0.0.1:15433, apart from Utinix's own database (15432) the way
-the utility's systems are apart from Utinix. Passwords are random, kept in
-``$XDG_RUNTIME_DIR/utinix-dev`` (tmpfs, mode 600) and never printed.
+the utility's systems are apart from Utinix. Passwords are random, kept in ``RUNTIME``
+(``~/.local/state/utinix-dev``, mode 600 files in a 700 folder) and never printed.
 
 Every source database follows the same shape:
 - raw tables in domain schemas, readable only by the owner;
@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import os
 import secrets
+import shutil
 import subprocess
 import time
 from collections.abc import Iterable, Sequence
@@ -24,7 +25,10 @@ from pathlib import Path
 import psycopg
 from psycopg import sql
 
-RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR", str(Path.home() / ".local/state"))) / "utinix-dev"
+# Dev secrets and state (passwords, the API's HMAC key, the title manifest, the corpus state).
+# Not $XDG_RUNTIME_DIR: that is tmpfs, and the database volumes outlive a reboot, so new
+# passwords minted after one no longer open them (#95).
+RUNTIME = Path(os.environ.get("UTINIX_DEV_STATE") or Path.home() / ".local/state/utinix-dev")
 IMAGE = "pgvector/pgvector:0.8.7-pg17"
 SOURCES_CONTAINER = "utinix-sources-db"
 SOURCES_VOLUME = "utinix-sources-db-data"
@@ -34,9 +38,27 @@ READER_ROLE = "utinix_reader"
 UTINIX_PORT = 15432  # the dev database from cli/dev_chat.py
 
 
-def secret(name: str) -> str:
+def ensure_runtime() -> Path:
+    """Create ``RUNTIME`` (mode 700) and adopt what an older checkout left on tmpfs.
+
+    Before #95 the folder was ``$XDG_RUNTIME_DIR/utinix-dev``. Files there that ``RUNTIME`` lacks
+    are moved over once, so the secrets that match the running databases are kept.
+    """
     RUNTIME.mkdir(parents=True, exist_ok=True)
     RUNTIME.chmod(0o700)
+    tmpfs = os.environ.get("XDG_RUNTIME_DIR")
+    legacy = Path(tmpfs) / "utinix-dev" if tmpfs else None
+    if legacy is not None and legacy.is_dir() and legacy.resolve() != RUNTIME.resolve():
+        for old in legacy.iterdir():
+            new = RUNTIME / old.name
+            if old.is_file() and not new.exists():
+                shutil.move(old, new)
+                new.chmod(0o600)
+    return RUNTIME
+
+
+def secret(name: str) -> str:
+    ensure_runtime()
     path = RUNTIME / name
     if not path.exists():
         path.write_text(secrets.token_urlsafe(24), encoding="utf-8")

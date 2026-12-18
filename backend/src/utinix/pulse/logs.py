@@ -26,6 +26,37 @@ from utinix.pulse.tracing import current_ids
 
 _EVENT = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$")
 REDACTED_EVENT = "log.redacted"
+# Uvicorn's lifecycle lines are fixed templates, so each gets a constant name instead of
+# ``log.redacted`` (#95). Exact templates only (uvicorn 0.57); their ``%`` arguments are still
+# dropped, and any other uvicorn message stays redacted.
+_UVICORN_EVENTS = {
+    "Started server process [%d]": "uvicorn.process.started",
+    "Finished server process [%d]": "uvicorn.process.finished",
+    "Waiting for application startup.": "uvicorn.startup.waiting",
+    "Application startup complete.": "uvicorn.startup.complete",
+    "Application startup failed. Exiting.": "uvicorn.startup.failed",
+    "Uvicorn running on %s://%s:%d (Press CTRL+C to quit)": "uvicorn.listening",
+    "Uvicorn running on %s://[%s]:%d (Press CTRL+C to quit)": "uvicorn.listening",
+    "Uvicorn running on socket %s (Press CTRL+C to quit)": "uvicorn.listening",
+    "Uvicorn running on unix socket %s (Press CTRL+C to quit)": "uvicorn.listening",
+    "Shutting down": "uvicorn.shutdown.started",
+    "Waiting for application shutdown.": "uvicorn.shutdown.waiting",
+    "Application shutdown complete.": "uvicorn.shutdown.complete",
+    "Application shutdown failed. Exiting.": "uvicorn.shutdown.failed",
+}
+
+
+def _event_name(record: logging.LogRecord) -> str:
+    msg = record.msg
+    if not isinstance(msg, str):
+        return REDACTED_EVENT
+    if _EVENT.fullmatch(msg):
+        return msg
+    if record.name == "uvicorn.error":
+        return _UVICORN_EVENTS.get(msg, REDACTED_EVENT)
+    return REDACTED_EVENT
+
+
 # Marks a record this filter already cleaned (two handlers share it). An object identity, so a
 # caller cannot forge it through ``extra`` and skip the filter.
 _CLEANED = object()
@@ -42,8 +73,7 @@ class ContentFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         if record.__dict__.get(_MARK) is _CLEANED:  # already cleaned by another handler's filter
             return True
-        msg = record.msg
-        record.msg = msg if isinstance(msg, str) and _EVENT.fullmatch(msg) else REDACTED_EVENT
+        record.msg = _event_name(record)
         record.args = None
         extras = {k: v for k, v in vars(record).items() if k not in self._STD}
         for key in extras:

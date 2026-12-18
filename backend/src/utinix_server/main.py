@@ -79,7 +79,7 @@ def load_hmac_key(env: Mapping[str, str]) -> bytes:
             msg = (
                 "UTINIX_HMAC_KEY_FILE is not set. Dev identity needs a stable key path so "
                 "actor_hmac does not change between restarts; set it to a path under "
-                "$XDG_RUNTIME_DIR/utinix-dev (cli/dev_chat.py does this automatically)."
+                "~/.local/state/utinix-dev (cli/dev_chat.py does this automatically)."
             )
             raise StartupError(msg)
         msg = (
@@ -244,7 +244,8 @@ def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
     principal = None if env.get("UTINIX_OIDC_ISSUER") else dev_principal_from_env(env)
     org_id = _org_id(env, principal)
     catalogue = env.get("UTINIX_CORTEX_CATALOGUE", str(REPO / "deploy/cortex/catalogue.yaml"))
-    runtime = Path(env.get("XDG_RUNTIME_DIR", "/tmp")) / "utinix-dev"  # noqa: S108 - dev fallback
+    # The dev state folder (cli/dev_chat.py, utinix_synth.db): not tmpfs, so it survives a reboot.
+    runtime = Path(env.get("UTINIX_DEV_STATE") or Path.home() / ".local/state/utinix-dev")
     sources = Path(env.get("UTINIX_DEV_SOURCES", str(runtime / "sources.json")))
 
     engine = vault.create_engine(database_url)

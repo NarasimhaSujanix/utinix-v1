@@ -5,7 +5,7 @@
     reset   the same, after dropping the three source databases
     live    keep the sources moving: every --every seconds, write the events up to the clock
     check   consistency checks in every database; non-zero exit if any fails
-    keys    compute the answer keys by SQL and write them to $XDG_RUNTIME_DIR/utinix-dev
+    keys    compute the answer keys by SQL and write them to ~/.local/state/utinix-dev
 
 Output is counts and file paths only: never names, phones or document text (I-1).
 """

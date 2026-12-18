@@ -68,7 +68,13 @@ time the console starts and only the console's own page knows.
 
 `stop` only stops a process whose command line matches what it expects (`utinix-api`,
 `console.py`); anything else on the port is left alone. Logs of the API and console started
-here are in `$XDG_RUNTIME_DIR/utinix-cli/`; model logs in `$XDG_RUNTIME_DIR/utinix-forge/`.
+here are in `$XDG_RUNTIME_DIR/utinix-cli/`; model logs in `$XDG_RUNTIME_DIR/utinix-forge/`. Both are
+lost on a reboot; the API and the Lens worker also write JSON logs to `~/.local/state/utinix/logs`,
+which Pulse ships to Loki (Grafana, Explore, `{service="utinix-api"}`).
+
+Dev secrets and state (database and Keycloak passwords, the API's HMAC key, the title manifest)
+are in `~/.local/state/utinix-dev`, so they survive a reboot together with the database volumes.
+A checkout from before #95 kept them on tmpfs; the first command run after updating moves them.
 
 ## Adding documents (Lens, dev only)
 
@@ -91,7 +97,7 @@ people in through Keycloak and keeps the session server-side; without Keycloak i
 the fixed dev user. In a browser on this machine, open
 `http://127.0.0.1:8000/auth/login?return_to=/api/v1/me`.
 From the terminal, `chat ask --as hr-staff ...` and `lens add --as knowledge-owner ...` sign in
-by filling the same login form. Passwords are random, in `$XDG_RUNTIME_DIR/utinix-dev`; the
+by filling the same login form. Passwords are random, in `~/.local/state/utinix-dev`; the
 Keycloak admin console is `https://<LAN IP>:18443/admin` (user `admin`).
 
 ## From another machine on the office LAN (dev only)

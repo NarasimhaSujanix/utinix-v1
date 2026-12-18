@@ -9,8 +9,8 @@ The realm `utinix` has the organisation's directory groups (read from the dev da
 confidential client `utinix-api` that must use PKCE S256, and an `employee_id` attribute that
 Keystone uses as the subject, so a sign-in finds the synthetic staff record and its roles.
 
-Test users are synthetic staff. Passwords are random, kept in $XDG_RUNTIME_DIR/utinix-dev
-(tmpfs, mode 600), never printed: the CLI signs in with them by filling the login form, as a
+Test users are synthetic staff. Passwords are random, kept in ~/.local/state/utinix-dev
+(mode 600), never printed: the CLI signs in with them by filling the login form, as a
 browser would.
 
 Keycloak listens on 127.0.0.1:18080 but tells browsers its LAN address (`lan_proxy`, HTTPS), so

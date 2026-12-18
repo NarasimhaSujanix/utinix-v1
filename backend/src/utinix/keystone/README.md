@@ -25,7 +25,7 @@ users per group. Decision record: [ADR 0011](../../../../docs/adr/0011-keycloak-
 | dev Keycloak, test users, CLI sign-in | `cli/keystone_dev.py` (`cli/utinix keystone up`) |
 
 Test users (dev): `hr-staff`, `commercial-staff`, `hr-commercial` (both), `platform-admin`,
-`knowledge-owner`. Passwords are random, in `$XDG_RUNTIME_DIR/utinix-dev`.
+`knowledge-owner`. Passwords are random, in `~/.local/state/utinix-dev`.
 
 Still to do: JWKS signature check when the token endpoint is off-host; the web apps' 401 and
 CSRF handling; MFA/FIDO2 policy in the realm (AD-SH-01); Playwright storage check (I-3).

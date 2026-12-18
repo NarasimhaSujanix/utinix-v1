@@ -13,7 +13,7 @@ Everything here is local and synthetic. The documents are made-up samples, not r
 With Keycloak up, the CLI signs in as a test user (`cli/keystone_dev.py`) and sends the
 session cookie and CSRF token like a browser; otherwise the dev identity (one fixed user, org
 and groups) answers every request.
-Passwords are random, kept in $XDG_RUNTIME_DIR/utinix-dev (tmpfs, mode 600), never printed.
+Passwords are random, kept in ~/.local/state/utinix-dev (mode 600), never printed.
 """
 
 from __future__ import annotations
@@ -42,10 +42,10 @@ from utinix.cortex.catalogue import load_catalogue
 from utinix.cortex.client import VLLMCortex
 from utinix.vault.api import create_chunk_repository, create_engine, create_object_store
 from utinix.vault.ports import NewChunk
+from utinix_synth.db import RUNTIME, ensure_runtime, secret
 
 ROOT = Path(__file__).resolve().parents[1]
 BACKEND = ROOT / "backend"
-RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR", str(Path.home() / ".local/state"))) / "utinix-dev"
 CONTAINER = "utinix-dev-db"
 VOLUME = "utinix-dev-db-data"
 IMAGE = "pgvector/pgvector:0.8.7-pg17"
@@ -109,25 +109,13 @@ def local_cortex() -> None:
         )
 
 
-def secret(name: str) -> str:
-    RUNTIME.mkdir(parents=True, exist_ok=True)
-    RUNTIME.chmod(0o700)
-    path = RUNTIME / name
-    if not path.exists():
-        path.write_text(secrets.token_urlsafe(24), encoding="utf-8")
-        path.chmod(0o600)
-    return path.read_text(encoding="utf-8").strip()
-
-
 def db_url(user: str, password: str, database: str = "utinix") -> str:
     return f"postgresql+psycopg://{user}:{password}@127.0.0.1:{PORT}/{database}"
 
 
 def hmac_key_file() -> Path:
     """The dev HMAC key, stable across restarts (#73)."""
-    RUNTIME.mkdir(parents=True, exist_ok=True)
-    RUNTIME.chmod(0o700)
-    path = RUNTIME / "api-hmac-key"
+    path = ensure_runtime() / "api-hmac-key"
     if not path.exists():
         path.write_bytes(secrets.token_bytes(32))
         with contextlib.suppress(OSError):
@@ -270,6 +258,20 @@ def _auth(user: str | None, *, mutating: bool) -> dict[str, str]:
     return sign_in(user or "knowledge-owner").headers(mutating=mutating)
 
 
+def pulse_env() -> dict[str, str]:
+    """Logs to the folder the collector tails into Loki, and traces to the collector (#95).
+
+    Same defaults as the Makefile (``make pulse-up``, ``make dev-api``); a value already in the
+    environment wins.
+    """
+    return {
+        "UTINIX_LOG_DIR": os.environ.get(
+            "UTINIX_LOG_DIR", str(Path.home() / ".local/state/utinix/logs")
+        ),
+        "UTINIX_OTLP_ENDPOINT": os.environ.get("UTINIX_OTLP_ENDPOINT", "http://127.0.0.1:14318"),
+    }
+
+
 def cmd_api() -> None:
     local_cortex()
     env = {
@@ -279,8 +281,8 @@ def cmd_api() -> None:
         "UTINIX_HMAC_KEY_FILE": str(hmac_key_file()),
         **_identity_env(),
         "UTINIX_DEV_SOURCES": str(RUNTIME / "sources.json"),
+        **pulse_env(),
         "UTINIX_METRICS_PORT": "19464",
-        "UTINIX_OTLP_ENDPOINT": "http://127.0.0.1:14318",
     }
     os.chdir(BACKEND)
     os.execvpe("uv", ["uv", "run", "--quiet", "utinix-api"], env)  # noqa: S606, S607 - fixed argv
@@ -293,6 +295,7 @@ def cmd_lens_worker() -> None:
         "UTINIX_WORKER_DATABASE_URL": db_url(WORKER_LOGIN, secret("db-worker-password")),
         "UTINIX_DEV_ORG_ID": str(ORG_ID),
         "UTINIX_DEV_SOURCES": str(RUNTIME / "sources.json"),
+        **pulse_env(),
     }
     os.chdir(BACKEND)
     os.execvpe("uv", ["uv", "run", "--quiet", "utinix-lens-worker"], env)  # noqa: S606, S607 - fixed argv

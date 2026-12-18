@@ -12,10 +12,14 @@ import { NotistackProvider } from "providers/NotistackProvider";
 import SettingsPanelProvider from "providers/SettingsPanelProvider";
 import ChatProvider from "providers/ChatProvider";
 import { router } from "routes/router";
-import { startMockWorker } from "./mocks/start";
 
 const boot = async (): Promise<void> => {
-  await startMockWorker();
+  // A static check, so production builds without the flag drop the whole mock layer (msw, handlers,
+  // mock data) from the bundle; scripts/check-no-mock.mjs fails the build if any of it survives.
+  if (import.meta.env.VITE_FEATURE_MOCK === "1") {
+    const { startMockWorker } = await import("./mocks/start");
+    await startMockWorker();
+  }
 
   const el = document.getElementById("root");
   if (el === null) throw new Error("#root not found");

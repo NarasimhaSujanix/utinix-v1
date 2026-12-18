@@ -14,7 +14,7 @@ const sse = (event: string, data: Record<string, unknown>, id?: string): string 
   return [`id: ${eid}`, `event: ${event}`, `data: ${JSON.stringify(data)}`, "", ""].join("\n");
 };
 
-interface ScriptStep {
+export interface ScriptStep {
   delayMs: number;
   frame: string;
 }
@@ -47,7 +47,9 @@ const blocksFor = (text: string): Block[] => {
   if (/chart|trend|slab|graph|plot/.test(t)) return [...blockOf("kpis", "chart", "table"), { type: "source-chips", ids: ["s12", "s1"] }];
   if (/translate|bengali|hindi|sms/.test(t)) return [...blockOf("trans"), { type: "followups", items: ["Shorten for SMS", "Add a Tamil version"] }];
   if (/leave|maternity|policy|sop|rule/.test(t)) {
-    return [cite(1, "The rule comes from the HR circular"), ...blockOf("quote", "kv"), { type: "source-chips", ids: ["s9", "s10"] }, { type: "followups", items: ["Who is eligible?", "Draft the application"] }];
+    const hr = sourceById("s9");
+    const leaveQuote: Block = { type: "quote", text: (hr?.excerpt ?? "").replace(/[“”]/g, ""), cite: hr?.title ?? "HR Circular C-17/2025" };
+    return [cite(1, "The rule comes from the HR circular"), leaveQuote, ...blockOf("kv"), { type: "source-chips", ids: ["s9", "s10"] }, { type: "followups", items: ["Who is eligible?", "Draft the application"] }];
   }
   return [
     cite(1, "The SOP requires a field visit after three consecutive zero readings"),
@@ -59,7 +61,8 @@ const blocksFor = (text: string): Block[] => {
 
 const tokens = (text: string): string[] => text.split(/(?<=\s)/);
 
-const buildScript = (messageId: string, body: SendBody): ScriptStep[] => {
+// Exported for the schema test.
+export const buildScript = (messageId: string, body: SendBody): ScriptStep[] => {
   const text = body.content ?? body.text ?? "";
   const steps: ScriptStep[] = [];
   let seq = 0;

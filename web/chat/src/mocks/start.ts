@@ -7,7 +7,6 @@ export const startMockWorker = async (): Promise<void> => {
   const worker = setupWorker(...handlers);
   await worker.start({
     serviceWorker: { url: "/mockServiceWorker.js" },
-    // @ts-expect-error — MSW accepts onUnhandledRequest at runtime; its StartOptions type omits it in some builds
-    onUnhandledRequest: "bypass",
+    onUnhandledFrame: "bypass",
   });
 };

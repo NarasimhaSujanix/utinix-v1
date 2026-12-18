@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite --port 5173 --strictPort",
-    "build": "vite build",
+    "build": "vite build && node scripts/check-no-mock.mjs",
     "preview": "vite preview --port 5173",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
@@ -16,7 +16,6 @@
     "@emotion/styled": "^11.14.1",
     "@hookform/resolvers": "^3.10.0",
     "@iconify/react": "^6.0.2",
-    "@mui/lab": "9.0.0-beta.5",
     "@mui/material": "^9.1.2",
     "@mui/system": "^9.1.2",
     "@mui/utils": "^9.1.1",

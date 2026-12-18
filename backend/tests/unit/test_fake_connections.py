@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pickle
 import uuid
 from collections.abc import Awaitable, Callable
 
@@ -9,7 +10,7 @@ import pytest
 
 from tests.connection_contract import SCENARIOS, World
 from utinix.vault.fakes import FakeConnectionStore
-from utinix.vault.ports import Caller
+from utinix.vault.ports import Caller, Secret
 
 
 async def fake_world() -> World:
@@ -33,3 +34,13 @@ async def fake_world() -> World:
 @pytest.mark.parametrize("scenario", SCENARIOS, ids=lambda s: s.__name__)
 async def test_fake_keeps_the_contract(scenario: Callable[[World], Awaitable[None]]) -> None:
     await scenario(await fake_world())
+
+
+def test_secret_never_prints_or_pickles() -> None:
+    secret = Secret("ya29.value")
+    assert "ya29" not in repr(secret) + str(secret) + f"{secret}"
+    assert secret.reveal() == "ya29.value"
+    with pytest.raises(TypeError):
+        pickle.dumps(secret)
+    with pytest.raises(ValueError, match="empty"):
+        Secret("")

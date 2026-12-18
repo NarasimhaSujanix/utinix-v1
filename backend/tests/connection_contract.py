@@ -97,6 +97,18 @@ async def personal_connection_is_the_owners(w: World) -> None:
     assert await w.api.revoke(w.auditor, info.id)
 
 
+async def shared_connection_is_the_orgs(w: World) -> None:
+    with pytest.raises(PermissionError):
+        await w.api.connect(w.bob, w.connector_a, tokens("x"), shared=True)
+    shared = await w.api.connect(w.admin, w.connector_a, tokens("org"), shared=True)
+    assert shared.owner_user_id is None
+    mine = await w.api.connect(w.bob, w.connector_a, tokens("bob"))
+    assert {c.id for c in await w.api.list_connections(w.bob)} == {shared.id, mine.id}
+    assert await w.api.tokens(w.bob, shared.id) is not None
+    assert not await w.api.revoke(w.bob, shared.id)
+    assert await w.api.revoke(w.admin, shared.id)
+
+
 async def connections_never_cross_orgs(w: World) -> None:
     a = await w.api.connect(w.alice, w.connector_a, tokens("a"))
     shared = await w.api.connect(w.admin, w.connector_a, tokens("org"), shared=True)
@@ -113,10 +125,25 @@ async def connections_never_cross_orgs(w: World) -> None:
         await w.api.connect(w.carol, w.connector_a, tokens("x"))
 
 
+async def admin_rules_and_input_checks(w: World) -> None:
+    with pytest.raises(PermissionError):
+        await w.api.add_connector(w.bob, "servicenow", "ServiceNow", "mcp")
+    with pytest.raises(ValueError, match="slug"):
+        await w.api.add_connector(w.admin, "Not A Slug", "x", "mcp")
+    with pytest.raises(ValueError, match="worker"):
+        await w.worker.connect(w.worker_of(w.alice), w.connector_a, tokens("x"))
+    info = await w.api.connect(w.alice, w.connector_a, tokens("one"))
+    with pytest.raises(ValueError, match="worker"):
+        await w.worker.revoke(w.worker_of(w.alice), info.id)
+    assert "access-one" not in repr(await w.api.tokens(w.alice, info.id))
+
+
 SCENARIOS: list[Callable[[World], Awaitable[None]]] = [
     connect_and_read,
     reconnect_and_refresh_follow_the_epoch,
     revoke_fails_closed,
     personal_connection_is_the_owners,
+    shared_connection_is_the_orgs,
     connections_never_cross_orgs,
+    admin_rules_and_input_checks,
 ]

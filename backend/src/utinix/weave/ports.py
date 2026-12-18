@@ -147,7 +147,22 @@ class GeneralResponder(Protocol):
     lane and I-4). ``stream`` is an async generator of text tokens, then one ``done``.
     """
 
-    def stream(self, *, query: str) -> AsyncIterator[GenToken]: ...
+    def stream(
+        self, *, query: str, history: Sequence[PriorTurn] = ()
+    ) -> AsyncIterator[GenToken]: ...
+
+
+class QueryRewriter(Protocol):
+    """Turns a follow-up into a question that stands on its own (ADR 0022).
+
+    Given the chat so far (masked, oldest first) and the new message, return the message as a
+    complete question: "How long is it for the third child?" after a maternity-leave answer
+    becomes a question about maternity leave for the third child. A message that already
+    stands alone, or is small talk, comes back unchanged. The result only routes and searches:
+    an answer still cites verified quotes or is refused (I-4).
+    """
+
+    async def standalone(self, *, query: str, history: Sequence[PriorTurn]) -> str: ...
 
 
 @runtime_checkable

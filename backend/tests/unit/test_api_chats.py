@@ -24,6 +24,7 @@ from utinix.contracts.text import MaskedText
 from utinix.cortex.fakes import FakeChatModel
 from utinix.vault.fakes import FakeConversations
 from utinix.vault.ports import MessageRef, StoredMessage
+from utinix.weave import PriorTurn
 
 REPO = Path(__file__).resolve().parents[3]
 REFUSAL = json.dumps({"verdict": {"kind": "refused", "reason": "not_found"}})
@@ -192,13 +193,39 @@ def test_prior_turns_keep_the_newest_whole_exchanges() -> None:
     assert prior_turns(rows, limit=0) == ()
 
 
-async def test_a_follow_up_question_sees_the_earlier_exchange() -> None:
-    chat = await stored("{}", answer(), "{}", answer())
+def _rewrite(question: str) -> str:
+    return json.dumps({"question": question})
+
+
+async def test_a_follow_up_is_made_standalone_and_answered_with_the_chat_so_far() -> None:
+    """ADR 0022: "And the penalty again?" is searched and answered as a complete question."""
+    chat = await stored("{}", answer(), _rewrite(QUESTION), "{}", answer())
     chat_id = await new_chat(chat)
     await call(chat, "POST", f"/api/v1/chats/{chat_id}/messages", {"text": QUESTION})
-    await call(chat, "POST", f"/api/v1/chats/{chat_id}/messages", {"text": QUESTION + " again?"})
+    second = await call(
+        chat, "POST", f"/api/v1/chats/{chat_id}/messages", {"text": "And the penalty again?"}
+    )
+    assert events(second)[-1]["outcome"] == "answered"
+
     model = cast("FakeChatModel", cast("FakeGateway", chat.gateway).model)
+    rewrite_call = model.calls[2][1]
+    assert "user: " + QUESTION in rewrite_call[-1].content  # the chat is shown as a transcript
+    assert rewrite_call[-1].content.endswith("user (last message): And the penalty again?")
     last = [m for _, m, _ in model.calls if any("Sources:" in x.content for x in m)][-1]
     assert [m.role for m in last][-3:] == ["user", "assistant", "user"]
     assert last[-3].content == QUESTION
     assert "[1]" not in last[-2].content  # the earlier answer's markers are not this answer's
+    assert QUESTION in last[-1].content  # the standalone question, not "And the penalty again?"
+    stored_text = (await call(chat, "GET", f"/api/v1/chats/{chat_id}")).json()["messages"][2]
+    assert stored_text["text"] == "And the penalty again?"  # stored as the user typed it
+
+
+async def test_a_rewrite_is_masked_and_an_unreadable_one_leaves_the_message_as_typed() -> None:
+    chat = await stored(_rewrite("Is 9876543210 my number?"), "not json")
+    assert chat.principal is not None
+    rewriter = chat.ports_for(chat.principal, request_id=uuid4()).rewriter
+    assert rewriter is not None
+    history = (PriorTurn("user", "hi"), PriorTurn("assistant", "Hello!"))
+    masked = await rewriter.standalone(query="is it mine?", history=history)
+    assert "9876543210" not in masked
+    assert await rewriter.standalone(query="and that?", history=history) == "and that?"

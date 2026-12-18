@@ -360,7 +360,8 @@ async def _chat_with_history(
                 chat_id,
                 AssistantReply(status="answered", text=MaskedText(body), citations=()),
             )
-    chat = await services(LANE, answer(), messages=conv)
+    rewrite = json.dumps({"question": QUESTION})  # the follow-up as it stands alone
+    chat = await services(rewrite, LANE, answer(), messages=conv)
     chat.principal = Principal(USER_ID, ORG, frozenset({"billing"}))
     return chat, chat_id
 

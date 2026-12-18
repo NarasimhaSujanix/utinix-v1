@@ -77,12 +77,15 @@ async def run_chat_answer(  # noqa: PLR0912, PLR0915 - state transitions are the
         yield emitter.started(model_alias=request.model_alias, assistant_id=request.assistant_id)
 
         try:
-            lane, as_of = await _resolve_lane(request=request, ports=ports)
+            # A follow-up is made standalone first, so routing and retrieval see what it asks
+            # about (ADR 0022); the general reply and the Generator also get the chat so far.
+            query = await _standalone_query(request=request, ports=ports)
+            lane, as_of = await _resolve_lane(request=request, ports=ports, query=query)
 
             if lane in OUT_OF_SCOPE_LANES and ports.general is not None:
                 # General chat (ADR 0021): a plain reply, no sources, so nothing to verify.
                 reply: list[str] = []
-                async for tok in ports.general.stream(query=request.query):
+                async for tok in ports.general.stream(query=request.query, history=request.history):
                     if tok.kind == "done":
                         break
                     if tok.kind == "text" and tok.delta:
@@ -115,7 +118,7 @@ async def run_chat_answer(  # noqa: PLR0912, PLR0915 - state transitions are the
 
             evidence = tuple(
                 await ports.retriever.retrieve(
-                    query=request.query,
+                    query=query,
                     lane=lane,
                     as_of=as_of,
                     user_hash=request.user_hash,
@@ -145,7 +148,7 @@ async def run_chat_answer(  # noqa: PLR0912, PLR0915 - state transitions are the
             for _attempt in range(_MAX_ATTEMPTS):
                 text_buf: list[str] = []
                 async for tok in ports.generator.stream(
-                    query=request.query,
+                    query=query,
                     evidence=evidence,
                     lane=lane,
                     as_of=as_of,
@@ -273,13 +276,21 @@ async def _record_refused(
     )
 
 
+async def _standalone_query(*, request: ChatAnswerRequest, ports: WeavePorts) -> str:
+    """The question as it stands alone: rewritten only when the chat has earlier turns."""
+    if not request.history or ports.rewriter is None:
+        return request.query
+    rewritten = await ports.rewriter.standalone(query=request.query, history=request.history)
+    return rewritten.strip() or request.query
+
+
 async def _resolve_lane(
-    *, request: ChatAnswerRequest, ports: WeavePorts
+    *, request: ChatAnswerRequest, ports: WeavePorts, query: str
 ) -> tuple[Lane, str | None]:
     """Return (lane, as_of). ``lane_override`` wins; else the classifier decides."""
     if request.lane_override is not None:
         return request.lane_override, request.as_of_override
-    decision: LaneDecision = await ports.classifier.classify(request.query)
+    decision: LaneDecision = await ports.classifier.classify(query)
     as_of = request.as_of_override if request.as_of_override is not None else decision.as_of
     return decision.lane, as_of
 

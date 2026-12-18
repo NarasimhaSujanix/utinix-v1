@@ -7,7 +7,7 @@ the paths tests want and no more.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Literal
@@ -72,6 +72,7 @@ class FakeRetriever:
     """
 
     chunks: list[EvidenceChunk] = field(default_factory=_empty_chunks)
+    queries: list[str] = field(default_factory=_empty_queries)
 
     async def retrieve(  # noqa: PLR0913 - matches Retriever port signature
         self,
@@ -84,7 +85,8 @@ class FakeRetriever:
         as_of: str | None = None,
         limit: int = 20,
     ) -> Sequence[EvidenceChunk]:
-        del query, lane, as_of, user_hash, groups, collections, limit
+        del lane, as_of, user_hash, groups, collections, limit
+        self.queries.append(query)
         return list(self.chunks)
 
 
@@ -102,6 +104,7 @@ class FakeGenerator:
     stream_calls: int = 0
     parse_calls: int = 0
     history_seen: tuple[PriorTurn, ...] = ()
+    query_seen: str | None = None
 
     def stream(  # noqa: PLR0913 - matches Generator port signature
         self,
@@ -114,7 +117,8 @@ class FakeGenerator:
         regenerate_hint: str | None = None,
         history: Sequence[PriorTurn] = (),
     ) -> AsyncIterator[GenToken]:
-        del query, evidence, lane, as_of, mode, regenerate_hint
+        del evidence, lane, as_of, mode, regenerate_hint
+        self.query_seen = query
         self.history_seen = tuple(history)
         index = min(self.stream_calls, max(len(self.token_batches) - 1, 0))
         self.stream_calls += 1
@@ -144,11 +148,30 @@ class FakeGeneralResponder:
     parts: Sequence[str] = ("Hello! ", "How can I help?")
     queries: list[str] = field(default_factory=list[str])
 
-    async def stream(self, *, query: str) -> AsyncIterator[GenToken]:
+    histories: list[tuple[PriorTurn, ...]] = field(default_factory=list[tuple[PriorTurn, ...]])
+
+    async def stream(
+        self, *, query: str, history: Sequence[PriorTurn] = ()
+    ) -> AsyncIterator[GenToken]:
         self.queries.append(query)
+        self.histories.append(tuple(history))
         for part in self.parts:
             yield GenToken(kind="text", delta=part)
         yield GenToken(kind="done")
+
+
+@dataclass(slots=True)
+class FakeQueryRewriter:
+    """``QueryRewriter`` that maps known follow-ups to set questions; others come back as typed."""
+
+    rewrites: Mapping[str, str] = field(default_factory=dict[str, str])
+    calls: list[tuple[str, tuple[PriorTurn, ...]]] = field(
+        default_factory=list[tuple[str, tuple[PriorTurn, ...]]]
+    )
+
+    async def standalone(self, *, query: str, history: Sequence[PriorTurn]) -> str:
+        self.calls.append((query, tuple(history)))
+        return self.rewrites.get(query, query)
 
 
 @dataclass(slots=True)

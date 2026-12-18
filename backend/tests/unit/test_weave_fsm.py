@@ -32,6 +32,7 @@ from utinix.weave.api import (
     ModelOutput,
     PriorTurn,
     Quote,
+    RefusalType,
     VerificationResult,
     WeavePorts,
 )
@@ -41,6 +42,7 @@ from utinix.weave.fakes import (
     FakeGeneralResponder,
     FakeGenerator,
     FakeLaneClassifier,
+    FakeQueryRewriter,
     FakeQuoteVerifier,
     FakeRetriever,
 )
@@ -148,7 +150,6 @@ class _FailingRetriever:
         limit: int = 20,
     ) -> Sequence[EvidenceChunk]:
         del query, lane, as_of, user_hash, groups, collections, limit
-        from utinix.weave.api import RefusalType  # noqa: PLC0415
 
         raise PortFailure(
             code="retriever_unavailable",
@@ -613,9 +614,8 @@ async def test_fsm_gateway_failure_becomes_error_event() -> None:
 async def test_fsm_passes_history_to_generator() -> None:
     """Conversation history reaches the generator so follow-ups keep context.
 
-    The Retriever is still grounded in the *current* question only; only the Generator
-    consumes history. Weave never looks at it (it is opaque text already masked at
-    ingress), so the test asserts the exact tuple round-trips to the Generator port.
+    Weave never looks inside it (opaque text, masked at ingress), so the test asserts the exact
+    tuple round-trips to the Generator port. With no rewriter the question goes as typed.
     """
     history = (
         PriorTurn(role="user", text="What is the maternity policy?"),
@@ -674,3 +674,97 @@ async def test_fsm_other_errors_are_reraised() -> None:
     )
     with pytest.raises(KeyError):
         _ = [e async for e in run_chat_answer(request=make_request(), ports=ports)]
+
+
+# ---- follow-ups made standalone (ADR 0022) --------------------------------
+
+_HISTORY = (
+    PriorTurn(role="user", text="Can contract staff get maternity leave?"),
+    PriorTurn(role="assistant", text="Yes, 182 days for the first two children."),
+)
+_FOLLOW_UP = "How long is it for the third child?"
+_STANDALONE = "How long is maternity leave for contract staff for the third child?"
+
+
+async def test_fsm_a_follow_up_is_routed_retrieved_and_answered_as_a_standalone_question() -> None:
+    rewriter = FakeQueryRewriter(rewrites={_FOLLOW_UP: _STANDALONE})
+    classifier = policy_classifier()
+    retriever = FakeRetriever(chunks=[good_chunk()])
+    generator = FakeGenerator(
+        token_batches=[tokens_for('{"verdict": ...}')], outputs=[good_output()]
+    )
+    ports = dataclasses.replace(
+        make_ports(classifier=classifier, retriever=retriever, generator=generator),
+        rewriter=rewriter,
+    )
+    req = make_request(query=_FOLLOW_UP, history=_HISTORY)
+
+    events = [e async for e in run_chat_answer(request=req, ports=ports)]
+
+    assert_answered(events)
+    assert rewriter.calls == [(_FOLLOW_UP, _HISTORY)]
+    assert classifier.queries == [_STANDALONE]
+    assert retriever.queries == [_STANDALONE]
+    assert (generator.query_seen, generator.history_seen) == (_STANDALONE, _HISTORY)
+
+
+async def test_fsm_the_first_question_of_a_chat_is_not_rewritten() -> None:
+    rewriter = FakeQueryRewriter(rewrites={_FOLLOW_UP: _STANDALONE})
+    classifier = policy_classifier()
+    ports = dataclasses.replace(
+        make_ports(
+            classifier=classifier,
+            retriever=FakeRetriever(chunks=[good_chunk()]),
+            generator=FakeGenerator(
+                token_batches=[tokens_for('{"verdict": ...}')], outputs=[good_output()]
+            ),
+        ),
+        rewriter=rewriter,
+    )
+    _ = [e async for e in run_chat_answer(request=make_request(query=_FOLLOW_UP), ports=ports)]
+    assert rewriter.calls == []
+    assert classifier.queries == [_FOLLOW_UP]
+
+
+async def test_fsm_a_blank_rewrite_leaves_the_question_as_typed() -> None:
+    classifier = policy_classifier()
+    ports = dataclasses.replace(
+        make_ports(classifier=classifier, retriever=FakeRetriever(chunks=[good_chunk()])),
+        rewriter=FakeQueryRewriter(rewrites={_FOLLOW_UP: "   "}),
+    )
+    req = make_request(query=_FOLLOW_UP, history=_HISTORY)
+    _ = [e async for e in run_chat_answer(request=req, ports=ports)]
+    assert classifier.queries == [_FOLLOW_UP]
+
+
+async def test_fsm_the_general_reply_gets_the_message_as_typed_and_the_chat_so_far() -> None:
+    """'What was my previous question?' is answered from the history, not the documents."""
+    general = FakeGeneralResponder()
+    ports = dataclasses.replace(
+        make_ports(classifier=FakeLaneClassifier(decision=LaneDecision(lane=Lane.CHIT_CHAT))),
+        general=general,
+        rewriter=FakeQueryRewriter(),
+    )
+    req = make_request(query="What was my previous question?", history=_HISTORY)
+    events = [e async for e in run_chat_answer(request=req, ports=ports)]
+    assert_answered(events)
+    assert (general.queries, general.histories) == (["What was my previous question?"], [_HISTORY])
+
+
+async def test_fsm_a_failing_rewriter_ends_in_an_error_not_an_unrewritten_answer() -> None:
+    @dataclass(slots=True)
+    class _Down:
+        async def standalone(self, *, query: str, history: Sequence[PriorTurn]) -> str:
+            del query, history
+            raise PortFailure(code="model_unavailable", refusal_type=RefusalType.NOT_FOUND)
+
+    generator = FakeGenerator(
+        token_batches=[tokens_for('{"verdict": ...}')], outputs=[good_output()]
+    )
+    ports = dataclasses.replace(
+        make_ports(classifier=policy_classifier(), generator=generator), rewriter=_Down()
+    )
+    req = make_request(query=_FOLLOW_UP, history=_HISTORY)
+    events = [e async for e in run_chat_answer(request=req, ports=ports)]
+    assert any(isinstance(e, ErrorEvent) for e in events)
+    assert generator.stream_calls == 0

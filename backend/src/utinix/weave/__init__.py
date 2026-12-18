@@ -58,6 +58,7 @@ from utinix.weave.ports import (
     Generator,
     LaneClassifier,
     PortFailure,
+    QueryRewriter,
     QuoteVerifier,
     Retriever,
 )
@@ -89,6 +90,7 @@ __all__ = [
     "Outcome",
     "PortFailure",
     "PriorTurn",
+    "QueryRewriter",
     "Quote",
     "QuoteVerifier",
     "RefusalType",

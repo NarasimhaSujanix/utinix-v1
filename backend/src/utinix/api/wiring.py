@@ -46,6 +46,7 @@ from utinix.lens.fakes import (
     FakeMask,
     FakeObjectStore,
 )
+from utinix.shield import api as shield
 from utinix.vault.ports import (
     AuditEvent,
     AuditRepository,
@@ -78,6 +79,7 @@ RETRIEVE_K = 20  # fused candidates from Vault
 EVIDENCE_N = 6  # passages the model sees after rerank
 QUOTE_MAX = 600
 ANSWER_MAX = 2000
+_REWRITE_MAX = 500  # characters in a rewritten follow-up; a question, not an answer
 
 
 class Clock(Protocol):
@@ -368,6 +370,64 @@ _GENERAL_PROMPT = (
 )
 
 
+_REWRITE_SCHEMA = OutputSchema(
+    name="standalone",
+    schema={
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["question"],
+        "properties": {"question": {"type": "string", "maxLength": _REWRITE_MAX}},
+    },
+)
+_REWRITE_PROMPT = (
+    "You rewrite the last message of a chat between a staff member of an Indian electricity "
+    "distribution utility and its assistant.\n"
+    "If the last message depends on the chat (it says it, that, this, they, the same, again, or "
+    "leaves out what it is about), rewrite it as one complete question that names what it is "
+    "about, using only words and facts from the chat. Keep its language and script. Do not "
+    "answer it and do not add facts.\n"
+    "If it already stands alone, or is a greeting or thanks, return it unchanged.\n"
+    'Reply with JSON only: {"question": "..."}'
+)
+
+
+@dataclass
+class GatewayQueryRewriter:
+    """Weave ``QueryRewriter`` over the ``swift`` alias (ADR 0022).
+
+    The chat is shown as a transcript in one user message, so the model rewrites rather than
+    replies. The result is masked again (I-6): the model sees masked text, but a rewrite must
+    never carry anything the masker would have caught. An unreadable or empty reply leaves the
+    message as typed, like an unparsed lane: the answer path still cites or refuses (I-4).
+    """
+
+    gateway: GatewayPort
+    caller: Caller
+
+    async def standalone(self, *, query: str, history: Sequence[PriorTurn]) -> str:
+        lines = [f"{turn.role}: {turn.text}" for turn in history]
+        transcript = "\n".join([*lines, f"user (last message): {query}"])
+        result = await self.gateway.complete(
+            self.caller,
+            ChatAlias.SWIFT,
+            [Message("system", _REWRITE_PROMPT), Message("user", transcript)],
+            output=_REWRITE_SCHEMA,
+        )
+        try:
+            reply = _RewriteReply.model_validate_json(result.text)
+        except ValidationError:
+            _log.warning("api.rewrite.unparsed", extra={"utinix.outcome": "fallback"})
+            return query
+        question = " ".join(reply.question.split())
+        return shield.mask(question).value if question else query
+
+
+class _RewriteReply(BaseModel):
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
+    question: str = Field(max_length=_REWRITE_MAX)
+
+
 @dataclass
 class GatewayGeneralResponder:
     """Weave ``GeneralResponder`` over the ``reason`` alias: plain text, no sources (ADR 0021)."""
@@ -376,8 +436,12 @@ class GatewayGeneralResponder:
     caller: Caller
     alias: ChatAlias = ChatAlias.REASON
 
-    async def stream(self, *, query: str) -> AsyncIterator[GenToken]:
-        messages = [Message("system", _GENERAL_PROMPT), Message("user", query)]
+    async def stream(
+        self, *, query: str, history: Sequence[PriorTurn] = ()
+    ) -> AsyncIterator[GenToken]:
+        # The chat so far sits between the system block and the message, as in GatewayGenerator.
+        prior = [Message(turn.role, turn.text) for turn in history]
+        messages = [Message("system", _GENERAL_PROMPT), *prior, Message("user", query)]
         async for event in self.gateway.stream(
             self.caller, self.alias, messages, max_tokens=ANSWER_MAX // 4
         ):
@@ -625,6 +689,7 @@ class ChatServices:
             clock=self.clock,
             audit=audit_sink,
             general=GatewayGeneralResponder(self.gateway, caller),
+            rewriter=GatewayQueryRewriter(self.gateway, caller),
         )
 
 

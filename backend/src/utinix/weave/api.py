@@ -23,6 +23,7 @@ if TYPE_CHECKING:
         GeneralResponder,
         Generator,
         LaneClassifier,
+        QueryRewriter,
         QuoteVerifier,
         Retriever,
     )
@@ -278,6 +279,8 @@ class WeavePorts:
     audit: AuditSink
     # Greetings and general questions (ADR 0021). ``None``: those lanes are refused out_of_scope.
     general: GeneralResponder | None = None
+    # Follow-ups made standalone before routing and retrieval (ADR 0022). ``None``: as typed.
+    rewriter: QueryRewriter | None = None
 
 
 def verify_citations(

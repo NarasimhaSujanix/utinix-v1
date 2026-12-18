@@ -30,3 +30,4 @@ Every switch away from a default in plan 03 section 3 needs an ADR.
 | [0018](0018-weave-event-contract.md) | Weave event contract: 12-event SSE union, buffer-then-commit citations | Accepted | Weave (Madhan) |
 | [0020](0020-indic-first-small-guard-models.md) | Small, Indic-first guard models for Shield | Proposed | Shield + Proof (Kartick) |
 | [0021](0021-general-chat-without-refusal.md) | General chat is answered, not refused | Accepted | Weave (Madhan) |
+| [0022](0022-standalone-follow-up-questions.md) | Follow-ups are made standalone before routing and retrieval | Accepted | Weave (Madhan) |

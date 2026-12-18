@@ -491,6 +491,7 @@ class FakeObjectStore:
     identity: dict[UUID, tuple[object, ...]] = field(default_factory=lambda: {})
     uploader: dict[UUID, UUID | None] = field(default_factory=lambda: {})
     reasons: dict[UUID, BlockReason | None] = field(default_factory=lambda: {})
+    retention: dict[UUID, datetime | None] = field(default_factory=lambda: {})
 
     async def put(  # noqa: PLR0913 - mirrors the port
         self,
@@ -518,13 +519,20 @@ class FakeObjectStore:
         self.privacy[object_id] = privacy_class
         self.buckets[object_id] = "ut-quarantine"
         self.status[object_id] = "pending"
+        self.retention[object_id] = retention_until
         return object_id
 
-    async def get(self, object_id: UUID) -> bytes:
+    def _live(self, object_id: UUID) -> bytes:
         try:
             return self.objects[object_id]
         except KeyError:
             raise LookupError("no such object") from None
+
+    async def get(self, object_id: UUID) -> bytes:
+        data = self._live(object_id)
+        if self.status[object_id] == "blocked":
+            raise PermissionError("the scanner blocked this object")
+        return data
 
     async def record_verdict(
         self,
@@ -539,7 +547,7 @@ class FakeObjectStore:
             raise ValueError("engine must name the scanner and signature version")
         if (verdict == "blocked") != (reason is not None):
             raise ValueError("a block needs a reason; a clean verdict has none")
-        await self.get(object_id)
+        self._live(object_id)
         if self.status[object_id] != "pending":
             raise ValueError("a scan verdict is final")
         self.status[object_id] = verdict
@@ -552,20 +560,33 @@ class FakeObjectStore:
         return ObjectUsage(files=len(mine), bytes=sum(len(data) for data in mine))
 
     async def release(self, object_id: UUID) -> bool:
-        await self.get(object_id)
+        self._live(object_id)
         if object_id in self.holds:
             raise PermissionError("the object is under a legal hold")
         del self.objects[object_id]
         return True
 
+    async def release_expired(self, now: datetime, limit: int = 100) -> int:
+        require_aware(now)
+        if not 1 <= limit <= 1000:
+            raise ValueError("limit must be 1 to 1000")
+        due = sorted(
+            (until, i)
+            for i, until in self.retention.items()
+            if until is not None and until <= now and i in self.objects and i not in self.holds
+        )[:limit]
+        for _, object_id in due:
+            await self.release(object_id)
+        return len(due)
+
     async def set_legal_hold(self, object_id: UUID, held: bool) -> None:
-        await self.get(object_id)
+        self._live(object_id)
         (self.holds.add if held else self.holds.discard)(object_id)
 
     async def download_link(self, object_id: UUID, seconds: int = LINK_SECONDS_MAX) -> str | None:
         if not 1 <= seconds <= LINK_SECONDS_MAX:
             raise ValueError("a download link lives 1 to 300 seconds")
-        await self.get(object_id)
+        self._live(object_id)
         if self.status[object_id] != "clean" or self.privacy[object_id] not in {"PUB", "ORG"}:
             return None
         return f"https://objects.test/{self.buckets[object_id]}/{object_id}?expires={seconds}"

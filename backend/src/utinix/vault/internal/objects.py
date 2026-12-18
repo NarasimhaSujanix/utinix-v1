@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import os
 import uuid
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager
@@ -44,6 +45,7 @@ from utinix.vault.ports import (
     ObjectUsage,
     PrivacyClass,
     ScanVerdict,
+    require_aware,
     require_masked,
 )
 
@@ -53,6 +55,10 @@ if TYPE_CHECKING:
 QUARANTINE: Final = "ut-quarantine"
 BUCKETS: Final = ("ut-quarantine", "ut-documents", "ut-derived", "ut-user-files", "ut-artifacts")
 MAX_NAME: Final = 255  # the column's length check
+PRIVATE_DIR: Final = 0o700
+PRIVATE_FILE: Final = 0o600
+_BINARY: Final[int] = getattr(os, "O_BINARY", 0)  # Windows only; 0 elsewhere
+MAX_SWEEP: Final = 1000  # objects one retention sweep releases
 MAX_OBJECT_BYTES: Final = 200 * 1024 * 1024  # the upload limit shown to staff (200 MB a file)
 
 
@@ -69,7 +75,10 @@ class _Bytes(Protocol):
         ...
 
     async def write(self, bucket: str, key: str, data: bytes) -> None: ...
-    async def read(self, bucket: str, key: str) -> bytes: ...
+    async def read(self, bucket: str, key: str, size: int) -> bytes:
+        """The bytes, refused before reading when the stored size is not `size`."""
+        ...
+
     async def copy(self, key: str, source: str, target: str) -> None: ...
     async def delete(self, bucket: str, key: str) -> None: ...
     async def link(self, bucket: str, key: str, seconds: int) -> str | None: ...
@@ -188,15 +197,17 @@ class _RecordedObjectStore:
             row = (
                 await conn.execute(
                     sql(
-                        "SELECT bucket, object_key, sha256 FROM storage.stored_object "
-                        "WHERE id = :i AND deleted_at IS NULL"
+                        "SELECT bucket, object_key, sha256, size_bytes, scan_status "
+                        "FROM storage.stored_object WHERE id = :i AND deleted_at IS NULL"
                     ),
                     {"i": object_id},
                 )
             ).first()
         if row is None:
             raise LookupError("no such object")
-        data = await self._bytes.read(str(row.bucket), str(row.object_key))
+        if row.scan_status == "blocked":  # never ingest or serve what the scanner refused
+            raise PermissionError("the scanner blocked this object")
+        data = await self._bytes.read(str(row.bucket), str(row.object_key), int(row.size_bytes))
         if hashlib.sha256(data).hexdigest() != row.sha256:
             raise ValueError("stored bytes do not match their recorded sha256")
         return data
@@ -294,6 +305,28 @@ class _RecordedObjectStore:
         await self._bytes.delete(bucket, key)
         return True
 
+    async def release_expired(self, now: datetime, limit: int = 100) -> int:
+        require_aware(now)
+        if not 1 <= limit <= MAX_SWEEP:
+            raise ValueError(f"limit must be 1 to {MAX_SWEEP}")
+        async with _scoped(self._engine, self._org, self._roles) as conn:
+            due = (
+                await conn.execute(
+                    sql("SELECT id FROM storage.stored_object WHERE org_id = :o "
+                        "AND deleted_at IS NULL AND NOT legal_hold AND retention_until <= :t "
+                        "ORDER BY retention_until, id LIMIT :n"),
+                    {"o": self._org, "t": now, "n": limit},
+                )
+            ).scalars().all()  # fmt: skip
+        released = 0
+        for object_id in due:
+            try:
+                await self.release(object_id)
+            except PermissionError:  # put under a legal hold since the select: keep it
+                continue
+            released += 1
+        return released
+
     async def set_legal_hold(self, object_id: uuid.UUID, held: bool) -> None:
         async with _scoped(self._engine, self._org, self._roles) as conn:
             done = await conn.execute(
@@ -321,6 +354,10 @@ class _FolderBytes:
 
     def __init__(self, root: Path) -> None:
         self._root = root
+        # Originals hold unmasked text (I-6): only the service account may list or read them.
+        # chmod also tightens a root made earlier with the default umask (#90).
+        root.mkdir(mode=PRIVATE_DIR, parents=True, exist_ok=True)
+        root.chmod(PRIVATE_DIR)
 
     @property
     def shared_by_buckets(self) -> bool:
@@ -332,21 +369,36 @@ class _FolderBytes:
             raise ValueError("object key escapes the store")
         return path
 
-    @staticmethod
-    def _write_once(path: Path, data: bytes) -> None:
+    def _write_once(self, path: Path, data: bytes) -> None:
         """Write once, atomically: a reader sees the whole file or none of it."""
         if path.exists():
             return
-        path.parent.mkdir(parents=True, exist_ok=True)
+        self._private_folders(path.parent)
         partial = path.with_suffix(f".partial.{uuid.uuid4().hex}")
-        partial.write_bytes(data)
+        fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _BINARY, PRIVATE_FILE)
+        with os.fdopen(fd, "wb") as out:
+            out.write(data)
         partial.replace(path)
+
+    def _private_folders(self, folder: Path) -> None:
+        """Make each missing folder below the root 0700 (`mkdir(parents=True)` gives only the
+        last one the mode)."""
+        for level in reversed([folder, *folder.parents]):
+            if level == self._root or self._root not in level.parents:
+                continue
+            level.mkdir(mode=PRIVATE_DIR, exist_ok=True)
+
+    @staticmethod
+    def _read_sized(path: Path, size: int) -> bytes:
+        if path.stat().st_size != size:
+            raise ValueError("stored bytes do not match their recorded size")
+        return path.read_bytes()
 
     async def write(self, bucket: str, key: str, data: bytes) -> None:
         await asyncio.to_thread(self._write_once, self._path(key), data)
 
-    async def read(self, bucket: str, key: str) -> bytes:
-        return await asyncio.to_thread(self._path(key).read_bytes)
+    async def read(self, bucket: str, key: str, size: int) -> bytes:
+        return await asyncio.to_thread(self._read_sized, self._path(key), size)
 
     async def copy(self, key: str, source: str, target: str) -> None:
         return  # one folder for every bucket: the bytes are already there
@@ -383,8 +435,12 @@ class _S3Bytes:
                 Bucket=bucket, Key=key, Body=data, ContentType="application/octet-stream"
             )
 
-    def _read(self, bucket: str, key: str) -> bytes:
-        return self._client.get_object(Bucket=bucket, Key=key)["Body"].read()
+    def _read(self, bucket: str, key: str, size: int) -> bytes:
+        found = self._client.get_object(Bucket=bucket, Key=key)
+        if found.get("ContentLength") != size:
+            found["Body"].close()  # refuse before reading the body
+            raise ValueError("stored bytes do not match their recorded size")
+        return found["Body"].read()
 
     def _link(self, bucket: str, key: str, seconds: int) -> str:
         return self._client.generate_presigned_url(
@@ -411,8 +467,8 @@ class _S3Bytes:
     async def link(self, bucket: str, key: str, seconds: int) -> str | None:
         return await asyncio.to_thread(self._link, bucket, key, seconds)
 
-    async def read(self, bucket: str, key: str) -> bytes:
-        return await asyncio.to_thread(self._read, bucket, key)
+    async def read(self, bucket: str, key: str, size: int) -> bytes:
+        return await asyncio.to_thread(self._read, bucket, key, size)
 
 
 class LocalObjectStore(_RecordedObjectStore):

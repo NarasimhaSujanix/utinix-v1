@@ -10,6 +10,7 @@ import time
 import urllib.request
 import uuid
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Final
 
@@ -348,3 +349,74 @@ async def test_a_block_needs_a_known_reason_and_an_engine(
     await scanner.record_verdict(
         object_id, "blocked", move_to="ut-documents", engine=ENGINE, reason="encrypted"
     )
+
+
+async def test_a_blocked_object_is_never_read_back(
+    api_engine: AsyncEngine, worker_engine: AsyncEngine, seaweed: dict[str, str], tmp_path: Path
+) -> None:
+    """#90: an object the scanner blocked must not reach ingestion or a download."""
+    org_id = uuid.uuid4()
+    stores = [
+        (create_s3_object_store(api_engine, org_id, **seaweed),
+         create_s3_object_store(worker_engine, org_id, roles=("scanner",), **seaweed)),
+        (LocalObjectStore(api_engine, org_id, tmp_path),
+         LocalObjectStore(worker_engine, org_id, tmp_path, roles=("scanner",))),
+    ]  # fmt: skip
+    for api, scanner in stores:
+        object_id = await api.put(b"EICAR " + secrets.token_bytes(8), mime="text/plain",
+                                  privacy_class="ORG")  # fmt: skip
+        await scanner.record_verdict(
+            object_id, "blocked", move_to="ut-documents", engine=ENGINE, reason="malware"
+        )
+        with pytest.raises(PermissionError, match="blocked"):
+            await api.get(object_id)
+
+
+async def test_a_wrong_size_is_refused_before_the_body_is_read(
+    api_engine: AsyncEngine, seaweed: dict[str, str], client: S3Client
+) -> None:
+    store = create_s3_object_store(api_engine, uuid.uuid4(), **seaweed)
+    data = b"Supply Code amendment 5 " + secrets.token_bytes(8)
+    object_id = await store.put(data, mime="text/plain", privacy_class="ORG")
+    client.put_object(Bucket="ut-quarantine", Key=key_of(data), Body=data + b" and more")
+    with pytest.raises(ValueError, match="size"):
+        await store.get(object_id)
+
+
+async def test_concurrent_puts_of_one_file_make_one_row(
+    api_engine: AsyncEngine, migrated_engine: Engine, seaweed: dict[str, str]
+) -> None:
+    org_id, data = uuid.uuid4(), b"Tariff order " + secrets.token_bytes(8)
+    store = create_s3_object_store(api_engine, org_id, **seaweed)
+    ids = await asyncio.gather(
+        *(store.put(data, mime="text/plain", privacy_class="ORG") for _ in range(6))
+    )
+    assert len(set(ids)) == 1
+    assert count_rows(migrated_engine, org_id) == 1
+
+
+async def test_retention_sweep_releases_only_expired_unheld_objects(
+    api_engine: AsyncEngine, worker_engine: AsyncEngine, seaweed: dict[str, str], client: S3Client
+) -> None:
+    org_id, now = uuid.uuid4(), datetime.now(UTC)
+    api = create_s3_object_store(api_engine, org_id, **seaweed)
+    admin = create_s3_object_store(api_engine, org_id, roles=("security_admin",), **seaweed)
+    janitor = create_s3_object_store(worker_engine, org_id, **seaweed)
+    files = {name: b"%s %s" % (name.encode(), secrets.token_hex(4).encode())
+             for name in ("expired", "held", "future", "forever")}  # fmt: skip
+    until = {"expired": now - timedelta(days=1), "held": now - timedelta(days=2),
+             "future": now + timedelta(days=1), "forever": None}  # fmt: skip
+    ids = {n: await api.put(d, mime="text/plain", privacy_class="ORG", retention_until=until[n])
+           for n, d in files.items()}  # fmt: skip
+    await admin.set_legal_hold(ids["held"], True)
+    assert await janitor.release_expired(now) == 1
+    assert not exists(client, "ut-quarantine", key_of(files["expired"]))
+    with pytest.raises(LookupError):
+        await api.get(ids["expired"])
+    for kept in ("held", "future", "forever"):
+        assert await api.get(ids[kept]) == files[kept]
+    assert await janitor.release_expired(now) == 0
+    with pytest.raises(ValueError, match="limit"):
+        await janitor.release_expired(now, limit=0)
+    with pytest.raises(ValueError, match="aware"):
+        await janitor.release_expired(datetime(2026, 12, 18))  # noqa: DTZ001 - the point

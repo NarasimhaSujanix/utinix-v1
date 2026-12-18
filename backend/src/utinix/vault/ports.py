@@ -506,7 +506,8 @@ class ObjectStore(Protocol):
         ...
 
     async def get(self, object_id: UUID) -> bytes:
-        """The bytes, checked against their recorded sha256. LookupError when unknown."""
+        """The bytes, checked against their recorded size and sha256. `LookupError` when
+        unknown, `PermissionError` when the scanner blocked it (never ingest or serve those)."""
         ...
 
 
@@ -524,7 +525,7 @@ class ObjectLifecycle(Protocol):
     caller may do comes from its database role and request-context roles, not from this API:
 
     - `record_verdict`: the scan job (`utinix_worker` with the `scanner` role).
-    - `release`: retention and deletion jobs (`utinix_worker`).
+    - `release`, `release_expired`: retention and deletion jobs (`utinix_worker`).
     - `set_legal_hold`: a security admin (`utinix_api` with `security_admin`).
     - `download_link`: the API, after it has checked the caller may read the owner row.
     """
@@ -550,6 +551,12 @@ class ObjectLifecycle(Protocol):
     async def release(self, object_id: UUID) -> bool:
         """This row stops using the bytes. Deletes the bytes only when no row in any org still
         uses or holds them; returns whether it did. `PermissionError` under a legal hold."""
+        ...
+
+    async def release_expired(self, now: datetime, limit: int = 100) -> int:
+        """Release up to `limit` objects whose `retention_until` has passed and that are not
+        under a legal hold, oldest first; returns how many rows were released. Run it until it
+        returns less than `limit` (the retention job, `utinix_worker`)."""
         ...
 
     async def set_legal_hold(self, object_id: UUID, held: bool) -> None: ...

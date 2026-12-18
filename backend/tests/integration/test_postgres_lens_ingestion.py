@@ -180,6 +180,6 @@ async def test_tampered_bytes_are_refused(
     object_id = await store.put(b"original", mime="text/plain", privacy_class="ORG")
     assert await store.put(b"original", mime="text/plain", privacy_class="ORG") == object_id
     digest = hashlib.sha256(b"original").hexdigest()
-    (tmp_path / f"sha256/{digest[:2]}/{digest[2:4]}/{digest}").write_bytes(b"changed")
+    (tmp_path / f"sha256/{digest[:2]}/{digest[2:4]}/{digest}").write_bytes(b"altered!")  # same size
     with pytest.raises(ValueError, match="sha256"):
         await store.get(object_id)

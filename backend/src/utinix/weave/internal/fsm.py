@@ -79,6 +79,31 @@ async def run_chat_answer(  # noqa: PLR0912, PLR0915 - state transitions are the
         try:
             lane, as_of = await _resolve_lane(request=request, ports=ports)
 
+            if lane in OUT_OF_SCOPE_LANES and ports.general is not None:
+                # General chat (ADR 0021): a plain reply, no sources, so nothing to verify.
+                reply: list[str] = []
+                async for tok in ports.general.stream(query=request.query):
+                    if tok.kind == "done":
+                        break
+                    if tok.kind == "text" and tok.delta:
+                        reply.append(tok.delta)
+                        yield emitter.text_delta(tok.delta)
+                if reply:
+                    output_tokens = len("".join(reply))
+                    await ports.audit.record_answered(
+                        chat_id=request.chat_id,
+                        message_id=request.message_id,
+                        actor_hmac=request.actor_hmac,
+                        quote_count=0,
+                        output_tokens=output_tokens,
+                    )
+                    yield emitter.message_completed(
+                        outcome="answered",
+                        refusal_type=None,
+                        usage={"input_tokens": 0, "output_tokens": output_tokens},
+                    )
+                    return
+
             if lane in OUT_OF_SCOPE_LANES:
                 await _record_refused(request, ports, RefusalType.OUT_OF_SCOPE)
                 yield emitter.message_completed(

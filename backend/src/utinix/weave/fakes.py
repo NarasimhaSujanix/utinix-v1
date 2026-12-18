@@ -134,6 +134,20 @@ async def _aiter(items: Sequence[GenToken]) -> AsyncIterator[GenToken]:
 
 
 @dataclass(slots=True)
+class FakeGeneralResponder:
+    """``GeneralResponder`` that replays ``parts`` as text tokens; records each query."""
+
+    parts: Sequence[str] = ("Hello! ", "How can I help?")
+    queries: list[str] = field(default_factory=list[str])
+
+    async def stream(self, *, query: str) -> AsyncIterator[GenToken]:
+        self.queries.append(query)
+        for part in self.parts:
+            yield GenToken(kind="text", delta=part)
+        yield GenToken(kind="done")
+
+
+@dataclass(slots=True)
 class FakeQuoteVerifier:
     """Delegates to the real deterministic verifier."""
 

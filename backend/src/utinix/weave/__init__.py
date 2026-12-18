@@ -53,6 +53,7 @@ from utinix.weave.internal.events import (
 from utinix.weave.ports import (
     AuditSink,
     Clock,
+    GeneralResponder,
     Generator,
     LaneClassifier,
     PortFailure,
@@ -73,6 +74,7 @@ __all__ = [
     "EventEmitter",
     "EvidenceChunk",
     "GenToken",
+    "GeneralResponder",
     "Generator",
     "GroundedAnswer",
     "Heartbeat",

@@ -386,7 +386,8 @@ paths:
       description: |
         Runs one grounded answer (CH-32) and streams the events in
         contracts/sse/events.schema.json: message.started first, message.completed last,
-        text.delta and citation events only after every quote is verified (I-4).
+        text.delta and citation events only after every quote is verified (I-4). Greetings and
+        general questions get a plain reply with no citations (ADR 0021).
         Identity comes from the session (I-2); retrieval is filtered by the caller's groups in
         SQL (I-5). The chat must be the caller's (createChat); the question and the answer
         with its citations are stored, masked (I-6). P0: the server keeps no replay buffer, so

@@ -137,6 +137,17 @@ class Generator(Protocol):
     async def parse(self, buffer: str) -> ModelOutput: ...
 
 
+class GeneralResponder(Protocol):
+    """Plain replies for greetings and general questions (ADR 0021).
+
+    Used only for the ``chit_chat`` and ``out_of_scope`` lanes: no retrieval, no sources, no
+    citations, and never a statement of the utility's own rules (those go through the policy
+    lane and I-4). ``stream`` is an async generator of text tokens, then one ``done``.
+    """
+
+    def stream(self, *, query: str) -> AsyncIterator[GenToken]: ...
+
+
 @runtime_checkable
 class QuoteVerifier(Protocol):
     """Verifies that citations are supported by retrieved evidence."""

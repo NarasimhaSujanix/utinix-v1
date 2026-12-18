@@ -356,6 +356,35 @@ def _answer_schema(labels: Sequence[str]) -> OutputSchema:
     )
 
 
+_GENERAL_PROMPT = (
+    "You are Utinix, the assistant for staff of an Indian electricity distribution utility. "
+    "Reply briefly and helpfully to greetings and general questions, in the language and script "
+    "the user wrote in.\n"
+    "In this reply you have none of the utility's documents. Never state the utility's own "
+    "rules, tariffs, circulars, procedures, figures or anyone's personal details, and never "
+    "invent them. If asked about those, say you can answer them from the utility's documents "
+    "and ask the user to put the question that way."
+)
+
+
+@dataclass
+class GatewayGeneralResponder:
+    """Weave ``GeneralResponder`` over the ``reason`` alias: plain text, no sources (ADR 0021)."""
+
+    gateway: GatewayPort
+    caller: Caller
+    alias: ChatAlias = ChatAlias.REASON
+
+    async def stream(self, *, query: str) -> AsyncIterator[GenToken]:
+        messages = [Message("system", _GENERAL_PROMPT), Message("user", query)]
+        async for event in self.gateway.stream(
+            self.caller, self.alias, messages, max_tokens=ANSWER_MAX // 4
+        ):
+            if isinstance(event, TextDelta):
+                yield GenToken(kind="text", delta=event.text)
+        yield GenToken(kind="done")
+
+
 @dataclass
 class GatewayGenerator:
     """Weave ``Generator`` over the ``reason`` alias, through the gateway.
@@ -588,6 +617,7 @@ class ChatServices:
             verifier=WeaveQuoteVerifier(),
             clock=self.clock,
             audit=audit_sink,
+            general=GatewayGeneralResponder(self.gateway, caller),
         )
 
 

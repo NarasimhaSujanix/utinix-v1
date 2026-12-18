@@ -170,10 +170,18 @@ async def test_a_chunk_without_provenance_never_reaches_the_model() -> None:
     assert len(gateway.calls) == 1  # the lane call only; no generation
 
 
-async def test_small_talk_is_out_of_scope_without_retrieval() -> None:
+async def test_small_talk_gets_a_plain_reply_without_retrieval() -> None:
+    """ADR 0021: general chat is answered by the model, with no sources and no citations."""
     lane = json.dumps({"lane": "chit_chat", "as_of": None})
-    got = events(await post(await services(lane), {"content": "hello"}))
-    assert got[-1]["refusal_type"] == "out_of_scope"
+    chat = await services(lane, "Hello! How can I help you today?")
+    got = events(await post(chat, {"content": "hello"}))
+    assert got[-1]["outcome"] == "answered"
+    assert "refusal_type" not in got[-1]
+    reply = "".join(e["text"] for e in got if e["type"] == "text.delta")
+    assert reply == "Hello! How can I help you today?"  # streamed as it is written
+    assert not [e for e in got if e["type"] == "citation"]
+    gateway = cast("FakeGateway", chat.gateway)
+    assert len(gateway.calls) == 2  # the lane call and the reply; nothing retrieved or verified
 
 
 async def test_an_unreadable_lane_reply_falls_back_to_the_grounded_lane() -> None:

@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from utinix.weave.ports import (
         AuditSink,
         Clock,
+        GeneralResponder,
         Generator,
         LaneClassifier,
         QuoteVerifier,
@@ -249,6 +250,8 @@ class WeavePorts:
     verifier: QuoteVerifier
     clock: Clock
     audit: AuditSink
+    # Greetings and general questions (ADR 0021). ``None``: those lanes are refused out_of_scope.
+    general: GeneralResponder | None = None
 
 
 def verify_citations(

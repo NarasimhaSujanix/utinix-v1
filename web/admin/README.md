@@ -11,8 +11,12 @@ pnpm --filter @utinix/admin docs:api            # rewrite docs/api from the code
 pnpm --filter @utinix/admin build               # production bundle, no mocks
 ```
 
-Set `VITE_API_MOCKS=false` to send requests to a real backend (proxied to `127.0.0.1:4010`, see
-`vite.config.ts`). Set `VITE_API_MOCKS=true` on a build to ship a demo that runs on mocks.
+Set `VITE_API_MOCKS=false` to send requests to a real backend (proxied to `VITE_API_TARGET`,
+default `127.0.0.1:4010`; the API on Spark A is `http://127.0.0.1:8000`). With mocks off, only the
+pages listed in `src/config/capabilities.ts` are shown: today Knowledge › Add documents and
+Quarantine, on the real `/admin/v1/ingestions` routes (`src/api/live`). Every other page stays
+hidden until its endpoints are in `contracts/openapi/admin.yaml`. Set `VITE_API_MOCKS=true` on a
+build to ship a demo that runs on mocks.
 
 ## How a page gets its data
 

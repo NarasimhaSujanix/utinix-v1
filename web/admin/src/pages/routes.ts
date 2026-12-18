@@ -38,6 +38,8 @@ export const pageRoutes: PageRoute[] = [
     Component: lazy(() => import("./knowledge/KnowledgeSensitivePage")),
   },
   { path: "/knowledge/new", section: "knowledge", Component: lazy(() => import("./knowledge/KnowledgeNewPage")) },
+  { path: "/knowledge/ingestions", section: "knowledge", Component: lazy(() => import("./knowledge/KnowledgeIngestionsPage")) },
+  { path: "/knowledge/quarantine", section: "knowledge", Component: lazy(() => import("./knowledge/KnowledgeQuarantinePage")) },
   {
     path: "/guardrails/overview",
     section: "guardrails",

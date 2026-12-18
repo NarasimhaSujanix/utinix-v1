@@ -43,14 +43,15 @@ export function buildPath(path: string, params: Record<string, string> = {}): st
   });
 }
 
-export async function apiFetch<T>(method: Method, path: string, options: { query?: QueryParams; body?: unknown } = {}): Promise<T> {
+/** `idempotencyKey` lets a form retry one submission without creating a second job. */
+export async function apiFetch<T>(method: Method, path: string, options: { query?: QueryParams; body?: unknown; idempotencyKey?: string } = {}): Promise<T> {
   const url = new URL(path, window.location.origin);
   for (const [k, v] of Object.entries(options.query ?? {})) if (v !== undefined && v !== "") url.searchParams.set(k, String(v));
 
   const headers: Record<string, string> = { Accept: "application/json" };
   if (options.body !== undefined) headers["Content-Type"] = "application/json";
   if (method !== "GET") {
-    headers["Idempotency-Key"] = crypto.randomUUID();
+    headers["Idempotency-Key"] = options.idempotencyKey ?? crypto.randomUUID();
     // Double-submit CSRF: echo the readable __Host-utinix_csrf cookie (never stored elsewhere, I-3).
     const csrf = document.cookie.split(";").map((c) => c.trim()).find((c) => c.startsWith("__Host-utinix_csrf="));
     if (csrf) headers["X-CSRF-Token"] = decodeURIComponent(csrf.slice(csrf.indexOf("=") + 1));

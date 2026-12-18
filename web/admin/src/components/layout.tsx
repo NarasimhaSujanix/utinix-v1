@@ -2,6 +2,7 @@
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Breadcrumbs from "@mui/material/Breadcrumbs";
+import Button from "@mui/material/Button";
 import Link from "@mui/material/Link";
 import Card from "@mui/material/Card";
 import CardActionArea from "@mui/material/CardActionArea";
@@ -12,6 +13,7 @@ import Typography from "@mui/material/Typography";
 import type { UseQueryResult } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { Link as RouterLink } from "react-router";
+import { ApiError } from "../api/client";
 import { Icon } from "./Icon";
 
 export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: string | undefined; actions?: ReactNode }) {
@@ -104,7 +106,18 @@ export function Loading() {
   return <Box sx={{ display: "grid", placeItems: "center", py: 6 }}><CircularProgress aria-label="Loading" /></Box>;
 }
 
+/** A failed call. Signed out and not allowed are states of their own, not errors to retry. */
 export function LoadError({ error }: { error: Error }) {
+  if (error instanceof ApiError && error.status === 401) {
+    return (
+      <Alert severity="warning" action={<Button color="inherit" size="small" href="/auth/login">Sign in</Button>}>
+        You are signed out. Sign in to see this page.
+      </Alert>
+    );
+  }
+  if (error instanceof ApiError && error.status === 403 && error.code !== "csrf_failed") {
+    return <Alert severity="warning">You do not have access to this. Ask a platform admin for the role it needs.</Alert>;
+  }
   return <Alert severity="error">Could not load this data: {error.message}</Alert>;
 }
 

@@ -3,6 +3,7 @@
 import { lazy, Suspense } from "react";
 import { Navigate, Route, Routes } from "react-router";
 import { Loading } from "./components";
+import { firstLiveRoute, isLive, mocksOn } from "./config/capabilities";
 import { AppShell } from "./layout/AppShell";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { pageRoutes } from "./pages/routes";
@@ -14,9 +15,11 @@ export function App() {
     <AppShell>
       <Suspense fallback={<Loading />}>
         <Routes>
-          {pageRoutes.map(({ path, Component }) => <Route key={path} path={path} element={<Component />} />)}
+          {/* With mocks off, only pages backed by real endpoints have a route (#54). */}
+          {pageRoutes.filter(({ path }) => isLive(path)).map(({ path, Component }) => <Route key={path} path={path} element={<Component />} />)}
+          {isLive("/") ? null : <Route path="/" element={<Navigate to={firstLiveRoute} replace />} />}
           <Route path="/assistants/library" element={<Navigate to="/assistants" replace />} />
-          <Route path="/api-catalogue" element={<ApiCataloguePage />} />
+          {mocksOn ? <Route path="/api-catalogue" element={<ApiCataloguePage />} /> : null}
           <Route path="*" element={<NotFoundPage />} />
         </Routes>
       </Suspense>

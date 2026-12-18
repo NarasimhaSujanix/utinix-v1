@@ -22,6 +22,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Final, cast
 
+from utinix.keystone.access import WORKSPACE, Level
 from utinix.keystone.ports import KeystoneConfig
 
 LOGIN_STATE_SECONDS: Final = 600
@@ -68,6 +69,8 @@ class LoginState:
     return_to: str
     issued_at: int
     redirect_uri: str  # the callback this sign-in was sent to; the code exchange must repeat it
+    app: str = WORKSPACE  # the app the session will be for
+    level: Level = Level.PASSWORD  # the weakest sign-in the callback accepts
 
     def seal(self, key: bytes) -> str:
         body = _b64(
@@ -79,6 +82,8 @@ class LoginState:
                     self.return_to,
                     self.issued_at,
                     self.redirect_uri,
+                    self.app,
+                    int(self.level),
                 ],
                 separators=(",", ":"),
             ).encode()
@@ -93,14 +98,24 @@ class LoginState:
         if not mac or not hmac.compare_digest(mac, expected):
             raise SignInError("login_state_invalid")
         try:
-            state, nonce, verifier, return_to, issued_at, redirect_uri = json.loads(_unb64(body))
+            state, nonce, verifier, return_to, issued_at, redirect_uri, app, level = json.loads(
+                _unb64(body)
+            )
+            level = Level(level)
         except (ValueError, TypeError):
             raise SignInError("login_state_invalid") from None
         current = time.time() if now is None else now
         if not isinstance(issued_at, int) or current - issued_at > LOGIN_STATE_SECONDS:
             raise SignInError("login_expired")
         return cls(
-            str(state), str(nonce), str(verifier), str(return_to), issued_at, str(redirect_uri)
+            str(state),
+            str(nonce),
+            str(verifier),
+            str(return_to),
+            issued_at,
+            str(redirect_uri),
+            str(app),
+            level,
         )
 
 
@@ -112,6 +127,7 @@ class Identity:
     display_name: str
     email: str | None
     groups: frozenset[str]
+    acr: object = None  # the `acr` claim: how the provider says the person signed in
 
 
 def safe_return_to(value: str | None) -> str:
@@ -181,4 +197,5 @@ def verify_id_token(
         display_name=str(name)[:200],
         email=email if isinstance(email, str) and "@" in email else None,
         groups=_groups(claims.get(config.groups_claim)),
+        acr=claims.get("acr"),
     )

@@ -29,7 +29,15 @@ from utinix.conduit.api import Gateway
 from utinix.conduit.config import GatewayConfig
 from utinix.cortex.catalogue import load_catalogue
 from utinix.cortex.client import VLLMCortex
-from utinix.keystone import Keystone, KeystoneConfig, Principal
+from utinix.keystone import (
+    CONSOLE,
+    WORKSPACE,
+    AppPolicy,
+    Keystone,
+    KeystoneConfig,
+    Principal,
+    level_from_name,
+)
 from utinix.lens.api import IngestionDeps, JobStorePort
 from utinix.pulse import PulseSettings, configure
 from utinix.relay.oidc import HttpOidcClient
@@ -171,10 +179,29 @@ def keystone_config_from_env(env: Mapping[str, str]) -> KeystoneConfig | None:
         org_id=uuid.UUID(env["UTINIX_ORG_ID"]),
         state_key=bytes.fromhex(key) if key else secrets.token_bytes(32),
         session_ttl=timedelta(minutes=int(env.get("UTINIX_SESSION_TTL_MINUTES", "480"))),
-        idle_timeout=timedelta(minutes=int(env.get("UTINIX_SESSION_IDLE_MINUTES", "30"))),
+        apps=_apps(env),
         subject_claim=env.get("UTINIX_OIDC_SUBJECT_CLAIM", "sub"),
         groups_claim=env.get("UTINIX_OIDC_GROUPS_CLAIM", "groups"),
     )
+
+
+def _apps(env: Mapping[str, str]) -> dict[str, AppPolicy]:
+    """Each app's idle sign-out and weakest sign-in (ADR 0011 decision 12).
+
+    ``UTINIX_WORKSPACE_IDLE_MINUTES`` (480), ``UTINIX_CONSOLE_IDLE_MINUTES`` (30), and
+    ``UTINIX_WORKSPACE_MIN_LEVEL`` / ``UTINIX_CONSOLE_MIN_LEVEL`` (``pwd``, ``mfa`` or ``phr``;
+    ``mfa``). The console refuses ``pwd``.
+    """
+    defaults = {WORKSPACE: ("480", "mfa"), CONSOLE: ("30", "mfa")}
+    return {
+        app: AppPolicy(
+            idle_timeout=timedelta(
+                minutes=int(env.get(f"UTINIX_{app.upper()}_IDLE_MINUTES", idle))
+            ),
+            min_level=level_from_name(env.get(f"UTINIX_{app.upper()}_MIN_LEVEL", level)),
+        )
+        for app, (idle, level) in defaults.items()
+    }
 
 
 def keystone_from_env(env: Mapping[str, str]) -> Keystone | None:

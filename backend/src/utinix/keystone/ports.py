@@ -12,11 +12,14 @@ Owner: Keystone (Rajesh).
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Protocol
 from urllib.parse import urlsplit
 from uuid import UUID
+
+from utinix.keystone.access import CONSOLE, WORKSPACE, AppPolicy, Level, default_apps
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,6 +32,8 @@ class Principal:
     department: str | None = None
     roles: frozenset[str] = field(default_factory=frozenset[str])
     display_name: str = ""
+    app: str = WORKSPACE  # the app this session signed in to (ADR 0011 decision 12)
+    level: Level = Level.PASSWORD  # what the sign-in proved (AD-SH-01)
 
     def has_any_role(self, *roles: str) -> bool:
         return not self.roles.isdisjoint(roles)
@@ -44,7 +49,8 @@ class KeystoneConfig:
     org_id: UUID
     state_key: bytes  # signs the short-lived login-state cookie; random per deployment
     session_ttl: timedelta = timedelta(hours=8)
-    idle_timeout: timedelta = timedelta(minutes=30)
+    # Each app's idle sign-out and weakest accepted sign-in (ADR 0011 decision 12).
+    apps: Mapping[str, AppPolicy] = field(default_factory=default_apps)
     subject_claim: str = "sub"
     groups_claim: str = "groups"
     scopes: tuple[str, ...] = ("openid", "profile", "email")
@@ -70,8 +76,14 @@ class KeystoneConfig:
     def __post_init__(self) -> None:
         if len(self.state_key) < 32:
             raise ValueError("state_key must be at least 32 random bytes")
-        if self.idle_timeout <= timedelta(0) or self.session_ttl <= self.idle_timeout:
-            raise ValueError("need 0 < idle_timeout < session_ttl")
+        if WORKSPACE not in self.apps:
+            raise ValueError(f"apps must include {WORKSPACE!r}, the default")
+        for policy in self.apps.values():
+            if not timedelta(0) < policy.idle_timeout <= self.session_ttl:
+                raise ValueError("need 0 < idle_timeout <= session_ttl for every app")
+        console = self.apps.get(CONSOLE)
+        if console is not None and console.min_level < Level.MFA:
+            raise ValueError("the admin console needs at least a second factor (AD-SH-01)")
 
 
 class OidcClient(Protocol):

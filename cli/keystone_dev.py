@@ -430,6 +430,9 @@ def api_env() -> dict[str, str]:
         "SSL_CERT_FILE": str(lan_proxy.ca_file()),  # the issuer is behind the LAN proxy
         "UTINIX_OIDC_SUBJECT_CLAIM": "employee_id",
         "UTINIX_ORG_ID": str(ORG_ID),
+        # The dev realm signs in with a password only, so `chat ask --as` keeps working. The
+        # console still needs a second factor (AD-SH-01): set one up at the first sign-in.
+        "UTINIX_WORKSPACE_MIN_LEVEL": "pwd",
     }
 
 

@@ -3,11 +3,16 @@
 The browser's view (BFF, ADR 0011):
 
 1. `/auth/login` -> `begin_sign_in`: a PKCE verifier, state and nonce are sealed into a
-   10-minute HttpOnly cookie; the browser goes to the provider.
+   10-minute HttpOnly cookie; the browser goes to the provider, asked for the sign-in level the
+   app needs (`acr_values`).
 2. `/auth/callback` -> `complete_sign_in`: the state must match the cookie; the API trades the
-   code for an ID token over its own back channel, checks it, and Vault opens a session. The
-   browser gets an opaque random session id (HttpOnly) and a CSRF token; the database keeps
-   only their sha256.
+   code for an ID token over its own back channel, checks it and the level it proves, and Vault
+   opens a session with the app's idle timeout. The browser gets an opaque session id (HttpOnly)
+   and a CSRF token; the database keeps only their sha256.
+
+The session id ends in the app and the level (`<random>~<app>~<level>`). The database keeps the
+hash of the whole id, so changing either part finds no session: they need no column of their
+own and cannot be forged.
 3. Every request -> `session`: the verified `Principal`, its groups and live roles (I-2).
 4. `/auth/logout` -> `sign_out`.
 
@@ -23,6 +28,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+from utinix.keystone.access import WORKSPACE, Level, level_from_acr, level_from_name
 from utinix.keystone.internal.oidc import (
     LoginState,
     SignInError,
@@ -76,8 +82,23 @@ class Keystone:
         self._sessions = sessions
         self._clock = clock
 
-    async def begin_sign_in(self, return_to: str | None, host: str | None = None) -> SignInStart:
-        """Start a sign-in that comes back to the origin in `host` (the Host header), if allowed."""
+    async def begin_sign_in(
+        self,
+        return_to: str | None,
+        host: str | None = None,
+        *,
+        app: str = WORKSPACE,
+        level: Level | None = None,
+    ) -> SignInStart:
+        """Start a sign-in that comes back to the origin in `host` (the Host header), if allowed.
+
+        The provider is asked for the stronger of the app's minimum and `level` (a step-up).
+        An app this server does not know raises `SignInError("sign_in_option_unknown")`.
+        """
+        policy = self.config.apps.get(app)
+        if policy is None:
+            raise SignInError("sign_in_option_unknown")
+        required = max(policy.min_level, level or Level.PASSWORD)
         redirect_uri = self.config.redirect_for(host)
         login = LoginState(
             state=new_secret(),
@@ -86,19 +107,23 @@ class Keystone:
             return_to=safe_return_to(return_to),
             issued_at=int(self._clock()),
             redirect_uri=redirect_uri,
+            app=app,
+            level=required,
         )
-        query = urllib.parse.urlencode(
-            {
-                "response_type": "code",
-                "client_id": self.config.client_id,
-                "redirect_uri": redirect_uri,
-                "scope": " ".join(self.config.scopes),
-                "state": login.state,
-                "nonce": login.nonce,
-                "code_challenge": pkce_challenge(login.verifier),
-                "code_challenge_method": "S256",
-            }
-        )
+        params = {
+            "response_type": "code",
+            "client_id": self.config.client_id,
+            "redirect_uri": redirect_uri,
+            "scope": " ".join(self.config.scopes),
+            "state": login.state,
+            "nonce": login.nonce,
+            "code_challenge": pkce_challenge(login.verifier),
+            "code_challenge_method": "S256",
+            "acr_values": required.acr,
+        }
+        if required >= Level.PHISHING_RESISTANT:
+            params["max_age"] = "0"  # prove it now: no earlier sign-in at the provider counts
+        query = urllib.parse.urlencode(params)
         endpoint = await self._oidc.authorization_endpoint()
         return SignInStart(f"{endpoint}?{query}", login.seal(self.config.state_key))
 
@@ -124,7 +149,15 @@ class Keystone:
         except ConnectionError:
             raise SignInError("provider_unreachable") from None
         who = verify_id_token(id_token, self.config, nonce=login.nonce, now=self._clock())
-        session_token, csrf_token = new_secret(), new_secret()
+        policy = self.config.apps.get(login.app)
+        if policy is None:
+            raise SignInError("login_state_invalid")
+        proved = level_from_acr(who.acr)
+        if login.level > Level.PASSWORD and (proved is None or proved < login.level):
+            raise SignInError("stronger_sign_in_required")
+        level = proved or Level.PASSWORD
+        session_token = f"{new_secret()}~{login.app}~{level.acr}"
+        csrf_token = new_secret()
         expires_at = datetime.fromtimestamp(self._clock(), UTC) + self.config.session_ttl
         user = await self._sessions.sign_in(
             SignIn(
@@ -136,7 +169,7 @@ class Keystone:
                 session_hash=digest(session_token),
                 csrf_hash=digest(csrf_token),
                 expires_at=expires_at,
-                idle_timeout=self.config.idle_timeout,
+                idle_timeout=policy.idle_timeout,
             )
         )
         if user is None:
@@ -145,6 +178,9 @@ class Keystone:
 
     async def session(self, session_token: str | None) -> Session | None:
         if not session_token or len(session_token) > 256:
+            return None
+        attributes = _attributes(session_token)
+        if attributes is None or attributes[0] not in self.config.apps:
             return None
         found = await self._sessions.resolve(digest(session_token))
         if found is None:
@@ -157,6 +193,8 @@ class Keystone:
                 department=found.department,
                 roles=found.roles,
                 display_name=found.display_name,
+                app=attributes[0],
+                level=attributes[1],
             ),
             csrf_hash=found.csrf_hash,
             expires_at=found.expires_at,
@@ -166,6 +204,20 @@ class Keystone:
         """End the session; return the provider's sign-out page, if it has one."""
         await self._sessions.end(digest(session_token))
         return await self._oidc.end_session_endpoint()
+
+
+def _attributes(session_token: str) -> tuple[str, Level] | None:
+    """The app and level at the end of a session id; a session from before them is a password
+    sign-in to the workspace, the weakest it can be."""
+    parts = session_token.split("~")
+    if len(parts) == 1:
+        return WORKSPACE, Level.PASSWORD
+    if len(parts) != 3:
+        return None
+    try:
+        return parts[1], level_from_name(parts[2])
+    except ValueError:
+        return None
 
 
 __all__ = ["Keystone", "NewSession", "Session", "SignInError", "SignInStart"]

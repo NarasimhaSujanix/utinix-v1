@@ -17,7 +17,7 @@ import pytest
 
 from utinix.api.app import create_app
 from utinix.api.auth import CSRF_COOKIE, CSRF_HEADER, LOGIN_COOKIE, SESSION_COOKIE
-from utinix.keystone import Keystone, KeystoneConfig, SignInError
+from utinix.keystone import WORKSPACE, AppPolicy, Keystone, KeystoneConfig, Level, SignInError
 from utinix.keystone.fakes import FakeOidcProvider, unsigned_id_token
 from utinix.keystone.internal.oidc import (
     LoginState,
@@ -42,11 +42,14 @@ CONFIG = KeystoneConfig(
 )
 USERS: dict[str, dict[str, object]] = {
     "hr-staff": {"sub": "kc-1", "employee_id": "KP00047", "name": "Hr Staff",
-                 "groups": ["/all-staff", "/hr"]},
+                 "groups": ["/all-staff", "/hr"], "acr": "mfa"},
     "commercial-staff": {"sub": "kc-2", "employee_id": "KP00014", "name": "Commercial Staff",
-                         "groups": ["all-staff", "commercial", "made-up-group"]},
-    "owner": {"sub": "kc-3", "employee_id": "KP00109", "groups": ["all-staff", "safety"]},
+                         "groups": ["all-staff", "commercial", "made-up-group"], "acr": "mfa"},
+    "owner": {"sub": "kc-3", "employee_id": "KP00109", "groups": ["all-staff", "safety"],
+              "acr": "mfa"},
 }  # fmt: skip
+IDLE = CONFIG.apps[WORKSPACE].idle_timeout
+SHORT_IDLE = timedelta(minutes=30)
 KNOWN = frozenset({"all-staff", "hr", "commercial", "safety"})
 
 
@@ -198,14 +201,16 @@ async def test_sign_out_ends_the_session_and_clears_the_cookies() -> None:
 
 
 async def test_the_session_ends_after_its_idle_timeout() -> None:
-    provider, store, keystone = setup()
+    provider, store, _ = setup()
+    short = {WORKSPACE: AppPolicy(SHORT_IDLE, Level.MFA)}
+    keystone = Keystone(replace(CONFIG, apps=short), provider, store)
     async with client(keystone) as http:
         await sign_in(http, provider, "hr-staff")
-        store.now += CONFIG.idle_timeout - timedelta(minutes=1)
+        store.now += SHORT_IDLE - timedelta(minutes=1)
         active = await http.get("/api/v1/me")  # moves the idle clock
-        store.now += CONFIG.idle_timeout - timedelta(minutes=1)
+        store.now += SHORT_IDLE - timedelta(minutes=1)
         still = await http.get("/api/v1/me")
-        store.now += CONFIG.idle_timeout + timedelta(seconds=1)
+        store.now += SHORT_IDLE + timedelta(seconds=1)
         idle = await http.get("/api/v1/me")
     assert active.status_code == 200
     assert still.status_code == 200
@@ -217,7 +222,7 @@ async def test_the_session_ends_at_its_absolute_expiry_even_when_active() -> Non
     async with client(keystone) as http:
         await sign_in(http, provider, "hr-staff")
         while store.now < datetime.now(UTC) + CONFIG.session_ttl:
-            store.now += CONFIG.idle_timeout / 2
+            store.now += IDLE / 2
             await http.get("/api/v1/me")
         expired = await http.get("/api/v1/me")
     assert expired.status_code == 401
@@ -363,7 +368,7 @@ def test_config_refuses_a_short_state_key_and_a_bad_timeout() -> None:
     with pytest.raises(ValueError, match="idle_timeout"):
         KeystoneConfig(
             ISSUER, CLIENT, "https://t/cb", ORG, state_key=b"s" * 32,
-            idle_timeout=timedelta(hours=9),
+            apps={WORKSPACE: AppPolicy(timedelta(hours=9), Level.MFA)},
         )  # fmt: skip
 
 

@@ -60,8 +60,24 @@ paths:
           required: false
           description: Where to land after sign-in; a path on this site only (starts with one "/").
           schema: { type: string, maxLength: 512 }
+        - name: app
+          in: query
+          required: false
+          description: |
+            The app the session is for. Each has its own idle sign-out and weakest accepted
+            sign-in (ADR 0011 decision 12): workspace (the chat) and console (the admin console).
+          schema: { type: string, enum: [workspace, console], default: workspace }
+        - name: level
+          in: query
+          required: false
+          description: |
+            Ask for a stronger sign-in than the app's minimum (a step-up, AD-SH-01): pwd
+            (password), mfa (password and an authenticator code) or phr (a security key, proved
+            again at every sign-in). Never lowers the app's minimum.
+          schema: { type: string, enum: [pwd, mfa, phr] }
       responses:
         "302": { description: To the identity provider; sets the short-lived login-state cookie }
+        "400": { description: "Unknown app or level (code sign_in_option_unknown)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         "503": { description: Sign-in is not configured, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /auth/callback:
     get:
@@ -80,6 +96,7 @@ paths:
             the page, echoed in X-CSRF-Token), then moves the page to return_to.
           content: { text/html: { schema: { type: string } } }
         "400": { description: The sign-in could not be completed, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "401": { description: "The sign-in was weaker than the app needs (code stronger_sign_in_required); start again", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         "403": { description: The account is not active in Utinix, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /auth/logout:
     post:
@@ -1071,7 +1088,12 @@ components:
             modelId: { type: string }
             styleId: { type: string }
         usage: { $ref: '#/components/schemas/Usage' }
-        flags: { type: object, additionalProperties: true }
+        flags:
+          type: object
+          additionalProperties: true
+          description: |
+            From the session: groups and roles; app (workspace or console) and level (pwd, mfa
+            or phr), what the sign-in proved.
     Profile:
       type: object
       properties:

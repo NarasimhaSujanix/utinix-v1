@@ -418,6 +418,11 @@ class IngestionJobRow:
     document_version_id: UUID | None = None
 
 
+class IdempotencyKeyReusedError(Exception):
+    """The idempotency key already names a job made from a different request (#87). The
+    caller answers 409; returning the other job would silently drop this document."""
+
+
 class IngestionQueue(Protocol):
     """The ingestion queue of one organisation.
 
@@ -427,7 +432,9 @@ class IngestionQueue(Protocol):
     """
 
     async def create(self, job: NewIngestionJob) -> IngestionJobRow:
-        """Insert a queued job, or return the job already holding this idempotency key."""
+        """Insert a queued job, or return the job already holding this idempotency key when it
+        was made from the same request. `IdempotencyKeyReusedError` when the stored request
+        fingerprint differs, including when two such requests race."""
         ...
 
     async def get(self, job_id: UUID) -> IngestionJobRow | None: ...

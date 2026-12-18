@@ -35,6 +35,7 @@ from utinix.vault.ports import (
     ConnectionTokens,
     ConnectorKind,
     GatewayRequestRow,
+    IdempotencyKeyReusedError,
     IngestionJobRow,
     IngestionStatus,
     MessageRef,
@@ -358,6 +359,8 @@ class FakeIngestionQueue:
         check_new_job(job)
         existing = await self.find_by_key(job.idempotency_key)
         if existing is not None:
+            if existing.request_fingerprint not in {None, job.request_fingerprint}:
+                raise IdempotencyKeyReusedError("idempotency key already used for another request")
             return existing
         row = IngestionJobRow(
             id=uuid.uuid4(),

@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from utinix.vault.ports import (
     CollectionRef,
+    IdempotencyKeyReusedError,
     IngestionJobRow,
     IngestionStatus,
     NewIngestionJob,
@@ -72,6 +73,12 @@ def _row(m: RowMapping) -> IngestionJobRow:
     )
 
 
+def _other_request(existing: IngestionJobRow, job: NewIngestionJob) -> bool:
+    """A stored job made from a different request body. Rows from before fingerprints were
+    recorded carry none and are trusted, as before."""
+    return existing.request_fingerprint not in {None, job.request_fingerprint}
+
+
 class PostgresIngestionQueue:
     """`IngestionQueue` over `knowledge.ingestion_job` and its claim/finish functions.
 
@@ -117,6 +124,8 @@ class PostgresIngestionQueue:
         existing = await self.find_by_key(job.idempotency_key)
         if existing is None:  # pragma: no cover - the conflicting row cannot vanish (no DELETE)
             raise LookupError("idempotency conflict without a visible job")
+        if _other_request(existing, job):
+            raise IdempotencyKeyReusedError("idempotency key already used for another request")
         return existing
 
     async def get(self, job_id: uuid.UUID) -> IngestionJobRow | None:

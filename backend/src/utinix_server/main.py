@@ -10,8 +10,11 @@ Owner: Bedrock (Lourdu Raju).
 
 from __future__ import annotations
 
+import contextlib
+import logging
 import os
 import secrets
+import stat
 import uuid
 from collections.abc import Callable, Mapping
 from datetime import timedelta
@@ -31,8 +34,93 @@ from utinix.lens.api import IngestionDeps, JobStorePort
 from utinix.pulse import PulseSettings, configure
 from utinix.relay.oidc import HttpOidcClient
 from utinix.vault import api as vault
+from utinix.vault.ports import AuditRepository
+
+_log = logging.getLogger("utinix.server")
 
 REPO = Path(__file__).resolve().parents[3]
+
+_HMAC_KEY_BYTES = 32
+# Owners (root plus the process user) may read; group and world must not.
+_SECRET_BAD_PERMS = stat.S_IRWXG | stat.S_IRWXO
+
+
+class StartupError(SystemExit):
+    """Start-up is misconfigured in a way the operator must fix before serving a request."""
+
+
+def _dev_identity_on(env: Mapping[str, str]) -> bool:
+    """``UTINIX_DEV_IDENTITY=1`` means the server is running the dev loop on a workstation."""
+    return env.get("UTINIX_DEV_IDENTITY") == "1"
+
+
+def load_hmac_key(env: Mapping[str, str]) -> bytes:
+    """Load the HMAC key from ``UTINIX_HMAC_KEY_FILE`` (fixes #73's key-rotates-on-restart bug).
+
+    The audit's ``actor_hmac`` and Conduit's ``user_hmac`` both hash through this key; a key that
+    changed on every restart broke the ability to link a user's rows across restarts.
+
+    The file holds the raw 32-byte key. In dev (``UTINIX_DEV_IDENTITY=1``) a missing file is
+    generated once and kept; outside dev a missing file refuses to start. A world-readable file
+    is rejected either way (I-6-adjacent: a leaked HMAC key lets anyone forge audit actor rows).
+    """
+    file_env = env.get("UTINIX_HMAC_KEY_FILE", "").strip()
+    if not file_env:
+        if _dev_identity_on(env):
+            msg = (
+                "UTINIX_HMAC_KEY_FILE is not set. Dev identity needs a stable key path so "
+                "actor_hmac does not change between restarts; set it to a path under "
+                "$XDG_RUNTIME_DIR/utinix-dev (cli/dev_chat.py does this automatically)."
+            )
+            raise StartupError(msg)
+        msg = (
+            "UTINIX_HMAC_KEY_FILE is not set. The HMAC key must live in a secret file so audit "
+            "rows and gateway rows stay linkable across restarts; see docs/runbooks on HMAC."
+        )
+        raise StartupError(msg)
+    path = Path(file_env)
+    if not path.exists():
+        if not _dev_identity_on(env):
+            raise StartupError(f"UTINIX_HMAC_KEY_FILE {file_env!r} is missing")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(secrets.token_bytes(_HMAC_KEY_BYTES))
+        with contextlib.suppress(OSError):
+            path.chmod(0o600)  # Windows FS may not honour mode; dev only.
+    try:
+        mode = path.stat().st_mode
+    except OSError as exc:
+        raise StartupError(f"UTINIX_HMAC_KEY_FILE {file_env!r} cannot be read: {exc}") from exc
+    if mode & _SECRET_BAD_PERMS and not _dev_identity_on(env):
+        raise StartupError(
+            f"UTINIX_HMAC_KEY_FILE {file_env!r} is readable by group or world; chmod 600 it"
+        )
+    data = path.read_bytes()
+    if len(data) != _HMAC_KEY_BYTES:
+        raise StartupError(
+            f"UTINIX_HMAC_KEY_FILE {file_env!r} must hold {_HMAC_KEY_BYTES} raw bytes, "
+            f"not {len(data)}"
+        )
+    return data
+
+
+def audit_repository_from_env(env: Mapping[str, str]) -> AuditRepository | None:
+    """Build the audit repository, or ``None`` when dev deliberately skips it.
+
+    Non-dev must set ``UTINIX_AUDIT_DATABASE_URL``; a missing URL refuses to start, because CERT-In
+    needs 180-day audit retention (I-11) and silently falling back to a no-op sink was the whole
+    bug #73 fixes. Dev may omit it and log a one-line warning; the ``NoopAuditSink`` fallback in
+    ``api.wiring`` still runs so the chat path works without the audit DB on a workstation.
+    """
+    url = env.get("UTINIX_AUDIT_DATABASE_URL", "").strip()
+    if not url:
+        if _dev_identity_on(env):
+            _log.warning("server.audit.disabled")
+            return None
+        raise StartupError(
+            "UTINIX_AUDIT_DATABASE_URL is not set. Audit is required outside dev identity (I-11)."
+        )
+    audit_engine = vault.create_engine(url)
+    return vault.create_audit_repository(audit_engine)
 
 
 class DevLimits:
@@ -114,7 +202,9 @@ def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
 
     Identity comes from Keystone's sessions when ``UTINIX_OIDC_ISSUER`` is set, otherwise from
     the dev principal (``dev_identity``). Limits are fixed (``DevLimits``), titles come from
-    the dev seed's manifest, and the HMAC key is new on each start.
+    the dev seed's manifest. The HMAC key is loaded from ``UTINIX_HMAC_KEY_FILE`` so
+    ``actor_hmac`` stays stable across restarts (#73). Audit is wired through
+    ``vault.create_audit_repository`` so every chat answer writes ``utinix_audit`` rows (I-11).
     """
     database_url = env.get("UTINIX_DATABASE_URL")
     if not database_url:
@@ -128,7 +218,8 @@ def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
 
     engine = vault.create_engine(database_url)
     cortex = VLLMCortex(load_catalogue(catalogue))
-    hmac_key = secrets.token_bytes(32)
+    hmac_key = load_hmac_key(env)
+    audit_repo = audit_repository_from_env(env)
     sink = vault.create_gateway_request_repository(engine, org_id) if org_id is not None else None
     gateway = Gateway(
         GatewayConfig(hmac_key=hmac_key),
@@ -144,6 +235,7 @@ def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
         reranker=cortex,
         sources=ManifestSources(sources),
         hmac_key=hmac_key,
+        audit=audit_repo,
     )
 
 

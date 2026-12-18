@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import hashlib
 import json
 import mimetypes
@@ -51,6 +52,8 @@ IMAGE = "pgvector/pgvector:0.8.7-pg17"
 PORT = 15432
 API_LOGIN = "utinix_dev_api"
 WORKER_LOGIN = "utinix_dev_worker"
+AUDIT_LOGIN = "utinix_dev_audit"
+AUDIT_DB = "utinix_audit"
 API_URL = "http://127.0.0.1:8000"
 DEV_ROLES = "knowledge_owner"  # the dev user's admin role, until Keystone issues roles
 DEV = uuid.uuid5(uuid.NAMESPACE_URL, "https://utinix.ai/dev")
@@ -116,8 +119,20 @@ def secret(name: str) -> str:
     return path.read_text(encoding="utf-8").strip()
 
 
-def db_url(user: str, password: str) -> str:
-    return f"postgresql+psycopg://{user}:{password}@127.0.0.1:{PORT}/utinix"
+def db_url(user: str, password: str, database: str = "utinix") -> str:
+    return f"postgresql+psycopg://{user}:{password}@127.0.0.1:{PORT}/{database}"
+
+
+def hmac_key_file() -> Path:
+    """The dev HMAC key, stable across restarts (#73)."""
+    RUNTIME.mkdir(parents=True, exist_ok=True)
+    RUNTIME.chmod(0o700)
+    path = RUNTIME / "api-hmac-key"
+    if not path.exists():
+        path.write_bytes(secrets.token_bytes(32))
+        with contextlib.suppress(OSError):
+            path.chmod(0o600)  # Windows may not honour the mode; dev only.
+    return path
 
 
 def _docker(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
@@ -142,21 +157,44 @@ def cmd_db() -> None:
     else:
         sys.exit("Postgres did not become ready")
     time.sleep(1)
+    # The utinix (application) database keeps its own migrations; the utinix_audit database is
+    # separate so its writer role can only INSERT and its retention runs on its own schedule.
     env = {**os.environ, "UTINIX_MIGRATOR_URL": db_url("postgres", admin)}
     migrate = ["uv", "run", "--quiet", "alembic", "upgrade", "head"]
     subprocess.run(migrate, cwd=BACKEND, env=env, check=True)  # noqa: S603 - fixed argv
+    # Audit database: create it on first run, then apply its own migrations (#73).
+    sync_url = db_url("postgres", admin, "postgres")
+    with create_sync_engine(sync_url, isolation_level="AUTOCOMMIT").begin() as conn:
+        exists = conn.execute(
+            text("SELECT 1 FROM pg_database WHERE datname = :d"), {"d": AUDIT_DB}
+        ).first()
+        if not exists:
+            conn.execute(text(f'CREATE DATABASE "{AUDIT_DB}"'))
+    audit_env = {
+        **os.environ,
+        "UTINIX_AUDIT_MIGRATOR_URL": db_url("postgres", admin, AUDIT_DB),
+    }
+    audit_migrate = [
+        "uv", "run", "--quiet", "alembic", "-c", "migrations/audit/alembic.ini", "upgrade", "head",
+    ]  # fmt: skip
+    subprocess.run(audit_migrate, cwd=BACKEND, env=audit_env, check=True)  # noqa: S603 - fixed argv
     logins = [
-        (API_LOGIN, "utinix_api", "db-api-password"),
-        (WORKER_LOGIN, "utinix_worker", "db-worker-password"),
+        (API_LOGIN, "utinix_api", "db-api-password", "utinix"),
+        (WORKER_LOGIN, "utinix_worker", "db-worker-password", "utinix"),
+        (AUDIT_LOGIN, "utinix_audit_writer", "db-audit-password", AUDIT_DB),
     ]
+    # Roles live on the cluster, so ALTER/CREATE ROLE runs on the utinix connection as before.
     with create_sync_engine(db_url("postgres", admin)).begin() as conn:
-        for login, group, secret_name in logins:
+        for login, group, secret_name, _ in logins:
             password = secret(secret_name)  # urlsafe characters only: safe inside quotes
             exists = conn.execute(text("SELECT 1 FROM pg_roles WHERE rolname = :r"), {"r": login})
             verb = "ALTER" if exists.first() else "CREATE"
             conn.execute(text(f"{verb} ROLE {login} LOGIN PASSWORD '{password}'"))
             conn.execute(text(f"GRANT {group} TO {login}"))
-    sys.stdout.write(f"dev database ready on 127.0.0.1:{PORT} (container {CONTAINER})\n")
+    hmac_key_file()  # create the HMAC key file once, so the first restart doesn't scramble it.
+    sys.stdout.write(
+        f"dev databases ready on 127.0.0.1:{PORT}: utinix + {AUDIT_DB} (container {CONTAINER})\n"
+    )
 
 
 async def _seed() -> None:
@@ -237,6 +275,8 @@ def cmd_api() -> None:
     env = {
         **os.environ,
         "UTINIX_DATABASE_URL": db_url(API_LOGIN, secret("db-api-password")),
+        "UTINIX_AUDIT_DATABASE_URL": db_url(AUDIT_LOGIN, secret("db-audit-password"), AUDIT_DB),
+        "UTINIX_HMAC_KEY_FILE": str(hmac_key_file()),
         **_identity_env(),
         "UTINIX_DEV_SOURCES": str(RUNTIME / "sources.json"),
         "UTINIX_METRICS_PORT": "19464",

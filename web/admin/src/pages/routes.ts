@@ -191,9 +191,11 @@ export const pageRoutes: PageRoute[] = [
   { path: "/quality/testsets", section: "quality", Component: lazy(() => import("./quality/QualityTestsetsPage")) },
   { path: "/quality/review", section: "quality", Component: lazy(() => import("./quality/QualityReviewPage")) },
   { path: "/quality/playground", section: "quality", Component: lazy(() => import("./quality/QualityPlaygroundPage")) },
-  // /models/* routes were authored before the ./models/*Page components landed; remove them from
-  // the route list so the admin typecheck passes. Re-add alongside the page files.
-  // See issue #160.
+  { path: "/models/catalog", section: "models", Component: lazy(() => import("./models/ModelsCatalogPage")) },
+  { path: "/models/origin", section: "models", Component: lazy(() => import("./models/ModelsOriginPage")) },
+  { path: "/models/serving", section: "models", Component: lazy(() => import("./models/ModelsServingPage")) },
+  { path: "/models/capacity", section: "models", Component: lazy(() => import("./models/ModelsCapacityPage")) },
+  { path: "/models/adapters", section: "models", Component: lazy(() => import("./models/ModelsAdaptersPage")) },
   {
     path: "/deployment/environment",
     section: "deployment",

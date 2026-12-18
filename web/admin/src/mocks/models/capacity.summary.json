@@ -1,0 +1,29 @@
+{
+  "settings": {
+    "activeUsersPeak1": 1200,
+    "shareUsingReason60": 60,
+    "voiceUsers150": 150
+  },
+  "forecastPeakLoadSeries": {
+    "labels": [
+      "W1",
+      "W2",
+      "W3",
+      "W4",
+      "W5",
+      "W6",
+      "W7",
+      "W8"
+    ],
+    "values": [
+      62,
+      66,
+      71,
+      92,
+      64,
+      68,
+      74,
+      95
+    ]
+  }
+}

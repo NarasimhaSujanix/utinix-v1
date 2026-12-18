@@ -1,0 +1,29 @@
+{
+  "items": [
+    {
+      "id": "india",
+      "origin": "India",
+      "policy": "Allow",
+      "modelsRegister": "1"
+    },
+    {
+      "id": "countries-approved-list",
+      "origin": "Countries on the approved list",
+      "policy": "Allow",
+      "modelsRegister": "6"
+    },
+    {
+      "id": "countries-restricted-list",
+      "origin": "Countries on the restricted list",
+      "policy": "Deny",
+      "modelsRegister": "0"
+    },
+    {
+      "id": "unknown-origin",
+      "origin": "Unknown origin",
+      "policy": "Deny",
+      "modelsRegister": "0"
+    }
+  ],
+  "total": 4
+}

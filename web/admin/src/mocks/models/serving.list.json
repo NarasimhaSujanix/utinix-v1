@@ -1,0 +1,53 @@
+{
+  "items": [
+    {
+      "id": "pool",
+      "pool": "Pool A",
+      "hardware": "4 × 80 GB GPU",
+      "serving": "Reason",
+      "gpuUse": "72%",
+      "gpuUsePct": 72,
+      "memory": "61%",
+      "queue": "4",
+      "profile": "M",
+      "health": "Healthy"
+    },
+    {
+      "id": "pool-b",
+      "pool": "Pool B",
+      "hardware": "2 × 48 GB GPU",
+      "serving": "Swift, Vision, Embed, Rank",
+      "gpuUse": "58%",
+      "gpuUsePct": 58,
+      "memory": "70%",
+      "queue": "1",
+      "profile": "M",
+      "health": "Healthy"
+    },
+    {
+      "id": "pool-c",
+      "pool": "Pool C",
+      "hardware": "2 × 48 GB GPU",
+      "serving": "Bhasha (speech)",
+      "gpuUse": "91%",
+      "gpuUsePct": 91,
+      "memory": "64%",
+      "queue": "9",
+      "profile": "S",
+      "health": "Busy"
+    },
+    {
+      "id": "standby",
+      "pool": "Standby",
+      "hardware": "4 × 80 GB GPU",
+      "serving": "Warm standby (DR site)",
+      "gpuUse": "0%",
+      "gpuUsePct": 0,
+      "memory": "12%",
+      "queue": "0",
+      "profile": "M",
+      "health": "Standby"
+    }
+  ],
+  "total": 4
+}

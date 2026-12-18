@@ -1,0 +1,24 @@
+{
+  "stats": [
+    {
+      "label": "GPUs serving (+4 standby)",
+      "value": "12",
+      "tone": "pri"
+    },
+    {
+      "label": "Tokens per second now",
+      "value": "7,770",
+      "tone": "sec"
+    },
+    {
+      "label": "p95 time to first word",
+      "value": "1.8 s",
+      "tone": "ok"
+    },
+    {
+      "label": "Pool above 85%",
+      "value": "1",
+      "tone": "warn"
+    }
+  ]
+}

@@ -210,6 +210,129 @@ async def test_fsm_refs_quotes_mismatch_counts_as_verify_fail() -> None:
     assert not [e for e in events if isinstance(e, CitationEvent)]
 
 
+# ---- #78: markers in the answer text must be a subset of refs ----------
+# Isolate the marker/refs invariant from the quote verifier by using two chunks whose text
+# contains the quote strings below, so the verifier always passes.
+
+
+def _two_chunks() -> list[EvidenceChunk]:
+    return [
+        good_chunk(chunk_id="c1", text="Maternity leave is 180 days for eligible staff."),
+        good_chunk(chunk_id="c2", text="Paternity leave is 15 days for eligible staff."),
+    ]
+
+
+def _two_quotes() -> list[Quote]:
+    return [
+        Quote(chunk_id="c1", text="180 days for eligible staff"),
+        Quote(chunk_id="c2", text="15 days for eligible staff"),
+    ]
+
+
+def _answered(answer: str, quotes: list[Quote], refs: list[int]) -> ModelOutput:
+    return ModelOutput(verdict=Answered(kind="answered", quotes=quotes, answer=answer, refs=refs))
+
+
+async def test_fsm_regenerates_when_answer_cites_a_ref_not_in_refs() -> None:
+    """An answer with ``[3]`` and only two refs must regenerate, never ship a dangling marker."""
+    bad = _answered(
+        answer="Eligible staff get maternity [1], paternity [2] and sabbatical [3] leave.",
+        quotes=_two_quotes(),
+        refs=[1, 2],
+    )
+    generator = FakeGenerator(
+        token_batches=[tokens_for("one"), tokens_for("two")],
+        outputs=[bad, bad],
+    )
+    ports = make_ports(
+        classifier=policy_classifier(),
+        retriever=FakeRetriever(chunks=_two_chunks()),
+        generator=generator,
+    )
+    req = make_request(lane_override=Lane.POLICY)
+
+    events = [e async for e in run_chat_answer(request=req, ports=ports)]
+
+    assert_refused(events, "not_found")
+    assert generator.stream_calls == 2  # bad marker forced one regenerate
+    assert not [e for e in events if isinstance(e, CitationEvent)]
+
+
+async def test_fsm_regenerates_on_duplicate_refs() -> None:
+    """Refs like ``[1, 1]`` are not unique and must not reach the wire."""
+    bad = _answered(
+        answer="Eligible staff get maternity and paternity leave [1].",
+        quotes=_two_quotes(),
+        refs=[1, 1],
+    )
+    generator = FakeGenerator(
+        token_batches=[tokens_for("one"), tokens_for("two")],
+        outputs=[bad, bad],
+    )
+    ports = make_ports(
+        classifier=policy_classifier(),
+        retriever=FakeRetriever(chunks=_two_chunks()),
+        generator=generator,
+    )
+    req = make_request(lane_override=Lane.POLICY)
+
+    events = [e async for e in run_chat_answer(request=req, ports=ports)]
+
+    assert_refused(events, "not_found")
+    assert generator.stream_calls == 2
+    assert not [e for e in events if isinstance(e, CitationEvent)]
+
+
+async def test_fsm_regenerates_on_non_contiguous_refs() -> None:
+    """Refs like ``[1, 3]`` skip ``2`` and must not reach the wire."""
+    bad = _answered(
+        answer="Maternity [1] and paternity [3] leave.",
+        quotes=_two_quotes(),
+        refs=[1, 3],
+    )
+    generator = FakeGenerator(
+        token_batches=[tokens_for("one"), tokens_for("two")],
+        outputs=[bad, bad],
+    )
+    ports = make_ports(
+        classifier=policy_classifier(),
+        retriever=FakeRetriever(chunks=_two_chunks()),
+        generator=generator,
+    )
+    req = make_request(lane_override=Lane.POLICY)
+
+    events = [e async for e in run_chat_answer(request=req, ports=ports)]
+
+    assert_refused(events, "not_found")
+    assert generator.stream_calls == 2
+    assert not [e for e in events if isinstance(e, CitationEvent)]
+
+
+async def test_fsm_accepts_answer_with_no_markers_if_refs_valid() -> None:
+    """An answer without ``[n]`` markers still ships when refs is a valid ``1..n`` permutation.
+
+    The existing design (see ``test_fsm_citation_emits_original_chunk_span``) allows the model
+    to summarise without inline markers, as long as every quote maps to a ref and the refs form
+    a contiguous ``1..n`` set.
+    """
+    ok = _answered(
+        answer="Eligible staff get 180 days of maternity leave.",
+        quotes=[Quote(chunk_id="c1", text="180 days for eligible staff")],
+        refs=[1],
+    )
+    ports = make_ports(
+        classifier=policy_classifier(),
+        retriever=FakeRetriever(chunks=[good_chunk()]),
+        generator=FakeGenerator(token_batches=[tokens_for("x")], outputs=[ok]),
+    )
+    req = make_request(lane_override=Lane.POLICY)
+
+    events = [e async for e in run_chat_answer(request=req, ports=ports)]
+
+    assert_answered(events)
+    assert [e for e in events if isinstance(e, CitationEvent)]
+
+
 # ---- sufficiency gate: fail-closed when any chunk has no score ----------
 
 

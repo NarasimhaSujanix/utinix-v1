@@ -26,6 +26,7 @@ State flow:
 from __future__ import annotations
 
 import asyncio
+import re
 import unicodedata
 from collections.abc import AsyncIterator, Sequence
 
@@ -290,19 +291,37 @@ def _retrieval_is_sufficient(evidence: Sequence[EvidenceChunk], threshold: float
     return max(s for s in scores if s is not None) >= threshold
 
 
-def _citations_from(verdict: Answered) -> tuple[Citation, ...] | None:
-    """Build Citations from parallel refs+quotes lists; ``None`` on mismatch.
+_MARKER_RE = re.compile(r"\[(\d+)\]")
 
-    When ``len(refs) != len(quotes)`` the FSM treats this as a failed
-    verify instead of silently dropping the dangling refs — otherwise a
-    model that says "cites [1][2][3]" with one quote would ship an
-    answered response with two unverified refs on the wire.
+
+def _citations_from(verdict: Answered) -> tuple[Citation, ...] | None:
+    """Build Citations from parallel refs+quotes lists; ``None`` on mismatch (#78, I-4).
+
+    The FSM treats a ``None`` return as a failed verify and regenerates. Four rules the
+    verdict must pass before a user sees a footnote:
+
+    - lengths match: ``len(refs) == len(quotes)``; otherwise the dangling refs would ship
+      with no source behind them.
+    - refs are unique: ``[1, 1]`` would collapse two different quotes under one footnote in
+      the UI.
+    - refs are a contiguous ``1..n`` set: ``[1, 3]`` would show ``[3]`` with nothing at
+      ``[2]``, implying a missing source.
+    - every ``[n]`` marker in ``verdict.answer`` is in ``refs``: a model that writes
+      ``cites [1][2][3]`` with only two refs would ship a footnote the verifier never saw.
     """
-    if len(verdict.refs) != len(verdict.quotes):
+    refs, quotes = verdict.refs, verdict.quotes
+    if len(refs) != len(quotes):
+        return None
+    if len(set(refs)) != len(refs):
+        return None
+    if sorted(refs) != list(range(1, len(refs) + 1)):
+        return None
+    markers_in_text = {int(m) for m in _MARKER_RE.findall(verdict.answer)}
+    if not markers_in_text.issubset(refs):
         return None
     return tuple(
         Citation(ref=ref, chunk_id=quote.chunk_id, quote=quote.text)
-        for ref, quote in zip(verdict.refs, verdict.quotes, strict=True)
+        for ref, quote in zip(refs, quotes, strict=True)
     )
 
 

@@ -18,7 +18,8 @@ export const chatHandlers = [
   }),
   http.post(`${apiBase}/chats`, async ({ request }) => {
     const body = (await request.json()) as { prompt?: string };
-    const id = `c_${Date.now().toString(36)}`;
+    // A UUID, because the real backend requires one in POST /chats/{chat_id}/messages (#123).
+    const id = crypto.randomUUID();
     const title = body.prompt?.trim().slice(0, 48) || "New chat";
     createdChats.set(id, { title });
     mockChats.unshift({ id, title, when: "today", updatedAt: new Date().toISOString() });

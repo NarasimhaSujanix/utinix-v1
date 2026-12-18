@@ -15,6 +15,7 @@ from utinix.weave.api import (
     Lane,
     LaneDecision,
     ModelOutput,
+    PriorTurn,
     Quote,
     Refused,
     WeavePorts,
@@ -68,6 +69,7 @@ def make_request(  # noqa: PLR0913 - test builder; every field maps to a ChatAns
     message_id: UUID | None = None,
     chat_id: UUID | None = None,
     actor_hmac: str = "",
+    history: tuple[PriorTurn, ...] = (),
 ) -> ChatAnswerRequest:
     return ChatAnswerRequest(
         message_id=message_id or uuid4(),
@@ -78,6 +80,7 @@ def make_request(  # noqa: PLR0913 - test builder; every field maps to a ChatAns
         as_of_override=as_of_override,
         sufficiency_threshold=sufficiency_threshold,
         actor_hmac=actor_hmac,
+        history=history,
     )
 
 

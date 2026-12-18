@@ -21,6 +21,7 @@ from utinix.weave.api import (
     Lane,
     LaneDecision,
     ModelOutput,
+    PriorTurn,
     Quote,
     RefusalType,
     Refused,
@@ -100,6 +101,7 @@ class FakeGenerator:
     outputs: list[ModelOutput] = field(default_factory=_empty_outputs)
     stream_calls: int = 0
     parse_calls: int = 0
+    history_seen: tuple[PriorTurn, ...] = ()
 
     def stream(  # noqa: PLR0913 - matches Generator port signature
         self,
@@ -110,8 +112,10 @@ class FakeGenerator:
         as_of: str | None = None,
         mode: Literal["chat", "agent"] = "chat",
         regenerate_hint: str | None = None,
+        history: Sequence[PriorTurn] = (),
     ) -> AsyncIterator[GenToken]:
         del query, evidence, lane, as_of, mode, regenerate_hint
+        self.history_seen = tuple(history)
         index = min(self.stream_calls, max(len(self.token_batches) - 1, 0))
         self.stream_calls += 1
         tokens = list(self.token_batches[index]) if self.token_batches else []

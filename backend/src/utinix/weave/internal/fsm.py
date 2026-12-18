@@ -151,6 +151,7 @@ async def run_chat_answer(  # noqa: PLR0912, PLR0915 - state transitions are the
                     as_of=as_of,
                     mode="chat",
                     regenerate_hint=regenerate_hint,
+                    history=request.history,
                 ):
                     if tok.kind == "text":
                         text_buf.append(tok.delta)

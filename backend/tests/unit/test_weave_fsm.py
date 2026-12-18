@@ -30,6 +30,7 @@ from utinix.weave.api import (
     Lane,
     LaneDecision,
     ModelOutput,
+    PriorTurn,
     Quote,
     VerificationResult,
     WeavePorts,
@@ -607,6 +608,51 @@ async def test_fsm_gateway_failure_becomes_error_event() -> None:
     completed = events[-1]
     assert isinstance(completed, MessageCompleted)
     assert (completed.outcome, completed.refusal_type) == ("refused", None)
+
+
+async def test_fsm_passes_history_to_generator() -> None:
+    """Conversation history reaches the generator so follow-ups keep context.
+
+    The Retriever is still grounded in the *current* question only; only the Generator
+    consumes history. Weave never looks at it (it is opaque text already masked at
+    ingress), so the test asserts the exact tuple round-trips to the Generator port.
+    """
+    history = (
+        PriorTurn(role="user", text="What is the maternity policy?"),
+        PriorTurn(role="assistant", text="Eligible staff get 180 days."),
+    )
+    generator = FakeGenerator(
+        token_batches=[tokens_for('{"verdict": ...}')], outputs=[good_output()]
+    )
+    ports = make_ports(
+        classifier=policy_classifier(),
+        retriever=FakeRetriever(chunks=[good_chunk()]),
+        generator=generator,
+    )
+    _ = [
+        e
+        async for e in run_chat_answer(
+            request=make_request(lane_override=Lane.POLICY, history=history), ports=ports
+        )
+    ]
+    assert generator.history_seen == history
+
+
+async def test_fsm_passes_empty_history_by_default() -> None:
+    """A request without history reaches the Generator with an empty tuple, not None."""
+    generator = FakeGenerator(
+        token_batches=[tokens_for('{"verdict": ...}')], outputs=[good_output()]
+    )
+    ports = make_ports(
+        classifier=policy_classifier(),
+        retriever=FakeRetriever(chunks=[good_chunk()]),
+        generator=generator,
+    )
+    _ = [
+        e
+        async for e in run_chat_answer(request=make_request(lane_override=Lane.POLICY), ports=ports)
+    ]
+    assert generator.history_seen == ()
 
 
 async def test_fsm_other_errors_are_reraised() -> None:

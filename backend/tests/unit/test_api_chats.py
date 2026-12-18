@@ -5,8 +5,9 @@ from __future__ import annotations
 
 import dataclasses
 import json
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, cast
 from uuid import uuid4
 
 import httpx
@@ -14,10 +15,15 @@ import yaml
 
 from tests.unit.test_api_chat import ORG, QUESTION, answer, events, services
 from utinix.api.app import create_app
+from utinix.api.chat import prior_turns
 from utinix.api.chats import title_from
 from utinix.api.dev_identity import Principal
 from utinix.api.wiring import ChatServices
+from utinix.conduit.fakes import FakeGateway
+from utinix.contracts.text import MaskedText
+from utinix.cortex.fakes import FakeChatModel
 from utinix.vault.fakes import FakeConversations
+from utinix.vault.ports import MessageRef, StoredMessage
 
 REPO = Path(__file__).resolve().parents[3]
 REFUSAL = json.dumps({"verdict": {"kind": "refused", "reason": "not_found"}})
@@ -152,3 +158,47 @@ def test_the_chat_routes_are_in_the_contract() -> None:
     assert paths["/api/v1/chats/{id}"]["get"]["operationId"] == "getChat"
     assert "404" in paths["/api/v1/chats/{id}"]["get"]["responses"]
     assert "404" in paths["/api/v1/chats/{chat_id}/messages"]["post"]["responses"]
+
+
+def _row(role: Literal["user", "assistant"], text: str, status: str | None = None) -> StoredMessage:
+    ref = MessageRef(uuid4(), datetime.now(UTC))
+    return StoredMessage(ref, role, MaskedText(text), status, None, ())
+
+
+def test_prior_turns_alternate_and_leave_out_refused_exchanges() -> None:
+    rows = [
+        _row("user", "q1"),
+        _row("assistant", "a1 [1], [2].", "answered"),
+        _row("user", "q2"),
+        _row("assistant", "", "refused"),
+        _row("user", "q3 with no reply (the client went away)"),
+        _row("user", "q4"),
+        _row("assistant", "a4 [1]", "answered"),
+    ]
+    turns = prior_turns(rows, limit=20)
+    assert [(t.role, t.text) for t in turns] == [
+        ("user", "q1"),
+        ("assistant", "a1,."),
+        ("user", "q4"),
+        ("assistant", "a4"),
+    ]
+
+
+def test_prior_turns_keep_the_newest_whole_exchanges() -> None:
+    rows = [_row(r, f"{r}{i}", "answered" if r == "assistant" else None)
+            for i in range(30) for r in ("user", "assistant")]  # fmt: skip
+    turns = prior_turns(rows, limit=5)  # rounds down to two whole exchanges
+    assert [t.text for t in turns] == ["user28", "assistant28", "user29", "assistant29"]
+    assert prior_turns(rows, limit=0) == ()
+
+
+async def test_a_follow_up_question_sees_the_earlier_exchange() -> None:
+    chat = await stored("{}", answer(), "{}", answer())
+    chat_id = await new_chat(chat)
+    await call(chat, "POST", f"/api/v1/chats/{chat_id}/messages", {"text": QUESTION})
+    await call(chat, "POST", f"/api/v1/chats/{chat_id}/messages", {"text": QUESTION + " again?"})
+    model = cast("FakeChatModel", cast("FakeGateway", chat.gateway).model)
+    last = [m for _, m, _ in model.calls if any("Sources:" in x.content for x in m)][-1]
+    assert [m.role for m in last][-3:] == ["user", "assistant", "user"]
+    assert last[-3].content == QUESTION
+    assert "[1]" not in last[-2].content  # the earlier answer's markers are not this answer's

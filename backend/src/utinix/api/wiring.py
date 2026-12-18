@@ -65,6 +65,7 @@ from utinix.weave import (
     LaneDecision,
     ModelOutput,
     PortFailure,
+    PriorTurn,
     RefusalType,
     VerificationResult,
     WeavePorts,
@@ -408,6 +409,7 @@ class GatewayGenerator:
         as_of: str | None = None,
         mode: Literal["chat", "agent"] = "chat",
         regenerate_hint: str | None = None,
+        history: Sequence[PriorTurn] = (),
     ) -> AsyncIterator[GenToken]:
         del lane, mode
         self._labels = {f"S{i}": chunk.chunk_id for i, chunk in enumerate(evidence, start=1)}
@@ -417,8 +419,12 @@ class GatewayGenerator:
         question = query if as_of is None else f"{query}\n(As of {as_of}.)"
         if regenerate_hint in _HINTS:
             question += f"\n\n{_HINTS[regenerate_hint]}"
+        # Prior turns sit between the system block and the current question, so the model
+        # treats them as the conversation so far. Text is already masked at ingress (I-6).
+        prior = [Message(turn.role, turn.text) for turn in history]
         messages = [
             Message("system", f"{_ANSWER_PROMPT}\n\nSources:\n\n{sources}"),
+            *prior,
             Message("user", question),
         ]
         return self._tokens(messages, _answer_schema(list(self._labels)))
@@ -565,6 +571,7 @@ class ChatServices:
     audit: AuditRepository | None = None
     chats: ChatRepository | None = None
     messages: MessageRepository | None = None
+    history_limit: int = 20  # earlier turns given to the model, newest kept
     clock: Clock = field(default_factory=UtcClock)
 
     def caller_for(self, principal: Principal) -> Caller:

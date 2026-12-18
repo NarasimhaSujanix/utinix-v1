@@ -16,8 +16,10 @@ Owner: Weave (Madhan).
 
 from __future__ import annotations
 
+import itertools
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable
+import re
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from datetime import UTC, datetime
 from typing import Self
 from uuid import UUID, uuid4
@@ -29,8 +31,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from utinix.api.auth import authenticate
 from utinix.api.wiring import ChatServices
 from utinix.shield import api as shield
-from utinix.vault.ports import AssistantReply, NewCitation, RefusalReason
-from utinix.weave import ChatAnswerRequest, WeaveEvent, run_chat_answer
+from utinix.vault.ports import AssistantReply, NewCitation, RefusalReason, StoredMessage
+from utinix.weave import ChatAnswerRequest, PriorTurn, WeaveEvent, run_chat_answer
 from utinix.weave.internal.events import CitationEvent, ErrorEvent, MessageCompleted, TextDelta
 
 _log = logging.getLogger("utinix.api")
@@ -95,6 +97,33 @@ def sse_frame(event: WeaveEvent) -> str:
 
 
 Keep = Callable[[AssistantReply], Awaitable[None]]
+_READ_LIMIT = 1000  # Vault's cap; history() returns the oldest rows first, the newest are kept
+_CITE_MARK = re.compile(r"\s*\[\d+\]")
+
+
+def prior_turns(history: Sequence[StoredMessage], limit: int) -> tuple[PriorTurn, ...]:
+    """The chat so far for the Generator: answered exchanges, oldest first, newest ``limit`` kept.
+
+    A question goes in only with its ``answered`` reply, so roles alternate user/assistant as
+    chat templates require and the model never takes a refusal or a failed reply as context.
+    An earlier answer's ``[N]`` markers are dropped: they number that answer's sources, not this
+    one's. Texts are as Vault stores them, masked (I-6).
+    """
+    turns: list[PriorTurn] = []
+    for question, reply in itertools.pairwise(history):
+        if (
+            question.role == "user"
+            and reply.role == "assistant"
+            and reply.status == "answered"
+            and question.text is not None
+            and reply.text is not None
+        ):
+            answer = _CITE_MARK.sub("", reply.text.value)
+            turns += [PriorTurn("user", question.text.value), PriorTurn("assistant", answer)]
+    keep = max(limit, 0) // 2 * 2
+    return tuple(turns[len(turns) - keep :]) if keep else ()
+
+
 _REASONS: dict[str, RefusalReason] = {
     "not_found": "not_found",
     "not_permitted": "no_permission",
@@ -183,9 +212,12 @@ async def post_chat_message(chat_id: str, request: Request) -> Response:
     message_id = uuid4()
     question = shield.mask(body.question)
     keep: Keep | None = None
+    history: tuple[PriorTurn, ...] = ()
     if services.chats is not None and services.messages is not None:
         who = services.requester_for(principal)
         messages = services.messages
+        earlier = await messages.history(who, chat, limit=_READ_LIMIT)  # [] if not the caller's
+        history = prior_turns(earlier, services.history_limit)
         try:
             await messages.add_user_message(who, chat, question, request_id=message_id)
         except LookupError:
@@ -206,6 +238,7 @@ async def post_chat_message(chat_id: str, request: Request) -> Response:
         actor_hmac=services.actor_hmac(principal),
         groups=principal.groups,
         model_alias=body.model_id or "reason",
+        history=history,
     )
     events = run_chat_answer(
         request=answer, ports=services.ports_for(principal, request_id=message_id)

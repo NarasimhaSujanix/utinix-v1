@@ -204,6 +204,26 @@ def _empty_collections() -> frozenset[str]:
 
 
 @dataclass(frozen=True, slots=True)
+class PriorTurn:
+    """One earlier message in the same chat, for the Generator's prompt.
+
+    Text is the question or answer as it was stored in Vault: masked
+    (I-6), so PII has already been removed. The Generator adapter
+    prepends these turns to the chat prompt as alternating ``user`` /
+    ``assistant`` messages, before the sources block and the current
+    question. Refused and error-status exchanges do not become ``PriorTurn``
+    rows (``utinix.api.chat.prior_turns``).
+    """
+
+    role: Literal["user", "assistant"]
+    text: str
+
+
+def _empty_history() -> tuple[PriorTurn, ...]:
+    return ()
+
+
+@dataclass(frozen=True, slots=True)
 class ChatAnswerRequest:
     """One answer run's inputs (design §5.1).
 
@@ -215,6 +235,11 @@ class ChatAnswerRequest:
     ``actor_hmac`` is Keystone's URL-safe HMAC over the user id — the only
     identifier the audit sink ever sees (I-1). The FSM passes it opaque;
     the sink turns it into the ``utinix_audit`` row's ``actor_hmac``.
+
+    ``history`` is the prior turns of this chat, oldest first, already
+    masked. The Generator uses them for conversational continuity; the
+    Retriever ignores them (retrieval is grounded in the *current*
+    question only, so follow-ups don't contaminate the lane).
     """
 
     message_id: UUID
@@ -232,6 +257,7 @@ class ChatAnswerRequest:
     groups: frozenset[str] = field(default_factory=_empty_groups)
     collections: frozenset[str] = field(default_factory=_empty_collections)
     model_alias: str = "reason"
+    history: tuple[PriorTurn, ...] = field(default_factory=_empty_history)
 
 
 @dataclass(frozen=True, slots=True)

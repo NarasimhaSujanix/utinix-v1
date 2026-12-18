@@ -20,10 +20,12 @@ from utinix.api.chat import _frames  # pyright: ignore[reportPrivateUsage] - tes
 from utinix.api.dev_identity import Principal, dev_principal_from_env
 from utinix.api.wiring import ChatServices, ManifestSources, Source, UtcClock, as_of_time
 from utinix.conduit.fakes import FakeGateway
+from utinix.contracts.text import MaskedText
 from utinix.cortex import ModelTimeout, ModelUnavailable, Vector
 from utinix.cortex.fakes import FakeChatModel, FakeEmbedder, FakeReranker
 from utinix.cortex.ports import RerankHit
-from utinix.vault.fakes import FakeChunk, FakeRetrieval
+from utinix.vault.fakes import FakeChunk, FakeConversations, FakeRetrieval
+from utinix.vault.ports import NewCitation, Requester
 from utinix.weave import WeaveEvent
 from utinix.weave.internal.events import EventEmitter
 
@@ -69,6 +71,7 @@ async def services(
     groups: frozenset[str] = frozenset({"billing"}),
     principal: bool = True,
     known: bool = True,
+    messages: FakeConversations | None = None,
 ) -> ChatServices:
     embedder = FakeEmbedder()
     [vector] = await embedder.embed([TEXT], kind="document")
@@ -90,6 +93,8 @@ async def services(
         reranker=FakeReranker(),
         sources=Sources({VERSION: Source(DOCUMENT, "Supply Code 2024")} if known else {}),
         hmac_key=b"k" * 32,
+        chats=messages,  # one Vault store holds both, as in the server
+        messages=messages,
     )
 
 
@@ -328,6 +333,106 @@ async def _services_with(
         sources=Sources({VERSION: Source(DOCUMENT, "Supply Code 2024")}),
         hmac_key=b"k" * 32,
     )
+
+
+USER_ID = str(uuid4())
+
+
+async def _chat_with_history(
+    history_turns: Sequence[tuple[str, str]],
+) -> tuple[ChatServices, UUID]:
+    """Build services with a FakeConversations pre-seeded with ``history_turns``.
+
+    ``history_turns`` is a list of ``(role, text)``; both roles are ``"user"`` or ``"assistant"``.
+    Returns the ChatServices (with the two scripted replies LANE + answer) and the chat id.
+    """
+    conv = FakeConversations()
+    who = Requester(org_id=ORG, user_id=UUID(USER_ID))
+    chat_id = await conv.create(who)
+    for role, body in history_turns:
+        if role == "user":
+            await conv.add_user_message(who, chat_id, MaskedText(body))
+        else:
+            from utinix.vault.ports import AssistantReply  # noqa: PLC0415
+
+            await conv.add_reply(
+                who,
+                chat_id,
+                AssistantReply(status="answered", text=MaskedText(body), citations=()),
+            )
+    chat = await services(LANE, answer(), messages=conv)
+    chat.principal = Principal(USER_ID, ORG, frozenset({"billing"}))
+    return chat, chat_id
+
+
+async def test_chat_persists_user_message_and_assistant_reply_with_citations() -> None:
+    """Every answered turn writes one user row and one assistant row + its citations."""
+    chat, chat_id = await _chat_with_history([])
+    response = await post(chat, {"content": QUESTION}, chat_id=str(chat_id))
+    assert response.status_code == 200
+    assert [e["type"] for e in events(response)][-1] == "message.completed"
+
+    conv = cast("FakeConversations", chat.messages)
+    who = Requester(org_id=ORG, user_id=UUID(USER_ID))
+    rows = await conv.history(who, chat_id)
+    assert [r.role for r in rows] == ["user", "assistant"]
+    user_row = rows[0]
+    assert user_row.text is not None
+    assert QUESTION in user_row.text.value
+    reply = rows[1]
+    assert reply.status == "answered"
+    assert reply.text is not None
+    assert "Three times" in reply.text.value
+    assert len(reply.citations) == 1
+    citation: NewCitation = reply.citations[0]
+    assert citation.document_version_id == VERSION
+
+
+async def test_chat_passes_prior_turns_to_the_generator_prompt() -> None:
+    """On a follow-up, the model sees the earlier turns in its reason-alias prompt."""
+    chat, chat_id = await _chat_with_history(
+        [
+            ("user", "What is meter tampering?"),
+            ("assistant", "It is unauthorised interference with a meter."),
+        ]
+    )
+    response = await post(chat, {"content": QUESTION}, chat_id=str(chat_id))
+    assert response.status_code == 200
+
+    model = cast("FakeChatModel", cast("FakeGateway", chat.gateway).model)
+    # The reason-alias call is the one with a non-trivial Sources block.
+    reason_calls = [
+        messages for _, messages, _ in model.calls if any("Sources:" in m.content for m in messages)
+    ]
+    assert reason_calls, "the generator should have been called"
+    conversation = reason_calls[-1]
+    all_content = " ".join(m.content for m in conversation)
+    assert "meter tampering?" in all_content
+    assert "unauthorised interference" in all_content
+    # And the user/assistant roles alternate, with the current question last.
+    roles = [m.role for m in conversation]
+    assert roles[-1] == "user"
+    assert "assistant" in roles  # at least one prior assistant turn made it in
+
+
+async def test_chat_persists_refused_reply() -> None:
+    """A refused answer still writes an assistant row with status=refused + refusal_reason."""
+    conv = FakeConversations()
+    who = Requester(org_id=ORG, user_id=UUID(USER_ID))
+    chat_id = await conv.create(who)
+    # Refuse by giving the model a quote not in any chunk, twice (one retry then NOT_FOUND).
+    made_up = answer("the tariff for January is one rupee")
+    chat = await services(LANE, made_up, made_up, messages=conv)
+    chat.principal = Principal(USER_ID, ORG, frozenset({"billing"}))
+
+    response = await post(chat, {"content": QUESTION}, chat_id=str(chat_id))
+    assert response.status_code == 200
+    got = events(response)
+    assert got[-1]["outcome"] == "refused"
+    rows = await conv.history(who, chat_id)
+    assert [r.role for r in rows] == ["user", "assistant"]
+    assert rows[1].status == "refused"
+    assert rows[1].refusal_reason == "not_found"
 
 
 async def test_frames_emits_error_and_completed_when_the_generator_crashes() -> None:

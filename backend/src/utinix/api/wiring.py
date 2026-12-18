@@ -366,7 +366,10 @@ _GENERAL_PROMPT = (
     "In this reply you have none of the utility's documents. Never state the utility's own "
     "rules, tariffs, circulars, procedures, figures or anyone's personal details, and never "
     "invent them. If asked about those, say you can answer them from the utility's documents "
-    "and ask the user to put the question that way."
+    "and ask the user to put the question that way.\n"
+    "Earlier messages of this chat are context only: you may say what was asked or answered, "
+    "but never add to, explain or extend the utility's rules from them or from your own "
+    "knowledge."
 )
 
 
@@ -381,13 +384,14 @@ _REWRITE_SCHEMA = OutputSchema(
 )
 _REWRITE_PROMPT = (
     "You rewrite the last message of a chat between a staff member of an Indian electricity "
-    "distribution utility and its assistant.\n"
-    "If the last message depends on the chat (it says it, that, this, they, the same, again, or "
-    "leaves out what it is about), rewrite it as one complete question that names what it is "
-    "about, using only words and facts from the chat. Keep its language and script. Do not "
-    "answer it and do not add facts.\n"
-    "If it already stands alone, or is a greeting or thanks, return it unchanged.\n"
-    'Reply with JSON only: {"question": "..."}'
+    "distribution utility and its assistant, so that it can be understood without the chat.\n"
+    "- If it refers to something earlier in the chat (it, that, they, this, the same, and ..., "
+    "what about ...), rewrite it as one complete question that names the subject, using only "
+    "words from the chat.\n"
+    "- If it asks about the chat itself (what was asked or said earlier), or is a greeting or "
+    "thanks, or already names its subject, copy it unchanged.\n"
+    "- Keep its language and script. Never answer it and never add facts.\n"
+    "Reply with JSON only, with one key: question."
 )
 
 
@@ -405,8 +409,8 @@ class GatewayQueryRewriter:
     caller: Caller
 
     async def standalone(self, *, query: str, history: Sequence[PriorTurn]) -> str:
-        lines = [f"{turn.role}: {turn.text}" for turn in history]
-        transcript = "\n".join([*lines, f"user (last message): {query}"])
+        lines = "\n".join(f"{turn.role}: {turn.text}" for turn in history)
+        transcript = f"Chat so far:\n{lines}\n\nLast message: {query}"
         result = await self.gateway.complete(
             self.caller,
             ChatAlias.SWIFT,
@@ -419,7 +423,10 @@ class GatewayQueryRewriter:
             _log.warning("api.rewrite.unparsed", extra={"utinix.outcome": "fallback"})
             return query
         question = " ".join(reply.question.split())
-        return shield.mask(question).value if question else query
+        if not any(ch.isalnum() for ch in question):  # e.g. a bare "}" from the small model
+            _log.warning("api.rewrite.empty", extra={"utinix.outcome": "fallback"})
+            return query
+        return shield.mask(question).value
 
 
 class _RewriteReply(BaseModel):

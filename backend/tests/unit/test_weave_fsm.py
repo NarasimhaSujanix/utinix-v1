@@ -768,3 +768,20 @@ async def test_fsm_a_failing_rewriter_ends_in_an_error_not_an_unrewritten_answer
     events = [e async for e in run_chat_answer(request=req, ports=ports)]
     assert any(isinstance(e, ErrorEvent) for e in events)
     assert generator.stream_calls == 0
+
+
+async def test_fsm_a_question_about_the_chat_is_not_turned_into_the_earlier_question() -> None:
+    """'What was my first question?' rewritten into that question goes as typed, to small talk."""
+    first = "Can contract staff get maternity leave?"
+    classifier = FakeLaneClassifier(decision=LaneDecision(lane=Lane.CHIT_CHAT))
+    general = FakeGeneralResponder()
+    ports = dataclasses.replace(
+        make_ports(classifier=classifier),
+        general=general,
+        rewriter=FakeQueryRewriter(rewrites={"What was my first question?": f"  {first.upper()} "}),
+    )
+    req = make_request(query="What was my first question?", history=_HISTORY)
+    events = [e async for e in run_chat_answer(request=req, ports=ports)]
+    assert_answered(events)
+    assert classifier.queries == ["What was my first question?"]
+    assert general.histories == [_HISTORY]

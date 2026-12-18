@@ -280,8 +280,15 @@ async def _standalone_query(*, request: ChatAnswerRequest, ports: WeavePorts) ->
     """The question as it stands alone: rewritten only when the chat has earlier turns."""
     if not request.history or ports.rewriter is None:
         return request.query
-    rewritten = await ports.rewriter.standalone(query=request.query, history=request.history)
-    return rewritten.strip() or request.query
+    rewritten = " ".join(
+        (await ports.rewriter.standalone(query=request.query, history=request.history)).split()
+    )
+    earlier = {" ".join(t.text.split()).casefold() for t in request.history if t.role == "user"}
+    if not rewritten or rewritten.casefold() in earlier:
+        # "What was my first question?" rewritten into that question: it asks about the chat,
+        # which the general reply answers from the history, so it goes as typed.
+        return request.query
+    return rewritten
 
 
 async def _resolve_lane(

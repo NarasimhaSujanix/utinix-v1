@@ -18,6 +18,7 @@ from uuid import UUID
 
 from utinix.contracts.text import MaskedText
 from utinix.vault.ports import (
+    CONNECTOR_SLUG,
     LINK_SECONDS_MAX,
     MIME,
     RRF_K,
@@ -26,15 +27,20 @@ from utinix.vault.ports import (
     AssistantReply,
     AuditEvent,
     BlockReason,
+    Caller,
     ChatSummary,
     CleanBucket,
     CollectionRef,
+    ConnectionInfo,
+    ConnectionTokens,
+    ConnectorKind,
     GatewayRequestRow,
     IngestionJobRow,
     IngestionStatus,
     MessageRef,
     NewChunk,
     NewIngestionJob,
+    OAuthTokens,
     ObjectOwner,
     ObjectUsage,
     PrivacyClass,
@@ -645,3 +651,117 @@ class FakeSessionStore:
 
     async def end(self, session_hash: bytes) -> bool:
         return self.sessions.pop(session_hash, None) is not None
+
+
+ADMINS = frozenset({"platform_admin", "security_admin"})
+
+
+@dataclass
+class _FakeConnection:
+    info: ConnectionInfo
+    org_id: UUID
+    tokens: OAuthTokens | None
+
+
+@dataclass
+class FakeConnectionStore:
+    """`ConnectionStore` in memory, with migration 0017's rules. A caller without a user is a
+    worker and acts for its whole org; tokens are kept as `Secret`s (Postgres seals them)."""
+
+    connectors: dict[UUID, tuple[UUID, str, bool]] = field(default_factory=lambda: {})
+    rows: dict[UUID, _FakeConnection] = field(default_factory=lambda: {})
+    now: datetime = field(default_factory=lambda: datetime.now(UTC))
+
+    def _sees(self, caller: Caller, row: _FakeConnection, *, change: bool = False) -> bool:
+        if row.org_id != caller.org_id:
+            return False
+        owner = row.info.owner_user_id
+        return (
+            caller.user_id is None
+            or owner == caller.user_id
+            or bool(caller.roles & ADMINS)
+            or (owner is None and not change)
+        )
+
+    def _visible(
+        self, caller: Caller, connection_id: UUID, *, change: bool = False
+    ) -> _FakeConnection | None:
+        row = self.rows.get(connection_id)
+        return row if row is not None and self._sees(caller, row, change=change) else None
+
+    async def add_connector(
+        self, caller: Caller, slug: str, display_name: str, kind: ConnectorKind
+    ) -> UUID:
+        if not CONNECTOR_SLUG.match(slug):
+            raise ValueError("connector slug must be lowercase letters, digits and dashes")
+        if "platform_admin" not in caller.roles:
+            raise PermissionError("only a platform admin adds connectors")
+        if any(o == caller.org_id and s == slug for o, s, _ in self.connectors.values()):
+            raise ValueError("connector slug already used in this organisation")
+        connector = uuid.uuid4()
+        self.connectors[connector] = (caller.org_id, slug, True)
+        return connector
+
+    async def connect(
+        self, caller: Caller, connector_id: UUID, tokens: OAuthTokens, *, shared: bool = False
+    ) -> ConnectionInfo:
+        if caller.user_id is None:
+            raise ValueError("this action needs a signed-in user, not a worker")
+        if shared and "platform_admin" not in caller.roles:
+            raise PermissionError("only a platform admin connects for the whole organisation")
+        known = self.connectors.get(connector_id)
+        if known is None or known[0] != caller.org_id or not known[2]:
+            raise ValueError("no such enabled connector in this organisation")
+        owner = None if shared else caller.user_id
+        for row in self.rows.values():
+            i = row.info
+            same = (row.org_id, i.connector_id, i.owner_user_id)
+            if same == (caller.org_id, connector_id, owner) and i.status != "revoked":
+                row.info = replace(
+                    i,
+                    status="connected",
+                    token_epoch=i.token_epoch + 1,
+                    access_expires_at=tokens.expires_at,
+                    scopes=tokens.scopes,
+                )
+                row.tokens = tokens
+                return row.info
+        info = ConnectionInfo(uuid.uuid4(), connector_id, owner, "connected", 1,
+                              tokens.expires_at, tokens.scopes, self.now)  # fmt: skip
+        self.rows[info.id] = _FakeConnection(info, caller.org_id, tokens)
+        return info
+
+    async def get(self, caller: Caller, connection_id: UUID) -> ConnectionInfo | None:
+        row = self._visible(caller, connection_id)
+        return None if row is None else row.info
+
+    async def list_connections(self, caller: Caller) -> list[ConnectionInfo]:
+        return [r.info for r in self.rows.values() if self._sees(caller, r)]
+
+    async def tokens(self, caller: Caller, connection_id: UUID) -> ConnectionTokens | None:
+        row = self._visible(caller, connection_id)
+        if row is None or row.tokens is None or not self.connectors[row.info.connector_id][2]:
+            return None
+        return ConnectionTokens(connection_id, row.info.token_epoch, row.tokens)
+
+    async def refresh(
+        self, caller: Caller, connection_id: UUID, *, epoch: int, tokens: OAuthTokens
+    ) -> bool:
+        row = self._visible(caller, connection_id, change=True)
+        if row is None or row.tokens is None or row.info.token_epoch != epoch:
+            return False
+        refresh_token = tokens.refresh_token or row.tokens.refresh_token
+        row.tokens = replace(tokens, refresh_token=refresh_token)
+        row.info = replace(row.info, status="connected", access_expires_at=tokens.expires_at,
+                           scopes=tokens.scopes)  # fmt: skip
+        return True
+
+    async def revoke(self, caller: Caller, connection_id: UUID) -> bool:
+        if caller.user_id is None:
+            raise ValueError("this action needs a signed-in user, not a worker")
+        row = self._visible(caller, connection_id, change=True)
+        if row is None or row.info.status == "revoked":
+            return False
+        row.tokens = None
+        row.info = replace(row.info, status="revoked", token_epoch=row.info.token_epoch + 1)
+        return True

@@ -646,3 +646,121 @@ class SessionStore(Protocol):
         ...
 
     async def end(self, session_hash: bytes) -> bool: ...
+
+
+# Connector connections and their OAuth tokens (migrations 0016 and 0017, issue #178).
+
+ConnectorKind = Literal["mcp", "oauth_api", "portal"]
+ConnectionStatus = Literal["connected", "expired", "error", "revoked"]
+CONNECTOR_SLUG = re.compile(r"^[a-z][a-z0-9-]{1,62}$")
+
+
+class Secret:
+    """A credential value. It never prints, never compares by value and never pickles (I-1)."""
+
+    __slots__ = ("_value",)
+
+    def __init__(self, value: str) -> None:
+        if not value:
+            raise ValueError("a secret cannot be empty")
+        self._value = value
+
+    def reveal(self) -> str:
+        """The value, for the one outbound call that needs it. Never log the result."""
+        return self._value
+
+    def __repr__(self) -> str:
+        return "Secret(****)"
+
+    __str__ = __repr__
+
+    def __reduce__(self) -> str:
+        raise TypeError("a Secret cannot be pickled")
+
+
+@dataclass(frozen=True, slots=True)
+class Caller:
+    """Who is acting, from the verified session only (I-2). A worker has no user."""
+
+    org_id: UUID
+    user_id: UUID | None
+    roles: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True, slots=True)
+class OAuthTokens:
+    access_token: Secret
+    refresh_token: Secret | None = None
+    expires_at: datetime | None = None
+    scopes: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if self.expires_at is not None:
+            require_aware(self.expires_at)
+
+
+@dataclass(frozen=True, slots=True)
+class ConnectionInfo:
+    """A connection without its tokens: what lists and admin pages show."""
+
+    id: UUID
+    connector_id: UUID
+    owner_user_id: UUID | None  # None: shared by the organisation
+    status: ConnectionStatus
+    token_epoch: int
+    access_expires_at: datetime | None
+    scopes: tuple[str, ...]
+    connected_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class ConnectionTokens:
+    """Tokens as of `epoch`. Pass the epoch back to `refresh`; a newer epoch means revoked."""
+
+    connection_id: UUID
+    epoch: int
+    tokens: OAuthTokens
+
+
+class TokenUnavailableError(Exception):
+    """Stored tokens could not be opened (wrong key, tampered row). Fail closed; never retry."""
+
+
+class ConnectionStore(Protocol):
+    """Connectors and connections in `integration.*`, tokens sealed with the org's data key.
+
+    Every call re-reads the row: nothing caches a token, so a revoke takes effect on the next
+    call (fail closed). Visibility follows the table's RLS: own org; a personal connection is
+    its owner's and platform/security admins'; a shared one is the org's.
+    """
+
+    async def add_connector(
+        self, caller: Caller, slug: str, display_name: str, kind: ConnectorKind
+    ) -> UUID:
+        """Platform admins only."""
+        ...
+
+    async def connect(
+        self, caller: Caller, connector_id: UUID, tokens: OAuthTokens, *, shared: bool = False
+    ) -> ConnectionInfo:
+        """Store tokens for the caller (or the org when `shared`, platform admins only). An
+        existing live connection is reconnected: new tokens under a newer epoch."""
+        ...
+
+    async def get(self, caller: Caller, connection_id: UUID) -> ConnectionInfo | None: ...
+
+    async def list_connections(self, caller: Caller) -> list[ConnectionInfo]: ...
+
+    async def tokens(self, caller: Caller, connection_id: UUID) -> ConnectionTokens | None:
+        """Current tokens, or None when revoked, not visible, or the connector is off."""
+        ...
+
+    async def refresh(
+        self, caller: Caller, connection_id: UUID, *, epoch: int, tokens: OAuthTokens
+    ) -> bool:
+        """Replace the tokens only if the epoch is still `epoch` (False: revoked meanwhile)."""
+        ...
+
+    async def revoke(self, caller: Caller, connection_id: UUID) -> bool:
+        """Wipe both tokens and move the epoch forward. False: not visible or already revoked."""
+        ...

@@ -131,7 +131,15 @@ Built in 0001–0002: `collection`, `document`, `document_version`, `clause`, `c
 | `gateway_request` | AD-GW-10: exactly `conduit.ports.GatewayRequestRecord`; monthly partitions; no content |
 | `budget`, `app_key` (hashed) | P1 |
 
-### `agent` (P3), `integration` (P1: connector, connection, sync_cursor; P4 channels)
+### `integration` (connector, connection, sync_cursor; built for #178)
+
+| Table | Key columns | Notes |
+|---|---|---|
+| `connector` | `slug`, `display_name`, `kind` (mcp, oauth_api, portal), `enabled` | per org; only a platform admin adds or changes one |
+| `connection` | `connector_id`, `owner_user_id` (NULL = shared), `status`, `token_epoch`, `access_token`, `refresh_token` (`RST`, sealed with the org data key) | a check rejects anything but a sealed value; revoke wipes both tokens and must move the epoch forward; one live connection per owner and connector; owner's and admins' eyes only |
+| `sync_cursor` | `connection_id`, `resource`, `position`, `synced_at` | delta position per synced container; workers write |
+
+### `agent` (P3), channels (P4)
 
 Not built yet. `StaffChannel` and `ConsumerChannel` stay separate tables (admin DNR-02);
 `GatewayRequest` and `AccessRequest` stay separate (admin DNR-01).

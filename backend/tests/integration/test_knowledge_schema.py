@@ -21,6 +21,7 @@ MANAGED_SCHEMAS = (
     "governance",
     "gateway",
     "assistant",
+    "integration",
 )
 PRIVACY_CLASS = re.compile(r"^(PUB|ORG|PER|CPI|RST|AUD)\b")
 ORG = uuid.uuid4()

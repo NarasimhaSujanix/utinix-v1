@@ -55,6 +55,7 @@ from utinix.weave.ports import (
     Clock,
     Generator,
     LaneClassifier,
+    PortFailure,
     QuoteVerifier,
     Retriever,
 )
@@ -83,6 +84,7 @@ __all__ = [
     "MessageStopped",
     "ModelOutput",
     "Outcome",
+    "PortFailure",
     "Quote",
     "QuoteVerifier",
     "RefusalType",

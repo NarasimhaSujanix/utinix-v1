@@ -35,7 +35,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from utinix.api.dev_identity import Principal
 from utinix.conduit.ports import Caller, GatewayPort
-from utinix.cortex import ChatAlias, Message, OutputSchema, TextDelta
+from utinix.cortex import ChatAlias, CortexError, Message, ModelOverloaded, OutputSchema, TextDelta
 from utinix.cortex.ports import EmbedderPort, RerankerPort
 from utinix.lens.api import IngestionDeps, default_registry
 from utinix.lens.fakes import (
@@ -56,6 +56,7 @@ from utinix.weave import (
     Lane,
     LaneDecision,
     ModelOutput,
+    PortFailure,
     RefusalType,
     VerificationResult,
     WeavePorts,
@@ -227,17 +228,29 @@ class VaultRetriever:
         del lane, user_hash, collections  # Vault filters by org and groups; collections: P1
         if not groups:
             return []
-        [vector] = await self.embedder.embed([query], kind="query")
-        hits = await self.retrieval.retrieve(
-            RetrievalScope(org_id=self.org_id, groups=groups),
-            query,
-            vector,
-            as_of_time(as_of, self.clock),
-            k=min(limit, RETRIEVE_K),
-        )
-        if not hits:
-            return []
-        ranked = await self.reranker.rerank(query, [h.content for h in hits], top_n=EVIDENCE_N)
+        try:
+            [vector] = await self.embedder.embed([query], kind="query")
+            hits = await self.retrieval.retrieve(
+                RetrievalScope(org_id=self.org_id, groups=groups),
+                query,
+                vector,
+                as_of_time(as_of, self.clock),
+                k=min(limit, RETRIEVE_K),
+            )
+            if not hits:
+                return []
+            ranked = await self.reranker.rerank(query, [h.content for h in hits], top_n=EVIDENCE_N)
+        except CortexError as exc:
+            # The embedder and reranker speak Cortex, so their failures are typed as
+            # ``CortexError``. Weave does not import Cortex; rethrow the typed failure as
+            # ``PortFailure`` so the FSM emits one ``error`` event instead of letting the
+            # exception escape ``run_chat_answer`` after ``message.started``.
+            retry_after = exc.retry_after_s if isinstance(exc, ModelOverloaded) else None
+            raise PortFailure(
+                code="retrieval_unavailable",
+                refusal_type=None,
+                retry_after_s=int(retry_after) if retry_after is not None else None,
+            ) from exc
         sources = await self.sources.describe({h.document_version_id for h in hits})
         evidence: list[EvidenceChunk] = []
         for rank in ranked:

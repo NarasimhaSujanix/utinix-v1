@@ -43,6 +43,29 @@ class GatewayFailure(Protocol):
     def sse_error(self) -> dict[str, object]: ...
 
 
+class PortFailure(Exception):
+    """A Weave port call (classify, retrieve, generate, verify) failed in a bounded way.
+
+    Adapters map their own typed errors (Cortex's ``CortexError``, future port failures)
+    to this exception so Weave can turn them into one ``error`` SSE event followed by
+    ``message.completed{refused}``. Conduit's own errors travel as ``GatewayFailure``
+    (ADR 0012) and never pass through ``PortFailure``. A plain class, not a frozen
+    dataclass: ``contextlib`` assigns ``__traceback__`` on exceptions that pass through it.
+    """
+
+    def __init__(
+        self,
+        *,
+        code: str,
+        refusal_type: RefusalType | None,
+        retry_after_s: int | None = None,
+    ) -> None:
+        super().__init__(code)
+        self.code = code
+        self.refusal_type = refusal_type
+        self.retry_after_s = retry_after_s
+
+
 @runtime_checkable
 class Clock(Protocol):
     """Source of wall-clock time.

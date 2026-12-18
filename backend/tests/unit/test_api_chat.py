@@ -4,7 +4,7 @@ checked against contracts/sse/events.schema.json."""
 from __future__ import annotations
 
 import json
-from collections.abc import Collection, Mapping
+from collections.abc import AsyncIterator, Collection, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -16,11 +16,16 @@ import pytest
 import yaml
 
 from utinix.api.app import create_app
+from utinix.api.chat import _frames  # pyright: ignore[reportPrivateUsage] - test the guard
 from utinix.api.dev_identity import Principal, dev_principal_from_env
 from utinix.api.wiring import ChatServices, ManifestSources, Source, UtcClock, as_of_time
 from utinix.conduit.fakes import FakeGateway
+from utinix.cortex import ModelTimeout, ModelUnavailable, Vector
 from utinix.cortex.fakes import FakeChatModel, FakeEmbedder, FakeReranker
+from utinix.cortex.ports import RerankHit
 from utinix.vault.fakes import FakeChunk, FakeRetrieval
+from utinix.weave import WeaveEvent
+from utinix.weave.internal.events import EventEmitter
 
 REPO = Path(__file__).resolve().parents[3]
 EVENTS = json.loads((REPO / "contracts/sse/events.schema.json").read_text(encoding="utf-8"))
@@ -201,6 +206,116 @@ def test_the_endpoint_is_in_the_contract() -> None:
     operation = spec["paths"]["/api/v1/chats/{chat_id}/messages"]["post"]
     assert operation["operationId"] == "postChatMessage"
     assert set(operation["responses"]) == {"200", "400", "401", "503"}
+
+
+class _BrokenEmbedder:
+    """Embedder whose ``embed`` raises a ``CortexError``.
+
+    The real Cortex embedder lives behind ``httpx`` and may raise ``ModelUnavailable``
+    or ``ModelTimeout`` mid-request. Nothing in Weave or the FSM today catches those,
+    so without the fix they escape ``run_chat_answer`` after ``message.started`` has
+    already been yielded. The test pins that the stream closes cleanly: one ``error``
+    event followed by ``message.completed{refused}``.
+    """
+
+    def __init__(self, exc: Exception) -> None:
+        self._exc = exc
+
+    async def embed(self, texts: Sequence[str], *, kind: str = "document") -> Sequence[Vector]:
+        del texts, kind
+        raise self._exc
+
+
+class _BrokenReranker:
+    def __init__(self, exc: Exception) -> None:
+        self._exc = exc
+
+    async def rerank(
+        self, query: str, passages: Sequence[str], *, top_n: int
+    ) -> Sequence[RerankHit]:
+        del query, passages, top_n
+        raise self._exc
+
+
+async def _services_with(
+    *, embedder: Any | None = None, reranker: Any | None = None
+) -> ChatServices:
+    real_embedder = FakeEmbedder()
+    [vector] = await real_embedder.embed([TEXT], kind="document")
+    chunk = FakeChunk(
+        chunk_id=CHUNK,
+        org_id=ORG,
+        document_version_id=VERSION,
+        content=TEXT,
+        embedding=vector,
+        audience=frozenset({"billing"}),
+        status="effective",
+        valid_from=datetime.now(UTC) - timedelta(days=30),
+    )
+    return ChatServices(
+        principal=Principal("user-1", ORG, frozenset({"billing"})),
+        gateway=FakeGateway(model=FakeChatModel(script=[LANE])),
+        retrieval=FakeRetrieval(chunks=[chunk]),
+        embedder=embedder or real_embedder,
+        reranker=reranker or FakeReranker(),
+        sources=Sources({VERSION: Source(DOCUMENT, "Supply Code 2024")}),
+        hmac_key=b"k" * 32,
+    )
+
+
+async def test_frames_emits_error_and_completed_when_the_generator_crashes() -> None:
+    """A bug that escapes ``run_chat_answer`` after ``message.started`` must not close
+    the SSE stream silently: ``_frames`` is the last line of defence and must emit one
+    ``error`` event followed by ``message.completed{refused}``. Without the fix, the
+    connection closes after ``message.started`` and the UI spins forever."""
+
+    class _FixedClock:
+        def now(self) -> datetime:
+            return datetime(2026, 1, 1, tzinfo=UTC)
+
+    emitter = EventEmitter(message_id=uuid4(), clock=_FixedClock())
+    started = emitter.started(model_alias="swift", assistant_id=None)
+
+    async def broken() -> AsyncIterator[WeaveEvent]:
+        yield started
+        raise RuntimeError("something upstream escaped the FSM")
+
+    frames = [frame async for frame in _frames(broken())]
+    assert len(frames) >= 3
+    types = [f.split("event: ", 1)[1].split("\n", 1)[0] for f in frames]
+    assert types[0] == "message.started"
+    assert "error" in types
+    assert types[-1] == "message.completed"
+    completed = frames[-1]
+    assert '"outcome":"refused"' in completed
+
+
+async def test_embedder_unavailable_mid_stream_emits_error_then_completed() -> None:
+    chat = await _services_with(embedder=_BrokenEmbedder(ModelUnavailable("embed server down")))
+    response = await post(chat, {"content": QUESTION})
+    assert response.status_code == 200
+    got = events(response)
+    assert [e["type"] for e in got] == [
+        "message.started",
+        "error",
+        "message.completed",
+    ]
+    assert got[1]["code"] == "retrieval_unavailable"
+    assert got[-1]["outcome"] == "refused"
+
+
+async def test_reranker_timeout_mid_stream_emits_error_then_completed() -> None:
+    chat = await _services_with(reranker=_BrokenReranker(ModelTimeout("rerank timed out")))
+    response = await post(chat, {"content": QUESTION})
+    assert response.status_code == 200
+    got = events(response)
+    assert [e["type"] for e in got] == [
+        "message.started",
+        "error",
+        "message.completed",
+    ]
+    assert got[1]["code"] == "retrieval_unavailable"
+    assert got[-1]["outcome"] == "refused"
 
 
 def test_as_of_reads_dates_as_the_end_of_that_day() -> None:

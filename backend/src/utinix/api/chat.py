@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Request
@@ -23,6 +24,7 @@ from utinix.api.auth import authenticate
 from utinix.api.wiring import ChatServices
 from utinix.shield import api as shield
 from utinix.weave import ChatAnswerRequest, WeaveEvent, run_chat_answer
+from utinix.weave.internal.events import ErrorEvent, MessageCompleted
 
 _log = logging.getLogger("utinix.api")
 
@@ -58,10 +60,36 @@ def sse_frame(event: WeaveEvent) -> str:
 
 
 async def _frames(events: AsyncIterator[WeaveEvent]) -> AsyncIterator[str]:
-    async for event in events:
-        if event.type == "message.completed":
-            _log.info("api.chat.completed", extra={"utinix.answer.outcome": event.outcome})
-        yield sse_frame(event)
+    """Stream Weave events as SSE frames.
+
+    Last line of defence (issue #74): if ``run_chat_answer`` raises after any event has
+    been yielded (a typed port error Weave did not know how to catch, or a bug), close
+    the stream cleanly with one synthetic ``error`` event followed by
+    ``message.completed{refused}`` instead of letting the connection drop silently —
+    the UI spins forever on a silent drop. Nothing user-facing beyond ``internal_error``
+    reaches the wire; the exception is still logged for Pulse.
+    """
+    message_id: UUID | None = None
+    next_seq = 0
+    try:
+        async for event in events:
+            message_id = event.message_id
+            next_seq = event.seq + 1
+            if event.type == "message.completed":
+                _log.info("api.chat.completed", extra={"utinix.answer.outcome": event.outcome})
+            yield sse_frame(event)
+    except Exception:
+        _log.exception("api.chat.unhandled", extra={"utinix.message_id": str(message_id)})
+        if message_id is None:
+            # Nothing has been yielded yet; let the ASGI layer turn this into 500.
+            raise
+        now = datetime.now(UTC)
+        yield sse_frame(
+            ErrorEvent(seq=next_seq, message_id=message_id, ts=now, code="internal_error")
+        )
+        yield sse_frame(
+            MessageCompleted(seq=next_seq + 1, message_id=message_id, ts=now, outcome="refused")
+        )
 
 
 @router.post("/api/v1/chats/{chat_id}/messages", operation_id="postChatMessage")

@@ -45,7 +45,7 @@ from utinix.weave.api import (
 )
 from utinix.weave.internal.events import EventEmitter, WeaveEvent
 from utinix.weave.internal.verification import normalize_for_verify
-from utinix.weave.ports import GatewayFailure
+from utinix.weave.ports import GatewayFailure, PortFailure
 
 # POL-KN-04: top rerank score below this → not_found, no generation.
 DEFAULT_SUFFICIENCY_THRESHOLD = 0.45
@@ -53,24 +53,6 @@ DEFAULT_SUFFICIENCY_THRESHOLD = 0.45
 OUT_OF_SCOPE_LANES: frozenset[Lane] = frozenset({Lane.OUT_OF_SCOPE, Lane.CHIT_CHAT})
 
 _MAX_ATTEMPTS = 2
-
-
-class PortFailure(Exception):
-    """A Weave port call (classify, retrieve, generate, verify) failed in a bounded way.
-
-    The FSM turns it into one ``error`` event followed by ``message.completed{refused}``.
-    Conduit's own errors are recognised structurally through ``GatewayFailure`` instead
-    (ADR 0012), so Weave never imports Conduit. A plain class, not a frozen dataclass:
-    ``contextlib`` assigns ``__traceback__`` on exceptions that pass through it.
-    """
-
-    def __init__(
-        self, *, code: str, refusal_type: RefusalType | None, retry_after_s: int | None = None
-    ) -> None:
-        super().__init__(code)
-        self.code = code
-        self.refusal_type = refusal_type
-        self.retry_after_s = retry_after_s
 
 
 async def run_chat_answer(  # noqa: PLR0912, PLR0915 - state transitions are the module

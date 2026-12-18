@@ -1093,7 +1093,9 @@ components:
           additionalProperties: true
           description: |
             From the session: groups and roles; app (workspace or console) and level (pwd, mfa
-            or phr), what the sign-in proved.
+            or phr), what the sign-in proved; permissions, what the roles allow (AD-US-17); and
+            withheld_roles, roles held but not in force until a stronger sign-in (admins need
+            level phr). Admin routes answer 403 console_sign_in_required to a workspace session.
     Profile:
       type: object
       properties:

@@ -30,6 +30,7 @@ from utinix.conduit.config import GatewayConfig
 from utinix.cortex.catalogue import load_catalogue
 from utinix.cortex.client import VLLMCortex
 from utinix.keystone import (
+    ADMIN_ROLES,
     CONSOLE,
     WORKSPACE,
     AppPolicy,
@@ -180,6 +181,9 @@ def keystone_config_from_env(env: Mapping[str, str]) -> KeystoneConfig | None:
         state_key=bytes.fromhex(key) if key else secrets.token_bytes(32),
         session_ttl=timedelta(minutes=int(env.get("UTINIX_SESSION_TTL_MINUTES", "480"))),
         apps=_apps(env),
+        role_levels=dict.fromkeys(
+            ADMIN_ROLES, level_from_name(env.get("UTINIX_ADMIN_MIN_LEVEL", "phr"))
+        ),
         subject_claim=env.get("UTINIX_OIDC_SUBJECT_CLAIM", "sub"),
         groups_claim=env.get("UTINIX_OIDC_GROUPS_CLAIM", "groups"),
     )

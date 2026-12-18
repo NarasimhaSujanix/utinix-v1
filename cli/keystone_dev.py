@@ -433,6 +433,8 @@ def api_env() -> dict[str, str]:
         # The dev realm signs in with a password only, so `chat ask --as` keeps working. The
         # console still needs a second factor (AD-SH-01): set one up at the first sign-in.
         "UTINIX_WORKSPACE_MIN_LEVEL": "pwd",
+        # Admin roles need a security key (AD-US-17); the dev realm has none to offer.
+        "UTINIX_ADMIN_MIN_LEVEL": "pwd",
     }
 
 

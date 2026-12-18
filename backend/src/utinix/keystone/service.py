@@ -28,7 +28,13 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from utinix.keystone.access import WORKSPACE, Level, level_from_acr, level_from_name
+from utinix.keystone.access import (
+    WORKSPACE,
+    Level,
+    level_from_acr,
+    level_from_name,
+    split_roles,
+)
 from utinix.keystone.internal.oidc import (
     LoginState,
     SignInError,
@@ -185,16 +191,18 @@ class Keystone:
         found = await self._sessions.resolve(digest(session_token))
         if found is None:
             return None
+        roles, withheld = split_roles(found.roles, attributes[1], self.config.role_levels)
         return Session(
             principal=Principal(
                 user_id=str(found.user_id),
                 org_id=found.org_id,
                 groups=found.groups,
                 department=found.department,
-                roles=found.roles,
+                roles=roles,
                 display_name=found.display_name,
                 app=attributes[0],
                 level=attributes[1],
+                withheld_roles=withheld,
             ),
             csrf_hash=found.csrf_hash,
             expires_at=found.expires_at,

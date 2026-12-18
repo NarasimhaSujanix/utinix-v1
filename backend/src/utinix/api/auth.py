@@ -26,7 +26,17 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from utinix.api.problems import problem_response
-from utinix.keystone import WORKSPACE, Keystone, Level, Principal, SignInError, level_from_name
+from utinix.keystone import (
+    ADMIN_ROLES,
+    CONSOLE,
+    WORKSPACE,
+    Keystone,
+    Level,
+    Permission,
+    Principal,
+    SignInError,
+    level_from_name,
+)
 
 _log = logging.getLogger("utinix.api.auth")
 
@@ -36,7 +46,6 @@ LOGIN_COOKIE: Final = "__Host-utinix_login"
 CSRF_HEADER: Final = "X-CSRF-Token"
 MUTATING: Final = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 LOGIN_COOKIE_SECONDS: Final = 600
-ADMIN_ROLES: Final = frozenset({"platform_admin", "security_admin"})
 
 router = APIRouter()
 
@@ -75,6 +84,27 @@ async def authenticate(request: Request) -> Principal | JSONResponse:
             detail=f"Send the {CSRF_COOKIE} cookie's value in the {CSRF_HEADER} header.",
         )
     return session.principal
+
+
+async def require_permission(request: Request, permission: Permission) -> Principal | JSONResponse:
+    """The caller, if their console session's roles allow `permission` (AD-US-17).
+
+    Admin work needs a console session (its 30-minute idle sign-out and second factor), even
+    for someone who holds the role; a role withheld for a weak sign-in allows nothing.
+    """
+    who = await authenticate(request)
+    if isinstance(who, JSONResponse):
+        return who
+    if _keystone(request) is not None and who.app != CONSOLE:
+        return problem_response(
+            status_code=403,
+            title="Sign in to the admin console",
+            code="console_sign_in_required",
+            detail="Admin work needs a console sign-in: /auth/login?app=console.",
+        )
+    if permission not in who.permissions:
+        return forbidden()
+    return who
 
 
 def _not_configured() -> JSONResponse:
@@ -236,6 +266,8 @@ async def get_me(request: Request) -> Response:
             "roles": sorted(who.roles),
             "app": who.app,
             "level": who.level.acr,
+            "permissions": sorted(who.permissions),
+            "withheld_roles": sorted(who.withheld_roles),
         },
     }
     return Response(

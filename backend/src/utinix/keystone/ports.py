@@ -19,7 +19,16 @@ from typing import Protocol
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from utinix.keystone.access import CONSOLE, WORKSPACE, AppPolicy, Level, default_apps
+from utinix.keystone.access import (
+    CONSOLE,
+    WORKSPACE,
+    AppPolicy,
+    Level,
+    Permission,
+    default_apps,
+    default_role_levels,
+    permissions_for,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,9 +43,15 @@ class Principal:
     display_name: str = ""
     app: str = WORKSPACE  # the app this session signed in to (ADR 0011 decision 12)
     level: Level = Level.PASSWORD  # what the sign-in proved (AD-SH-01)
+    # Granted roles this sign-in was too weak for; not in `roles` (ADR 0011 decision 13).
+    withheld_roles: frozenset[str] = field(default_factory=frozenset[str])
 
     def has_any_role(self, *roles: str) -> bool:
         return not self.roles.isdisjoint(roles)
+
+    @property
+    def permissions(self) -> frozenset[Permission]:
+        return permissions_for(self.roles)
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,6 +66,8 @@ class KeystoneConfig:
     session_ttl: timedelta = timedelta(hours=8)
     # Each app's idle sign-out and weakest accepted sign-in (ADR 0011 decision 12).
     apps: Mapping[str, AppPolicy] = field(default_factory=default_apps)
+    # Roles that hold only after a sign-in this strong (the admins: a security key).
+    role_levels: Mapping[str, Level] = field(default_factory=default_role_levels)
     subject_claim: str = "sub"
     groups_claim: str = "groups"
     scopes: tuple[str, ...] = ("openid", "profile", "email")

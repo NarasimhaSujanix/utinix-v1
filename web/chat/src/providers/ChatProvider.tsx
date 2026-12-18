@@ -329,6 +329,9 @@ const ChatProvider = ({ children }: { children: ReactNode }): JSX.Element => {
   const [state, dispatch] = useReducer(reducer, initial);
   const stateRef = useRef<ChatState>(state);
   const handleRef = useRef<SendMessageHandle | null>(null);
+  // Set the moment a terminal event arrives. stateRef lags until React renders, so a stream that
+  // closes right after message.completed would otherwise read as incomplete.
+  const endedRef = useRef(false);
   const tmpCounter = useRef(0);
 
   useEffect(() => {
@@ -340,6 +343,9 @@ const ChatProvider = ({ children }: { children: ReactNode }): JSX.Element => {
     const seq = typeof d.seq === "number" ? d.seq : undefined;
     if (seq !== undefined) dispatch({ type: "setSeq", seq });
     const mid = typeof d.message_id === "string" ? d.message_id : "";
+    if (evt.type === "message.completed" || evt.type === "message.stopped" || evt.type === "error") {
+      endedRef.current = true;
+    }
     switch (evt.type) {
       case "message.started": {
         const message: Message = {
@@ -385,9 +391,9 @@ const ChatProvider = ({ children }: { children: ReactNode }): JSX.Element => {
         break;
       case "citation": {
         const ref = Number(d.ref);
-        // Several citations can point at the same document version (different clauses), so
-        // the ref is part of the key; otherwise [1] would show [2]'s quote.
-        const sourceId = `${String(d.document_version_id)}#${String(d.ref)}`;
+        // Keyed by message and ref: several citations can share a document version, and every
+        // answer numbers its own from [1]; otherwise [1] would open another answer's quote.
+        const sourceId = `${mid}#${String(d.ref)}`;
         const source: Source = {
           id: sourceId,
           title: str(d.title, sourceId),
@@ -431,12 +437,13 @@ const ChatProvider = ({ children }: { children: ReactNode }): JSX.Element => {
   const runStream = useCallback(
     (chatId: string, body: SendMessageBody) => {
       handleRef.current?.abort();
+      endedRef.current = false;
       const handle = apiSendMessage(chatId, body, appendSSEEvent);
       handleRef.current = handle;
       handle.wait.then(
         () => {
           // The stream closed cleanly but no terminal event arrived: do not stay on "Stop".
-          if (handleRef.current === handle && stateRef.current.streamingMessageId !== null) {
+          if (handleRef.current === handle && !endedRef.current) {
             dispatch({ type: "fail", code: "stream_incomplete" });
           }
         },

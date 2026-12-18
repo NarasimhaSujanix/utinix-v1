@@ -6,8 +6,10 @@ import type { Source } from "services/api/types";
 import type { SourceChipsBlockData } from "./types";
 
 const SourceChip = ({ id }: { id: string }): JSX.Element => {
-  const { openSource } = useChat();
-  const { data } = useSWR<Source>(`/sources/${id}`);
+  const { openSource, citationsById: known } = useChat();
+  const local = known[id];
+  const { data: fetched } = useSWR<Source>(local ? null : `/sources/${id}`);
+  const data = local ?? fetched;
   return (
     <Chip
       size="small"

@@ -2,12 +2,14 @@ import { Icon } from "@iconify/react";
 import { Box, Button, Chip, IconButton, Stack, Tooltip, Typography } from "@mui/material";
 import { useState } from "react";
 import BlockRenderer from "components/blocks/BlockRenderer";
+import { PLAIN_REF, renderWithCites } from "components/blocks/renderWithCites";
 import type { Message } from "components/blocks/types";
 import AvatarBubble from "components/common/AvatarBubble";
 import { useChat } from "providers/ChatProvider";
 import FollowupsRow from "./FollowupsRow";
 import MessageSteps from "./MessageSteps";
 import ResearchCard from "./ResearchCard";
+import SourcesRow from "./SourcesRow";
 
 interface Props {
   message: Message;
@@ -33,7 +35,7 @@ const copy = (text: string): void => {
 };
 
 const MessageItem = ({ message, citationsById, isLast = false }: Props): JSX.Element => {
-  const { retryMessage, openFeedbackModal, editMessage, isStreaming } = useChat();
+  const { retryMessage, openFeedbackModal, editMessage, isStreaming, citationsById: sources, openSource } = useChat();
   const [editing, setEditing] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
@@ -148,7 +150,15 @@ const MessageItem = ({ message, citationsById, isLast = false }: Props): JSX.Ele
   }
 
   const streaming = message.streaming === true;
-  const ctx = { messageId: message.id, citationsById };
+  // This answer's own citations: sources keyed "<message id>#<ref>" (live and reopened alike).
+  const prefix = `${message.id}#`;
+  const ownRefs: Record<number, string> = {};
+  for (const id of Object.keys(sources)) {
+    const n = Number(id.slice(prefix.length));
+    if (id.startsWith(prefix) && Number.isInteger(n)) ownRefs[n] = id;
+  }
+  const hasOwnRefs = Object.keys(ownRefs).length > 0;
+  const ctx = { messageId: message.id, citationsById: { ...citationsById, ...ownRefs } };
   const followupBlocks = (message.blocks ?? []).some((b) => b.type === "followups");
   return (
     <Stack direction="row" spacing={2} sx={{ alignItems: "flex-start" }}>
@@ -158,7 +168,7 @@ const MessageItem = ({ message, citationsById, isLast = false }: Props): JSX.Ele
         <MessageSteps message={message} />
         {message.text ? (
           <Typography component="p" sx={{ m: 0, lineHeight: 1.65, color: "var(--color-text)", whiteSpace: "pre-wrap" }}>
-            {message.text}
+            {hasOwnRefs ? renderWithCites(message.text, ctx, PLAIN_REF) : message.text}
             {streaming ? (
               <Box
                 component="span"
@@ -174,6 +184,7 @@ const MessageItem = ({ message, citationsById, isLast = false }: Props): JSX.Ele
             ) : null}
           </Typography>
         ) : null}
+        {hasOwnRefs && !streaming ? <SourcesRow refs={ownRefs} sources={sources} onOpen={openSource} /> : null}
         {(message.blocks ?? []).map((b, i) => (
           <BlockRenderer key={`${message.id}-${String(i)}`} block={b} ctx={ctx} index={i} />
         ))}

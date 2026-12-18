@@ -1,6 +1,7 @@
 import { Icon } from "@iconify/react";
 import { Box, Button, Chip, Drawer, IconButton, Stack, Typography } from "@mui/material";
 import useSWR from "swr";
+import { useChat } from "providers/ChatProvider";
 import type { Source } from "services/api/types";
 
 interface Props {
@@ -17,7 +18,11 @@ const kindLabel: Record<Source["kind"], string> = {
 };
 
 const SourceDrawer = ({ openId, onClose }: Props): JSX.Element => {
-  const { data } = useSWR<Source>(openId ? `/sources/${openId}` : null);
+  // A cited source arrives with the answer (SSE citation, or GET /chats/{id}); fetch only others.
+  const { citationsById: known } = useChat();
+  const local = openId ? known[openId] : undefined;
+  const { data: fetched } = useSWR<Source>(openId && !local ? `/sources/${openId}` : null);
+  const data = local ?? fetched;
   return (
     <Drawer anchor="right" open={Boolean(openId)} onClose={onClose}>
       <Box sx={{ width: 460, maxWidth: "100vw", display: "flex", flexDirection: "column", height: "100%" }}>

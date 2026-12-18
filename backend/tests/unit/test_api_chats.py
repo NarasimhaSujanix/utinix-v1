@@ -72,6 +72,7 @@ async def test_a_chat_is_created_answered_and_reopened_with_its_citations() -> N
     assert reply["outcome"] == "answered"
     assert reply["text"] == "Three times the assessed energy charge [1]."
     source = body["sources"][body["citations"]["1"]]
+    assert body["citations"]["1"] == f"{reply['id']}#1"  # the key the SPA gives it live
     assert source["title"] == "Supply Code 2024"
     assert source["excerpt"] == citations[0]["quote"]
 

@@ -129,14 +129,15 @@ def chat_json(
 ) -> dict[str, Any]:
     """``#/components/schemas/Chat``: the summary, the messages, and their citations.
 
-    ``citations`` maps a citation number to a source id the way the SSE citation events do
-    live, so a later answer's [1] replaces an earlier one's, exactly as on the live page.
+    Source ids are ``<message id>#<ref>``, the key the chat SPA gives a live citation, so each
+    answer's [1] opens its own quote. ``citations`` maps a number to a source id; a later
+    answer's [1] replaces an earlier one's there (kept for older clients).
     """
     citations: dict[str, str] = {}
     sources: dict[str, dict[str, Any]] = {}
     for message in history:
         for ref, cite in enumerate(message.citations, start=1):
-            source_id = f"{cite.document_version_id}#{ref}"
+            source_id = f"{message.ref.id}#{ref}"
             citations[str(ref)] = source_id
             sources[source_id] = {
                 "id": source_id,

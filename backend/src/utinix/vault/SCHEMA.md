@@ -54,6 +54,7 @@ roles; nobody grants to themselves. Context-only roles (never assigned): `direct
 | `feature_flag` | `key`, `enabled`, `owner`, `expires_at` | DoD 9: every flag has an owner and an expiry |
 | `job_lease` | `name`, `holder`, `expires_at` | one runner per periodic job (retention, reaper) |
 | `outbox` | `topic`, `payload jsonb`, `available_at`, `sent_at`, `attempts` | audit rows leave in the same transaction as the change, then a relay copies them to `utinix_audit` (ADR 0013) |
+| `data_key` | `org_id`, `version`, `kek_id`, `wrapped_key` | per-org data key for `RST` columns, wrapped by the KEK (a deployment secret, `UTINIX_VAULT_KEK`); immutable, rotation adds a version (ADR 0013 rule 4, #178) |
 
 ### `identity` (P0): Keystone writes, everyone reads their org
 

@@ -264,7 +264,7 @@ def test_the_endpoint_is_in_the_contract() -> None:
     spec = yaml.safe_load((REPO / "contracts/openapi/chat.yaml").read_text(encoding="utf-8"))
     operation = spec["paths"]["/api/v1/chats/{chat_id}/messages"]["post"]
     assert operation["operationId"] == "postChatMessage"
-    assert set(operation["responses"]) == {"200", "400", "401", "503"}
+    assert set(operation["responses"]) == {"200", "400", "401", "404", "503"}
 
 
 class _BrokenEmbedder:

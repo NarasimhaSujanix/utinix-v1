@@ -61,6 +61,17 @@ class PostgresChatRepository:
             )  # fmt: skip
             return row.scalar_one()
 
+    async def get(self, who: Requester, chat_id: UUID) -> ChatSummary | None:
+        query = sql(
+            "SELECT id, title, pinned, updated_at FROM conversation.chat "
+            "WHERE id = :c AND deleted_at IS NULL"
+        )
+        async with _as_user(self._engine, who) as conn:
+            r = (await conn.execute(query, {"c": chat_id})).first()
+            return (
+                None if r is None else ChatSummary(r.id, _masked(r.title), r.pinned, r.updated_at)
+            )
+
     async def recent(self, who: Requester, limit: int = 50) -> list[ChatSummary]:
         async with _as_user(self._engine, who) as conn:
             rows = await conn.execute(

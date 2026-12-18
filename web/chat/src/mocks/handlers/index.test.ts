@@ -10,6 +10,9 @@ const load = async (realChat: boolean): Promise<{ method: string; path: string }
 const isMessagePost = (h: { method: string; path: string }): boolean =>
   h.method === "POST" && typeof h.path === "string" && /\/chats\/:\w+\/messages$/.test(h.path);
 
+const isStoredChat = (h: { method: string; path: string }): boolean =>
+  ["GET", "POST", "DELETE"].includes(h.method) && typeof h.path === "string" && /\/v1\/chats(\/:\w+)?$/.test(h.path);
+
 afterEach(() => { vi.unstubAllEnvs(); });
 
 describe("mock handlers and VITE_REAL_CHAT", () => {
@@ -17,10 +20,16 @@ describe("mock handlers and VITE_REAL_CHAT", () => {
     expect((await load(false)).some(isMessagePost)).toBe(true);
   });
 
-  it("drops only the message POST handler when the flag is on", async () => {
+  it("drops the message POST and the stored-chat handlers when the flag is on", async () => {
     const off = await load(false);
     const on = await load(true);
     expect(on.some(isMessagePost)).toBe(false);
-    expect(on.length).toBe(off.length - off.filter(isMessagePost).length);
+    // The server picks chat ids and answers only in chats it created, so create, list, reopen and
+    // delete go to it as well; rename and the rest stay mocked.
+    expect(on.some(isStoredChat)).toBe(false);
+    expect(off.some(isStoredChat)).toBe(true);
+    const dropped = off.filter((h) => isMessagePost(h) || isStoredChat(h)).length;
+    expect(on.length).toBe(off.length - dropped);
+    expect(on.some((h) => h.method === "PATCH" && /\/chats\/:\w+$/.test(h.path))).toBe(true);
   });
 });

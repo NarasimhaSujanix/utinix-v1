@@ -186,6 +186,7 @@ async def run_chat_answer(  # noqa: PLR0912, PLR0915 - state transitions are the
                         title=chunk.title,
                         page=chunk.page,
                         quote=original_span(chunk.text, citation.quote),
+                        chunk_id=chunk.chunk_id,
                     )
                 output_tokens = len(answer_text)
                 await ports.audit.record_answered(

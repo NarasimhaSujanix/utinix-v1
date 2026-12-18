@@ -6,13 +6,18 @@ Weave decides what is said; this module only checks the caller and the body, run
 writes its events to the wire. The question is masked by Shield before Weave, retrieval or a
 model sees it (CH-33, I-6), and is never logged (I-1).
 
+The chat must be the caller's (createChat in ``chats.py``); another user's chat answers 404
+(CH-35). The masked question is stored before Weave runs, and the answer with its citations
+when ``message.completed`` is reached (#134). A client that disconnects mid-answer leaves the
+question without a reply.
+
 Owner: Weave (Madhan).
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Self
 from uuid import UUID, uuid4
@@ -24,8 +29,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from utinix.api.auth import authenticate
 from utinix.api.wiring import ChatServices
 from utinix.shield import api as shield
+from utinix.vault.ports import AssistantReply, NewCitation, RefusalReason
 from utinix.weave import ChatAnswerRequest, WeaveEvent, run_chat_answer
-from utinix.weave.internal.events import ErrorEvent, MessageCompleted
+from utinix.weave.internal.events import CitationEvent, ErrorEvent, MessageCompleted, TextDelta
 
 _log = logging.getLogger("utinix.api")
 
@@ -88,7 +94,38 @@ def sse_frame(event: WeaveEvent) -> str:
     return f"id: {event.seq}\nevent: {event.type}\ndata: {data}\n\n"
 
 
-async def _frames(events: AsyncIterator[WeaveEvent]) -> AsyncIterator[str]:
+Keep = Callable[[AssistantReply], Awaitable[None]]
+_REASONS: dict[str, RefusalReason] = {
+    "not_found": "not_found",
+    "not_permitted": "no_permission",
+    "out_of_scope": "out_of_scope",
+}
+
+
+def _stored_citation(event: CitationEvent) -> NewCitation:
+    if event.chunk_id is None:
+        msg = "a citation without its chunk cannot be stored"
+        raise ValueError(msg)
+    clause = None if event.clause_id == event.chunk_id else UUID(event.clause_id)
+    return NewCitation(UUID(event.chunk_id), UUID(event.document_version_id), event.quote, clause)
+
+
+def reply_from(
+    completed: MessageCompleted, text: str, citations: list[NewCitation]
+) -> AssistantReply:
+    """The stored form of one answer. The text is masked like every stored text (I-6)."""
+    if completed.outcome != "refused":
+        body = shield.mask(text) if text else None
+        return AssistantReply("answered", body, citations=citations)
+    reason = _REASONS.get(completed.refusal_type or "")
+    if reason is None:  # refused with no type: the stream failed (an ``error`` event)
+        return AssistantReply("error")
+    return AssistantReply("refused", refusal_reason=reason)
+
+
+async def _frames(
+    events: AsyncIterator[WeaveEvent], keep: Keep | None = None
+) -> AsyncIterator[str]:
     """Stream Weave events as SSE frames.
 
     Last line of defence (issue #74): if ``run_chat_answer`` raises after any event has
@@ -100,11 +137,19 @@ async def _frames(events: AsyncIterator[WeaveEvent]) -> AsyncIterator[str]:
     """
     message_id: UUID | None = None
     next_seq = 0
+    text: list[str] = []
+    citations: list[NewCitation] = []
     try:
         async for event in events:
             message_id = event.message_id
             next_seq = event.seq + 1
-            if event.type == "message.completed":
+            if isinstance(event, TextDelta):
+                text.append(event.text)
+            elif isinstance(event, CitationEvent):
+                citations.append(_stored_citation(event))
+            elif isinstance(event, MessageCompleted):
+                if keep is not None:  # stored before the client hears the answer is complete
+                    await keep(reply_from(event, "".join(text), citations))
                 _log.info("api.chat.completed", extra={"utinix.answer.outcome": event.outcome})
             yield sse_frame(event)
     except Exception:
@@ -136,11 +181,25 @@ async def post_chat_message(chat_id: str, request: Request) -> Response:
         return problem(400, "invalid_request", "The chat id or the message is not valid")
 
     message_id = uuid4()
+    question = shield.mask(body.question)
+    keep: Keep | None = None
+    if services.chats is not None and services.messages is not None:
+        who = services.requester_for(principal)
+        messages = services.messages
+        try:
+            await messages.add_user_message(who, chat, question, request_id=message_id)
+        except LookupError:
+            return problem(404, "chat_not_found", "No such chat")
+
+        async def keep_reply(reply: AssistantReply) -> None:
+            await messages.add_reply(who, chat, reply, request_id=message_id)
+
+        keep = keep_reply
     answer = ChatAnswerRequest(
         message_id=message_id,
         chat_id=chat,
         thread_id=chat,
-        query=shield.mask(body.question).value,
+        query=question.value,
         assistant_id=body.assistant_id,
         stream_thinking=body.show_thinking,
         user_hash=services.user_hash(principal),
@@ -152,7 +211,7 @@ async def post_chat_message(chat_id: str, request: Request) -> Response:
         request=answer, ports=services.ports_for(principal, request_id=message_id)
     )
     return StreamingResponse(
-        _frames(events),
+        _frames(events, keep),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
     )

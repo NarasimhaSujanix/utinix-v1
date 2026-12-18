@@ -36,9 +36,13 @@ async def test_a_full_chat_round_trip(api_engine: AsyncEngine) -> None:
     assert history[1].citations == (cite,)
     recent = await chats.recent(alice)
     assert [c.id for c in recent] == [chat]
+    found = await chats.get(alice, chat)
+    assert found is not None
+    assert found.title == MaskedText("Leave question")
     assert await chats.pin(alice, chat, True)
     assert await chats.delete(alice, chat)
     assert await chats.recent(alice) == []
+    assert await chats.get(alice, chat) is None
 
 
 async def test_other_people_and_orgs_see_nothing(api_engine: AsyncEngine) -> None:
@@ -50,6 +54,7 @@ async def test_other_people_and_orgs_see_nothing(api_engine: AsyncEngine) -> Non
     ref = await messages.add_user_message(alice, chat, MaskedText("private"))
     for intruder in (bob, same_org_bob):
         assert await chats.recent(intruder) == []
+        assert await chats.get(intruder, chat) is None
         assert await messages.history(intruder, chat) == []
         assert not await chats.rename(intruder, chat, MaskedText("taken"))
         with pytest.raises(LookupError):

@@ -22,6 +22,8 @@ async def test_fake_is_both_ports_and_keeps_chats_private() -> None:
     await messages.rate(alice, ref, "up")
     assert [c.id for c in await chats.recent(alice)] == [chat]
     assert await chats.recent(bob) == []
+    assert (await chats.get(alice, chat)) is not None
+    assert await chats.get(bob, chat) is None
     assert await messages.history(bob, chat) == []
     with pytest.raises(LookupError):
         await messages.add_user_message(bob, chat, MaskedText("hi"))

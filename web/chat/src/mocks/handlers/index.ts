@@ -31,6 +31,10 @@ const LIST_ROOTS = new Set([
 ]);
 // The message-stream route, whatever the path parameter is called (:id, :chatId, :chat_id ...).
 const MESSAGE_POST_PATH = /\/chats\/:[A-Za-z_]\w*\/messages$/;
+// Chats the real backend stores (create, list, reopen, delete). With VITE_REAL_CHAT=1 they go to
+// it too: the server picks a chat's id, and it answers messages only in a chat it created.
+const STORED_CHAT_PATH = /\/v1\/chats(\/:[A-Za-z_]\w*)?$/;
+const STORED_CHAT_METHODS = new Set(["GET", "POST", "DELETE"]);
 const areaHandlers = [
   ...meHandlers,
   ...chatHandlers,
@@ -52,6 +56,14 @@ const areaHandlers = [
   const info = h.info as { method?: string; path?: unknown };
   // Let the real backend serve the message stream when VITE_REAL_CHAT=1.
   if (realChat && info.method === "POST" && typeof info.path === "string" && MESSAGE_POST_PATH.test(info.path)) {
+    return false;
+  }
+  if (
+    realChat &&
+    typeof info.path === "string" &&
+    STORED_CHAT_METHODS.has(info.method ?? "") &&
+    STORED_CHAT_PATH.test(info.path)
+  ) {
     return false;
   }
   if (info.method !== "GET" || typeof info.path !== "string") return true;

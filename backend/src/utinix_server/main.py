@@ -268,6 +268,8 @@ def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
         sources=ManifestSources(sources),
         hmac_key=hmac_key,
         audit=audit_repo,
+        chats=vault.create_chat_repository(engine),
+        messages=vault.create_message_repository(engine),
     )
 
 

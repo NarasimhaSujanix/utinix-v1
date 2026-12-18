@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time
 from pathlib import Path
 from typing import Final, Literal, Protocol
-from uuid import UUID
+from uuid import UUID, uuid5
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
@@ -46,7 +46,15 @@ from utinix.lens.fakes import (
     FakeMask,
     FakeObjectStore,
 )
-from utinix.vault.ports import AuditEvent, AuditRepository, RetrievalPort, RetrievalScope
+from utinix.vault.ports import (
+    AuditEvent,
+    AuditRepository,
+    ChatRepository,
+    MessageRepository,
+    Requester,
+    RetrievalPort,
+    RetrievalScope,
+)
 from utinix.weave import (
     Answered,
     AuditSink,
@@ -513,6 +521,9 @@ class ChatServices:
     deployment must supply the ``AuditRepository`` that writes to ``utinix_audit`` (I-11).
     When it is ``None``, ``ports_for`` falls back to a drop-everything sink and logs once per
     request so the gap is visible in Pulse.
+
+    ``chats`` and ``messages`` store conversations (#134). A real deployment supplies both; with
+    either missing the chat routes answer 503 and the answer route keeps nothing.
     """
 
     principal: Principal | None
@@ -523,10 +534,24 @@ class ChatServices:
     sources: SourceLookup
     hmac_key: bytes = field(repr=False)
     audit: AuditRepository | None = None
+    chats: ChatRepository | None = None
+    messages: MessageRepository | None = None
     clock: Clock = field(default_factory=UtcClock)
 
     def caller_for(self, principal: Principal) -> Caller:
         return principal
+
+    def requester_for(self, principal: Principal) -> Requester:
+        """Whose chats these are, for Vault's row-level security (I-2, I-5).
+
+        Keystone's ``user_id`` is the staff record's UUID. The dev principal names its user by a
+        string, so it gets a UUID derived from org and name: stable across restarts.
+        """
+        try:
+            user = UUID(principal.user_id)
+        except ValueError:
+            user = uuid5(principal.org_id, principal.user_id)
+        return Requester(org_id=principal.org_id, user_id=user)
 
     def user_hash(self, principal: Principal) -> bytes:
         return hmac.new(self.hmac_key, principal.user_id.encode(), hashlib.sha256).digest()

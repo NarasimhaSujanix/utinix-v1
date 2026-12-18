@@ -8,6 +8,7 @@ import {
   useRef,
   type ReactNode,
 } from "react";
+import { mutate } from "swr";
 import { log } from "lib/log";
 import {
   approveAction as apiApproveAction,
@@ -82,7 +83,14 @@ const initial: ChatState = {
 };
 
 type Action =
-  | { type: "openChat"; chatId: string; messages: Message[]; citations: Record<number, string>; ready: boolean }
+  | {
+      type: "openChat";
+      chatId: string;
+      messages: Message[];
+      citations: Record<number, string>;
+      sources?: Record<string, Source>;
+      ready: boolean;
+    }
   | { type: "closeChat" }
   | { type: "setDraft"; text: string }
   | { type: "addMessage"; message: Message }
@@ -137,6 +145,7 @@ const reducer = (state: ChatState, a: Action): ChatState => {
         ready: a.ready,
         messages: a.messages,
         citationRefs: a.citations,
+        sources: a.sources ?? {},
       };
     case "closeChat":
       return { ...initial };
@@ -268,6 +277,8 @@ const reducer = (state: ChatState, a: Action): ChatState => {
 interface LoadedChat {
   messages?: Message[];
   citations?: Record<number, string>;
+  // The cited sources by id (GET /api/v1/chats/{id}), so a reopened chat shows the same quotes.
+  sources?: Record<string, Source>;
 }
 
 interface ChatCtx extends ChatState {
@@ -619,6 +630,7 @@ const ChatProvider = ({ children }: { children: ReactNode }): JSX.Element => {
         chatId: id,
         messages: payload.messages,
         citations: payload.citations ?? {},
+        sources: payload.sources ?? {},
         ready: true,
       });
       return;
@@ -642,6 +654,8 @@ const ChatProvider = ({ children }: { children: ReactNode }): JSX.Element => {
         });
         handleRef.current?.abort();
         dispatch({ type: "openChat", chatId: created.id, messages: [], citations: {}, ready: true });
+        // The new chat belongs at the top of the recent-chats list.
+        void mutate((key: unknown) => typeof key === "string" && key.startsWith("/chats?"));
         const body = buildBody(text, attachmentFiles());
         sendInto(created.id, body);
         return created.id;

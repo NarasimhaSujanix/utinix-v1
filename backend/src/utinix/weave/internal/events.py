@@ -84,6 +84,9 @@ class CitationEvent(_Envelope):
     title: _NonEmpty
     page: int | None = Field(default=None, ge=1)
     quote: _NonEmpty
+    # The chunk the quote came from, so the API can store the citation (#134). Not part of the
+    # SSE contract: excluded from every dump, so it never reaches the wire.
+    chunk_id: str | None = Field(default=None, exclude=True)
 
 
 class ToolStarted(_Envelope):
@@ -194,6 +197,7 @@ class EventEmitter:
         title: str,
         page: int | None,
         quote: str,
+        chunk_id: str | None = None,
     ) -> CitationEvent:
         seq, ts = self._next()
         return CitationEvent(
@@ -206,6 +210,7 @@ class EventEmitter:
             title=title,
             page=page,
             quote=quote,
+            chunk_id=chunk_id,
         )
 
     def heartbeat(self) -> Heartbeat:

@@ -289,12 +289,40 @@ paths:
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/Limit' }
       responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/ChatPage' } } } } }
+    post:
+      tags: [chats]
+      operationId: createChat
+      summary: Start a chat owned by the session user; the server picks its id (#123)
+      description: |
+        P0 honours `prompt` (masked by Shield, then shortened into the title) and `title`.
+        `assistantId`, `projectId`, `tools` and `attachments` are accepted so the SPA's payload
+        validates, and ignored until those features land. Contract first drafted in PR #142.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                prompt: { type: string, maxLength: 4000 }
+                title: { type: string, maxLength: 200 }
+                assistantId: { type: string }
+                projectId: { type: string }
+                tools: { type: array, items: { type: string } }
+                attachments: { type: array, items: { type: string } }
+      responses:
+        "201": { description: created, content: { application/json: { schema: { $ref: '#/components/schemas/ChatSummary' } } } }
+        "400": { description: The body is not valid, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "401": { description: No valid session, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "503": { description: Chats are not stored on this server, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /api/v1/chats/{id}:
     parameters: [{ $ref: '#/components/parameters/IdPath' }]
     get:
       tags: [chats]
       operationId: getChat
-      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Chat' } } } } }
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Chat' } } } }
+        "404": { description: No such chat for this user (CH-35), content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
     patch:
       tags: [chats]
       operationId: patchChat
@@ -303,7 +331,9 @@ paths:
     delete:
       tags: [chats]
       operationId: deleteChat
-      responses: { "204": { description: deleted } }
+      responses:
+        "204": { description: deleted }
+        "404": { description: No such chat for this user (CH-35), content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /api/v1/chats/{id}:archive:
     parameters: [{ $ref: '#/components/parameters/IdPath' }]
     post:
@@ -358,8 +388,9 @@ paths:
         contracts/sse/events.schema.json: message.started first, message.completed last,
         text.delta and citation events only after every quote is verified (I-4).
         Identity comes from the session (I-2); retrieval is filtered by the caller's groups in
-        SQL (I-5). P0: the chat and its messages are not stored yet, and the server does not
-        keep a replay buffer, so Last-Event-ID is not honoured.
+        SQL (I-5). The chat must be the caller's (createChat); the question and the answer
+        with its citations are stored, masked (I-6). P0: the server keeps no replay buffer, so
+        Last-Event-ID is not honoured.
       parameters:
         - name: chat_id
           in: path
@@ -395,6 +426,12 @@ paths:
                 $ref: "#/components/schemas/Problem"
         "401":
           description: No valid session
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: No such chat for this user (CH-35)
           content:
             application/problem+json:
               schema:
@@ -1254,6 +1291,14 @@ components:
           properties:
             messages: { type: array, items: { $ref: '#/components/schemas/Message' } }
             artifactsReferenced: { type: array, items: { $ref: '#/components/schemas/ArtifactSummary' } }
+            citations:
+              description: Citation number to source id, as the SSE citation events built it live.
+              type: object
+              additionalProperties: { type: string }
+            sources:
+              description: The cited sources by id, so a reopened chat shows the same quotes.
+              type: object
+              additionalProperties: { $ref: '#/components/schemas/Source' }
     ChatPatch:
       type: object
       properties:
@@ -1283,6 +1328,7 @@ components:
         followups: { type: array, items: { type: string } }
         feedback: { type: string, enum: [up, down] }
         outcome: { type: string, enum: [answered, partial, refused, stopped] }
+        refusalType: { type: string, enum: [not_found, not_permitted, out_of_scope] }
         usage:
           type: object
           properties:

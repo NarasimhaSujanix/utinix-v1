@@ -262,6 +262,13 @@ class FakeConversations:
         self.chats[chat_id] = _FakeChat(who, title)
         return chat_id
 
+    async def get(self, who: Requester, chat_id: UUID) -> ChatSummary | None:
+        try:
+            c = self._chat(who, chat_id)
+        except LookupError:
+            return None
+        return ChatSummary(chat_id, c.title, c.pinned, c.updated_at)
+
     async def recent(self, who: Requester, limit: int = 50) -> list[ChatSummary]:
         mine = [(i, c) for i, c in self.chats.items() if c.owner == who and not c.deleted]
         mine.sort(key=lambda ic: (ic[1].pinned, ic[1].updated_at), reverse=True)

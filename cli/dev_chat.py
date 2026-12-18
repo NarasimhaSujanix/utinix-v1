@@ -362,13 +362,20 @@ def cmd_lens_jobs(limit: int) -> None:
 
 
 async def _ask(question: str, user: str | None) -> None:
-    url = f"http://127.0.0.1:8000/api/v1/chats/{uuid.uuid4()}/messages"
+    base = "http://127.0.0.1:8000/api/v1/chats"
     auth = _auth(user, mutating=True)
     started = time.monotonic()
-    async with (
-        httpx.AsyncClient(timeout=120, headers=auth) as client,
-        client.stream("POST", url, json={"content": question}) as response,
-    ):
+    async with httpx.AsyncClient(timeout=120, headers=auth) as client:
+        created = await client.post(base, json={"prompt": question})  # the server picks the id
+        if created.status_code != 201:
+            sys.exit(f"HTTP {created.status_code}: {created.text}")
+        chat_id = created.json()["id"]
+        sys.stdout.write(f"chat {chat_id}\n")
+        await _stream(client, f"{base}/{chat_id}/messages", question, started)
+
+
+async def _stream(client: httpx.AsyncClient, url: str, question: str, started: float) -> None:
+    async with client.stream("POST", url, json={"content": question}) as response:
         if response.status_code != 200:
             body = await response.aread()
             sys.exit(f"HTTP {response.status_code}: {body.decode()}")

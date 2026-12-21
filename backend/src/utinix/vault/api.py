@@ -29,6 +29,7 @@ from utinix.vault.internal.ingestion import (
 )
 from utinix.vault.internal.objects import LocalObjectStore, S3ObjectStore, ensure_buckets, s3_client
 from utinix.vault.internal.retrieval import PostgresRetrieval
+from utinix.vault.internal.tool_policy import PostgresToolPolicyStore
 from utinix.vault.ports import (
     AuditRepository,
     ChatRepository,
@@ -42,6 +43,7 @@ from utinix.vault.ports import (
     ObjectStore,
     RetrievalPort,
     SessionStore,
+    ToolPolicyStore,
 )
 
 
@@ -182,3 +184,9 @@ def create_kek_from_env(env: Mapping[str, str]) -> KeyEncryptionKey:
 def create_connection_store(engine: AsyncEngine, kek: KeyEncryptionKey) -> ConnectionStore:
     """Connector connections. The `utinix_api` engine for people, `utinix_worker` for Relay."""
     return PostgresConnectionStore(engine, kek)
+
+
+def create_tool_policy_store(engine: AsyncEngine) -> ToolPolicyStore:
+    """Connector tool policy (#268). The `utinix_api` engine: people set their own, admins
+    block for everyone, Conduit's gate reads the effective value on every tool call."""
+    return PostgresToolPolicyStore(engine)

@@ -20,6 +20,7 @@ from sqlalchemy import RowMapping
 from sqlalchemy import text as sql
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from utinix.vault.internal.outages import outages_as_connection_error
 from utinix.vault.ports import (
     CollectionRef,
     IdempotencyKeyReusedError,
@@ -38,14 +39,16 @@ _PRIVACY: Final = frozenset(get_args(PrivacyClass))
 async def _scoped(
     engine: AsyncEngine, org_id: uuid.UUID, roles: Sequence[str] = ()
 ) -> AsyncGenerator[AsyncConnection]:
-    async with engine.begin() as conn:
-        await conn.execute(
-            sql(
-                "SELECT set_config('app.org_id', :o, true), set_config('app.user_roles', :r, true)"
-            ),
-            {"o": str(org_id), "r": ",".join(roles)},
-        )
-        yield conn
+    with outages_as_connection_error():  # a database outage is retryable, not a bad row
+        async with engine.begin() as conn:
+            await conn.execute(
+                sql(
+                    "SELECT set_config('app.org_id', :o, true), "
+                    "set_config('app.user_roles', :r, true)"
+                ),
+                {"o": str(org_id), "r": ",".join(roles)},
+            )
+            yield conn
 
 
 def _row(m: RowMapping) -> IngestionJobRow:

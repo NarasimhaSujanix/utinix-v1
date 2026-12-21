@@ -21,7 +21,7 @@ import asyncio
 import hashlib
 import os
 import uuid
-from collections.abc import AsyncGenerator, Sequence
+from collections.abc import AsyncGenerator, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -35,6 +35,7 @@ from sqlalchemy import text as sql
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from utinix.contracts.text import MaskedText
+from utinix.vault.internal.outages import outages_as_connection_error
 from utinix.vault.ports import (
     LINK_SECONDS_MAX,
     MIME,
@@ -97,14 +98,16 @@ class _State:
 async def _scoped(
     engine: AsyncEngine, org_id: uuid.UUID, roles: Sequence[str] = ()
 ) -> AsyncGenerator[AsyncConnection]:
-    async with engine.begin() as conn:
-        await conn.execute(
-            sql(
-                "SELECT set_config('app.org_id', :o, true), set_config('app.user_roles', :r, true)"
-            ),
-            {"o": str(org_id), "r": ",".join(roles)},
-        )
-        yield conn
+    with outages_as_connection_error():  # a database outage is retryable, not a bad row
+        async with engine.begin() as conn:
+            await conn.execute(
+                sql(
+                    "SELECT set_config('app.org_id', :o, true), "
+                    "set_config('app.user_roles', :r, true)"
+                ),
+                {"o": str(org_id), "r": ",".join(roles)},
+            )
+            yield conn
 
 
 class _RecordedObjectStore:
@@ -410,6 +413,12 @@ class _FolderBytes:
         return None  # no links from a local folder: the API streams
 
 
+async def _s3[T](call: Callable[..., T], *args: object, **kwargs: object) -> T:
+    """One blocking S3 call off the event loop; an unreachable store is a `ConnectionError`."""
+    with outages_as_connection_error():
+        return await asyncio.to_thread(call, *args, **kwargs)
+
+
 class _S3Bytes:
     """Bytes in an S3 bucket. boto3 is synchronous, so each call runs on a worker thread."""
 
@@ -451,10 +460,10 @@ class _S3Bytes:
         )  # fmt: skip
 
     async def write(self, bucket: str, key: str, data: bytes) -> None:
-        await asyncio.to_thread(self._write, bucket, key, data)
+        await _s3(self._write, bucket, key, data)
 
     async def copy(self, key: str, source: str, target: str) -> None:
-        await asyncio.to_thread(
+        await _s3(
             self._client.copy_object,
             Bucket=target,
             Key=key,
@@ -462,13 +471,13 @@ class _S3Bytes:
         )
 
     async def delete(self, bucket: str, key: str) -> None:
-        await asyncio.to_thread(self._client.delete_object, Bucket=bucket, Key=key)
+        await _s3(self._client.delete_object, Bucket=bucket, Key=key)
 
     async def link(self, bucket: str, key: str, seconds: int) -> str | None:
-        return await asyncio.to_thread(self._link, bucket, key, seconds)
+        return await _s3(self._link, bucket, key, seconds)
 
     async def read(self, bucket: str, key: str, size: int) -> bytes:
-        return await asyncio.to_thread(self._read, bucket, key, size)
+        return await _s3(self._read, bucket, key, size)
 
 
 class LocalObjectStore(_RecordedObjectStore):

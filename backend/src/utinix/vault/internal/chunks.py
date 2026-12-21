@@ -8,18 +8,28 @@ Owner: Vault (Indra).
 from __future__ import annotations
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import AsyncGenerator, Sequence
+from contextlib import asynccontextmanager
 from datetime import datetime
 
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from utinix.vault.internal.outages import outages_as_connection_error
 from utinix.vault.ports import SHA256, NewChunk, validate_new_chunks
 
 _CLOSE = (
     "UPDATE knowledge.{table} SET valid = tstzrange(lower(valid), :t) "
     "WHERE {key} = :id AND status = 'effective' AND upper_inf(valid)"
 )
+
+
+@asynccontextmanager
+async def _begin(engine: AsyncEngine) -> AsyncGenerator[AsyncConnection]:
+    """A transaction; a database outage leaves as a retryable `ConnectionError` (#86)."""
+    with outages_as_connection_error():
+        async with engine.begin() as conn:
+            yield conn
 
 
 class PostgresChunkRepository:
@@ -39,7 +49,7 @@ class PostgresChunkRepository:
         if sha256 is not None and not SHA256.fullmatch(sha256):
             raise ValueError("sha256 must be a hex digest")
         version_id = uuid.uuid4()
-        async with self._engine.begin() as conn:
+        async with _begin(self._engine) as conn:
             await conn.execute(
                 text("SELECT set_config('app.org_id', :o, true)"), {"o": str(org_id)}
             )

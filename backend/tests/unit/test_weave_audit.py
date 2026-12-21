@@ -89,8 +89,10 @@ async def test_audit_answered_row_has_quote_count_and_output_tokens() -> None:
     assert row[1] == message_id
     assert row[2] == _ACTOR
     assert row[3] == 1  # one citation / quote
-    assert completed.usage is not None
-    assert row[4] == completed.usage["output_tokens"]
+    # Fake ports report no usage, so the totals are absent and the audit row carries 0 (#80):
+    # the row and the completed event stay in lockstep.
+    assert completed.usage is None
+    assert row[4] == 0
     assert audit.refused == []
 
 

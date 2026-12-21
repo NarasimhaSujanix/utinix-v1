@@ -35,7 +35,14 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from utinix.api.dev_identity import Principal
 from utinix.conduit.ports import Caller, GatewayPort
-from utinix.cortex import ChatAlias, CortexError, Message, ModelOverloaded, OutputSchema, TextDelta
+from utinix.cortex import (
+    ChatAlias,
+    CortexError,
+    Message,
+    ModelOverloaded,
+    OutputSchema,
+    TextDelta,
+)
 from utinix.cortex.ports import EmbedderPort, RerankerPort
 from utinix.lens.api import IngestionDeps, default_registry
 from utinix.lens.fakes import (
@@ -68,6 +75,7 @@ from utinix.weave import (
     PortFailure,
     PriorTurn,
     RefusalType,
+    UsageTracker,
     VerificationResult,
     WeavePorts,
     verify_citations,
@@ -176,6 +184,7 @@ class GatewayLaneClassifier:
 
     gateway: GatewayPort
     caller: Caller
+    usage: UsageTracker = field(default_factory=UsageTracker)
 
     async def classify(self, query: str) -> LaneDecision:
         result = await self.gateway.complete(
@@ -183,6 +192,9 @@ class GatewayLaneClassifier:
             ChatAlias.SWIFT,
             [Message("system", _LANE_PROMPT), Message("user", query)],
             output=_LANE_SCHEMA,
+        )
+        self.usage.add(
+            input_tokens=result.usage.prompt_tokens, output_tokens=result.usage.completion_tokens
         )
         try:
             reply = _LaneReply.model_validate_json(result.text)
@@ -407,6 +419,7 @@ class GatewayQueryRewriter:
 
     gateway: GatewayPort
     caller: Caller
+    usage: UsageTracker = field(default_factory=UsageTracker)
 
     async def standalone(self, *, query: str, history: Sequence[PriorTurn]) -> str:
         lines = "\n".join(f"{turn.role}: {turn.text}" for turn in history)
@@ -416,6 +429,9 @@ class GatewayQueryRewriter:
             ChatAlias.SWIFT,
             [Message("system", _REWRITE_PROMPT), Message("user", transcript)],
             output=_REWRITE_SCHEMA,
+        )
+        self.usage.add(
+            input_tokens=result.usage.prompt_tokens, output_tokens=result.usage.completion_tokens
         )
         try:
             reply = _RewriteReply.model_validate_json(result.text)
@@ -442,6 +458,7 @@ class GatewayGeneralResponder:
     gateway: GatewayPort
     caller: Caller
     alias: ChatAlias = ChatAlias.REASON
+    usage: UsageTracker = field(default_factory=UsageTracker)
 
     async def stream(
         self, *, query: str, history: Sequence[PriorTurn] = ()
@@ -454,6 +471,11 @@ class GatewayGeneralResponder:
         ):
             if isinstance(event, TextDelta):
                 yield GenToken(kind="text", delta=event.text)
+            else:  # ChatEvent is exactly TextDelta | Finished
+                self.usage.add(
+                    input_tokens=event.usage.prompt_tokens,
+                    output_tokens=event.usage.completion_tokens,
+                )
         yield GenToken(kind="done")
 
 
@@ -469,6 +491,7 @@ class GatewayGenerator:
     gateway: GatewayPort
     caller: Caller
     alias: ChatAlias = ChatAlias.REASON
+    usage: UsageTracker = field(default_factory=UsageTracker)
     _labels: dict[str, str] = field(default_factory=dict[str, str])
 
     def stream(  # noqa: PLR0913 - the Weave port's signature
@@ -506,6 +529,11 @@ class GatewayGenerator:
         async for event in self.gateway.stream(self.caller, self.alias, messages, output=output):
             if isinstance(event, TextDelta):
                 yield GenToken(kind="text", delta=event.text)
+            else:  # ChatEvent is exactly TextDelta | Finished
+                self.usage.add(
+                    input_tokens=event.usage.prompt_tokens,
+                    output_tokens=event.usage.completion_tokens,
+                )
         yield GenToken(kind="done")
 
     async def parse(self, buffer: str) -> ModelOutput:
@@ -681,8 +709,9 @@ class ChatServices:
 
             _log.warning("chat.audit_sink.missing", extra={"utinix.request_id": str(request_id)})
             audit_sink = NoopAuditSink()
+        usage = UsageTracker()  # one tracker for the whole request: classifier + rewriter + model
         return WeavePorts(
-            classifier=GatewayLaneClassifier(self.gateway, caller),
+            classifier=GatewayLaneClassifier(self.gateway, caller, usage=usage),
             retriever=VaultRetriever(
                 self.retrieval,
                 self.embedder,
@@ -691,12 +720,13 @@ class ChatServices:
                 org_id=principal.org_id,
                 clock=self.clock,
             ),
-            generator=GatewayGenerator(self.gateway, caller),
+            generator=GatewayGenerator(self.gateway, caller, usage=usage),
             verifier=WeaveQuoteVerifier(),
             clock=self.clock,
             audit=audit_sink,
-            general=GatewayGeneralResponder(self.gateway, caller),
-            rewriter=GatewayQueryRewriter(self.gateway, caller),
+            general=GatewayGeneralResponder(self.gateway, caller, usage=usage),
+            rewriter=GatewayQueryRewriter(self.gateway, caller, usage=usage),
+            usage=usage,
         )
 
 

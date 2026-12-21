@@ -261,6 +261,30 @@ class ChatAnswerRequest:
     history: tuple[PriorTurn, ...] = field(default_factory=_empty_history)
 
 
+@dataclass
+class UsageTracker:
+    """Per-request model-usage totals (#80).
+
+    Every gateway adapter adds what the model reported (``Finished.usage``); the FSM reports
+    the totals on ``message.completed`` and the audit row. Before this, ``input_tokens`` was
+    hard-coded to 0 and ``output_tokens`` counted the characters of the final answer.
+    """
+
+    input_tokens: int = 0
+    output_tokens: int = 0
+
+    def add(self, *, input_tokens: int = 0, output_tokens: int = 0) -> None:
+        self.input_tokens += input_tokens
+        self.output_tokens += output_tokens
+
+    @property
+    def totals(self) -> dict[str, int] | None:
+        """The wire shape for ``message.completed``; None until a model has reported."""
+        if not (self.input_tokens or self.output_tokens):
+            return None
+        return {"input_tokens": self.input_tokens, "output_tokens": self.output_tokens}
+
+
 @dataclass(frozen=True, slots=True)
 class WeavePorts:
     """Bundle of the dependencies the FSM needs (design §5.6).
@@ -281,6 +305,8 @@ class WeavePorts:
     general: GeneralResponder | None = None
     # Follow-ups made standalone before routing and retrieval (ADR 0022). ``None``: as typed.
     rewriter: QueryRewriter | None = None
+    # What the models consumed for this request (#80); the adapters share the one tracker.
+    usage: UsageTracker = field(default_factory=UsageTracker)
 
 
 def verify_citations(

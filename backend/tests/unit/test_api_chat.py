@@ -23,7 +23,16 @@ from utinix.conduit.fakes import FakeGateway
 from utinix.contracts.text import MaskedText
 from utinix.cortex import ModelTimeout, ModelUnavailable, Vector
 from utinix.cortex.fakes import FakeChatModel, FakeEmbedder, FakeReranker
-from utinix.cortex.ports import RerankHit
+from utinix.cortex.ports import (
+    ChatAlias,
+    ChatEvent,
+    Finished,
+    Message,
+    OutputSchema,
+    RerankHit,
+    TextDelta,
+    Usage,
+)
 from utinix.vault.fakes import FakeChunk, FakeConversations, FakeRetrieval
 from utinix.vault.ports import NewCitation, Requester
 from utinix.weave import WeaveEvent
@@ -519,3 +528,36 @@ def test_dev_identity_is_off_unless_asked_and_complete() -> None:
     )
     assert principal is not None
     assert principal.groups == frozenset({"billing", "hr"})
+
+
+class _CountingModel(FakeChatModel):
+    """Reports fixed usage per call, so the totals in message.completed are predictable (#80)."""
+
+    async def stream(
+        self,
+        alias: ChatAlias,
+        messages: Sequence[Message],
+        *,
+        output: OutputSchema | None = None,
+        max_tokens: int | None = None,
+    ) -> AsyncIterator[ChatEvent]:
+        self.calls.append((alias, tuple(messages), output))
+        text = self._next()
+        yield TextDelta(text)
+        yield Finished(
+            finish_reason="stop",
+            usage=Usage(prompt_tokens=10, completion_tokens=4),
+            model="fake-counting",
+        )
+
+
+async def test_message_completed_reports_real_usage() -> None:
+    """#80: input_tokens is no longer 0 and output_tokens is not the answer's character count.
+    The totals are what the models reported, across the classifier call and the generator call."""
+    chat = await services(LANE, answer())
+    chat.gateway = FakeGateway(model=_CountingModel([LANE, answer()]))
+    response = await post(chat, {"content": QUESTION})
+    completed = events(response)[-1]
+    assert completed["outcome"] == "answered"
+    # two model calls (lane + generator), each reporting (10, 4)
+    assert completed["usage"] == {"input_tokens": 20, "output_tokens": 8}

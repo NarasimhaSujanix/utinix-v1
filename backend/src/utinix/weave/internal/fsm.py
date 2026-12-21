@@ -92,18 +92,17 @@ async def run_chat_answer(  # noqa: PLR0912, PLR0915 - state transitions are the
                         reply.append(tok.delta)
                         yield emitter.text_delta(tok.delta)
                 if reply:
-                    output_tokens = len("".join(reply))
                     await ports.audit.record_answered(
                         chat_id=request.chat_id,
                         message_id=request.message_id,
                         actor_hmac=request.actor_hmac,
                         quote_count=0,
-                        output_tokens=output_tokens,
+                        output_tokens=ports.usage.output_tokens,
                     )
                     yield emitter.message_completed(
                         outcome="answered",
                         refusal_type=None,
-                        usage={"input_tokens": 0, "output_tokens": output_tokens},
+                        usage=ports.usage.totals,
                     )
                     return
 
@@ -112,7 +111,7 @@ async def run_chat_answer(  # noqa: PLR0912, PLR0915 - state transitions are the
                 yield emitter.message_completed(
                     outcome="refused",
                     refusal_type=RefusalType.OUT_OF_SCOPE,
-                    usage=None,
+                    usage=ports.usage.totals,
                 )
                 return
 
@@ -131,7 +130,7 @@ async def run_chat_answer(  # noqa: PLR0912, PLR0915 - state transitions are the
                 yield emitter.message_completed(
                     outcome="refused",
                     refusal_type=RefusalType.NOT_FOUND,
-                    usage=None,
+                    usage=ports.usage.totals,
                 )
                 return
 
@@ -140,7 +139,7 @@ async def run_chat_answer(  # noqa: PLR0912, PLR0915 - state transitions are the
                 yield emitter.message_completed(
                     outcome="refused",
                     refusal_type=RefusalType.NOT_FOUND,
-                    usage=None,
+                    usage=ports.usage.totals,
                 )
                 return
 
@@ -217,18 +216,17 @@ async def run_chat_answer(  # noqa: PLR0912, PLR0915 - state transitions are the
                         quote=original_span(chunk.text, citation.quote),
                         chunk_id=chunk.chunk_id,
                     )
-                output_tokens = len(answer_text)
                 await ports.audit.record_answered(
                     chat_id=request.chat_id,
                     message_id=request.message_id,
                     actor_hmac=request.actor_hmac,
                     quote_count=len(citations),
-                    output_tokens=output_tokens,
+                    output_tokens=ports.usage.output_tokens,
                 )
                 yield emitter.message_completed(
                     outcome="answered",
                     refusal_type=None,
-                    usage={"input_tokens": 0, "output_tokens": output_tokens},
+                    usage=ports.usage.totals,
                 )
                 return
 
@@ -237,7 +235,7 @@ async def run_chat_answer(  # noqa: PLR0912, PLR0915 - state transitions are the
             yield emitter.message_completed(
                 outcome="refused",
                 refusal_type=RefusalType.NOT_FOUND,
-                usage=None,
+                usage=ports.usage.totals,
             )
         except Exception as exc:
             # A Weave PortFailure, or a Conduit error recognised by shape (ADR 0012):
@@ -251,7 +249,9 @@ async def run_chat_answer(  # noqa: PLR0912, PLR0915 - state transitions are the
             if refusal is not None:
                 await _record_refused(request, ports, refusal)
             yield emitter.error(code=exc.code, retry_after_s=exc.retry_after_s)
-            yield emitter.message_completed(outcome="refused", refusal_type=refusal, usage=None)
+            yield emitter.message_completed(
+                outcome="refused", refusal_type=refusal, usage=ports.usage.totals
+            )
     except asyncio.CancelledError:
         # Do NOT yield here: a yield turns the cancel into a value and the
         # caller may never send another __anext__. api.chat is responsible

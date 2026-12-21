@@ -131,6 +131,11 @@ class Answered(BaseModel):
     quotes: Annotated[list[Quote], Field(min_length=1, max_length=8)]
     answer: Annotated[str, StringConstraints(min_length=1, max_length=4000)]
     refs: Annotated[list[int], Field(min_length=1)]
+    # The language the model declares the answer is in (#76). The adapter pins this to the
+    # question's language via a JSON-schema ``const``, so a mismatching value is a parse
+    # fail that the FSM regenerates. ``"en"`` is the default for the few existing fakes
+    # that build an ``Answered`` directly in tests.
+    language: Literal["hi", "ta", "te", "kn", "ml", "bn", "gu", "or", "pa", "en"] = "en"
 
 
 class Refused(BaseModel):

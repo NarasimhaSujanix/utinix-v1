@@ -65,6 +65,7 @@ from utinix.vault.ports import (
     RetrievalScope,
 )
 from utinix.weave import (
+    LANGUAGE_NAMES,
     Answered,
     AuditSink,
     Citation,
@@ -72,6 +73,7 @@ from utinix.weave import (
     GenToken,
     Lane,
     LaneDecision,
+    Lang,
     ModelOutput,
     PortFailure,
     PriorTurn,
@@ -79,6 +81,7 @@ from utinix.weave import (
     UsageTracker,
     VerificationResult,
     WeavePorts,
+    detect_language,
     verify_citations,
 )
 
@@ -347,7 +350,8 @@ _ANSWER_PROMPT = (
     "from one source each, with that source's label as chunk_id. Never shorten a quote with "
     "'...' and never join pieces: quote a shorter exact part instead;\n"
     "- refs: the citation number of each quote, 1 for the first quote, 2 for the second;\n"
-    "- answer: a short answer in the language of the question that cites with [1], [2].\n"
+    "- answer: a short answer that cites with [1], [2], written in the language named below;\n"
+    "- language: the same language code named below, exactly.\n"
     "If the sources do not answer it, reply kind=refused, refusal_type=not_found, and a short "
     "reason. Reply with JSON only."
 )
@@ -358,10 +362,17 @@ _HINTS = {
         "exactly, with no '...'; drop a quote rather than refuse if another supports the answer."
     ),
     "refs_quotes_mismatch": "Give exactly one ref for each quote.",
+    # #76: the model declared the right language code but wrote the answer body in another
+    # script. The FSM regenerates once with this hint; a second miss refuses.
+    "language_body_mismatch": (
+        "Your last answer was written in a different script than the question. Write the "
+        "answer in the question's own language and script; translate quotes in your head "
+        "but keep them in their original language in ``quotes``."
+    ),
 }
 
 
-def _answer_schema(labels: Sequence[str]) -> OutputSchema:
+def _answer_schema(labels: Sequence[str], language: str) -> OutputSchema:
     quote = {
         "type": "object",
         "additionalProperties": False,
@@ -374,7 +385,7 @@ def _answer_schema(labels: Sequence[str]) -> OutputSchema:
     answered = {
         "type": "object",
         "additionalProperties": False,
-        "required": ["kind", "quotes", "answer", "refs"],
+        "required": ["kind", "quotes", "answer", "refs", "language"],
         "properties": {
             "kind": {"const": "answered"},
             "quotes": {"type": "array", "minItems": 1, "maxItems": 4, "items": quote},
@@ -385,6 +396,9 @@ def _answer_schema(labels: Sequence[str]) -> OutputSchema:
                 "maxItems": 4,
                 "items": {"type": "integer", "minimum": 1, "maximum": 4},
             },
+            # #76: pin to the question's language so a mismatching reply is invalid JSON and
+            # the FSM regenerates. The body-language check sits in the FSM after parse.
+            "language": {"const": language},
         },
     }
     refused = {
@@ -530,6 +544,7 @@ class GatewayGenerator:
     alias: ChatAlias = ChatAlias.REASON
     usage: UsageTracker = field(default_factory=UsageTracker)
     _labels: dict[str, str] = field(default_factory=dict[str, str])
+    _language: Lang = "en"
 
     def stream(  # noqa: PLR0913 - the Weave port's signature
         self,
@@ -544,6 +559,11 @@ class GatewayGenerator:
     ) -> AsyncIterator[GenToken]:
         del lane, mode
         self._labels = {f"S{i}": chunk.chunk_id for i, chunk in enumerate(evidence, start=1)}
+        # #76: pin the schema's language and tell the model which language to use. English
+        # for ASCII, Hindi for Devanagari, and so on. The body-script check in the FSM
+        # catches a model that declared the right code but wrote the answer in another script.
+        self._language = detect_language(query)
+        language_line = f"Language: {LANGUAGE_NAMES[self._language]} ({self._language})."
         sources = "\n\n".join(
             f"[S{i}] {chunk.title}\n{chunk.text}" for i, chunk in enumerate(evidence, start=1)
         )
@@ -554,11 +574,11 @@ class GatewayGenerator:
         # treats them as the conversation so far. Text is already masked at ingress (I-6).
         prior = [Message(turn.role, turn.text) for turn in history]
         messages = [
-            Message("system", f"{_ANSWER_PROMPT}\n\nSources:\n\n{sources}"),
+            Message("system", f"{_ANSWER_PROMPT}\n\n{language_line}\n\nSources:\n\n{sources}"),
             *prior,
             Message("user", question),
         ]
-        return self._tokens(messages, _answer_schema(list(self._labels)))
+        return self._tokens(messages, _answer_schema(list(self._labels), self._language))
 
     async def _tokens(
         self, messages: Sequence[Message], output: OutputSchema

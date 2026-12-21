@@ -62,14 +62,17 @@ LANE = json.dumps({"lane": "policy", "as_of": None})
 
 def answer(
     quote: str = "The penalty for meter tampering is three times the assessed energy charge",
+    body: str = "Three times the assessed energy charge [1].",
+    language: str = "en",
 ) -> str:
     return json.dumps(
         {
             "verdict": {
                 "kind": "answered",
                 "quotes": [{"chunk_id": "S1", "text": quote}],
-                "answer": "Three times the assessed energy charge [1].",
+                "answer": body,
                 "refs": [1],
+                "language": language,
             }
         }
     )
@@ -525,6 +528,66 @@ async def test_invalid_as_of_refuses_rather_than_answering_as_of_now() -> None:
         "message.completed",
     ]
     assert got[1]["code"] == "as_of_invalid"
+    assert got[-1]["outcome"] == "refused"
+    assert got[-1]["refusal_type"] == "not_found"
+
+
+class _OneScoreReranker:
+    """Rerank score ``1.0`` for every passage; lets a Hindi query clear the sufficiency gate.
+
+    The dev reranker (``FakeReranker``) scores by word overlap with the English query, so a
+    Hindi query against an English chunk scores 0 and the sufficiency gate refuses before
+    the language check runs. These tests are about the language check, not retrieval.
+    """
+
+    async def rerank(
+        self, query: str, passages: Sequence[str], *, top_n: int
+    ) -> Sequence[RerankHit]:
+        del query
+        return [RerankHit(index=i, score=1.0) for i in range(min(len(passages), top_n))]
+
+
+async def test_a_hindi_question_that_gets_an_english_body_regenerates_and_answers_in_hindi() -> (
+    None
+):
+    """#76: the English prompt used to let Hindi questions get Hindi answers only by chance;
+    now the FSM regenerates when the body's script does not match the question's, and the
+    retry has a specific hint so the second attempt can land in the right language."""
+    hindi_question = "एल्युमीनियम सीढ़ी का निरीक्षण कितनी बार होता है?"
+    quote = "The penalty for meter tampering is three times the assessed energy charge"
+    first_wrong = answer(quote=quote, body="Three times the assessed energy charge [1].")
+    second_right = answer(
+        quote=quote,
+        body="मीटर छेड़छाड़ पर तीन गुना शुल्क लगाया जाता है [1]।",
+    )
+    chat = await _services_with(reranker=_OneScoreReranker())
+    chat.gateway = FakeGateway(model=FakeChatModel(script=[LANE, first_wrong, second_right]))
+    response = await post(chat, {"content": hindi_question})
+    assert response.status_code == 200
+    got = events(response)
+    # The FSM buffers tokens until verify passes, so the user never sees the English first
+    # attempt. The Hindi second attempt streams as text.delta, citation, message.completed.
+    assert [e["type"] for e in got] == [
+        "message.started",
+        "text.delta",
+        "citation",
+        "message.completed",
+    ]
+    assert "मीटर" in got[1]["text"]  # body is in Hindi
+    assert got[-1]["outcome"] == "answered"
+
+
+async def test_a_hindi_question_that_never_gets_a_hindi_body_refuses_rather_than_mismatch() -> None:
+    """#76: after two attempts in the wrong language the FSM refuses, so the user never
+    sees an answer in a different language than the question."""
+    hindi_question = "एल्युमीनियम सीढ़ी का निरीक्षण कितनी बार होता है?"
+    always_english = answer(body="Three times the assessed energy charge [1].")
+    chat = await _services_with(reranker=_OneScoreReranker())
+    chat.gateway = FakeGateway(model=FakeChatModel(script=[LANE, always_english, always_english]))
+    response = await post(chat, {"content": hindi_question})
+    assert response.status_code == 200
+    got = events(response)
+    assert [e["type"] for e in got] == ["message.started", "message.completed"]
     assert got[-1]["outcome"] == "refused"
     assert got[-1]["refusal_type"] == "not_found"
 

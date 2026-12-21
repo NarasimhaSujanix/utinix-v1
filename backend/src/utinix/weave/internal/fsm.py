@@ -44,6 +44,7 @@ from utinix.weave.api import (
     WeavePorts,
 )
 from utinix.weave.internal.events import EventEmitter, WeaveEvent
+from utinix.weave.internal.language import detect_language
 from utinix.weave.internal.verification import normalize_for_verify
 from utinix.weave.ports import GatewayFailure, PortFailure
 
@@ -179,6 +180,14 @@ async def run_chat_answer(  # noqa: PLR0912, PLR0915 - state transitions are the
                         usage=None,
                     )
                     return
+
+                # #76: the schema's ``language`` const already rejects a mismatching code.
+                # This guards the answer body's script: a model that declared "en" and wrote
+                # the body in Hindi (or vice versa) regenerates once with a specific hint.
+                question_language = detect_language(request.query)
+                if detect_language(verdict.answer) != question_language:
+                    regenerate_hint = "language_body_mismatch"
+                    continue
 
                 citations = _citations_from(verdict)
                 if citations is None:

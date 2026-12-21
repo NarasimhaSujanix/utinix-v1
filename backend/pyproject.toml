@@ -24,6 +24,7 @@ dependencies = [
     # Apache-2.0 OR BSD-3-Clause (cffi MIT, pycparser BSD). Vault only: envelope encryption of
     # RST columns with per-org data keys (ADR 0013 rule 4).
     "cryptography>=44",
+    "pypdf>=5.1",    # BSD-3-Clause. Lens only: text extraction from chat-attached PDFs (#164).
 ]
 
 [project.scripts]
@@ -190,3 +191,16 @@ source_modules = [
     "utinix.audit", "utinix.pulse", "utinix.config", "utinix.contracts",
 ]
 forbidden_modules = ["sqlalchemy", "psycopg", "alembic", "boto3", "botocore", "cryptography"]
+
+[[tool.importlinter.contracts]]
+id = "pypdf-only-lens"
+name = "Only lens imports pypdf"
+type = "forbidden"
+source_modules = [
+    "utinix.api", "utinix.weave", "utinix.agents", "utinix.conduit",
+    "utinix.proof_runtime", "utinix.notify", "utinix.shield",
+    "utinix.relay", "utinix.cortex", "utinix.keystone", "utinix.policy",
+    "utinix.audit", "utinix.vault", "utinix.pulse", "utinix.config", "utinix.contracts",
+]
+forbidden_modules = ["pypdf"]
+allow_indirect_imports = true  # going through utinix.lens is the point

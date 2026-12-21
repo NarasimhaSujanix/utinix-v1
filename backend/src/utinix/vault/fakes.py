@@ -27,6 +27,7 @@ from utinix.vault.ports import (
     SHA256,
     TOOL_KEY,
     AssistantReply,
+    AttachmentStatus,
     AuditEvent,
     BlockReason,
     BufferedEvent,
@@ -42,6 +43,7 @@ from utinix.vault.ports import (
     IngestionJobRow,
     IngestionStatus,
     MessageRef,
+    NewAttachment,
     NewChunk,
     NewIngestionJob,
     OAuthTokens,
@@ -55,12 +57,14 @@ from utinix.vault.ports import (
     ScanVerdict,
     SessionRecord,
     SignIn,
+    StoredAttachment,
     StoredMessage,
     ToolCall,
     ToolPolicy,
     WorkflowStep,
     WorkflowStepType,
     check_event,
+    check_new_attachment,
     check_new_job,
     check_step,
     require_aware,
@@ -352,6 +356,189 @@ class FakeConversations:
         chat.messages.append(message)
         chat.updated_at = message.ref.created_at
         return message.ref
+
+
+@dataclass
+class _FakeAttachment:
+    """One attachment row with the extra fields the fake needs to replay claim/finish."""
+
+    row: StoredAttachment
+    owner: Requester
+    deleted: bool = False
+    locked_by: str | None = None
+
+
+@dataclass
+class FakeAttachmentRepository:
+    """`AttachmentRepository` in memory, with the Postgres adapter's rules:
+
+    - owner-only reads and writes (I-5): a stranger sees `None`/`[]`/`False`;
+    - idempotency per `(chat_id, sha256)`: the same bytes uploaded twice into one chat
+      return the same row rather than creating a second one;
+    - status transitions `pending → ingesting → ready | failed`, and `pending |
+      ingesting → quarantined`; the fake also checks that only the worker that holds the
+      row may advance it (step 2's Postgres advisory lock, modelled here with `locked_by`);
+    - `delete` keeps a tombstone (`deleted=True`) so an in-flight worker's `mark_ready`
+      cannot resurrect a chat the user removed.
+    """
+
+    attachments: dict[UUID, _FakeAttachment] = field(default_factory=dict[UUID, "_FakeAttachment"])
+
+    async def create(self, who: Requester, new: NewAttachment) -> StoredAttachment:
+        check_new_attachment(new)
+        existing = self._find_live_by_sha(who, new.chat_id, new.sha256)
+        if existing is not None:
+            return existing.row
+        # Owner check: a chat the user cannot see must not accept an attachment either.
+        # The API resolves this before calling us; the fake mirrors the Postgres FOREIGN
+        # KEY + RLS behaviour by raising `LookupError` for an unknown chat / owner combo.
+        if not self._owns_chat(who, new.chat_id):
+            raise LookupError("chat not found for this user")
+        now = datetime.now(UTC)
+        row = StoredAttachment(
+            id=uuid.uuid4(),
+            chat_id=new.chat_id,
+            filename=new.filename,
+            kind=new.kind,
+            mime=new.mime,
+            size_bytes=new.size_bytes,
+            sha256=new.sha256,
+            object_id=new.object_id,
+            status="pending",
+            chunk_count=None,
+            error_code=None,
+            created_at=now,
+            updated_at=now,
+        )
+        self.attachments[row.id] = _FakeAttachment(row=row, owner=who)
+        return row
+
+    async def get(
+        self, who: Requester, chat_id: UUID, attachment_id: UUID
+    ) -> StoredAttachment | None:
+        a = self.attachments.get(attachment_id)
+        if a is None or a.owner != who or a.deleted or a.row.chat_id != chat_id:
+            return None
+        return a.row
+
+    async def list_for_chat(self, who: Requester, chat_id: UUID) -> list[StoredAttachment]:
+        mine = [
+            a
+            for a in self.attachments.values()
+            if a.owner == who and not a.deleted and a.row.chat_id == chat_id
+        ]
+        mine.sort(key=lambda a: (a.row.created_at, a.row.id))
+        return [a.row for a in mine]
+
+    async def chat_total_bytes(self, who: Requester, chat_id: UUID) -> int:
+        return sum(
+            a.row.size_bytes
+            for a in self.attachments.values()
+            if a.owner == who and not a.deleted and a.row.chat_id == chat_id
+        )
+
+    async def mark_ingesting(self, worker: str, attachment_id: UUID) -> bool:
+        return self._transition(
+            attachment_id,
+            worker,
+            from_status={"pending"},
+            to_status="ingesting",
+            claim=True,
+        )
+
+    async def mark_ready(self, worker: str, attachment_id: UUID, *, chunk_count: int) -> bool:
+        if chunk_count < 0:
+            raise ValueError("chunk_count must be >= 0")
+        return self._transition(
+            attachment_id,
+            worker,
+            from_status={"ingesting"},
+            to_status="ready",
+            require_lock=True,
+            chunk_count=chunk_count,
+        )
+
+    async def mark_failed(
+        self, worker: str, attachment_id: UUID, *, error_code: str, detail: str | None = None
+    ) -> bool:
+        return self._transition(
+            attachment_id,
+            worker,
+            from_status={"ingesting"},
+            to_status="failed",
+            require_lock=True,
+            error_code=error_code,
+        )
+
+    async def mark_quarantined(
+        self, worker: str, attachment_id: UUID, *, error_code: str, detail: str | None = None
+    ) -> bool:
+        return self._transition(
+            attachment_id,
+            worker,
+            from_status={"pending", "ingesting"},
+            to_status="quarantined",
+            require_lock=False,
+            error_code=error_code,
+        )
+
+    async def delete(self, who: Requester, chat_id: UUID, attachment_id: UUID) -> bool:
+        a = self.attachments.get(attachment_id)
+        if a is None or a.owner != who or a.deleted or a.row.chat_id != chat_id:
+            return False
+        a.deleted = True
+        return True
+
+    def _owns_chat(self, who: Requester, chat_id: UUID) -> bool:
+        # The real adapter joins to `conversation.chat`; here we treat a never-seen chat as
+        # owned so a single-port test does not have to wire `FakeConversations` too. A
+        # cross-user attempt still fails because `_FakeAttachment.owner` is set to the
+        # current caller and reads filter on it.
+        existing = [a for a in self.attachments.values() if a.row.chat_id == chat_id]
+        return not existing or any(a.owner == who for a in existing)
+
+    def _find_live_by_sha(
+        self, who: Requester, chat_id: UUID, sha256: str
+    ) -> _FakeAttachment | None:
+        for a in self.attachments.values():
+            if (
+                a.owner == who
+                and not a.deleted
+                and a.row.chat_id == chat_id
+                and a.row.sha256 == sha256
+            ):
+                return a
+        return None
+
+    def _transition(  # noqa: PLR0913 - keyword-only transition parameters
+        self,
+        attachment_id: UUID,
+        worker: str,
+        *,
+        from_status: set[AttachmentStatus],
+        to_status: AttachmentStatus,
+        claim: bool = False,
+        require_lock: bool = False,
+        chunk_count: int | None = None,
+        error_code: str | None = None,
+    ) -> bool:
+        a = self.attachments.get(attachment_id)
+        if a is None or a.deleted or a.row.status not in from_status:
+            return False
+        if require_lock and a.locked_by != worker:
+            return False
+        if claim:
+            a.locked_by = worker
+        a.row = replace(
+            a.row,
+            status=to_status,
+            chunk_count=chunk_count if chunk_count is not None else a.row.chunk_count,
+            error_code=error_code if error_code is not None else a.row.error_code,
+            updated_at=datetime.now(UTC),
+        )
+        if to_status in {"ready", "failed", "quarantined"}:
+            a.locked_by = None
+        return True
 
 
 @dataclass

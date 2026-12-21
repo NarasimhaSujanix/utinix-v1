@@ -607,6 +607,136 @@ def check_new_job(job: NewIngestionJob) -> None:
         raise ValueError("max_attempts must be 1 to 20")
 
 
+# Chat-attached documents: per-chat, per-user docs for ADR 0023. Admin-curated collections
+# (through CollectionRef / IngestionQueue above) stay the source of shared policy content;
+# attachments here live only in the one chat and only for its owner (I-5).
+
+AttachmentKind = Literal["pdf", "docx", "txt", "json"]
+AttachmentStatus = Literal["pending", "ingesting", "ready", "failed", "quarantined"]
+
+ATTACHMENT_MIME: Mapping[AttachmentKind, str] = {
+    "pdf": "application/pdf",
+    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "txt": "text/plain",
+    "json": "application/json",
+}
+
+MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024  # 20 MiB per file; the API enforces this at upload
+MAX_CHAT_ATTACHMENT_BYTES = 50 * 1024 * 1024  # 50 MiB per chat across all attachments
+
+
+@dataclass(frozen=True, slots=True)
+class NewAttachment:
+    """A file the API has accepted and stored (object bytes already in `ObjectStore`), but
+    Lens has not yet ingested. The API writes this; Lens advances the row after extraction."""
+
+    chat_id: UUID
+    filename: MaskedText  # masked at ingress (I-6); only masked titles reach storage (I-1)
+    kind: AttachmentKind
+    mime: str
+    size_bytes: int
+    sha256: str  # hex digest of the stored bytes; also the idempotency key within one chat
+    object_id: UUID  # points at `storage.stored_object`
+
+
+@dataclass(frozen=True, slots=True)
+class StoredAttachment:
+    """One row of `conversation.attachment`, as a reader sees it."""
+
+    id: UUID
+    chat_id: UUID
+    filename: MaskedText
+    kind: AttachmentKind
+    mime: str
+    size_bytes: int
+    sha256: str
+    object_id: UUID
+    status: AttachmentStatus
+    chunk_count: int | None  # set when `status == "ready"`
+    error_code: str | None  # set when `status in {"failed", "quarantined"}`
+    created_at: datetime
+    updated_at: datetime
+
+
+class AttachmentRepository(Protocol):
+    """Per-chat attachment rows (CH-attach, ADR 0023).
+
+    The API (`utinix_api`) creates and reads rows; the Lens worker (`utinix_worker`) advances
+    the status. Unknown or other people's rows behave as missing: `None`, `[]` or `False`
+    (I-5, fail closed).
+
+    Idempotency is per chat and per sha256: re-uploading the same bytes into the same chat
+    returns the existing row rather than creating a new one, so a dropped network retry does
+    not double-ingest a 20 MiB PDF.
+    """
+
+    async def create(self, who: Requester, new: NewAttachment) -> StoredAttachment:
+        """Insert a `pending` row, or return the existing row with the same `(chat_id, sha256)`.
+
+        Raises `LookupError` when the chat is not this user's: the API maps that to 404
+        exactly like every other chat read, so cross-user existence is not revealed."""
+        ...
+
+    async def get(
+        self, who: Requester, chat_id: UUID, attachment_id: UUID
+    ) -> StoredAttachment | None: ...
+
+    async def list_for_chat(self, who: Requester, chat_id: UUID) -> list[StoredAttachment]:
+        """Attachments in `(created_at, id)` order. Deleted chats return `[]`."""
+        ...
+
+    async def chat_total_bytes(self, who: Requester, chat_id: UUID) -> int:
+        """Sum of `size_bytes` across non-deleted attachments. The API uses this to enforce
+        `MAX_CHAT_ATTACHMENT_BYTES` before accepting the next upload."""
+        ...
+
+    async def mark_ingesting(self, worker: str, attachment_id: UUID) -> bool:
+        """`pending` → `ingesting` for the worker that claims it. False: not `pending` any
+        more (another worker got it, or the row was deleted)."""
+        ...
+
+    async def mark_ready(self, worker: str, attachment_id: UUID, *, chunk_count: int) -> bool:
+        """`ingesting` → `ready` and records how many chunks landed. False: the claim was
+        lost (reaped or already finished)."""
+        ...
+
+    async def mark_failed(
+        self, worker: str, attachment_id: UUID, *, error_code: str, detail: str | None = None
+    ) -> bool:
+        """`ingesting` → `failed`. `detail` is codes-only (no prose, I-1)."""
+        ...
+
+    async def mark_quarantined(
+        self, worker: str, attachment_id: UUID, *, error_code: str, detail: str | None = None
+    ) -> bool:
+        """`pending` or `ingesting` → `quarantined`. Shield's upload scan is the usual caller.
+        Quarantined rows stay visible to the owner (so they can see what was refused) but
+        never feed retrieval."""
+        ...
+
+    async def delete(self, who: Requester, chat_id: UUID, attachment_id: UUID) -> bool:
+        """Owner-delete. Cascades to the attachment's chunks (step 2's Postgres schema) and
+        to the object-store row (lifecycle job). False: not this user's row."""
+        ...
+
+
+def check_new_attachment(new: NewAttachment) -> None:
+    """Shared by the Postgres repository and its fake, so both refuse the same input."""
+    require_masked(new.filename, "attachment filename")
+    if new.kind not in ATTACHMENT_MIME:
+        raise ValueError(f"kind must be one of {sorted(ATTACHMENT_MIME)}")
+    if new.mime != ATTACHMENT_MIME[new.kind]:
+        # The API and the fake agree on the kind→MIME map, so a mismatch can only come from
+        # a misconfigured caller; fail closed rather than silently correct it.
+        raise ValueError(f"mime {new.mime!r} does not match kind {new.kind!r}")
+    if not MIME.fullmatch(new.mime):
+        raise ValueError("mime does not match the storage regex")
+    if not SHA256.fullmatch(new.sha256):
+        raise ValueError("sha256 must be a sha256 hex digest")
+    if not 0 < new.size_bytes <= MAX_ATTACHMENT_BYTES:
+        raise ValueError(f"size_bytes must be in (0, {MAX_ATTACHMENT_BYTES}]")
+
+
 # Sessions for Keystone: the server side of the BFF cookie (migration 0014).
 
 

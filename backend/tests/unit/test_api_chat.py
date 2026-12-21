@@ -18,7 +18,15 @@ import yaml
 from utinix.api.app import create_app
 from utinix.api.chat import _frames  # pyright: ignore[reportPrivateUsage] - test the guard
 from utinix.api.dev_identity import Principal, dev_principal_from_env
-from utinix.api.wiring import ChatServices, ManifestSources, Source, UtcClock, as_of_time
+from utinix.api.wiring import (
+    IST,
+    ChatServices,
+    InvalidAsOf,
+    ManifestSources,
+    Source,
+    UtcClock,
+    as_of_time,
+)
 from utinix.conduit.fakes import FakeGateway
 from utinix.contracts.text import MaskedText
 from utinix.cortex import ModelTimeout, ModelUnavailable, Vector
@@ -500,9 +508,52 @@ async def test_reranker_timeout_mid_stream_emits_error_then_completed() -> None:
     assert got[-1]["outcome"] == "refused"
 
 
-def test_as_of_reads_dates_as_the_end_of_that_day() -> None:
-    assert as_of_time("2024-03-31", UtcClock()) == datetime(2024, 3, 31, 23, 59, 59, 999999, UTC)
-    assert as_of_time("garbage", UtcClock()).tzinfo is not None
+async def test_invalid_as_of_refuses_rather_than_answering_as_of_now() -> None:
+    """#79: a lane that names a nonexistent day (Feb 30) refuses with ``as_of_invalid``.
+
+    Before, the bad date silently became ``clock.now()`` and the user got an answer as of
+    the wrong moment with no sign of the mismatch.
+    """
+    lane_with_bad_date = json.dumps({"lane": "policy", "as_of": "2026-02-30"})
+    chat = await services(lane_with_bad_date, answer())
+    response = await post(chat, {"content": QUESTION})
+    assert response.status_code == 200
+    got = events(response)
+    assert [e["type"] for e in got] == [
+        "message.started",
+        "error",
+        "message.completed",
+    ]
+    assert got[1]["code"] == "as_of_invalid"
+    assert got[-1]["outcome"] == "refused"
+    assert got[-1]["refusal_type"] == "not_found"
+
+
+def test_as_of_reads_dates_as_end_of_day_in_ist() -> None:
+    """#79: a bare date is read as end of day in Asia/Kolkata, not UTC.
+
+    A rule whose ``effective_from`` is 2026-04-01 00:00 IST must be excluded by "as of
+    2026-03-31": the moment returned here must precede it. Before the fix, ``time.max`` in
+    UTC was 05:29:59.999999 IST on 1 April — after the rule had already taken effect.
+    """
+    moment = as_of_time("2026-03-31", UtcClock())
+    assert moment == datetime(2026, 3, 31, 23, 59, 59, 999999, tzinfo=IST)
+    rule_start = datetime(2026, 4, 1, 0, 0, tzinfo=IST)
+    assert moment < rule_start
+
+
+def test_as_of_rejects_calendar_invalid_dates() -> None:
+    """#79: ``2026-02-30`` passes the regex but has no day; refuse rather than drift to now."""
+    with pytest.raises(InvalidAsOf):
+        as_of_time("2026-02-30", UtcClock())
+    with pytest.raises(InvalidAsOf):
+        as_of_time("garbage", UtcClock())
+
+
+def test_as_of_treats_a_naive_datetime_as_ist() -> None:
+    """#79: a naive full datetime is read as IST — the utility's working zone."""
+    moment = as_of_time("2026-04-01T09:30:00", UtcClock())
+    assert moment == datetime(2026, 4, 1, 9, 30, tzinfo=IST)
 
 
 async def test_manifest_sources_fail_closed(tmp_path: Path) -> None:

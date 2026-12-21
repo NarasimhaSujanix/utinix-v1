@@ -30,6 +30,7 @@ from datetime import UTC, date, datetime, time
 from pathlib import Path
 from typing import Final, Literal, Protocol
 from uuid import UUID, uuid5
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
@@ -213,17 +214,44 @@ class _LaneReply(BaseModel):
     as_of: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
 
 
+IST: Final = ZoneInfo("Asia/Kolkata")
+
+
+class InvalidAsOf(ValueError):
+    """``as_of`` named a day the calendar does not have (e.g. 2026-02-30) (#79).
+
+    ``VaultRetriever`` turns this into a ``PortFailure`` so the FSM refuses the answer with
+    one ``error`` event rather than falling back to ``clock.now()`` and silently answering as
+    of a different moment than the one the caller asked about.
+    """
+
+
 def as_of_time(value: str | None, clock: Clock) -> datetime:
-    """Weave passes ``as_of`` as text; Vault needs an aware datetime. A bare date means its end."""
+    """Weave passes ``as_of`` as text; Vault needs an aware datetime (#79).
+
+    ``YYYY-MM-DD`` is read as the end of that day in Asia/Kolkata, so "as of 31 March"
+    returns rules in force at 23:59:59.999999 IST on 31 March and excludes a rule whose
+    ``effective_from`` is 1 April 00:00 IST. A full ISO datetime is used as given; a naive
+    one is read as IST, since the utility and its users work in that zone and UTC midnight
+    is 05:30 IST — a 5½-hour drift we must not bake in.
+
+    A date the regex accepts but the calendar does not (``2026-02-30``) raises
+    ``InvalidAsOf`` instead of falling back to ``clock.now()``: silently "now" would answer
+    a different question than the one the caller asked.
+    """
     if value is None:
         return clock.now()
+    if len(value) == 10:  # YYYY-MM-DD
+        try:
+            day = date.fromisoformat(value)
+        except ValueError as exc:
+            raise InvalidAsOf(value) from exc
+        return datetime.combine(day, time.max, tzinfo=IST)
     try:
         parsed = datetime.fromisoformat(value)
-    except ValueError:
-        return clock.now()
-    if len(value) == 10:  # YYYY-MM-DD: the rules in force at the end of that day
-        parsed = datetime.combine(date.fromisoformat(value), time.max)
-    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+    except ValueError as exc:
+        raise InvalidAsOf(value) from exc
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=IST)
 
 
 @dataclass
@@ -252,12 +280,21 @@ class VaultRetriever:
         if not groups:
             return []
         try:
+            moment = as_of_time(as_of, self.clock)
+        except InvalidAsOf as exc:
+            # A classifier that emits a date the calendar does not have (2026-02-30) must not
+            # answer as of "now" instead: refusing is honest about the mismatch (#79).
+            raise PortFailure(
+                code="as_of_invalid",
+                refusal_type=RefusalType.NOT_FOUND,
+            ) from exc
+        try:
             [vector] = await self.embedder.embed([query], kind="query")
             hits = await self.retrieval.retrieve(
                 RetrievalScope(org_id=self.org_id, groups=groups),
                 query,
                 vector,
-                as_of_time(as_of, self.clock),
+                moment,
                 k=min(limit, RETRIEVE_K),
             )
             if not hits:

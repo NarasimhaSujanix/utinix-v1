@@ -28,6 +28,7 @@ from datetime import UTC, date, datetime, time
 from pathlib import Path
 from typing import Final
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from utinix.cortex.ports import EmbedderPort
 from utinix.lens.api import (
@@ -56,6 +57,8 @@ from utinix.vault.ports import (
 )
 
 _log = logging.getLogger("utinix.api.lens")
+
+IST: Final = ZoneInfo("Asia/Kolkata")
 
 UNTITLED: Final = "Untitled document"
 _TITLE_MAX: Final = 300
@@ -302,9 +305,15 @@ class VaultChunkStore:
         self._clock = clock
 
     def _start(self, effective_from: date | None) -> datetime:
+        """When the published version becomes the one in force (#79).
+
+        A bare ``effective_from`` date names the day the rule takes effect in Asia/Kolkata,
+        not UTC: 1 April means 00:00 IST on 1 April, not 00:00 UTC (which is 05:30 IST). An
+        unset date falls back to ``now``: the write happens at that moment.
+        """
         if effective_from is None:
             return self._clock()
-        return datetime.combine(effective_from, time(0), tzinfo=UTC)
+        return datetime.combine(effective_from, time.min, tzinfo=IST)
 
     async def write(
         self,

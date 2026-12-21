@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
@@ -14,7 +14,10 @@ import pytest
 
 from utinix.api.app import create_app
 from utinix.api.lens_adapters import (
+    IST,
+    Publications,
     UnknownCollection,
+    VaultChunkStore,
     VaultJobStore,
     build_api_deps,
     build_worker_deps,
@@ -267,3 +270,23 @@ async def test_the_api_process_refuses_to_ingest(world: World) -> None:
     deps = build_api_deps(world.queue, world.intake)
     with pytest.raises(RuntimeError, match="worker"):
         await deps.embedder.embed(["x"])
+
+
+def test_effective_from_is_start_of_day_ist_not_utc(world: World) -> None:
+    """#79: a bare ``effective_from`` date names 00:00 in Asia/Kolkata, not in UTC.
+
+    A rule stamped "effective 1 April" takes force at 00:00 IST on 1 April. Before the fix,
+    the store wrote 2026-04-01T00:00:00+00:00 — 05:30 IST on 1 April, 5½ hours late — so a
+    query "as of 31 March 23:59 IST" that should miss the rule returned it.
+    """
+    store = VaultChunkStore(
+        world.chunks,
+        world.intake,
+        ORG,
+        publications=Publications(),
+    )
+    start = store._start(date(2026, 4, 1))  # pyright: ignore[reportPrivateUsage]
+    assert start == datetime(2026, 4, 1, 0, 0, tzinfo=IST)
+    offset = start.utcoffset()
+    assert offset is not None
+    assert offset == timedelta(hours=5, minutes=30)

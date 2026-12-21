@@ -778,3 +778,51 @@ class ConnectionStore(Protocol):
     async def revoke(self, caller: Caller, connection_id: UUID) -> bool:
         """Wipe both tokens and move the epoch forward. False: not visible or already revoked."""
         ...
+
+
+# --- connector tool policy (#268) -------------------------------------------------------------
+
+ToolPolicy = Literal["always", "ask", "blocked", "blockedByAdmin"]
+PersonalToolPolicy = Literal["always", "ask", "blocked"]
+TOOL_KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}$")
+
+
+class ToolPolicyStore(Protocol):
+    """Per-tool policy for connector tools in `integration.tool_policy` (migration 0018).
+
+    Two layers: each person's own setting (`always`, `ask`, `blocked`) and an org-wide
+    `blockedByAdmin` that platform and security admins set and nobody can override. Reads
+    return the *effective* policy for the caller; Conduit's gate denies on None (fail closed).
+    Visibility follows the table's RLS: a person sees only their own settings and the org's
+    blocks; a worker (no user) sees only the org's blocks.
+    """
+
+    async def policy(self, caller: Caller, connector_id: UUID, tool: str) -> ToolPolicy | None:
+        """`blockedByAdmin` when the connector is switched off or the org blocked the tool;
+        else the caller's own setting; None when nothing is set or the connector is not
+        visible in the caller's organisation."""
+        ...
+
+    async def policies(self, caller: Caller, connector_id: UUID) -> dict[str, ToolPolicy]:
+        """The effective policy of every tool that has a setting, for the connector screen."""
+        ...
+
+    async def set_policy(
+        self, caller: Caller, connector_id: UUID, tool: str, policy: PersonalToolPolicy
+    ) -> None:
+        """The caller's own setting. ValueError for a bad tool key or an unknown or switched
+        off connector; PermissionError for a worker (no person to set it for)."""
+        ...
+
+    async def clear_policy(self, caller: Caller, connector_id: UUID, tool: str) -> bool:
+        """Remove the caller's own setting. False when there was none."""
+        ...
+
+    async def block_for_org(self, caller: Caller, connector_id: UUID, tool: str) -> None:
+        """Platform and security admins: block the tool for everyone (idempotent).
+        PermissionError for anyone else; ValueError as for `set_policy`."""
+        ...
+
+    async def unblock_for_org(self, caller: Caller, connector_id: UUID, tool: str) -> bool:
+        """Platform and security admins: lift an org-wide block. False when there was none."""
+        ...

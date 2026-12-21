@@ -13,7 +13,7 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
-from typing import Literal
+from typing import Literal, cast
 from uuid import UUID
 
 from utinix.contracts.text import MaskedText
@@ -24,6 +24,7 @@ from utinix.vault.ports import (
     RRF_K,
     SCAN_ENGINE,
     SHA256,
+    TOOL_KEY,
     AssistantReply,
     AuditEvent,
     BlockReason,
@@ -44,6 +45,7 @@ from utinix.vault.ports import (
     OAuthTokens,
     ObjectOwner,
     ObjectUsage,
+    PersonalToolPolicy,
     PrivacyClass,
     Requester,
     RetrievalScope,
@@ -53,6 +55,7 @@ from utinix.vault.ports import (
     SignIn,
     StoredMessage,
     ToolCall,
+    ToolPolicy,
     check_new_job,
     require_aware,
     require_masked,
@@ -789,3 +792,91 @@ class FakeConnectionStore:
         row.tokens = None
         row.info = replace(row.info, status="revoked", token_epoch=row.info.token_epoch + 1)
         return True
+
+
+@dataclass
+class FakeToolPolicyStore:
+    """`ToolPolicyStore` in memory, with migration 0018's rules: a person sees and sets only
+    their own settings; platform and security admins block a tool for the whole org; a worker
+    sees the org's blocks only. Connectors are registered with `add_connector`."""
+
+    connectors: dict[UUID, tuple[UUID, bool]] = field(default_factory=lambda: {})  # org, enabled
+    # (org, connector, tool, owner or None for an org-wide block) -> policy
+    rows: dict[tuple[UUID, UUID, str, UUID | None], ToolPolicy] = field(default_factory=lambda: {})
+
+    def add_connector(self, org_id: UUID, connector_id: UUID, *, enabled: bool = True) -> None:
+        self.connectors[connector_id] = (org_id, enabled)
+
+    def _enabled(self, caller: Caller, connector_id: UUID) -> bool | None:
+        found = self.connectors.get(connector_id)
+        return found[1] if found is not None and found[0] == caller.org_id else None
+
+    def _visible(self, caller: Caller, connector_id: UUID) -> dict[str, tuple[bool, str | None]]:
+        """tool -> (org block, own setting), as RLS shows them to the caller."""
+        seen: dict[str, tuple[bool, str | None]] = {}
+        for (org, connector, tool, owner), value in self.rows.items():
+            if org != caller.org_id or connector != connector_id:
+                continue
+            block, mine = seen.get(tool, (False, None))
+            if owner is None:
+                seen[tool] = (True, mine)
+            elif owner == caller.user_id:
+                seen[tool] = (block, value)
+        return seen
+
+    async def policy(self, caller: Caller, connector_id: UUID, tool: str) -> ToolPolicy | None:
+        enabled = self._enabled(caller, connector_id)
+        if enabled is None or not TOOL_KEY.fullmatch(tool):
+            return None
+        block, mine = self._visible(caller, connector_id).get(tool, (False, None))
+        return tool_effective(enabled, block, mine)
+
+    async def policies(self, caller: Caller, connector_id: UUID) -> dict[str, ToolPolicy]:
+        enabled = self._enabled(caller, connector_id)
+        if enabled is None:
+            return {}
+        result: dict[str, ToolPolicy] = {}
+        for tool, (block, mine) in sorted(self._visible(caller, connector_id).items()):
+            value = tool_effective(enabled, block, mine)
+            if value is not None:
+                result[tool] = value
+        return result
+
+    async def set_policy(
+        self, caller: Caller, connector_id: UUID, tool: str, policy: PersonalToolPolicy
+    ) -> None:
+        if not TOOL_KEY.fullmatch(tool):
+            raise ValueError("bad tool key")
+        if policy not in ("always", "ask", "blocked"):
+            raise ValueError("a person's policy is always, ask or blocked")
+        if caller.user_id is None:
+            raise PermissionError("a worker has no own tool settings")
+        if not self._enabled(caller, connector_id):
+            raise ValueError("no such enabled connector in this organisation")
+        self.rows[(caller.org_id, connector_id, tool, caller.user_id)] = policy
+
+    async def clear_policy(self, caller: Caller, connector_id: UUID, tool: str) -> bool:
+        if caller.user_id is None:
+            return False
+        return self.rows.pop((caller.org_id, connector_id, tool, caller.user_id), None) is not None
+
+    async def block_for_org(self, caller: Caller, connector_id: UUID, tool: str) -> None:
+        if not TOOL_KEY.fullmatch(tool):
+            raise ValueError("bad tool key")
+        if caller.user_id is None or not caller.roles & ADMINS:
+            raise PermissionError("only platform and security admins block tools for everyone")
+        if self._enabled(caller, connector_id) is None:
+            raise ValueError("no such connector in this organisation")
+        self.rows[(caller.org_id, connector_id, tool, None)] = "blockedByAdmin"
+
+    async def unblock_for_org(self, caller: Caller, connector_id: UUID, tool: str) -> bool:
+        if caller.user_id is None or not caller.roles & ADMINS:
+            raise PermissionError("only platform and security admins block tools for everyone")
+        return self.rows.pop((caller.org_id, connector_id, tool, None), None) is not None
+
+
+def tool_effective(enabled: bool, org_block: bool, mine: str | None) -> ToolPolicy | None:
+    """Admin precedence, then the person's own setting; None when nothing is set (#268)."""
+    if not enabled or org_block:
+        return "blockedByAdmin"
+    return cast("ToolPolicy | None", mine)

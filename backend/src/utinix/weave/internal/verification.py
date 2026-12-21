@@ -5,6 +5,7 @@ This code is pure: no I/O, no logging, no network, no database.
 
 from __future__ import annotations
 
+import re
 import unicodedata
 from collections.abc import Sequence
 
@@ -19,43 +20,90 @@ from utinix.weave.api import (
 
 OUT_OF_SCOPE_LANES = frozenset({"out_of_scope", "chit_chat"})
 
-_BOM = "﻿"
 _QUOTE_MAP = str.maketrans(
     {
-        "“": '"',  # LEFT DOUBLE QUOTATION MARK
-        "”": '"',  # RIGHT DOUBLE QUOTATION MARK
-        "„": '"',  # DOUBLE LOW-9
-        "‘": "'",  # LEFT SINGLE QUOTATION MARK
-        "’": "'",  # RIGHT SINGLE QUOTATION MARK
-        "‚": "'",  # SINGLE LOW-9
+        "“": '"',
+        "”": '"',
+        "„": '"',
+        "‘": "'",
+        "’": "'",
+        "‚": "'",
     }
 )
 _DASH_MAP = str.maketrans(
     {
-        "–": "-",  # EN DASH
-        "—": "-",  # EM DASH
-        "−": "-",  # MINUS SIGN
+        "–": "-",
+        "—": "-",
+        "−": "-",
     }
 )
+# Markdown emphasis and table pipes a chunker leaves in the body; the verifier strips them
+# so the model's quote of the running sentence matches the chunk (#77).
+_MARKDOWN_MAP = str.maketrans({"*": "", "_": "", "|": " ", "~": ""})
+# Markers that start a list item on a line. Stripped per-line before the whitespace collapse.
+_LIST_MARKER_RE = re.compile(r"^\s*(?:[-*+]|\d+\.)\s+")
+# Devanagari danda (॥, ।) is a sentence terminator; policy quotes often paraphrase it as ``.``.
+_DANDA_MAP = str.maketrans({"\u0964": ".", "\u0965": "."})
+# Characters the verifier removes before matching: zero-width joiners (ZWJ, ZWNJ, ZWSP), the
+# soft hyphen, and any other Unicode format control the font or PDF extractor inserted.
+_FORMAT_STRIP = frozenset({"\u200b", "\u200c", "\u200d", "\u200e", "\u200f", "\ufeff", "\u00ad"})
+# Trailing punctuation the model adds (or that the chunker left on the sentence end). Stripped
+# from the model's quote so "The fixed charge is Rs 30 per kW." matches "…Rs 30 per kW" in a
+# chunk that joined it to the next line.
+_TRAILING_PUNCT = ".,;:!?।॥"
+
+
+def _is_stripped_control(ch: str) -> bool:
+    """ZWJ/ZWNJ/soft-hyphen and other `Cf` marks neither reader shows."""
+    return ch in _FORMAT_STRIP or unicodedata.category(ch) == "Cf"
+
+
+def fold_char(ch: str) -> str:
+    """Per-character normalisation, callable one char at a time (used by ``original_span``).
+
+    Applies NFKC, fold tables, danda and markdown strip — but not list markers, whitespace
+    collapse, trailing-punct strip or casefold. Ligatures like ``ﬁ`` may expand to more than
+    one character; callers must handle that. Returns ``""`` for a format control or a
+    markdown character that disappears.
+    """
+    if _is_stripped_control(ch):
+        return ""
+    out = unicodedata.normalize("NFKC", ch)
+    out = out.translate(_MARKDOWN_MAP)
+    out = out.translate(_QUOTE_MAP).translate(_DASH_MAP).translate(_DANDA_MAP)
+    return out
 
 
 def normalize_for_verify(s: str) -> str:
-    """Normalize a string so verifier substring matching is stable.
+    """Normalize a string so verifier substring matching is stable (#77).
 
-    Four passes (case preserved — policy quotes depend on it):
-    1. Unicode NFC normalization (composes accents; strips BOM).
-    2. Curly quote fold to ASCII ``"`` and ``'``.
-    3. Dash fold (en-dash, em-dash, minus) to ASCII hyphen.
-    4. Collapse any ``\\s+`` run to a single space; strip ends.
+    Nine passes, in this order:
 
-    The verifier applies this to BOTH the stored chunk text and the
-    model's quote, then checks substring. This closes the 20%-false-refusal
-    gap the previous attempt bled on without allowing semantic paraphrase.
+    1. Unicode NFKC normalization (composes accents and folds ligatures such as ``ﬁ`` → ``fi``).
+    2. Remove zero-width joiners (ZWJ, ZWNJ, ZWSP), the soft hyphen and other `Cf` format
+       controls — none are shown to the reader on either side, but they break substring
+       matching without warning.
+    3. Strip markdown emphasis (``**``, ``_``, ``~``) and table pipes, and the list marker
+       at the start of each line, so a chunker that left formatting in the body does not
+       stop a correct quote from matching.
+    4. Curly quote fold to ASCII ``"`` and ``'``.
+    5. Dash fold (en-dash, em-dash, minus) to ASCII hyphen.
+    6. Fold Devanagari danda ``।`` and double danda ``॥`` to ``.``.
+    7. Collapse any ``\\s+`` run to a single space, strip ends.
+    8. Strip trailing punctuation (``.,;:!?।॥``) so the model's "sentence." matches the
+       chunk's "sentence" even when the chunker left it joined to the next line.
+    9. Casefold — policy quotes compare without regard to case, since a mid-sentence quote
+       often capitalises its first letter and the chunk's running text does not.
+
+    Called on both the stored chunk text and the model's quote before substring comparison.
     """
-    out = unicodedata.normalize("NFC", s).replace(_BOM, "")
-    out = out.translate(_QUOTE_MAP).translate(_DASH_MAP)
-    out = " ".join(out.split())
-    return out
+    out = unicodedata.normalize("NFKC", s)
+    out = "".join(ch for ch in out if not _is_stripped_control(ch))
+    lines = [_LIST_MARKER_RE.sub("", line) for line in out.splitlines()]
+    out = "\n".join(lines).translate(_MARKDOWN_MAP)
+    out = out.translate(_QUOTE_MAP).translate(_DASH_MAP).translate(_DANDA_MAP)
+    out = " ".join(out.split()).strip(_TRAILING_PUNCT).strip()
+    return out.casefold()
 
 
 def verify_citations(

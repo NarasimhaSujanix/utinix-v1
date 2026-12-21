@@ -24,6 +24,7 @@ import hashlib
 import hmac
 import logging
 import os
+import re
 from collections.abc import AsyncIterator, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time
@@ -359,7 +360,8 @@ _HINTS = {
     "parse_failed": "Your last reply was not valid JSON for the schema.",
     "verify_failed": (
         "A quote in your last reply was not copied exactly from its source. Copy each quote "
-        "exactly, with no '...'; drop a quote rather than refuse if another supports the answer."
+        "exactly, with no '...'; keep quotes in the source's own language; drop a quote "
+        "rather than refuse if another supports the answer."
     ),
     "refs_quotes_mismatch": "Give exactly one ref for each quote.",
     # #76: the model declared the right language code but wrote the answer body in another
@@ -370,6 +372,26 @@ _HINTS = {
         "but keep them in their original language in ``quotes``."
     ),
 }
+# #77: a verify-failed hint can name the failing refs. "verify_failed:[1, 2]" tells the
+# model which quotes to redo; the base verify_failed guidance still applies.
+_VERIFY_FAILED_WITH_REFS = re.compile(r"^verify_failed:(\[[^\]]+\])$")
+
+
+def _hint_message(hint: str | None) -> str | None:
+    """Expand ``hint`` to the sentence to append to the user turn; ``None`` to append nothing."""
+    if hint is None:
+        return None
+    if hint in _HINTS:
+        return _HINTS[hint]
+    match = _VERIFY_FAILED_WITH_REFS.match(hint)
+    if match is not None:
+        refs = match.group(1)
+        return (
+            f"Quotes {refs} in your last reply did not match their source after normalisation. "
+            f"Copy each exactly from its source (keep the source's language and script); "
+            f"drop an invalid quote rather than refuse if another supports the answer."
+        )
+    return None
 
 
 def _answer_schema(labels: Sequence[str], language: str) -> OutputSchema:
@@ -568,8 +590,9 @@ class GatewayGenerator:
             f"[S{i}] {chunk.title}\n{chunk.text}" for i, chunk in enumerate(evidence, start=1)
         )
         question = query if as_of is None else f"{query}\n(As of {as_of}.)"
-        if regenerate_hint in _HINTS:
-            question += f"\n\n{_HINTS[regenerate_hint]}"
+        hint_message = _hint_message(regenerate_hint)
+        if hint_message is not None:
+            question += f"\n\n{hint_message}"
         # Prior turns sit between the system block and the current question, so the model
         # treats them as the conversation so far. Text is already masked at ingress (I-6).
         prior = [Message(turn.role, turn.text) for turn in history]

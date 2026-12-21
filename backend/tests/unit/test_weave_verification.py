@@ -157,3 +157,83 @@ def test_decide_answer_answers_only_with_verified_citation() -> None:
 
     assert decision.outcome == "answered"
     assert decision.refusal_type is None
+
+
+# -------------------------------------------------- #77: broader normalisation of the verifier
+
+
+def test_verify_citations_folds_zwj_zwnj_and_soft_hyphen() -> None:
+    """Zero-width joiners and soft hyphens inside either side must not fail the verify."""
+    chunk = [_chunk(text="The fixed charge is Rs 30 per kW.")]
+    with_zwj = [
+        Citation(ref=1, chunk_id="c1", quote="The fi\u200dxed char\u200cge is Rs 30 per kW")
+    ]
+    with_shy = [Citation(ref=1, chunk_id="c1", quote="The fixed charge is Rs\u00ad 30 per kW")]
+    assert verify_citations(with_zwj, chunk).ok
+    assert verify_citations(with_shy, chunk).ok
+
+
+def test_verify_citations_folds_nfkc_ligatures() -> None:
+    """``ﬁ`` ligatures from PDF extraction must match the model's ``fi``."""
+    chunk = "The \ufb01xed charge is Rs 30 per kW."  # 'ﬁ' ligature
+    quote = "The fixed charge is Rs 30 per kW"
+    assert verify_citations([Citation(ref=1, chunk_id="c1", quote=quote)], [_chunk(text=chunk)]).ok
+
+
+def test_verify_citations_strips_markdown_emphasis_from_chunk_body() -> None:
+    """A chunker that left bold/italic markers in the body must not refuse a correct quote."""
+    chunk = "The **fixed charge** is _Rs 30_ per kW."
+    quote = "The fixed charge is Rs 30 per kW"
+    assert verify_citations([Citation(ref=1, chunk_id="c1", quote=quote)], [_chunk(text=chunk)]).ok
+
+
+def test_verify_citations_folds_danda_to_period() -> None:
+    """Devanagari danda (``।``) is matched by a model that uses ``.`` and vice versa."""
+    chunk_with_danda = "मीटर छेड़छाड़ पर तीन गुना शुल्क लगाया जाता है।"
+    quote_with_period = "मीटर छेड़छाड़ पर तीन गुना शुल्क लगाया जाता है."
+    assert verify_citations(
+        [Citation(ref=1, chunk_id="c1", quote=quote_with_period)],
+        [_chunk(text=chunk_with_danda)],
+    ).ok
+
+
+def test_verify_citations_strips_trailing_punctuation_on_the_quote() -> None:
+    """The model's trailing period must not break a match against a chunk that joined on."""
+    chunk = "The fixed charge is Rs 30 per kW for domestic category"
+    quote_with_period = "The fixed charge is Rs 30 per kW."
+    assert verify_citations(
+        [Citation(ref=1, chunk_id="c1", quote=quote_with_period)],
+        [_chunk(text=chunk)],
+    ).ok
+
+
+def test_verify_citations_folds_case_on_the_first_letter_of_the_quote() -> None:
+    """A quote from mid-sentence often capitalises; the chunk's running text does not."""
+    chunk = "Clause 4.2: the fixed charge is Rs 30 per kW."
+    quote_capitalised = "The fixed charge is Rs 30 per kW"
+    assert verify_citations(
+        [Citation(ref=1, chunk_id="c1", quote=quote_capitalised)],
+        [_chunk(text=chunk)],
+    ).ok
+
+
+def test_verify_citations_strips_list_markers_at_line_start() -> None:
+    """Bullet/number list markers on the chunk's line must not fail a quote that drops them."""
+    chunk = "- The fixed charge is Rs 30 per kW.\n- The variable charge is per unit."
+    quote = "The fixed charge is Rs 30 per kW"
+    assert verify_citations([Citation(ref=1, chunk_id="c1", quote=quote)], [_chunk(text=chunk)]).ok
+
+
+def test_verify_citations_reports_invalid_refs_for_mixed_valid_and_invalid() -> None:
+    """``verify_citations`` reports WHICH refs failed, so the FSM can drop uncited ones (#77)."""
+    evidence = [
+        _chunk(chunk_id="c1", text="Fixed charge is Rs 30."),
+        _chunk(chunk_id="c2", text="Clause 7.3 names the rebate."),
+    ]
+    citations = [
+        Citation(ref=1, chunk_id="c1", quote="Fixed charge is Rs 30"),
+        Citation(ref=2, chunk_id="c2", quote="rebate is unconditional"),  # not in c2
+    ]
+    result = verify_citations(citations, evidence)
+    assert result.ok is False
+    assert result.invalid_refs == (2,)

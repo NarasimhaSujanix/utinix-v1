@@ -25,6 +25,7 @@ from utinix.api.wiring import (
     ManifestSources,
     Source,
     UtcClock,
+    _hint_message,  # pyright: ignore[reportPrivateUsage] - covered to pin the hint wording (#77)
     as_of_time,
 )
 from utinix.conduit.fakes import FakeGateway
@@ -617,6 +618,22 @@ def test_as_of_treats_a_naive_datetime_as_ist() -> None:
     """#79: a naive full datetime is read as IST — the utility's working zone."""
     moment = as_of_time("2026-04-01T09:30:00", UtcClock())
     assert moment == datetime(2026, 4, 1, 9, 30, tzinfo=IST)
+
+
+def test_a_verify_failed_hint_with_refs_is_expanded_with_the_failing_refs_and_language() -> None:
+    """#77: the dynamic ``verify_failed:[2, 3]`` hint names the failing refs and reminds the
+    model to keep quotes in the source's language. A plain ``verify_failed`` (no refs)
+    still produces a hint with the standard guidance."""
+    message = _hint_message("verify_failed:[2, 3]")
+    assert message is not None
+    assert "[2, 3]" in message
+    assert "language" in message
+    plain = _hint_message("verify_failed")
+    assert plain is not None
+    assert "language" in plain
+    # An unknown shape returns no message, so the FSM does not append garbage.
+    assert _hint_message("something_else") is None
+    assert _hint_message(None) is None
 
 
 async def test_manifest_sources_fail_closed(tmp_path: Path) -> None:

@@ -785,3 +785,84 @@ async def test_fsm_a_question_about_the_chat_is_not_turned_into_the_earlier_ques
     assert_answered(events)
     assert classifier.queries == ["What was my first question?"]
     assert general.histories == [_HISTORY]
+
+
+# -------------------------------------------------- #77: drop-invalid-uncited behaviour
+
+
+def _mixed_output(*, bad_text: str = "rebate is unconditional") -> ModelOutput:
+    """Two refs, only [1] appears in the body; ref 2's quote does not verify."""
+    return ModelOutput(
+        verdict=Answered(
+            kind="answered",
+            quotes=[
+                Quote(chunk_id="c1", text="180 days for eligible staff"),
+                Quote(chunk_id="c2", text=bad_text),
+            ],
+            answer="Eligible staff get 180 days of maternity leave. [1]",
+            refs=[1, 2],
+        )
+    )
+
+
+def _both_cited_output(*, bad_text: str = "rebate is unconditional") -> ModelOutput:
+    """Body cites both [1] and [2]; ref 2's quote does not verify."""
+    return ModelOutput(
+        verdict=Answered(
+            kind="answered",
+            quotes=[
+                Quote(chunk_id="c1", text="180 days for eligible staff"),
+                Quote(chunk_id="c2", text=bad_text),
+            ],
+            answer="180 days [1]; the rebate applies too [2].",
+            refs=[1, 2],
+        )
+    )
+
+
+async def test_fsm_drops_a_dangling_invalid_quote_that_the_answer_body_does_not_cite() -> None:
+    """#77: an extra quote the body does not cite with ``[n]`` is dropped on verify-fail.
+
+    The user should still see the grounded answer and its single verified citation,
+    rather than a refusal because of a dangling extra the model attached.
+    """
+    chunks = [
+        good_chunk(chunk_id="c1", text="Maternity leave is 180 days for eligible staff."),
+        good_chunk(chunk_id="c2", text="Clause 7.3 names the rebate for export customers."),
+    ]
+    ports = make_ports(
+        classifier=policy_classifier(),
+        retriever=FakeRetriever(chunks=chunks),
+        generator=FakeGenerator(
+            token_batches=[tokens_for('{"verdict":...}')], outputs=[_mixed_output()]
+        ),
+    )
+    events = [e async for e in run_chat_answer(request=make_request(), ports=ports)]
+    assert_answered(events)
+    citations = [e for e in events if isinstance(e, CitationEvent)]
+    assert [c.ref for c in citations] == [1]  # the dangling ref 2 is dropped, not refused
+
+
+async def test_fsm_regenerates_when_the_body_cites_a_quote_that_did_not_verify() -> None:
+    """#77: an invalid quote the body DOES cite triggers a regenerate with the failing refs.
+
+    The dropped-uncited shortcut must not weaken the I-4 rule for cited quotes.
+    """
+    chunks = [
+        good_chunk(chunk_id="c1", text="Maternity leave is 180 days for eligible staff."),
+        good_chunk(chunk_id="c2", text="Clause 7.3 names the rebate for export customers."),
+    ]
+    generator = FakeGenerator(
+        token_batches=[tokens_for('{"verdict":...}'), tokens_for('{"verdict":...}')],
+        outputs=[_both_cited_output(), good_output()],
+    )
+    ports = make_ports(
+        classifier=policy_classifier(),
+        retriever=FakeRetriever(chunks=chunks),
+        generator=generator,
+    )
+    events = [e async for e in run_chat_answer(request=make_request(), ports=ports)]
+    assert_answered(events)
+    assert generator.stream_calls == 2  # one regenerate after the first body-cited invalid
+    assert generator.regenerate_hints[-1] is not None
+    assert generator.regenerate_hints[-1].startswith("verify_failed:")

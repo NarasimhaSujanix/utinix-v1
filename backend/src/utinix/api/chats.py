@@ -13,6 +13,7 @@ Owner: Weave (Madhan).
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -21,7 +22,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from utinix.api.auth import authenticate
@@ -201,6 +202,103 @@ def _chat_id(raw: str) -> UUID | None:
         return UUID(raw)
     except ValueError:
         return None
+
+
+_FILENAME_SAFE = re.compile(r"[^A-Za-z0-9._ \-]+")
+_EXPORT_MAX_MESSAGES = 200  # matches ``MessageRepository.history``'s default
+
+
+def _export_filename(chat: ChatSummary) -> str:
+    """ASCII filename for Content-Disposition, from the chat's masked title (#164).
+
+    Anything that is not a letter, digit, dot, underscore, space or hyphen is replaced with
+    ``-``; the result is trimmed and capped. Titles are already masked (I-6), so no
+    unredacted PII can leak into the filename.
+    """
+    title = (chat.title.value if chat.title is not None else "") or _UNTITLED
+    safe = _FILENAME_SAFE.sub("-", title).strip(" -") or "chat"
+    return f"{safe[:80]}.md"
+
+
+def chat_to_markdown(
+    chat: ChatSummary, history: Sequence[StoredMessage], titles: Mapping[UUID, str]
+) -> str:
+    """Render one chat as a markdown transcript, citations as footnotes (#164).
+
+    - Title as H1.
+    - Each turn as ``## You`` / ``## Utinix`` followed by the masked text (I-6).
+    - Each assistant citation becomes a ``[^n]`` footnote, keyed by ``<message id>#<ref>`` so
+      two messages that both cite ``[1]`` do not collide. The footnote body carries the
+      source title and the exact quoted span.
+    - A refusal reports its type on the assistant line instead of a body.
+
+    Pure; no I/O. The route calls this on history already loaded through RLS.
+    """
+    title = chat.title.value if chat.title is not None else _UNTITLED
+    out: list[str] = [f"# {title}", ""]
+    footnotes: list[tuple[str, str]] = []  # (key, body), in order of first appearance
+    for message in history:
+        heading = "## You" if message.role == "user" else "## Utinix"
+        out.append(heading)
+        out.append("")
+        if message.role == "assistant" and message.status != "answered":
+            refusal = _REFUSAL_TYPES.get(message.refusal_reason or "", "refused")
+            out.append(f"_(no answer — {refusal})_")
+            out.append("")
+            continue
+        body = message.text.value if message.text is not None else ""
+        # Replace each ``[n]`` marker with the chat-wide footnote key, so the markdown
+        # renderer shows the right source under the right message.
+        cite_keys = {
+            ref: f"{message.ref.id}-{ref}" for ref, _ in enumerate(message.citations, start=1)
+        }
+        if cite_keys:
+            body = re.sub(
+                r"\[(\d+)\]",
+                lambda m, keys=cite_keys: f"[^{keys.get(int(m.group(1)), m.group(1))}]",
+                body,
+            )
+        out.append(body)
+        out.append("")
+        for ref, cite in enumerate(message.citations, start=1):
+            key = cite_keys[ref]
+            source = titles.get(cite.document_version_id, "Source")
+            footnotes.append((key, f'{source} — "{cite.quote}"'))
+    if footnotes:
+        out.append("")
+        for key, body in footnotes:
+            out.append(f"[^{key}]: {body}")
+    return "\n".join(out).rstrip() + "\n"
+
+
+@router.get("/api/v1/chats/{chat_id}:export", operation_id="exportChatMarkdown")
+async def export_chat_markdown(chat_id: str, request: Request) -> Response:
+    """Export one chat as a markdown transcript (#164).
+
+    Owner-only: Vault's RLS treats another user's id as missing, so cross-user → 404 like
+    every other chat read. The response is ``text/markdown; charset=utf-8`` with a
+    Content-Disposition filename derived from the masked chat title.
+    """
+    bound = await _bind(request)
+    if isinstance(bound, JSONResponse):
+        return bound
+    wanted = _chat_id(chat_id)
+    who = bound.services.requester_for(bound.principal)
+    chat = await bound.chats.get(who, wanted) if wanted is not None else None
+    if chat is None or wanted is None:
+        return problem(404, "chat_not_found", "No such chat")
+    history = await bound.messages.history(who, wanted, limit=_EXPORT_MAX_MESSAGES)
+    versions = {c.document_version_id for m in history for c in m.citations}
+    titles: dict[UUID, str] = {}
+    if versions:
+        described = await bound.services.sources.describe(versions)
+        titles = {version: source.title for version, source in described.items()}
+    body = chat_to_markdown(chat, history, titles)
+    return PlainTextResponse(
+        body,
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{_export_filename(chat)}"'},
+    )
 
 
 @router.get("/api/v1/chats/{chat_id}", operation_id="getChat")

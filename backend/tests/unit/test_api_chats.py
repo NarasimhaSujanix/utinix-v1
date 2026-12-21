@@ -234,3 +234,55 @@ async def test_a_rewrite_is_masked_and_an_unreadable_one_leaves_the_message_as_t
     assert await rewriter.standalone(query="Who can order it?", history=history) == (
         "Who can order it?"
     )
+
+
+# -------------------------------------------------- #164: export the chat as markdown
+
+
+async def test_export_markdown_renders_the_transcript_and_citations_as_footnotes() -> None:
+    """#164: one chat, one answered turn → H1 title, You/Utinix headings, [^n] footnotes."""
+    chat = await stored("{}", answer())
+    chat_id = await new_chat(chat)
+    await call(chat, "POST", f"/api/v1/chats/{chat_id}/messages", {"text": QUESTION})
+    export = await call(chat, "GET", f"/api/v1/chats/{chat_id}:export")
+    assert export.status_code == 200
+    assert export.headers["content-type"] == "text/markdown; charset=utf-8"
+    disposition = export.headers["content-disposition"]
+    assert disposition.startswith("attachment; filename=")
+    assert disposition.endswith('.md"')
+    body = export.text
+    # H1 from the server-picked title (the short form of the user's first question).
+    assert body.startswith("# ")
+    assert "## You\n" in body
+    assert "## Utinix\n" in body
+    assert QUESTION in body
+    # The citation's ``[1]`` marker is rewritten as a footnote reference, and the footnote
+    # body carries the source title and the quoted span.
+    assert "[^" in body
+    assert "Supply Code 2024" in body
+    assert "The penalty for meter tampering" in body
+    # I-6: the stored text is masked, so nothing the masker catches leaks here.
+    assert "9876543210" not in body
+
+
+async def test_export_markdown_refuses_another_users_chat_with_404() -> None:
+    """#164: Vault's RLS treats another user's chat as missing; the route answers 404."""
+    chat = await stored("{}", answer())
+    chat_id = await new_chat(chat)
+    await call(chat, "POST", f"/api/v1/chats/{chat_id}/messages", {"text": QUESTION})
+    stranger = as_user(chat, "someone-else")
+    export = await call(stranger, "GET", f"/api/v1/chats/{chat_id}:export")
+    assert export.status_code == 404
+    assert export.json()["code"] == "chat_not_found"
+
+
+async def test_export_markdown_reports_a_refusal_turn_as_no_answer() -> None:
+    """#164: a refused turn has no body; the transcript says so instead of inventing text."""
+    chat = await stored("{}", REFUSAL)
+    chat_id = await new_chat(chat)
+    await call(chat, "POST", f"/api/v1/chats/{chat_id}/messages", {"text": QUESTION})
+    export = await call(chat, "GET", f"/api/v1/chats/{chat_id}:export")
+    assert export.status_code == 200
+    body = export.text
+    assert "## Utinix" in body
+    assert "no answer" in body

@@ -7,7 +7,10 @@ any particular format is parsed.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from utinix.lens.internal.chunks import Chunk, chunk_document
+from utinix.lens.internal.detect import DOCLING_MEDIA_TYPES
 from utinix.lens.internal.extractors.tabular import TabularExtractor
 from utinix.lens.internal.extractors.text import TextExtractor
 from utinix.lens.internal.failures import FailureReason, FailureRecord, IngestionError
@@ -63,7 +66,23 @@ def default_registry() -> ExtractorRegistry:
     return ExtractorRegistry((TextExtractor(), TabularExtractor()))
 
 
+def docling_extractor(artifacts_path: str) -> ExtractorPort:
+    """The Docling extractor for PDF, DOCX and PPTX, with its models already loaded.
+
+    For the worker's parser child only. Docling and torch are imported here, inside the call,
+    so importing this module never loads them into the API process (ADR 0026).
+    """
+    from utinix.lens.internal.extractors.docling import (  # noqa: PLC0415 - keeps Docling out of the API process
+        DoclingExtractor,
+    )
+
+    extractor = DoclingExtractor(Path(artifacts_path))
+    extractor.initialize_pipeline()
+    return extractor
+
+
 __all__ = [
+    "DOCLING_MEDIA_TYPES",
     "MAX_ATTEMPTS",
     "AuditEntry",
     "AuditPort",
@@ -95,6 +114,7 @@ __all__ = [
     "WireError",
     "chunk_document",
     "default_registry",
+    "docling_extractor",
     "document_family",
     "document_from_wire",
     "document_to_wire",

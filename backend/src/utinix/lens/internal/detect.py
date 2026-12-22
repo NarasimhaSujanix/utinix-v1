@@ -20,9 +20,12 @@ from typing import Literal
 
 UNKNOWN_MEDIA_TYPE = "application/octet-stream"
 
+PDF_MEDIA_TYPE = "application/pdf"
 DOCX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 PPTX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+# The formats the Docling extractor parses.
+DOCLING_MEDIA_TYPES = frozenset({PDF_MEDIA_TYPE, DOCX_MEDIA_TYPE, PPTX_MEDIA_TYPE})
 
 # Exact top-level part names only. A part such as `evil/word/document.xml` is just a file in
 # a folder of some other archive, and Office itself would not open it.
@@ -70,7 +73,7 @@ _VERSIONED_PDF = re.compile(rb"%PDF-\d\.\d")
 # Order carries no meaning: each entry is matched at offset 0 and no signature is a prefix of
 # another, so at most one can ever match. The grouping below is for a human reader.
 _SIGNATURES: tuple[tuple[bytes, str], ...] = (
-    (b"%PDF-", "application/pdf"),
+    (b"%PDF-", PDF_MEDIA_TYPE),
     (b"\x89PNG\r\n\x1a\n", "image/png"),
     (b"\xff\xd8\xff", "image/jpeg"),
     (b"GIF87a", "image/gif"),
@@ -109,7 +112,7 @@ _EXTENSIONS: dict[str, str] = {
     # prose. Each maps to the media type its signature already uses, so a handler sees the
     # same type whichever path found it. The ZIP-based Office formats map to application/zip
     # for that reason: a handler claiming it must look inside regardless.
-    ".pdf": "application/pdf",
+    ".pdf": PDF_MEDIA_TYPE,
     ".png": "image/png",
     ".jpg": "image/jpeg",
     ".jpeg": "image/jpeg",
@@ -149,7 +152,7 @@ def detect_type(head: bytes, filename: str | None) -> DetectedType:
             return DetectedType(media_type=media_type, source="magic")
 
     if _VERSIONED_PDF.search(head[:_PDF_SCAN_LIMIT]) is not None:
-        return DetectedType(media_type="application/pdf", source="magic")
+        return DetectedType(media_type=PDF_MEDIA_TYPE, source="magic")
 
     if filename:
         _, dot, suffix = filename.rpartition(".")

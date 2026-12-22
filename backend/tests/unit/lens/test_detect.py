@@ -2,11 +2,20 @@
 
 from __future__ import annotations
 
+import io
 import random
+import zipfile
 
 import pytest
 
-from utinix.lens.internal.detect import DetectedType, detect_type
+from utinix.lens.internal.detect import (
+    DOCX_MEDIA_TYPE,
+    PPTX_MEDIA_TYPE,
+    XLSX_MEDIA_TYPE,
+    DetectedType,
+    detect_type,
+    refine_container,
+)
 
 
 def test_magic_bytes_win_over_a_lying_extension() -> None:
@@ -219,3 +228,49 @@ def test_every_zip_local_header_variant_is_a_zip(head: bytes) -> None:
     assert detect_type(head + b"\x00" * 20, None) == DetectedType(
         media_type="application/zip", source="magic"
     )
+
+
+_ZIP = DetectedType(media_type="application/zip", source="magic")
+
+
+def _zip_with(*names: str) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name in names:
+            archive.writestr(name, b"x")
+    return buffer.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("part", "expected"),
+    [
+        ("word/document.xml", DOCX_MEDIA_TYPE),
+        ("ppt/presentation.xml", PPTX_MEDIA_TYPE),
+        ("xl/workbook.xml", XLSX_MEDIA_TYPE),
+    ],
+)
+def test_ooxml_container_is_refined(part: str, expected: str) -> None:
+    payload = _zip_with("[Content_Types].xml", part)
+    assert refine_container(payload, _ZIP) == DetectedType(media_type=expected, source="content")
+
+
+def test_plain_zip_stays_zip() -> None:
+    assert refine_container(_zip_with("a.txt", "b/c.txt"), _ZIP) == _ZIP
+
+
+def test_corrupt_zip_stays_zip() -> None:
+    assert refine_container(b"PK\x03\x04" + b"junk" * 20, _ZIP) == _ZIP
+
+
+def test_nested_part_name_is_not_ooxml() -> None:
+    assert refine_container(_zip_with("evil/word/document.xml"), _ZIP) == _ZIP
+
+
+def test_oversized_archive_stays_zip() -> None:
+    names = [f"f{i}.txt" for i in range(10_001)] + ["word/document.xml"]
+    assert refine_container(_zip_with(*names), _ZIP) == _ZIP
+
+
+def test_non_zip_is_untouched() -> None:
+    pdf = DetectedType(media_type="application/pdf", source="magic")
+    assert refine_container(_zip_with("word/document.xml"), pdf) is pdf

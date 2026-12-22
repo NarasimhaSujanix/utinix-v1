@@ -11,11 +11,29 @@ router handles. `python-magic` would add a native libmagic build to every image 
 from __future__ import annotations
 
 import codecs
+import io
 import re
+import zipfile
 from dataclasses import dataclass
 from typing import Literal
 
 UNKNOWN_MEDIA_TYPE = "application/octet-stream"
+
+DOCX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+PPTX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+# Exact top-level part names only. A part such as `evil/word/document.xml` is just a file in
+# a folder of some other archive, and Office itself would not open it.
+_OOXML_MAIN_PARTS: dict[str, str] = {
+    "word/document.xml": DOCX_MEDIA_TYPE,
+    "ppt/presentation.xml": PPTX_MEDIA_TYPE,
+    "xl/workbook.xml": XLSX_MEDIA_TYPE,
+}
+
+# Real Office files hold a few hundred parts at most; a central directory larger than this is
+# a bomb or not an Office file, and listing it would cost memory for nothing.
+_MAX_ZIP_ENTRIES = 10_000
 
 DetectionSource = Literal["magic", "extension", "content", "unknown"]
 
@@ -137,6 +155,28 @@ def detect_type(head: bytes, filename: str | None) -> DetectedType:
         return DetectedType(media_type="text/plain", source="content")
 
     return DetectedType(media_type=UNKNOWN_MEDIA_TYPE, source="unknown")
+
+
+def refine_container(payload: bytes, detected: DetectedType) -> DetectedType:
+    """Tell DOCX, PPTX and XLSX apart from a plain ZIP by their part names.
+
+    Only the central directory is read (`namelist`); nothing is decompressed. Anything that is
+    not a ZIP, is corrupt, or is oversized comes back unchanged.
+    """
+    if detected.media_type != "application/zip":
+        return detected
+    try:
+        with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+            infos = archive.infolist()
+            if len(infos) > _MAX_ZIP_ENTRIES:
+                return detected
+            names = {info.filename for info in infos}
+    except zipfile.BadZipFile:
+        return detected
+    for part, media_type in _OOXML_MAIN_PARTS.items():
+        if part in names:
+            return DetectedType(media_type=media_type, source="content")
+    return detected
 
 
 def _looks_textual(head: bytes) -> bool:

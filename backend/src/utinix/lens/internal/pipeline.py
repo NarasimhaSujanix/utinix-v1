@@ -57,7 +57,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 
 from utinix.lens.internal.chunks import Chunk, chunk_document
-from utinix.lens.internal.detect import detect_type
+from utinix.lens.internal.detect import detect_type, refine_container
 from utinix.lens.internal.failures import FailureReason, FailureRecord, IngestionError
 from utinix.lens.internal.injection import scan_for_injection
 from utinix.lens.internal.model import (
@@ -293,7 +293,7 @@ async def _pipeline(deps: IngestionDeps, job: IngestionJob) -> _Outcome:
     with _dependency("object_fetch", errors=_FETCH_ERRORS):
         payload = await deps.objects.fetch(job.object_ref)
 
-    detected = detect_type(payload[:_SNIFF_BYTES], job.filename)
+    detected = refine_container(payload, detect_type(payload[:_SNIFF_BYTES], job.filename))
     candidates = deps.registry.resolve(detected.media_type)
     if not candidates:
         raise IngestionError(FailureReason.UNSUPPORTED_TYPE, detected.media_type.replace("/", "_"))

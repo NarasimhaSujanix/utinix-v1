@@ -40,6 +40,9 @@ ALLOWED_KEYS = frozenset(
         "utinix.answer.outcome",
         "utinix.citation.result",
         "utinix.lane",
+        # Lens parsing (a closed parser name and a page count, never document content)
+        "utinix.parser",
+        "utinix.pages",
     }
 )
 

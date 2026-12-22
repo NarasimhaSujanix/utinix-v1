@@ -19,8 +19,14 @@ OUTCOMES = frozenset(
 METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"})
 ANSWER_OUTCOMES = frozenset({"answered", "refused", "error"})
 CITATION_RESULTS = frozenset({"verified", "failed"})
+PARSERS = frozenset({"docling", "pypdf", "docx", "other"})
+PARSE_OUTCOMES = frozenset(
+    {"ok", "failed", "timeout", "memory_cap", "crashed", "bad_reply", "unavailable"}
+)
+RESTART_CAUSES = frozenset({"timeout", "memory_cap", "crashed", "bad_reply", "recycle"})
 
 _LATENCY = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 1.5, 2.5, 5.0, 10.0, 30.0, 60.0)
+_PARSE = (0.05, 0.25, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0, 900.0)
 _FIRST_TOKEN = (0.05, 0.1, 0.2, 0.3, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 5.0, 10.0, 30.0, 120.0)
 
 
@@ -91,6 +97,28 @@ class Metrics:
         self.citations = Counter(
             "utinix_citation_checks", "Quote verification results", ["result"], registry=r
         )
+        self.lens_parses = Counter(
+            "utinix_lens_parse",
+            "Document parses by parser and outcome",
+            ["parser", "outcome"],
+            registry=r,
+        )
+        self.lens_parse_duration = Histogram(
+            "utinix_lens_parse_seconds",
+            "Document parse duration",
+            ["parser", "outcome"],
+            buckets=_PARSE,
+            registry=r,
+        )
+        self.lens_ocr_pages = Counter(
+            "utinix_lens_pages_needing_ocr", "Pages that need OCR (scanned or garbled)", registry=r
+        )
+        self.lens_restarts = Counter(
+            "utinix_lens_sandbox_restarts",
+            "Parser sandbox restarts by cause",
+            ["cause"],
+            registry=r,
+        )
         # Create every closed-set series at 0 up front. Otherwise an error series is born at 1,
         # rate() never sees that first error, and "no errors" reads as "no data".
         for alias in ALIASES:
@@ -100,6 +128,13 @@ class Metrics:
             self.answers.labels(outcome)
         for result in CITATION_RESULTS:
             self.citations.labels(result)
+        for parser in PARSERS:
+            for outcome in PARSE_OUTCOMES:
+                self.lens_parses.labels(parser, outcome)
+                self.lens_parse_duration.labels(parser, outcome)
+        self.lens_ocr_pages.inc(0)
+        for cause in RESTART_CAUSES:
+            self.lens_restarts.labels(cause)
 
     def http_request(self, route: str, method: str, status: int, seconds: float) -> None:
         r, m = label(route), label(method, METHODS)
@@ -125,6 +160,17 @@ class Metrics:
 
     def citation_check(self, result: str) -> None:
         self.citations.labels(label(result, CITATION_RESULTS)).inc()
+
+    def lens_parse(self, parser: str, outcome: str, seconds: float) -> None:
+        p, o = label(parser, PARSERS), label(outcome, PARSE_OUTCOMES)
+        self.lens_parses.labels(p, o).inc()
+        self.lens_parse_duration.labels(p, o).observe(seconds, exemplar=_exemplar())
+
+    def lens_pages_needing_ocr(self, count: int) -> None:
+        self.lens_ocr_pages.inc(count)
+
+    def lens_sandbox_restart(self, cause: str) -> None:
+        self.lens_restarts.labels(label(cause, RESTART_CAUSES)).inc()
 
 
 METRICS = Metrics()

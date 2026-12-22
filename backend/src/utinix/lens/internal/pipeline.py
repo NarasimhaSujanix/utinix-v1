@@ -2,8 +2,8 @@
 
 Stage order:
 
-    fetch -> detect -> route -> extract -> text-layer check -> reject-if-empty -> screen
-          -> mask -> chunk -> dedup -> embed -> claim check -> store -> audit
+    fetch -> detect -> route -> extract -> text-layer check -> reject-if-empty
+          -> dates -> screen -> mask -> chunk -> dedup -> embed -> claim check -> store -> audit
 
 Four orderings here are deliberate and differ from the design document.
 

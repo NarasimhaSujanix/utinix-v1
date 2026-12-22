@@ -3,8 +3,9 @@ checked against contracts/sse/events.schema.json."""
 
 from __future__ import annotations
 
+import asyncio
 import json
-from collections.abc import AsyncIterator, Collection, Mapping, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Collection, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -16,7 +17,12 @@ import pytest
 import yaml
 
 from utinix.api.app import create_app
-from utinix.api.chat import _frames  # pyright: ignore[reportPrivateUsage] - test the guard
+from utinix.api.chat import (
+    RUNS,
+    _pump,  # pyright: ignore[reportPrivateUsage] - the tests drive the streaming internals
+    _Run,  # pyright: ignore[reportPrivateUsage]
+    _stream,  # pyright: ignore[reportPrivateUsage]
+)
 from utinix.api.dev_identity import Principal, dev_principal_from_env
 from utinix.api.wiring import (
     _GENERAL_PROMPT,  # pyright: ignore[reportPrivateUsage] - assert the general-lane intent
@@ -459,16 +465,16 @@ async def test_chat_persists_refused_reply() -> None:
     assert rows[1].refusal_reason == "not_found"
 
 
-async def test_frames_emits_error_and_completed_when_the_generator_crashes() -> None:
+class _FixedClock:
+    def now(self) -> datetime:
+        return datetime(2026, 1, 1, tzinfo=UTC)
+
+
+async def test_a_crashed_run_closes_the_stream_with_error_and_completed() -> None:
     """A bug that escapes ``run_chat_answer`` after ``message.started`` must not close
-    the SSE stream silently: ``_frames`` is the last line of defence and must emit one
-    ``error`` event followed by ``message.completed{refused}``. Without the fix, the
-    connection closes after ``message.started`` and the UI spins forever."""
-
-    class _FixedClock:
-        def now(self) -> datetime:
-            return datetime(2026, 1, 1, tzinfo=UTC)
-
+    the SSE stream silently: the pump turns the escape into ``_Fail`` and the stream emits
+    one ``error`` event followed by ``message.completed{refused}`` (#74's promise). Without
+    the fix, the connection closes after ``message.started`` and the UI spins forever."""
     emitter = EventEmitter(message_id=uuid4(), clock=_FixedClock())
     started = emitter.started(model_alias="swift", assistant_id=None)
 
@@ -476,14 +482,181 @@ async def test_frames_emits_error_and_completed_when_the_generator_crashes() -> 
         yield started
         raise RuntimeError("something upstream escaped the FSM")
 
-    frames = [frame async for frame in _frames(broken())]
-    assert len(frames) >= 3
+    run = _Run(message_id=started.message_id, requester=Requester(org_id=ORG, user_id=uuid4()))
+    run.task = asyncio.create_task(_pump(run, broken(), keep=None))
+    frames = [frame async for frame in _stream(run, heartbeat_s=0.05)]
     types = [f.split("event: ", 1)[1].split("\n", 1)[0] for f in frames]
     assert types[0] == "message.started"
     assert "error" in types
     assert types[-1] == "message.completed"
-    completed = frames[-1]
-    assert '"outcome":"refused"' in completed
+    assert '"outcome":"refused"' in frames[-1]
+
+
+async def test_an_idle_stream_sends_heartbeats_without_shifting_seq() -> None:
+    """contracts/sse: the heartbeat is "sent every 15 s while the stream is idle". It is not
+    an answer event: it reuses the current seq so the client's numbering never shifts."""
+    emitter = EventEmitter(message_id=uuid4(), clock=_FixedClock())
+    started = emitter.started(model_alias="swift", assistant_id=None)
+    run = _Run(message_id=started.message_id, requester=Requester(org_id=ORG, user_id=uuid4()))
+    run.queue.put_nowait(started)
+    stream = cast("AsyncGenerator[str]", _stream(run, heartbeat_s=0.01))
+    first = await anext(stream)
+    second = await anext(stream)
+    assert "event: message.started" in first
+    assert "event: heartbeat" in second
+    assert f"id: {started.seq}" in second
+    await stream.aclose()
+
+
+class _BlockingModel(FakeChatModel):
+    """A chat model that waits for the test before streaming: a deterministic pause inside a
+    running answer, so the stop endpoint is exercised without sleeps."""
+
+    def __init__(self, script: list[str]) -> None:
+        super().__init__(script=script)
+        self.entered = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def stream(
+        self,
+        alias: ChatAlias,
+        messages: Sequence[Message],
+        *,
+        output: OutputSchema | None = None,
+        max_tokens: int | None = None,
+    ) -> AsyncIterator[ChatEvent]:
+        self.entered.set()
+        await self.release.wait()
+        async for event in super().stream(alias, messages, output=output, max_tokens=max_tokens):
+            yield event
+
+
+async def _running(
+    chat: ChatServices, model: _BlockingModel
+) -> tuple[httpx.AsyncClient, list[str], UUID, UUID, Requester, asyncio.Task[None]]:
+    """Open a chat, start an answer the model pauses inside, and return the paused run."""
+    app = create_app(chat)
+    transport = httpx.ASGITransport(app=app)
+    client = httpx.AsyncClient(transport=transport, base_url="http://test")
+    created = await client.post("/api/v1/chats", json={"prompt": QUESTION})
+    chat_id = UUID(str(created.json()["id"]))
+    collected: list[str] = []
+
+    async def consume() -> None:
+        async with client.stream(
+            "POST", f"/api/v1/chats/{chat_id}/messages", json={"content": QUESTION}
+        ) as response:
+            async for chunk in response.aiter_text():
+                collected.append(chunk)
+
+    task = asyncio.create_task(consume())
+    await asyncio.wait_for(model.entered.wait(), timeout=10)
+    assert len(RUNS) == 1, "exactly one answer should be in flight"
+    mid = next(iter(RUNS))
+    return client, collected, mid, chat_id, RUNS[mid].requester, task
+
+
+async def test_stop_endpoint_stops_a_running_answer() -> None:
+    """CH-20/#134: POST /messages/:mid:stop cancels the run; the live stream carries
+    message.stopped{reason: user} and no completed, and the question stays stored alone."""
+    conv = FakeConversations()
+    chat = await services(LANE, answer(), messages=conv)
+    model = _BlockingModel([LANE, answer()])
+    chat.gateway = FakeGateway(model=model)
+    client, collected, mid, chat_id, requester, stream_task = await _running(chat, model)
+    try:
+        stopped = await client.post(f"/api/v1/messages/{mid}:stop")
+        assert stopped.status_code == 204
+        await asyncio.wait_for(stream_task, timeout=10)
+        text = "".join(collected)
+        assert "event: message.started" in text
+        assert "event: message.stopped" in text
+        assert '"reason":"user"' in text
+        assert "message.completed" not in text
+        assert not RUNS  # the run left the registry
+        rows = await conv.history(requester, chat_id)
+        assert [r.role for r in rows] == ["user"]  # the question stays, no partial reply
+    finally:
+        await client.aclose()
+
+
+async def test_stop_of_another_users_running_message_is_not_found() -> None:
+    chat = await services(LANE, answer(), messages=FakeConversations())
+    model = _BlockingModel([LANE, answer()])
+    chat.gateway = FakeGateway(model=model)
+    app = create_app(chat)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        created = await client.post("/api/v1/chats", json={"prompt": QUESTION})
+        chat_id = str(created.json()["id"])
+
+        async def consume() -> None:
+            async with client.stream(
+                "POST", f"/api/v1/chats/{chat_id}/messages", json={"content": QUESTION}
+            ) as response:
+                async for _ in response.aiter_text():
+                    pass
+
+        task = asyncio.create_task(consume())
+        await asyncio.wait_for(model.entered.wait(), timeout=10)
+        mid = next(iter(RUNS))
+        app.state.dev_principal = Principal("user-2", ORG, frozenset({"billing"}))
+        denied = await client.post(f"/api/v1/messages/{mid}:stop")
+        assert denied.status_code == 404
+        assert denied.json()["code"] == "message_not_found"
+        app.state.dev_principal = Principal("user-1", ORG, frozenset({"billing"}))
+        assert (await client.post(f"/api/v1/messages/{mid}:stop")).status_code == 204
+        await asyncio.wait_for(task, timeout=10)
+        assert not RUNS
+
+
+async def test_stop_of_an_unknown_or_finished_message_is_not_found() -> None:
+    chat = await services()
+    transport = httpx.ASGITransport(app=create_app(chat))
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        for mid in (uuid4(), "not-a-uuid"):
+            response = await client.post(f"/api/v1/messages/{mid}:stop")
+            assert response.status_code == 404
+            assert response.json()["code"] == "message_not_found"
+
+
+async def test_double_stop_is_idempotent_and_cancels_once() -> None:
+    """A repeated stop (double-click, retry) returns 204 without re-cancelling: Weave's cleanup
+    must not take a second CancelledError mid-unwind (lourdu-raju review, closed #261)."""
+    conv = FakeConversations()
+    chat = await services(LANE, answer(), messages=conv)
+    model = _BlockingModel([LANE, answer()])
+    chat.gateway = FakeGateway(model=model)
+    client, collected, mid, _chat_id, _requester, stream_task = await _running(chat, model)
+    try:
+        run = RUNS[mid]
+        first = await client.post(f"/api/v1/messages/{mid}:stop")
+        assert first.status_code == 204
+        assert run.stopping is True
+        cancel_count_after_first = sum(
+            1 for _ in range(1) if run.task is not None and run.task.cancelling() >= 1
+        )
+        # Fire two more stops before the task finishes unwinding.
+        second = await client.post(f"/api/v1/messages/{mid}:stop")
+        third = await client.post(f"/api/v1/messages/{mid}:stop")
+        assert second.status_code == 204
+        assert third.status_code == 204
+        # cancelling() is a monotonic counter in CPython; a well-behaved stop leaves it at the
+        # value it had right after the first cancel - the extra posts must not bump it.
+        assert run.task is not None
+        assert run.task.cancelling() == cancel_count_after_first  # one request = one cancel
+        await asyncio.wait_for(stream_task, timeout=10)
+        text = "".join(collected)
+        assert text.count("event: message.stopped") == 1  # still exactly one terminal event
+    finally:
+        await client.aclose()
+
+
+def test_the_stop_endpoint_is_in_the_contract() -> None:
+    spec = yaml.safe_load((REPO / "contracts/openapi/chat.yaml").read_text(encoding="utf-8"))
+    operation = spec["paths"]["/api/v1/messages/{mid}:stop"]["post"]
+    assert operation["operationId"] == "stopMessage"
+    assert set(operation["responses"]) == {"204", "401", "404"}
 
 
 async def test_embedder_unavailable_mid_stream_emits_error_then_completed() -> None:

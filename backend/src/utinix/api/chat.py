@@ -9,17 +9,25 @@ model sees it (CH-33, I-6), and is never logged (I-1).
 The chat must be the caller's (createChat in ``chats.py``); another user's chat answers 404
 (CH-35). The masked question is stored before Weave runs, and the answer with its citations
 when ``message.completed`` is reached (#134). A client that disconnects mid-answer leaves the
-question without a reply.
+question without a reply, and the running answer is cancelled so it stops burning model time.
+
+``POST /messages/:mid:stop`` (CH-20, #134) cancels a running answer: the live stream then
+carries ``message.stopped{reason: "user"}``, and the question stays stored without a reply — a
+partial answer is never stored. An idle stream sends the contract's ``heartbeat`` every 15 s.
+P0 is single-process: the running-answer registry lives in the serving worker, so a stop that
+lands on another worker answers 404.
 
 Owner: Weave (Madhan).
 """
 
 from __future__ import annotations
 
+import asyncio
 import itertools
 import logging
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Self
 from uuid import UUID, uuid4
@@ -31,9 +39,22 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from utinix.api.auth import authenticate
 from utinix.api.wiring import ChatServices
 from utinix.shield import api as shield
-from utinix.vault.ports import AssistantReply, NewCitation, RefusalReason, StoredMessage
+from utinix.vault.ports import (
+    AssistantReply,
+    NewCitation,
+    RefusalReason,
+    Requester,
+    StoredMessage,
+)
 from utinix.weave import ChatAnswerRequest, PriorTurn, WeaveEvent, run_chat_answer
-from utinix.weave.internal.events import CitationEvent, ErrorEvent, MessageCompleted, TextDelta
+from utinix.weave.internal.events import (
+    CitationEvent,
+    ErrorEvent,
+    Heartbeat,
+    MessageCompleted,
+    MessageStopped,
+    TextDelta,
+)
 
 _log = logging.getLogger("utinix.api")
 
@@ -99,6 +120,137 @@ def sse_frame(event: WeaveEvent) -> str:
 Keep = Callable[[AssistantReply], Awaitable[None]]
 _READ_LIMIT = 1000  # Vault's cap; history() returns the oldest rows first, the newest are kept
 _CITE_MARK = re.compile(r"\s*\[\d+\]")
+_HEARTBEAT_S = 15.0  # contracts/sse: "Sent every 15 s while the stream is idle"
+
+
+class _Stop:
+    """Sentinel: the stop endpoint (or a departing client) cancelled this run (CH-20)."""
+
+
+class _Done:
+    """Sentinel: the answer finished; ``message.completed`` was queued before it."""
+
+
+class _Fail:
+    """Sentinel: the run raised; the stream closes with error + completed{refused} (#74)."""
+
+
+_RunItem = WeaveEvent | _Stop | _Done | _Fail
+
+
+def _new_queue() -> asyncio.Queue[_RunItem]:
+    return asyncio.Queue()
+
+
+@dataclass
+class _Run:
+    """One in-flight answer, addressable by its message id (#134).
+
+    The registry is per process: P0 serves one worker (``cli/utinix`` runs a single uvicorn),
+    and a stop that lands on another worker answers 404 rather than pretending.
+    """
+
+    message_id: UUID
+    requester: Requester
+    queue: asyncio.Queue[_RunItem] = field(default_factory=_new_queue)
+    task: asyncio.Task[None] | None = None
+    # True once a stop has been accepted. A repeat stop (double-click, retry) is a no-op: cancel
+    # fires only once, so Weave's cleanup never takes a second CancelledError mid-unwind.
+    stopping: bool = False
+
+
+RUNS: dict[UUID, _Run] = {}
+
+
+async def _pump(run: _Run, events: AsyncIterator[WeaveEvent], keep: Keep | None) -> None:
+    """Drive Weave into the run's queue.
+
+    The answer is stored before its ``message.completed`` is queued, so the client can never
+    hear "complete" for something Vault does not have. Cancellation -- the stop endpoint, or
+    the consumer giving up when the client leaves -- becomes a terminal sentinel instead of a
+    dead stream: ``_Stop`` lets the live client see ``message.stopped`` (CH-20), and an escaped
+    exception keeps the #74 promise of a clean close.
+    """
+    text: list[str] = []
+    citations: list[NewCitation] = []
+    try:
+        async for event in events:
+            if isinstance(event, TextDelta):
+                text.append(event.text)
+            elif isinstance(event, CitationEvent):
+                citations.append(_stored_citation(event))
+            elif isinstance(event, MessageCompleted):
+                if keep is not None:
+                    await keep(reply_from(event, "".join(text), citations))
+                _log.info("api.chat.completed", extra={"utinix.answer.outcome": event.outcome})
+            run.queue.put_nowait(event)
+        run.queue.put_nowait(_Done())
+    except asyncio.CancelledError:
+        run.queue.put_nowait(_Stop())
+    except Exception:  # noqa: BLE001 - last line of defence: a clean SSE close beats a dead stream (#74)
+        _log.exception("api.chat.pump_failed", extra={"utinix.message_id": str(run.message_id)})
+        run.queue.put_nowait(_Fail())
+    finally:
+        RUNS.pop(run.message_id, None)
+
+
+async def _stream(run: _Run, heartbeat_s: float = _HEARTBEAT_S) -> AsyncIterator[str]:
+    """Frame a run's events as SSE, with the contract's idle heartbeat.
+
+    Synthetic frames continue the seq after the last real event: ``message.stopped`` once on
+    a stop, ``error`` + ``message.completed{refused}`` on a failed run (#74's clean close).
+    A heartbeat reuses the current seq -- it is not an answer event and must not shift the
+    numbering the client tracks. When this stream ends for any reason the run is cancelled:
+    a client that left must not leave a model generating.
+    """
+    message_id = run.message_id
+    last_seq = -1
+    try:
+        while True:
+            try:
+                item: WeaveEvent | _Stop | _Done | _Fail = await asyncio.wait_for(
+                    run.queue.get(), timeout=heartbeat_s
+                )
+            except TimeoutError:
+                if run.task is not None and run.task.done() and run.task.cancelled():
+                    item = _Stop()  # cancelled before the pump ever started
+                else:
+                    yield sse_frame(
+                        Heartbeat(seq=max(last_seq, 0), message_id=message_id, ts=datetime.now(UTC))
+                    )
+                    continue
+            if isinstance(item, _Done):
+                return
+            if isinstance(item, _Stop):
+                yield sse_frame(
+                    MessageStopped(
+                        seq=last_seq + 1,
+                        message_id=message_id,
+                        ts=datetime.now(UTC),
+                        reason="user",
+                    )
+                )
+                return
+            if isinstance(item, _Fail):
+                now = datetime.now(UTC)
+                yield sse_frame(
+                    ErrorEvent(
+                        seq=last_seq + 1, message_id=message_id, ts=now, code="internal_error"
+                    )
+                )
+                yield sse_frame(
+                    MessageCompleted(
+                        seq=last_seq + 2, message_id=message_id, ts=now, outcome="refused"
+                    )
+                )
+                return
+            last_seq = item.seq
+            yield sse_frame(item)
+    finally:
+        live = RUNS.get(message_id)
+        if live is not None and live.task is not None and not live.task.done():
+            live.task.cancel()
+        RUNS.pop(message_id, None)
 
 
 def prior_turns(history: Sequence[StoredMessage], limit: int) -> tuple[PriorTurn, ...]:
@@ -152,49 +304,6 @@ def reply_from(
     return AssistantReply("refused", refusal_reason=reason)
 
 
-async def _frames(
-    events: AsyncIterator[WeaveEvent], keep: Keep | None = None
-) -> AsyncIterator[str]:
-    """Stream Weave events as SSE frames.
-
-    Last line of defence (issue #74): if ``run_chat_answer`` raises after any event has
-    been yielded (a typed port error Weave did not know how to catch, or a bug), close
-    the stream cleanly with one synthetic ``error`` event followed by
-    ``message.completed{refused}`` instead of letting the connection drop silently —
-    the UI spins forever on a silent drop. Nothing user-facing beyond ``internal_error``
-    reaches the wire; the exception is still logged for Pulse.
-    """
-    message_id: UUID | None = None
-    next_seq = 0
-    text: list[str] = []
-    citations: list[NewCitation] = []
-    try:
-        async for event in events:
-            message_id = event.message_id
-            next_seq = event.seq + 1
-            if isinstance(event, TextDelta):
-                text.append(event.text)
-            elif isinstance(event, CitationEvent):
-                citations.append(_stored_citation(event))
-            elif isinstance(event, MessageCompleted):
-                if keep is not None:  # stored before the client hears the answer is complete
-                    await keep(reply_from(event, "".join(text), citations))
-                _log.info("api.chat.completed", extra={"utinix.answer.outcome": event.outcome})
-            yield sse_frame(event)
-    except Exception:
-        _log.exception("api.chat.unhandled", extra={"utinix.message_id": str(message_id)})
-        if message_id is None:
-            # Nothing has been yielded yet; let the ASGI layer turn this into 500.
-            raise
-        now = datetime.now(UTC)
-        yield sse_frame(
-            ErrorEvent(seq=next_seq, message_id=message_id, ts=now, code="internal_error")
-        )
-        yield sse_frame(
-            MessageCompleted(seq=next_seq + 1, message_id=message_id, ts=now, outcome="refused")
-        )
-
-
 @router.post("/api/v1/chats/{chat_id}/messages", operation_id="postChatMessage")
 async def post_chat_message(chat_id: str, request: Request) -> Response:
     services: ChatServices | None = getattr(request.app.state, "chat", None)
@@ -213,10 +322,10 @@ async def post_chat_message(chat_id: str, request: Request) -> Response:
     # The caller's own name (from the verified session, I-2) is the one name a self-introduction
     # leaves unmasked, so the assistant can greet them by it (#CH-33); every other name is masked.
     question = shield.mask(body.question, own_name=principal.display_name or None)
+    who = services.requester_for(principal)  # the stop endpoint checks ownership against this
     keep: Keep | None = None
     history: tuple[PriorTurn, ...] = ()
     if services.chats is not None and services.messages is not None:
-        who = services.requester_for(principal)
         messages = services.messages
         earlier = await messages.history(who, chat, limit=_READ_LIMIT)  # [] if not the caller's
         history = prior_turns(earlier, services.history_limit)
@@ -245,8 +354,39 @@ async def post_chat_message(chat_id: str, request: Request) -> Response:
     events = run_chat_answer(
         request=answer, ports=services.ports_for(principal, request_id=message_id)
     )
+    run = _Run(message_id=message_id, requester=who)
+    run.task = asyncio.create_task(_pump(run, events, keep))
+    RUNS[message_id] = run
     return StreamingResponse(
-        _frames(events, keep),
+        _stream(run),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
     )
+
+
+@router.post("/api/v1/messages/{mid}:stop", operation_id="stopMessage")
+async def stop_message(mid: str, request: Request) -> Response:
+    """Stop a running answer (CH-20, #134).
+
+    The live stream carries ``message.stopped{reason: "user"}``; the question stays stored
+    without a reply. P0 is single-process: the registry lives in this worker, so a stop that
+    lands on another worker -- or on a message that already finished -- answers 404.
+    """
+    services: ChatServices | None = getattr(request.app.state, "chat", None)
+    if services is None:
+        return problem(503, "chat_unavailable", "Chat is not configured on this server")
+    principal = await authenticate(request)  # Keystone's session, or the dev principal (I-2)
+    if isinstance(principal, JSONResponse):
+        return principal
+    try:
+        message_id = UUID(mid)
+    except ValueError:
+        return problem(404, "message_not_found", "No such running message")
+    run = RUNS.get(message_id)
+    if run is None or run.requester != services.requester_for(principal):
+        return problem(404, "message_not_found", "No such running message")
+    if not run.stopping:
+        run.stopping = True
+        if run.task is not None:
+            run.task.cancel()
+    return Response(status_code=204)

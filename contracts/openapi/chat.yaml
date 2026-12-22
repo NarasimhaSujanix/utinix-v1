@@ -448,7 +448,17 @@ paths:
     post:
       tags: [messages]
       operationId: stopMessage
-      responses: { "204": { description: stopped } }
+      summary: Stop a running answer (CH-20, #134)
+      description: |
+        Cancels the running answer; the live SSE stream then carries
+        `message.stopped{reason: "user"}` and closes. The question stays stored without an
+        assistant reply — a partial answer is never stored. P0 is single-process: the
+        running-answer registry lives in the serving worker, so a stop that lands on another
+        worker, or on a message that already finished, answers 404.
+      responses:
+        "204": { description: stopped }
+        "401": { description: No valid session, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "404": { description: No such running message for this user, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /api/v1/messages/{mid}:
     parameters: [{ name: mid, in: path, required: true, schema: { type: string } }]
     patch:

@@ -115,7 +115,29 @@ def test_page_error_after_open_is_corrupt_without_its_message(
     assert "secret-text" not in str(info.value)
 
 
-def test_image_inside_a_form_xobject_counts_toward_coverage() -> None:
-    (facts,) = pdf_page_facts(minimal_pdf([None], image_in_form=True))
+@pytest.mark.parametrize(
+    ("form_cms", "expected"),
+    [
+        # Placed by a scaling `cm` on the page: PDFium reports the image in form space.
+        (("200 0 0 200 0 0",), 1.0),
+        # Translated and scaled onto the right half of the page.
+        (("100 0 0 200 100 0",), 0.5),
+        # The scale sits inside the outer form, not on the page.
+        (("1 0 0 1 0 0", "200 0 0 200 0 0"), 1.0),
+        # Three forms deep, scaled at two levels. The forms themselves never count.
+        (("2 0 0 2 0 0", "50 0 0 100 0 0", "1 0 0 1 0 0"), 0.5),
+    ],
+)
+def test_image_inside_form_xobjects_counts_in_page_space(
+    form_cms: tuple[str, ...], expected: float
+) -> None:
+    (facts,) = pdf_page_facts(minimal_pdf([None], form_cms=form_cms))
     assert facts.text_chars == 0
-    assert facts.image_coverage > 0.95
+    assert facts.image_coverage == pytest.approx(expected, abs=0.02)
+
+
+def test_scanned_page_drawn_through_a_scaled_form_still_needs_ocr() -> None:
+    facts = pdf_page_facts(minimal_pdf([_TEXT, None], form_cms=("200 0 0 200 0 0",)))
+    with pytest.raises(IngestionError) as info:
+        check_text_layer(_document(facts))
+    assert info.value.detail_code == "needs_ocr"

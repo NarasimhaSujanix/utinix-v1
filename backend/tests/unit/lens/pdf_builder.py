@@ -13,15 +13,18 @@ def _text_content(text: str) -> bytes:
     return f"BT /F1 12 Tf 20 100 Td ({escaped}) Tj ET".encode("latin-1")
 
 
-def minimal_pdf(pages: Sequence[str | None], *, image_in_form: bool = False) -> bytes:
+def minimal_pdf(pages: Sequence[str | None], *, form_cms: Sequence[str] = ()) -> bytes:
     """A `str` page draws that text in Helvetica; `None` draws a full-page grey image.
 
-    With `image_in_form`, the image is drawn from inside a Form XObject instead of the page.
+    With `form_cms`, a `None` page instead draws the 1x1 image through a chain of Form XObjects:
+    the page places form 1 with `form_cms[0]` as its `cm`, form k places form k+1 with
+    `form_cms[k]`, and the last form draws the image unscaled.
     """
     count = len(pages)
-    form_id = 5 + 2 * count
+    first_form = 5 + 2 * count
     image_draw = f"q {_PAGE_SIZE} 0 0 {_PAGE_SIZE} 0 0 cm /Im1 Do Q".encode("latin-1")
-    # Objects: 1 catalog, 2 page tree, 3 font, 4 image, a page and a content per page, a form.
+    form_draw = f"q {form_cms[0]} cm /Fm{first_form} Do Q".encode("latin-1") if form_cms else b""
+    # Objects: 1 catalog, 2 page tree, 3 font, 4 image, a page and a content per page, forms.
     bodies: dict[int, bytes] = {
         1: b"<< /Type /Catalog /Pages 2 0 R >>",
         3: b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
@@ -31,25 +34,30 @@ def minimal_pdf(pages: Sequence[str | None], *, image_in_form: bool = False) -> 
             % (len(_IMAGE_STREAM), _IMAGE_STREAM)
         ),
     }
+    xobjects = f"/Im1 4 0 R /Fm{first_form} {first_form} 0 R" if form_cms else "/Im1 4 0 R"
     kids: list[str] = []
     for index, page in enumerate(pages):
         page_id, content_id = 5 + 2 * index, 6 + 2 * index
         kids.append(f"{page_id} 0 R")
-        if page is None:
-            stream = b"/Fm1 Do" if image_in_form else image_draw
-        else:
-            stream = _text_content(page)
+        stream = (form_draw or image_draw) if page is None else _text_content(page)
         bodies[content_id] = b"<< /Length %d >>\nstream\n%s\nendstream" % (len(stream), stream)
         bodies[page_id] = (
             f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {_PAGE_SIZE} {_PAGE_SIZE}]"
-            f" /Resources << /Font << /F1 3 0 R >> /XObject << /Im1 4 0 R /Fm1 {form_id} 0 R >> >>"
+            f" /Resources << /Font << /F1 3 0 R >> /XObject << {xobjects} >> >>"
             f" /Contents {content_id} 0 R >>"
         ).encode("latin-1")
-    bodies[form_id] = (
-        b"<< /Type /XObject /Subtype /Form /BBox [0 0 %d %d] /Resources << /XObject << /Im1 4 0 R"
-        b" >> >> /Length %d >>\nstream\n%s\nendstream"
-        % (_PAGE_SIZE, _PAGE_SIZE, len(image_draw), image_draw)
-    )
+    for depth in range(len(form_cms)):
+        form_id, inner = first_form + depth, first_form + depth + 1
+        if depth + 1 < len(form_cms):
+            draw = f"q {form_cms[depth + 1]} cm /Fm{inner} Do Q"
+            resources = f"/Fm{inner} {inner} 0 R"
+        else:
+            draw, resources = "/Im1 Do", "/Im1 4 0 R"
+        bodies[form_id] = (
+            f"<< /Type /XObject /Subtype /Form /BBox [0 0 {_PAGE_SIZE} {_PAGE_SIZE}]"
+            f" /Resources << /XObject << {resources} >> >> /Length {len(draw)} >>\n"
+            f"stream\n{draw}\nendstream"
+        ).encode("latin-1")
     bodies[2] = f"<< /Type /Pages /Kids [{' '.join(kids)}] /Count {count} >>".encode("latin-1")
 
     out = bytearray(b"%PDF-1.4\n")

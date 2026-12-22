@@ -38,15 +38,31 @@ def _text_chars(page: pdfium.PdfPage) -> int:
         textpage.close()
 
 
+def _page_bounds(obj: pdfium.PdfObject) -> tuple[float, float, float, float]:
+    """`obj`'s bounds in page space.
+
+    PDFium reports an object nested in a Form XObject in that form's space: the form's own
+    /Matrix is applied, the `cm` that placed the form is not. Each enclosing form object's
+    matrix holds exactly that placement, so they are applied innermost first.
+    """
+    bounds = obj.get_bounds()
+    container = obj.container
+    while container is not None:
+        bounds = container.get_matrix().on_rect(*bounds)
+        container = container.container
+    return bounds
+
+
 def _image_coverage(page: pdfium.PdfPage) -> float:
     left, bottom, right, top = page.get_bbox()
     area = (right - left) * (top - bottom)
     if area <= 0:
         return 0.0
     covered = 0.0
+    # Only image objects are yielded, at any form depth; a form object itself never counts.
     for obj in page.get_objects(filter=_IMAGE_OBJECTS):
         try:
-            x0, y0, x1, y1 = obj.get_bounds()
+            x0, y0, x1, y1 = _page_bounds(obj)
         finally:
             obj.close()
         width = min(x1, right) - max(x0, left)

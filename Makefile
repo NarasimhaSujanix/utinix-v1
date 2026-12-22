@@ -96,8 +96,9 @@ docling-weights: ## Fetch Docling layout + TableFormer weights; fail on any chec
 	mkdir -p "$(DOCLING_DIR)"
 	@if (cd "$(DOCLING_DIR)" && sha256sum --check --strict --quiet "$(DOCLING_SUMS)") \
 	  >/dev/null 2>&1; then echo "docling weights: present and verified in $(DOCLING_DIR)"; \
-	else HF_HUB_DISABLE_TELEMETRY=1 $(UV) run --extra parsers \
-	  docling-tools models download layout tableformer -o "$(DOCLING_DIR)"; fi
+	else grep '^# repo ' "$(DOCLING_SUMS)" | while read -r _ _ repo _ rev _; do \
+	  HF_HUB_DISABLE_TELEMETRY=1 $(UV) run --extra parsers hf download "$$repo" \
+	    --revision "$$rev" --local-dir "$(DOCLING_DIR)/$${repo/\//--}" </dev/null; done; fi
 	cd "$(DOCLING_DIR)" && sha256sum --check --strict "$(DOCLING_SUMS)"
 
 # ------------------------------------------------------------------ pulse (observability)

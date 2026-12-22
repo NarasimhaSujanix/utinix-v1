@@ -1,17 +1,20 @@
-# Docling weights pinned by ADR 0026. `make docling-weights` fetches them into
-# $UTINIX_DOCLING_ARTIFACTS and runs `sha256sum --check --strict` on this file from there.
-# Fetched 2026-12-22 by docling-tools 2.159.1. A mismatch fails the target: re-pin through an
-# ADR 0026 update, never by editing a hash alone.
-#
-# repo docling-project/docling-layout-heron       revision 8f39ad3c0b4c58e9c2d2c84a38465abf757272d8 (main)      Apache-2.0
-# repo docling-project/docling-layout-heron-onnx  revision 40bde044036bb181c130ddf6c51792187268748f (main)      Apache-2.0
-# repo docling-project/docling-models             revision fc0f2d45e2218ea24bce5045f58a389aed16dc23 (v2.3.0)    CDLA-Permissive-2.0
+# Docling weights pinned by ADR 0026. `make docling-weights` reads each "# repo <id> revision
+# <commit>" line, runs `hf download <id> --revision <commit>` into
+# $UTINIX_DOCLING_ARTIFACTS/<org>--<name> (the layout docling-tools uses), then runs
+# `sha256sum --check --strict` on this file from $UTINIX_DOCLING_ARTIFACTS. A mismatch fails the
+# target: re-pin through an ADR 0026 update, never by editing a hash alone.
+
+# repo docling-project/docling-layout-heron revision 8f39ad3c0b4c58e9c2d2c84a38465abf757272d8 (Apache-2.0)
 fdea30805ce2f5666b147fca941dcdd27ad468e27d6ed21902207d3da056a97d  docling-project--docling-layout-heron/config.json
 cd38cd59999e7a95d68e487fbe5132df3d4e5c32a0836add57e6126ba0c4eaf1  docling-project--docling-layout-heron/preprocessor_config.json
 00333a43451945aaf89db8ca9c0a17e75d1537c17db60fdb91aa95f4c7929e0c  docling-project--docling-layout-heron/model.safetensors
+
+# repo docling-project/docling-layout-heron-onnx revision 40bde044036bb181c130ddf6c51792187268748f (Apache-2.0)
 c6e67b6cdf64fa245779d0409bb994aa96e8c1790e15ec07a65843628e232180  docling-project--docling-layout-heron-onnx/config.json
 54d086cf0d7d371f7fac36e5d3a0dae31e211298affc816106cc376506799d58  docling-project--docling-layout-heron-onnx/preprocessor_config.json
 59c81a3a2923042d85034ffc487f8f47e4854117e879aef89b2b9f728fb4922a  docling-project--docling-layout-heron-onnx/model.onnx
+
+# repo docling-project/docling-models revision fc0f2d45e2218ea24bce5045f58a389aed16dc23 (tag v2.3.0, CDLA-Permissive-2.0)
 9c34024dc28ff47b75818f415e769809798c29bf9bde6f2ccc63a4acb62396d9  docling-project--docling-models/config.json
 984e122ceb8ccf84d84c9d2882f6f2302a44b4f1e577babd6289892c36f3cffd  docling-project--docling-models/model_artifacts/tableformer/accurate/tm_config.json
 2a7d6c924b3cd12fb99a09280ca9c33a89c5d60b93253617d2e088c1a40374d9  docling-project--docling-models/model_artifacts/tableformer/accurate/tableformer_accurate.safetensors

@@ -168,6 +168,10 @@ def detect_type(head: bytes, filename: str | None) -> DetectedType:
     return DetectedType(media_type=UNKNOWN_MEDIA_TYPE, source="unknown")
 
 
+_ZIP64_LOCATOR_SIGNATURE = b"PK\x06\x07"
+_ZIP64_LOCATOR_BYTES = 20
+
+
 def _directory_is_bounded(payload: bytes) -> bool:
     """True when the end-of-central-directory record declares a directory we will list.
 
@@ -177,6 +181,13 @@ def _directory_is_bounded(payload: bytes) -> bool:
     tail_start = max(0, len(payload) - _EOCD_SEARCH_BYTES)
     position = payload.rfind(_EOCD_SIGNATURE, tail_start)
     if position < 0 or len(payload) - position < _EOCD_MIN_BYTES:
+        return False
+    # zipfile swaps in the ZIP64 record's count, size and offset when a locator sits right
+    # before the EOCD, so the counts below would be a lie. Real OOXML is never ZIP64. With
+    # fewer than 20 bytes before the EOCD we cannot tell, so refuse that too.
+    if position < _ZIP64_LOCATOR_BYTES or (
+        payload[position - _ZIP64_LOCATOR_BYTES : position].startswith(_ZIP64_LOCATOR_SIGNATURE)
+    ):
         return False
     entries, directory_bytes = struct.unpack_from("<HI", payload, position + 10)
     if entries == _ZIP64_ENTRIES or directory_bytes == _ZIP64_DIRECTORY_BYTES:

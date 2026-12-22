@@ -307,6 +307,21 @@ def test_a_declared_oversized_directory_is_not_parsed(
     assert refine_container(payload, _ZIP) == _ZIP
 
 
+def test_a_zip64_locator_before_the_end_record_is_not_parsed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """CPython takes the counts from the ZIP64 record when a locator precedes the EOCD."""
+    base = _zip_with("word/document.xml")
+    body, eocd = base[:-22], base[-22:]
+    zip64_record = b"PK\x06\x06" + struct.pack(
+        "<QHHIIQQQQ", 44, 45, 45, 0, 0, 60_000, 60_000, 100, 0
+    )
+    locator = b"PK\x06\x07" + struct.pack("<IQI", 0, len(body), 1)
+    payload = body + zip64_record + locator + _eocd(1, 100) + eocd[22:]
+    _forbid_zipfile(monkeypatch)
+    assert refine_container(payload, _ZIP) == _ZIP
+
+
 def test_a_zip_without_an_end_record_is_not_parsed(monkeypatch: pytest.MonkeyPatch) -> None:
     _forbid_zipfile(monkeypatch)
     assert refine_container(b"PK\x03\x04" + b"junk" * 20, _ZIP) == _ZIP

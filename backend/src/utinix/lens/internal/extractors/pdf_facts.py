@@ -57,7 +57,7 @@ def _image_coverage(page: pdfium.PdfPage) -> float:
 
 
 def pdf_page_facts(payload: bytes) -> tuple[PageFacts, ...]:
-    """Facts for every page, 1-based. Raises `IngestionError` when the PDF cannot be opened."""
+    """Facts for every page, 1-based. Raises `IngestionError` when the PDF cannot be read."""
     document = _open(payload)
     try:
         facts: list[PageFacts] = []
@@ -68,6 +68,10 @@ def pdf_page_facts(payload: bytes) -> tuple[PageFacts, ...]:
             finally:
                 page.close()
         return tuple(facts)
+    except pdfium.PdfiumError:
+        # A page, text page or object PDFium cannot load: the file is damaged past its header.
+        # `from None` keeps PDFium's message out of the failure (I-1).
+        raise IngestionError(FailureReason.CORRUPT, "pdf_open_failed") from None
     finally:
         document.close()
 

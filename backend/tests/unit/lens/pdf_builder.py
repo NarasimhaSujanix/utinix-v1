@@ -13,10 +13,15 @@ def _text_content(text: str) -> bytes:
     return f"BT /F1 12 Tf 20 100 Td ({escaped}) Tj ET".encode("latin-1")
 
 
-def minimal_pdf(pages: Sequence[str | None]) -> bytes:
-    """A `str` page draws that text in Helvetica; `None` draws a full-page grey image."""
+def minimal_pdf(pages: Sequence[str | None], *, image_in_form: bool = False) -> bytes:
+    """A `str` page draws that text in Helvetica; `None` draws a full-page grey image.
+
+    With `image_in_form`, the image is drawn from inside a Form XObject instead of the page.
+    """
     count = len(pages)
-    # Objects: 1 catalog, 2 page tree, 3 font, 4 image, then a page and a content per page.
+    form_id = 5 + 2 * count
+    image_draw = f"q {_PAGE_SIZE} 0 0 {_PAGE_SIZE} 0 0 cm /Im1 Do Q".encode("latin-1")
+    # Objects: 1 catalog, 2 page tree, 3 font, 4 image, a page and a content per page, a form.
     bodies: dict[int, bytes] = {
         1: b"<< /Type /Catalog /Pages 2 0 R >>",
         3: b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
@@ -31,15 +36,20 @@ def minimal_pdf(pages: Sequence[str | None]) -> bytes:
         page_id, content_id = 5 + 2 * index, 6 + 2 * index
         kids.append(f"{page_id} 0 R")
         if page is None:
-            stream = f"q {_PAGE_SIZE} 0 0 {_PAGE_SIZE} 0 0 cm /Im1 Do Q".encode("latin-1")
+            stream = b"/Fm1 Do" if image_in_form else image_draw
         else:
             stream = _text_content(page)
         bodies[content_id] = b"<< /Length %d >>\nstream\n%s\nendstream" % (len(stream), stream)
         bodies[page_id] = (
             f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {_PAGE_SIZE} {_PAGE_SIZE}]"
-            f" /Resources << /Font << /F1 3 0 R >> /XObject << /Im1 4 0 R >> >>"
+            f" /Resources << /Font << /F1 3 0 R >> /XObject << /Im1 4 0 R /Fm1 {form_id} 0 R >> >>"
             f" /Contents {content_id} 0 R >>"
         ).encode("latin-1")
+    bodies[form_id] = (
+        b"<< /Type /XObject /Subtype /Form /BBox [0 0 %d %d] /Resources << /XObject << /Im1 4 0 R"
+        b" >> >> /Length %d >>\nstream\n%s\nendstream"
+        % (_PAGE_SIZE, _PAGE_SIZE, len(image_draw), image_draw)
+    )
     bodies[2] = f"<< /Type /Pages /Kids [{' '.join(kids)}] /Count {count} >>".encode("latin-1")
 
     out = bytearray(b"%PDF-1.4\n")

@@ -79,3 +79,43 @@ def test_password_error_is_encrypted(monkeypatch: pytest.MonkeyPatch) -> None:
         assert info.value.reason is FailureReason.ENCRYPTED
         assert info.value.detail_code == "pdf_encrypted"
         assert "secret-text" not in str(info.value)
+
+
+def _locked(pdf: bytes) -> bytes:
+    """`pdf` with a Standard security handler whose user password is not empty."""
+    encrypt = (
+        b"/Encrypt << /Filter /Standard /V 1 /R 2 /Length 40 /P -4"
+        b" /O <" + b"11" * 32 + b"> /U <" + b"22" * 32 + b"> >>"
+        b" /ID [<" + b"33" * 16 + b"> <" + b"33" * 16 + b">]"
+    )
+    return pdf.replace(b"/Root 1 0 R >>", b"/Root 1 0 R " + encrypt + b" >>")
+
+
+def test_real_encrypted_pdf_is_encrypted() -> None:
+    for call in (pdf_page_facts, count_pdf_pages):
+        with pytest.raises(IngestionError) as info:
+            call(_locked(minimal_pdf([_TEXT])))
+        assert info.value.reason is FailureReason.ENCRYPTED
+        assert info.value.detail_code == "pdf_encrypted"
+
+
+def test_page_error_after_open_is_corrupt_without_its_message(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def broken(_page: pdfium.PdfPage) -> int:
+        raise pdfium.PdfiumError("secret-text")
+
+    monkeypatch.setattr(pdf_facts, "_text_chars", broken)
+    with pytest.raises(IngestionError) as info:
+        pdf_page_facts(minimal_pdf([_TEXT]))
+    assert info.value.reason is FailureReason.CORRUPT
+    assert info.value.detail_code == "pdf_open_failed"
+    assert info.value.__cause__ is None
+    assert info.value.__suppress_context__
+    assert "secret-text" not in str(info.value)
+
+
+def test_image_inside_a_form_xobject_counts_toward_coverage() -> None:
+    (facts,) = pdf_page_facts(minimal_pdf([None], image_in_form=True))
+    assert facts.text_chars == 0
+    assert facts.image_coverage > 0.95

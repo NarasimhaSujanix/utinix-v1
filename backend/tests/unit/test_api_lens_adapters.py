@@ -28,6 +28,7 @@ from utinix.api.lens_adapters import (
     VaultObjects,
     build_api_deps,
     build_worker_deps,
+    fit_breadcrumb,
     to_job,
 )
 from utinix.cortex.errors import (
@@ -57,7 +58,13 @@ from utinix.vault.fakes import (
     FakeObjectStore,
     FakeRetrieval,
 )
-from utinix.vault.ports import CollectionRef, IngestionJobRow, RetrievalScope
+from utinix.vault.ports import (
+    MAX_BREADCRUMB_CHARS,
+    MAX_BREADCRUMB_DEPTH,
+    CollectionRef,
+    IngestionJobRow,
+    RetrievalScope,
+)
 
 ORG = uuid.uuid4()
 SAFETY = CollectionRef(uuid.uuid4(), "Safety", "ORG", frozenset({"field-staff"}))
@@ -613,3 +620,77 @@ async def test_chunk_store_passes_page_and_breadcrumb(tmp_path: Path) -> None:
     (stored,) = world.retrieval.chunks
     assert (stored.page_start, stored.page_end) == (4, 4)
     assert stored.breadcrumb == ("Policy", "3 Leave")
+
+
+def _fits_vault(breadcrumb: tuple[str, ...]) -> bool:
+    return (
+        len(breadcrumb) <= MAX_BREADCRUMB_DEPTH
+        and sum(len(segment) for segment in breadcrumb) <= MAX_BREADCRUMB_CHARS
+        and not any("\x00" in segment for segment in breadcrumb)
+    )
+
+
+def test_a_breadcrumb_within_vaults_limits_is_unchanged() -> None:
+    assert fit_breadcrumb(("Policy", "3 Leave", "3.2 Casual leave")) == (
+        "Policy",
+        "3 Leave",
+        "3.2 Casual leave",
+    )
+
+
+def test_a_614_character_heading_is_clipped_not_refused() -> None:
+    heading = "Explanation " + "x" * 602
+    fitted = fit_breadcrumb(("Tariff Order", heading))
+    assert _fits_vault(fitted)
+    assert fitted[0] == "Tariff Order"
+    assert fitted[1].startswith("Explanation ")
+    assert fitted[1].endswith("\u2026")
+
+
+def test_a_20_level_breadcrumb_keeps_the_root_and_the_deepest_levels() -> None:
+    levels = tuple(f"Level {depth}" for depth in range(1, 21))
+    fitted = fit_breadcrumb(levels)
+    assert _fits_vault(fitted)
+    assert len(fitted) == MAX_BREADCRUMB_DEPTH
+    assert fitted[0] == "Level 1"
+    assert fitted[1:] == levels[-(MAX_BREADCRUMB_DEPTH - 1) :]
+
+
+def test_a_deep_breadcrumb_of_long_headings_fits_the_total() -> None:
+    levels = tuple(f"{depth} " + "y" * 200 for depth in range(1, 21))
+    fitted = fit_breadcrumb(levels)
+    assert _fits_vault(fitted)
+    assert fitted[0].startswith("1 ")
+    assert fitted[-1].startswith("20 ")
+
+
+def test_nul_is_removed_from_breadcrumb_segments() -> None:
+    assert fit_breadcrumb(("Pol\x00icy", "\x00", "3 Leave")) == ("Policy", "3 Leave")
+
+
+async def test_an_oversized_breadcrumb_is_stored_not_quarantined(tmp_path: Path) -> None:
+    world = World(tmp_path)
+    store = VaultChunkStore(world.chunks, world.intake, ORG, publications=Publications())
+    heading = "Explanation " + "x" * 602
+    deep = tuple(f"Level {depth}" for depth in range(1, 21))
+    chunks = [
+        StoredChunk(
+            ordinal=ordinal,
+            text="Rule 2.",
+            breadcrumb=breadcrumb,
+            page=None,
+            span=Span(0, 7),
+            embedding=Embedding(dense=(0.1,) * 1024, sparse={}),
+        )
+        for ordinal, breadcrumb in enumerate((("Order", heading), deep))
+    ]
+    await store.write(
+        collection_id=str(SAFETY.id),
+        doc_family_id="fam",
+        meta=DocumentMeta(title="t", media_type="text/plain"),
+        chunks=chunks,
+        content_sha256="a" * 64,
+    )
+    stored = [chunk.breadcrumb for chunk in world.retrieval.chunks]
+    assert len(stored) == 2
+    assert all(_fits_vault(breadcrumb) for breadcrumb in stored)

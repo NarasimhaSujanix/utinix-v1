@@ -56,6 +56,8 @@ from utinix.lens.api import (
 )
 from utinix.shield import api as shield
 from utinix.vault.ports import (
+    MAX_BREADCRUMB_CHARS,
+    MAX_BREADCRUMB_DEPTH,
     ChunkRepository,
     IngestionJobRow,
     IngestionQueue,
@@ -75,6 +77,9 @@ _TITLE_MAX: Final = 300
 _DETAIL: Final = re.compile(r"[^A-Za-z0-9_.:-]")
 _EXTENSION: Final = re.compile(r"\.([A-Za-z0-9]{1,10})$")
 _REASONS: Final = frozenset(r.value for r in FailureReason)
+# A quarter of Vault's total, so a root and a leaf always fit together whatever their length.
+_SEGMENT_MAX: Final = MAX_BREADCRUMB_CHARS // 4
+_CLIPPED: Final = "\u2026"
 
 
 class UnknownCollection(LookupError):
@@ -89,6 +94,33 @@ def _detail(code: str) -> str | None:
     """A failure detail the queue's column accepts: a short code, never a message."""
     cleaned = _DETAIL.sub("_", code)[:64]
     return cleaned or None
+
+
+def fit_breadcrumb(breadcrumb: Sequence[str]) -> tuple[str, ...]:
+    """A breadcrumb Vault accepts: no NUL, at most 16 segments and 500 characters in all.
+
+    Extractors do not bound headings (a long bold paragraph can read as one, numbering can nest
+    deep), and Vault refusing the breadcrumb would quarantine the whole document. So each
+    segment is clipped to `_SEGMENT_MAX` with an ellipsis, and while the path is still too deep
+    or too long the segment just below the root is dropped. The root (which part of the
+    document) and the leaf with its nearest ancestors (the clause a citation names) survive;
+    the middle of the path is the least informative. This runs on masked text: a clip can cut
+    a mask token short but never reveals what it replaced (I-6).
+    """
+    segments = [_clip(segment.replace("\x00", "")) for segment in breadcrumb]
+    segments = [segment for segment in segments if segment]
+    while len(segments) > 2 and (
+        len(segments) > MAX_BREADCRUMB_DEPTH
+        or sum(len(segment) for segment in segments) > MAX_BREADCRUMB_CHARS
+    ):
+        del segments[1]
+    return tuple(segments)
+
+
+def _clip(segment: str) -> str:
+    if len(segment) <= _SEGMENT_MAX:
+        return segment
+    return segment[: _SEGMENT_MAX - len(_CLIPPED)].rstrip() + _CLIPPED
 
 
 def _extension(filename: str | None) -> str | None:
@@ -377,7 +409,7 @@ class VaultChunkStore:
                 audience=collection.audience,
                 page_start=chunk.page,
                 page_end=chunk.page,  # a Lens chunk never crosses a page
-                breadcrumb=chunk.breadcrumb,
+                breadcrumb=fit_breadcrumb(chunk.breadcrumb),
             )
             for chunk in chunks
         ]

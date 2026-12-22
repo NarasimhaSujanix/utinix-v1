@@ -38,6 +38,10 @@ second family reported SUCCEEDED while nothing was stored for that family.
 **The request's dates win; text dates only fill gaps.** The ingestion request is the system of
 record for version metadata, so dates found in the document ("with effect from ...") are used
 only where the request has none. Two different dates on one side are ambiguous and set nothing.
+An end date read from the text that is already past at ingest (in IST) quarantines the document
+as `corrupt` / `expired_in_text`, whether or not a start date was found: publishing it would
+either fail later on an empty window or file a version no question about today can reach. An
+operator who means to file a historical version supplies the window in the request, which wins.
 
 Failure classification is the other load-bearing decision. A deterministic fault (corrupt,
 encrypted, unparseable, empty, injected) quarantines for human review; a dependency fault
@@ -76,9 +80,11 @@ import asyncio
 import hashlib
 import logging
 import time
-from collections.abc import Generator, Sequence
+from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
 from utinix.lens.internal.chunks import Chunk, chunk_document
 from utinix.lens.internal.detect import detect_type, refine_container
@@ -138,6 +144,13 @@ _FETCH_ERRORS: tuple[type[Exception], ...] = (*_TRANSIENT_ERRORS, KeyError)
 # would make that scan dead code.
 _SNIFF_BYTES = 1024
 
+_IST = ZoneInfo("Asia/Kolkata")
+
+
+def _today_in_ist() -> date:
+    """Today's date where the documents are in force: an end date is a day in India."""
+    return datetime.now(_IST).date()
+
 
 @dataclass(frozen=True, slots=True)
 class IngestionDeps:
@@ -151,6 +164,7 @@ class IngestionDeps:
     audit: AuditPort
     registry: ExtractorRegistry
     job_deadline_seconds: float = 900.0
+    today: Callable[[], date] = _today_in_ist
 
 
 @dataclass(frozen=True, slots=True)
@@ -400,6 +414,12 @@ async def _pipeline(deps: IngestionDeps, job: IngestionJob) -> _Outcome:
             effective_to=document.meta.effective_to or found_to,
         ),
     )
+    if job.effective_to is None:
+        _, text_end = resolve_window(job.effective_from, None, document.meta)
+        if text_end is not None and text_end < deps.today():
+            # The last day in force is already behind us. Request dates win, so only a
+            # text-derived end gets here; `effective_to` is inclusive, so today is still in force.
+            raise IngestionError(FailureReason.CORRUPT, "expired_in_text")
 
     detector = scan_for_injection(document)
     if detector is not None:

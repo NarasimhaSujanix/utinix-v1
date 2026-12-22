@@ -155,3 +155,54 @@ def test_every_from_trigger(phrase: str) -> None:
 )
 def test_every_to_trigger(phrase: str) -> None:
     assert effective_dates(_doc(f"{phrase} 31 March 2027")) == (None, date(2027, 3, 31))
+
+
+def _table_doc(*rows: str) -> ParsedDocument:
+    return ParsedDocument(
+        meta=DocumentMeta(title="", media_type="text/plain"),
+        blocks=tuple(Block(kind=BlockKind.TABLE, text=row) for row in rows),
+    )
+
+
+def test_an_end_date_in_a_table_row_is_ignored() -> None:
+    assert effective_dates(_table_doc("Licensee: ABC Contractors | Valid upto: 31.03.2025")) == (
+        None,
+        None,
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The earlier order shall remain in force till 30.06.2025.",
+        "Order No. ERC/12 dated 01.01.2024 shall remain in force till 31.03.2025.",
+        "The earlier order, as amended by this notification, shall remain in force till "
+        "30.06.2025.",
+        "The previous Regulations shall be valid up to 31.03.2025.",
+    ],
+)
+def test_an_end_date_about_another_instrument_is_ignored(text: str) -> None:
+    assert effective_dates(_doc(text)) == (None, None)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "This order shall remain in force till 31.03.2027.",
+        "These Regulations shall remain in force up to 31.03.2027.",
+        "The tariff determined in this Tariff Order shall remain in force till 31.03.2027.",
+        "Validity: Valid upto 31.03.2027",
+        "In order to avoid hardship, the rates shall be valid till 31.03.2027.",
+    ],
+)
+def test_an_end_date_about_this_document_is_read(text: str) -> None:
+    assert effective_dates(_doc(text)) == (None, date(2027, 3, 31))
+
+
+def test_an_end_date_after_another_instruments_sentence_is_still_read() -> None:
+    text = "The earlier order stands withdrawn. This order is valid till 31.03.2027."
+    assert effective_dates(_doc(text)) == (None, date(2027, 3, 31))
+
+
+def test_an_end_trigger_and_date_in_different_blocks_set_nothing() -> None:
+    assert effective_dates(_doc("This order is valid till", "31.03.2027")) == (None, None)

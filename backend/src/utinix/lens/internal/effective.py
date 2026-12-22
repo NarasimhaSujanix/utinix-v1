@@ -5,6 +5,20 @@ order's issue date or a date inside a tariff table says nothing about when the d
 force. Numeric dates are read day-first, the Indian convention, so "01.04.2026" is 1 April.
 Two different trigger-attached dates on the same side are ambiguous, so that side is unset.
 
+An end date is read more narrowly than a start date, because a wrong one takes a document out
+of retrieval (or quarantines it, when already past). Three rules keep it to the document's own
+validity statement:
+
+- Table blocks are skipped: a "Valid upto" column is per row (a licence, a contract), not about
+  the document.
+- The trigger and its date must sit in the same block.
+- The clause before the trigger must not name another instrument. "The earlier order shall
+  remain in force till ..." is about that order, not this one; "This order shall remain in
+  force till ...", "Valid till ..." or "... and shall remain in force until ..." are about this
+  one. An instrument counts as this document only when "this", "these" or "present" qualifies
+  it. This is a lexical check, not legal parsing: a clause it cannot place is skipped, so the
+  end is left unset rather than taken from another instrument.
+
 Nothing here logs or raises: a date found in the text is content (I-1).
 """
 
@@ -13,9 +27,11 @@ from __future__ import annotations
 import re
 from datetime import date
 
-from utinix.lens.internal.model import DocumentMeta, ParsedDocument
+from utinix.lens.internal.model import BlockKind, DocumentMeta, ParsedDocument
 
 _WINDOW = 40
+# How far back from an end trigger to look for the clause that owns it.
+_LOOKBACK = 160
 
 _MONTHS = {
     name: number
@@ -62,6 +78,22 @@ _TO = re.compile(
     re.IGNORECASE,
 )
 
+# A sentence or clause boundary: punctuation, whitespace, then something that opens a sentence.
+# "No." is excluded so "Order No. ERC/12" does not split. A boundary missed or invented here
+# only changes which words the instrument check sees.
+_CLAUSE_END = re.compile(r"(?<!\bNo)(?<!\bno)[.;:!?]\s+(?=[A-Z(\"'])")
+# Documents that a sentence can be about other than this one. Rates, tariffs and schedules are
+# left out: they are this document's content far more often than another document.
+_INSTRUMENT = re.compile(
+    r"(?<!\bin )\border\b|\bnotifications?\b|\bcirculars?\b|\bregulations?\b"
+    r"|\bmemorandum\b|\bletters?\b|\bguidelines?\b|\bdirections?\b|\bdirectives?\b"
+    r"|\bagreements?\b|\bcontracts?\b|\blicen[cs]es?\b|\bacts?\b|\brules\b|\bamendments?\b"
+    r"|\borders\b",
+    re.IGNORECASE,
+)
+# "this order", "these regulations", "the present Tariff Order": up to two words between.
+_THIS = re.compile(r"\b(?:this|these|present)\b(?:\W+\w+){0,2}\W*$", re.IGNORECASE)
+
 
 def _parse(match: re.Match[str]) -> date | None:
     groups = match.groupdict()
@@ -88,6 +120,28 @@ def _dates_after(trigger: re.Pattern[str], text: str) -> set[date]:
     return found
 
 
+def _about_another_instrument(clause: str) -> bool:
+    """Whether the clause names an instrument that "this", "these" or "present" does not mark
+    as the document itself."""
+    return any(_THIS.search(clause, 0, hit.start()) is None for hit in _INSTRUMENT.finditer(clause))
+
+
+def _own_end_dates(text: str) -> set[date]:
+    """End dates whose trigger is in a clause about this document (see the module docstring)."""
+    found: set[date] = set()
+    for hit in _TO.finditer(text):
+        before = text[max(0, hit.start() - _LOOKBACK) : hit.start()]
+        boundaries = list(_CLAUSE_END.finditer(before))
+        clause = before[boundaries[-1].end() :] if boundaries else before
+        if _about_another_instrument(clause):
+            continue
+        match = _DATE.search(text[hit.end() : hit.end() + _WINDOW])
+        parsed = _parse(match) if match else None
+        if parsed is not None:
+            found.add(parsed)
+    return found
+
+
 def _single(dates: set[date]) -> date | None:
     return next(iter(dates)) if len(dates) == 1 else None
 
@@ -96,7 +150,14 @@ def effective_dates(document: ParsedDocument) -> tuple[date | None, date | None]
     """The (from, to) dates the document's text states, each None when absent or ambiguous."""
     text = " ".join(block.text for block in document.blocks)
     start = _single(_dates_after(_FROM, text))
-    end = _single(_dates_after(_TO, text))
+    end = _single(
+        {
+            found
+            for block in document.blocks
+            if block.kind is not BlockKind.TABLE
+            for found in _own_end_dates(block.text)
+        }
+    )
     if start is not None and end is not None and end <= start:
         end = None
     return start, end

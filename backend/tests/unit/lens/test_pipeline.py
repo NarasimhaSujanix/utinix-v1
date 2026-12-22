@@ -47,6 +47,8 @@ from utinix.lens.ports import (
 from utinix.pulse import METRICS
 
 OBJECT_REF = "o1"
+# Fixed, so a text end date in a test never expires with the calendar.
+TODAY = date(2026, 12, 22)
 
 
 class _RaisingEmbedder:
@@ -76,6 +78,7 @@ def _deps(
         jobs=FakeJobStore(),
         audit=FakeAudit(),
         registry=registry if registry is not None else default_registry(),
+        today=lambda: TODAY,
     )
 
 
@@ -694,3 +697,93 @@ async def test_pipeline_conflicting_text_from_dates_leave_from_unset() -> None:
     store = deps.chunks
     assert isinstance(store, FakeChunkStore)
     assert store.writes[0].meta.effective_from is None
+
+
+def _quarantined_as_expired(result: IngestionJob, deps: IngestionDeps) -> bool:
+    store = deps.chunks
+    assert isinstance(store, FakeChunkStore)
+    return (
+        result.state is JobState.QUARANTINED
+        and result.failure is not None
+        and result.failure.reason is FailureReason.CORRUPT
+        and result.failure.detail_code == "expired_in_text"
+        and not store.writes
+    )
+
+
+async def test_a_past_text_end_date_without_a_start_quarantines_as_expired() -> None:
+    deps = _deps(payload=b"This circular shall remain in force till 30.06.2025.")
+    result = await ingest_object(deps, _job())
+    assert _quarantined_as_expired(result, deps)
+
+
+async def test_a_past_text_end_date_with_a_start_quarantines_as_expired() -> None:
+    deps = _deps(payload=b"The tariff applies w.e.f. 01.04.2024 and is valid till 31.03.2025.")
+    result = await ingest_object(deps, _job())
+    assert _quarantined_as_expired(result, deps)
+
+
+async def test_a_text_end_date_of_today_is_still_in_force() -> None:
+    deps = _deps(payload=b"The tariff is valid till 22.12.2026.")
+    result = await ingest_object(deps, _job())
+    assert result.state is JobState.SUCCEEDED
+
+
+async def test_a_past_valid_upto_in_a_table_row_does_not_expire_the_document() -> None:
+    class _WithTable:
+        media_types = frozenset({"text/plain"})
+
+        def parse(self, payload: bytes, meta: DocumentMeta) -> ParsedDocument:
+            del payload
+            return ParsedDocument(
+                meta=meta,
+                blocks=(
+                    Block(kind=BlockKind.PARAGRAPH, text="Approved contractors for meter testing."),
+                    Block(
+                        kind=BlockKind.TABLE,
+                        text="Licensee: ABC Contractors | Valid upto: 31.03.2025",
+                    ),
+                ),
+            )
+
+    deps = _deps(payload=b"approved contractors", registry=ExtractorRegistry((_WithTable(),)))
+    result = await ingest_object(deps, _job())
+    assert result.state is JobState.SUCCEEDED
+    store = deps.chunks
+    assert isinstance(store, FakeChunkStore)
+    assert store.writes[0].meta.effective_to is None
+
+
+async def test_an_earlier_orders_end_date_does_not_expire_the_document() -> None:
+    deps = _deps(
+        payload=b"Revised tariff w.e.f. 01.07.2025. The earlier order shall remain in force "
+        b"till 30.06.2025."
+    )
+    result = await ingest_object(deps, _job())
+    assert result.state is JobState.SUCCEEDED
+    store = deps.chunks
+    assert isinstance(store, FakeChunkStore)
+    assert store.writes[0].meta.effective_from == date(2025, 7, 1)
+    assert store.writes[0].meta.effective_to is None
+
+
+async def test_a_request_end_date_overrides_a_past_text_end_date() -> None:
+    deps = _deps(payload=b"This circular shall remain in force till 30.06.2025.")
+    job = replace(_job(), effective_to=date(2027, 3, 31))
+    result = await ingest_object(deps, job)
+    assert result.state is JobState.SUCCEEDED
+    store = deps.chunks
+    assert isinstance(store, FakeChunkStore)
+    assert store.writes[0].meta.effective_to == date(2027, 3, 31)
+
+
+async def test_a_past_request_end_date_is_left_to_the_store() -> None:
+    # Unchanged behaviour: a request window is a deliberate act, judged by the chunk store
+    # (Vault's adapter refuses it as `expired_before_start`), never as `expired_in_text`.
+    deps = _deps(payload=b"This circular shall remain in force till 30.06.2025.")
+    job = replace(_job(), effective_from=date(2024, 4, 1), effective_to=date(2025, 3, 31))
+    result = await ingest_object(deps, job)
+    assert result.state is JobState.SUCCEEDED
+    store = deps.chunks
+    assert isinstance(store, FakeChunkStore)
+    assert store.writes[0].meta.effective_to == date(2025, 3, 31)

@@ -81,7 +81,19 @@ def test_clause_level() -> None:
     assert clause_level("Introduction") is None
     assert clause_level("Annexation") is None
     assert clause_level("Annexure-A") == 1
-    for text in ("Schedule of Rates", "Annex to the Order", "Appendix to Circular"):
+    for text in (
+        "Annexure A \u2013 Tariff Schedule",
+        "Annexure A Forms",
+        "Appendix A (Forms)",
+        "Schedule II",
+    ):
+        assert clause_level(text) == 1
+    for text in (
+        "Schedule of Rates",
+        "Annex to the Order",
+        "Appendix to Circular",
+        "Schedule civil works",
+    ):
         assert clause_level(text) is None
 
 
@@ -179,6 +191,21 @@ def test_multi_row_headers_use_colspan() -> None:
     assert docling_to_parsed(doc, META).blocks[0].text == (
         "Tariff / Slab: 0-100 | Tariff / Rate: 4.5"
     )
+
+
+def test_rowspan_header_next_to_two_row_header_is_not_duplicated() -> None:
+    doc = _doc()
+    _span_table(
+        doc,
+        [
+            ("Category", 0, 2, 0, 1, True),
+            ("Tariff", 0, 1, 1, 2, True),
+            ("Rate", 1, 2, 1, 2, True),
+            ("Domestic", 2, 3, 0, 1, False),
+            ("4.5", 2, 3, 1, 2, False),
+        ],
+    )
+    assert docling_to_parsed(doc, META).blocks[0].text == "Category: Domestic | Tariff / Rate: 4.5"
 
 
 def test_rowspan_body_cell_fills_following_rows() -> None:

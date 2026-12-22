@@ -13,6 +13,7 @@ such as DOCX styles, keep Docling's level.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 
 from docling_core.types.doc.common.content_layer import ContentLayer
@@ -30,8 +31,9 @@ SUBCLAUSE = -1
 
 _WHITESPACE = re.compile(r"\s+")
 _NUMBERED = re.compile(r"^(\d{1,3}(?:\.\d{1,3})*)\.?(?:\s|$)")
+_ROMAN = r"(?=[ivxlc])c{0,3}(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})"
 _NAMED = re.compile(
-    r"^(?:annexure|annex|appendix|schedule)[\s-]+(?:[A-Za-z]|\d{1,3}|[ivxlc]{1,6})(?:[:.\-\u2013]|\s*$)",
+    rf"^(?:annexure|annex|appendix|schedule)[\s-]+(?:[a-z]|\d{{1,3}}|{_ROMAN})(?:$|[\s:.\-\u2013(])",
     re.IGNORECASE,
 )
 _SUBCLAUSE = re.compile(r"^\((?:[a-z]{1,2}|[ivxlc]{1,6})\)(?:\s|$)", re.IGNORECASE)
@@ -92,6 +94,15 @@ def _page(item: DocItem) -> int | None:
     return item.prov[0].page_no if item.prov else None
 
 
+def _join_header(parts: Iterable[str]) -> str:
+    """Join stacked header texts, dropping blanks and consecutive repeats (a rowspan'd cell)."""
+    kept: list[str] = []
+    for part in parts:
+        if part and (not kept or kept[-1] != part):
+            kept.append(part)
+    return " / ".join(kept)
+
+
 def _table_rows(item: TableItem) -> tuple[list[str], list[list[str]]]:
     """Split a table into joined header texts and body rows, each `num_cols` wide."""
     cols = item.data.num_cols
@@ -107,10 +118,7 @@ def _table_rows(item: TableItem) -> tuple[list[str], list[list[str]]]:
                 row[c] = text
             if cell.column_header:
                 header_rows.add(r)
-    headers = [
-        " / ".join(part for part in (grid[r][c] for r in sorted(header_rows)) if part)
-        for c in range(cols)
-    ]
+    headers = [_join_header(grid[r][c] for r in sorted(header_rows)) for c in range(cols)]
     body = [grid[r] for r in sorted(grid) if r not in header_rows]
     return headers, body
 

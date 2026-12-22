@@ -16,6 +16,7 @@ import shutil
 import socket
 import sys
 from dataclasses import replace
+from pathlib import Path
 
 from utinix.lens.api import (
     Block,
@@ -75,6 +76,8 @@ class ProbeExtractor:
                     os.environ.get(name, "") for name in ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE")
                 )
                 text = " ".join((seen, *offline))
+            case b"home":
+                text = str(Path.home())
             case b"which":
                 text = f"{shutil.which('soffice')} {shutil.which('libreoffice')}"
             case b"logging":

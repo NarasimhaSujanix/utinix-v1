@@ -129,6 +129,22 @@ def test_child_environment_is_allowlisted() -> None:
     }
 
 
+def test_child_environment_keeps_the_home_folder_on_every_os() -> None:
+    parent = {"HOME": "/home/lens", "USERPROFILE": "C:\\Users\\lens", "AWS_SECRET": "s"}
+    env = child_environment(parent)
+    assert (env["HOME"], env["USERPROFILE"]) == ("/home/lens", "C:\\Users\\lens")
+    assert "AWS_SECRET" not in env
+
+
+def test_child_finds_its_home_folder(
+    sandbox: SandboxedExtractor, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Windows reads the home folder from USERPROFILE; without it Path.home() raises."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    assert _text(sandbox, b"home") == str(tmp_path)
+
+
 def test_child_cannot_find_libreoffice(
     sandbox: SandboxedExtractor, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

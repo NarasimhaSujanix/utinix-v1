@@ -57,7 +57,10 @@ from utinix_server.parser_child import MAX_FRAME, encode, read_frame, write_fram
 CHILD_MODULE: Final = "utinix_server.parser_child"
 _ENV_ALLOWLIST: Final = frozenset(
     {
-        *("HOME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT"),
+        # The home folder: HOME on POSIX, USERPROFILE on Windows (Path.home() and Docling's
+        # cache lookups fail without it, so the child could not start there).
+        *("HOME", "USERPROFILE", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TEMP", "TMP"),
+        "SYSTEMROOT",
         *("UTINIX_DOCLING_ARTIFACTS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"),
         *("OPENBLAS_NUM_THREADS", "TORCH_NUM_THREADS"),
     }

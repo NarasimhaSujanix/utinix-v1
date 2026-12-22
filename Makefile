@@ -15,9 +15,12 @@ help: ## List targets
 	@awk 'BEGIN {FS = ":.*##"} /^[a-zA-Z_-]+:.*##/ {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 # ------------------------------------------------------------------ setup
+# The backend venv gets the `parsers` extra (Docling, ADR 0026), as the CI job does: pyright
+# strict cannot resolve the Docling imports without it, so a lighter venv fails `make ci`.
+# It adds about 1.3 GiB.
 .PHONY: setup
-setup: ## Install backend venv, web deps and git hooks
-	$(UV) sync --locked
+setup: ## Install backend venv (with the parsers extra, as CI), web deps and git hooks
+	$(UV) sync --locked --extra parsers
 	$(PNPM) install --frozen-lockfile
 	uvx pre-commit install --hook-type pre-commit --hook-type commit-msg
 

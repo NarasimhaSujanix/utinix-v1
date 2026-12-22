@@ -8,6 +8,7 @@ import io
 import zipfile
 from collections.abc import Generator, Sequence
 from dataclasses import replace
+from datetime import date
 
 import pytest
 
@@ -662,3 +663,26 @@ async def test_an_unavailable_parser_is_counted() -> None:
     result = await ingest_object(_deps(payload=b"%PDF-1.7 x", registry=registry), _job())
     assert result.state is not JobState.SUCCEEDED
     assert _parse_count("docling", "unavailable") == before + 1
+
+
+async def test_pipeline_stores_text_dates_when_request_has_none() -> None:
+    deps = _deps(
+        payload=b"The tariff applies with effect from 01.04.2026, valid till 31 March 2027."
+    )
+    await ingest_object(deps, _job())
+    store = deps.chunks
+    assert isinstance(store, FakeChunkStore)
+    assert store.writes[0].meta.effective_from == date(2026, 4, 1)
+    assert store.writes[0].meta.effective_to == date(2027, 3, 31)
+
+
+async def test_pipeline_request_dates_win_over_text() -> None:
+    deps = _deps(
+        payload=b"The tariff applies with effect from 01.04.2026, valid till 31 March 2027."
+    )
+    job = replace(_job(), effective_from=date(2026, 6, 1), effective_to=date(2028, 1, 1))
+    await ingest_object(deps, job)
+    store = deps.chunks
+    assert isinstance(store, FakeChunkStore)
+    assert store.writes[0].meta.effective_from == date(2026, 6, 1)
+    assert store.writes[0].meta.effective_to == date(2028, 1, 1)

@@ -35,6 +35,10 @@ costs one extraction on a duplicate and removes the oracle. The key is also scop
 document family, because a key scoped only to content meant the same bytes filed under a
 second family reported SUCCEEDED while nothing was stored for that family.
 
+**The request's dates win; text dates only fill gaps.** The ingestion request is the system of
+record for version metadata, so dates found in the document ("with effect from ...") are used
+only where the request has none. Two different dates on one side are ambiguous and set nothing.
+
 Failure classification is the other load-bearing decision. A deterministic fault (corrupt,
 encrypted, unparseable, empty, injected) quarantines for human review; a dependency fault
 (object store or model server down) fails retryably, and `claim_pending` re-claims it up to
@@ -78,6 +82,7 @@ from dataclasses import dataclass, replace
 
 from utinix.lens.internal.chunks import Chunk, chunk_document
 from utinix.lens.internal.detect import detect_type, refine_container
+from utinix.lens.internal.effective import effective_dates, resolve_window
 from utinix.lens.internal.failures import FailureReason, FailureRecord, IngestionError
 from utinix.lens.internal.injection import scan_for_injection
 from utinix.lens.internal.model import (
@@ -355,14 +360,13 @@ async def _embed_and_store(
         )
         for chunk, embedding in zip(chunks, embeddings, strict=True)
     )
+    effective_from, effective_to = resolve_window(
+        job.effective_from, job.effective_to, document.meta
+    )
     await deps.chunks.write(
         collection_id=job.collection_id,
         doc_family_id=document_family(job),
-        meta=replace(
-            document.meta,
-            effective_from=job.effective_from or document.meta.effective_from,
-            effective_to=job.effective_to or document.meta.effective_to,
-        ),
+        meta=replace(document.meta, effective_from=effective_from, effective_to=effective_to),
         chunks=stored,
         content_sha256=content_sha256,
     )
@@ -386,6 +390,16 @@ async def _pipeline(deps: IngestionDeps, job: IngestionJob) -> _Outcome:
         check_text_layer(document)
     if document.is_empty():
         raise IngestionError(FailureReason.EMPTY_DOCUMENT, "no_extractable_text")
+
+    found_from, found_to = effective_dates(document)
+    document = replace(
+        document,
+        meta=replace(
+            document.meta,
+            effective_from=document.meta.effective_from or found_from,
+            effective_to=document.meta.effective_to or found_to,
+        ),
+    )
 
     detector = scan_for_injection(document)
     if detector is not None:

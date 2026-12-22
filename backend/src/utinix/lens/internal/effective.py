@@ -1,0 +1,115 @@
+"""Effective dates read from a document's own text (AD-KN-13).
+
+Only a date attached to a trigger phrase counts ("with effect from ...", "valid till ..."): an
+order's issue date or a date inside a tariff table says nothing about when the document is in
+force. Numeric dates are read day-first, the Indian convention, so "01.04.2026" is 1 April.
+Two different trigger-attached dates on the same side are ambiguous, so that side is unset.
+
+Nothing here logs or raises: a date found in the text is content (I-1).
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import date
+
+from utinix.lens.internal.model import DocumentMeta, ParsedDocument
+
+_WINDOW = 40
+
+_MONTHS = {
+    name: number
+    for number, names in enumerate(
+        (
+            ("january", "jan"),
+            ("february", "feb"),
+            ("march", "mar"),
+            ("april", "apr"),
+            ("may",),
+            ("june", "jun"),
+            ("july", "jul"),
+            ("august", "aug"),
+            ("september", "sep", "sept"),
+            ("october", "oct"),
+            ("november", "nov"),
+            ("december", "dec"),
+        ),
+        start=1,
+    )
+    for name in names
+}
+_MONTH = "(?P<{}>" + "|".join(sorted(_MONTHS, key=len, reverse=True)) + r")\.?"
+_ORD = r"(?:st|nd|rd|th)?"
+
+_DATE = re.compile(
+    rf"(?P<d1>\d{{1,2}}){_ORD}\s+(?:of\s+)?{_MONTH.format('m1')}\s*,?\s+(?P<y1>\d{{4}})\b"
+    rf"|{_MONTH.format('m2')}\s+(?P<d2>\d{{1,2}}){_ORD}\s*,?\s+(?P<y2>\d{{4}})\b"
+    r"|\b(?P<d3>\d{1,2})[./-](?P<m3>\d{1,2})[./-](?P<y3>\d{4})\b"
+    r"|\b(?P<y4>\d{4})-(?P<m4>\d{2})-(?P<d4>\d{2})\b",
+    re.IGNORECASE,
+)
+
+_FROM = re.compile(
+    r"with\s+effect\s+from|w\.\s?e\.\s?f\.?|\bwef\b|effective\s+from|effective\s+date\s*:"
+    r"|come(?:s)?\s+into\s+force\s+(?:on|from|with\s+effect\s+from)|in\s+force\s+from"
+    r"|takes\s+effect\s+(?:on|from)",
+    re.IGNORECASE,
+)
+_TO = re.compile(
+    r"valid\s+(?:till|until|up\s+to|upto)"
+    r"|(?:shall\s+remain\s+)?in\s+force\s+(?:till|until|up\s+to)"
+    r"|effective\s+(?:till|until|up\s+to)|expires\s+on",
+    re.IGNORECASE,
+)
+
+
+def _parse(match: re.Match[str]) -> date | None:
+    groups = match.groupdict()
+    try:
+        if groups["d1"]:
+            return date(int(groups["y1"]), _MONTHS[groups["m1"].lower()], int(groups["d1"]))
+        if groups["m2"]:
+            return date(int(groups["y2"]), _MONTHS[groups["m2"].lower()], int(groups["d2"]))
+        if groups["d3"]:
+            return date(int(groups["y3"]), int(groups["m3"]), int(groups["d3"]))
+        return date(int(groups["y4"]), int(groups["m4"]), int(groups["d4"]))
+    except ValueError:
+        return None
+
+
+def _dates_after(trigger: re.Pattern[str], text: str) -> set[date]:
+    found: set[date] = set()
+    for hit in trigger.finditer(text):
+        window = text[hit.end() : hit.end() + _WINDOW]
+        match = _DATE.search(window)
+        parsed = _parse(match) if match else None
+        if parsed is not None:
+            found.add(parsed)
+    return found
+
+
+def _single(dates: set[date]) -> date | None:
+    return next(iter(dates)) if len(dates) == 1 else None
+
+
+def effective_dates(document: ParsedDocument) -> tuple[date | None, date | None]:
+    """The (from, to) dates the document's text states, each None when absent or ambiguous."""
+    text = " ".join(block.text for block in document.blocks)
+    start = _single(_dates_after(_FROM, text))
+    end = _single(_dates_after(_TO, text))
+    if start is not None and end is not None and end <= start:
+        end = None
+    return start, end
+
+
+def resolve_window(
+    job_from: date | None, job_to: date | None, meta: DocumentMeta
+) -> tuple[date | None, date | None]:
+    """The window to store: the request (system of record) wins, text only fills gaps."""
+    start = job_from or meta.effective_from
+    if job_to is not None:
+        return start, job_to
+    end = meta.effective_to
+    if end is not None and start is not None and end <= start:
+        end = None
+    return start, end

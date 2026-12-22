@@ -175,6 +175,7 @@ components:
             The logical document this is a new version of. Absent, a stable family is derived
             from the collection and the source path, so re-ingesting supersedes rather than
             duplicates.
+          maxLength: 200
         filename:
           type: [string, "null"]
           description: The original filename, used only as a tiebreak when sniffing the type.
@@ -185,6 +186,7 @@ components:
         effective_to:
           type: [string, "null"]
           format: date
+          description: Must be after effective_from; otherwise 422.
     IngestionAccepted:
       type: object
       additionalProperties: false

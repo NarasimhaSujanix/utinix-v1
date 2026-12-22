@@ -183,3 +183,71 @@ async def test_tampered_bytes_are_refused(
     (tmp_path / f"sha256/{digest[:2]}/{digest[2:4]}/{digest}").write_bytes(b"altered!")  # same size
     with pytest.raises(ValueError, match="sha256"):
         await store.get(object_id)
+
+
+async def test_object_exists_for_live_object(
+    api_engine: AsyncEngine,
+    worker_engine: AsyncEngine,
+    org: tuple[uuid.UUID, uuid.UUID],
+    tmp_path: Path,
+) -> None:
+    org_id, _ = org
+    objects = create_object_store(api_engine, org_id, tmp_path)
+    object_id = await objects.put(b"# Rules\n", mime="text/markdown", privacy_class="ORG")
+    intake = create_knowledge_intake(worker_engine, org_id)
+
+    assert await intake.object_exists(object_id)
+    assert not await intake.object_exists(uuid.uuid4())
+
+
+async def test_deleted_object_is_not_live(
+    api_engine: AsyncEngine,
+    worker_engine: AsyncEngine,
+    migrated_engine: Engine,
+    org: tuple[uuid.UUID, uuid.UUID],
+    tmp_path: Path,
+) -> None:
+    org_id, _ = org
+    objects = create_object_store(api_engine, org_id, tmp_path)
+    object_id = await objects.put(b"# Gone\n", mime="text/markdown", privacy_class="ORG")
+    with migrated_engine.begin() as conn:
+        conn.execute(
+            text("UPDATE storage.stored_object SET deleted_at = now() WHERE id = :i"),
+            {"i": object_id},
+        )
+
+    assert not await create_knowledge_intake(worker_engine, org_id).object_exists(object_id)
+
+
+async def test_blocked_object_is_not_live(
+    api_engine: AsyncEngine,
+    worker_engine: AsyncEngine,
+    migrated_engine: Engine,
+    org: tuple[uuid.UUID, uuid.UUID],
+    tmp_path: Path,
+) -> None:
+    org_id, _ = org
+    objects = create_object_store(api_engine, org_id, tmp_path)
+    object_id = await objects.put(b"# Bad\n", mime="text/markdown", privacy_class="ORG")
+    with migrated_engine.begin() as conn:
+        conn.execute(
+            text("UPDATE storage.stored_object SET scan_status = 'blocked' WHERE id = :i"),
+            {"i": object_id},
+        )
+
+    assert not await create_knowledge_intake(worker_engine, org_id).object_exists(object_id)
+
+
+async def test_foreign_org_object_is_not_live(
+    api_engine: AsyncEngine,
+    worker_engine: AsyncEngine,
+    org: tuple[uuid.UUID, uuid.UUID],
+    tmp_path: Path,
+) -> None:
+    org_a, _ = org
+    object_id = await create_object_store(api_engine, org_a, tmp_path).put(
+        b"# Mine\n", mime="text/markdown", privacy_class="ORG"
+    )
+
+    assert await create_knowledge_intake(worker_engine, org_a).object_exists(object_id)
+    assert not await create_knowledge_intake(worker_engine, uuid.uuid4()).object_exists(object_id)

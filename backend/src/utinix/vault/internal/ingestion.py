@@ -342,3 +342,14 @@ class PostgresKnowledgeIntake:
                 {"o": self._org, "c": collection_id, "f": family, "s": sha256},
             )
             return bool(hit.scalar_one())
+
+    async def object_exists(self, object_id: uuid.UUID) -> bool:
+        async with _scoped(self._engine, self._org) as conn:
+            hit = await conn.execute(
+                sql(
+                    "SELECT EXISTS (SELECT 1 FROM storage.stored_object WHERE id = :i "
+                    "AND org_id = :o AND deleted_at IS NULL AND scan_status <> 'blocked')"
+                ),
+                {"i": object_id, "o": self._org},
+            )
+            return bool(hit.scalar_one())

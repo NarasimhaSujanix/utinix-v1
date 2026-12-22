@@ -607,6 +607,7 @@ class FakeKnowledgeIntake:
     collections: dict[UUID, CollectionRef] = field(default_factory=lambda: {})
     families: dict[tuple[UUID, str], UUID] = field(default_factory=lambda: {})
     titles: dict[UUID, str] = field(default_factory=lambda: {})
+    objects: set[UUID] = field(default_factory=set[UUID])  # live objects in this organisation
 
     async def collection(self, ref: str) -> CollectionRef | None:
         for found in self.collections.values():
@@ -630,6 +631,9 @@ class FakeKnowledgeIntake:
             return False
         version = self.chunks.current_version(document_id)
         return version is not None and self.chunks.version_sha256.get(version) == sha256
+
+    async def object_exists(self, object_id: UUID) -> bool:
+        return object_id in self.objects
 
 
 @dataclass

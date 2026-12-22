@@ -70,6 +70,7 @@ from utinix.vault.ports import (
     JobCompletion,
     NewChunk,
     RetrievalScope,
+    ScanPending,
 )
 
 ORG = uuid.uuid4()
@@ -153,6 +154,10 @@ class World:
 
     async def submit(self, data: bytes = DOC, **job: object) -> IngestionJob:
         object_id = await self.objects.put(data, mime="text/markdown", privacy_class="ORG")
+        if self.objects.status[object_id] == "pending":  # same bytes again: already judged
+            await self.objects.record_verdict(
+                object_id, "clean", move_to="ut-documents", engine="clamav:test"
+            )
         self.intake.objects.add(object_id)
         fields: dict[str, object] = {
             "job_id": str(uuid.uuid4()),
@@ -240,6 +245,7 @@ async def test_the_same_content_again_is_not_published_twice(world: World) -> No
     await world.submit(doc_family_id="pole-rules")
     await run_pending_job(world.deps)
     await world.submit(doc_family_id="pole-rules")
+    world.queue.not_before.clear()  # skip the backoff
     second = await run_pending_job(world.deps)
     assert second is not None
     assert second.state is JobState.SUCCEEDED
@@ -882,6 +888,7 @@ async def test_dedup_success_still_completes(world: World) -> None:
     await world.submit(doc_family_id="pole-rules")
     await run_pending_job(world.deps)
     await world.submit(doc_family_id="pole-rules")
+    world.queue.not_before.clear()  # skip the backoff
     second = await run_pending_job(world.deps)  # same content: nothing is written
     assert second is not None
     assert second.state is JobState.SUCCEEDED
@@ -985,3 +992,27 @@ async def test_a_lost_claim_leaves_no_publication_claim_behind(
     assert store._publications.claimed(*key) is not None  # pyright: ignore[reportPrivateUsage] - held until the loss is seen
     assert await store.still_held(job) is False
     assert store._publications.claimed(*key) is None  # pyright: ignore[reportPrivateUsage] - released
+
+
+async def test_a_pending_scan_is_retryable_not_corrupt() -> None:
+    with pytest.raises(ScanPending):
+        await _objects(ScanPending("scan not finished")).fetch(str(uuid.uuid4()))
+
+
+async def test_a_pending_object_is_retried_then_parsed_once_clean(world: World) -> None:
+    queued = await world.submit()
+    object_id = uuid.UUID(queued.object_ref)
+    world.objects.status[object_id] = "pending"
+    first = await run_pending_job(world.deps)
+    assert first is not None
+    assert first.state is JobState.FAILED  # retryable, not quarantined
+    assert first.failure is not None
+    assert first.failure.retryable is True
+    assert first.chunk_count == 0
+    await world.objects.record_verdict(
+        object_id, "clean", move_to="ut-documents", engine="clamav:test"
+    )
+    world.queue.not_before.clear()  # skip the backoff
+    second = await run_pending_job(world.deps)
+    assert second is not None
+    assert second.state is JobState.SUCCEEDED

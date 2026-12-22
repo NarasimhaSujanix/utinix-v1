@@ -25,6 +25,7 @@ from utinix.vault.api import (
     create_object_store,
     create_retrieval,
 )
+from utinix.vault.internal.objects import LocalObjectStore
 from utinix.vault.ports import NewChunk, NewIngestionJob, RetrievalScope
 
 pytestmark = pytest.mark.integration
@@ -46,6 +47,16 @@ def org(migrated_engine: Engine) -> tuple[uuid.UUID, uuid.UUID]:
             {"c": collection, "o": org_id},
         )
     return org_id, collection
+
+
+async def clean(
+    worker_engine: AsyncEngine, org_id: uuid.UUID, tmp_path: Path, object_id: uuid.UUID
+) -> None:
+    """The scan job's verdict: ingestion waits for it (#93)."""
+    scanner = LocalObjectStore(worker_engine, org_id, tmp_path, roles=("scanner",))
+    await scanner.record_verdict(
+        object_id, "clean", move_to="ut-documents", engine="clamav:1.4/27512"
+    )
 
 
 def new_job(collection: uuid.UUID, object_id: uuid.UUID, key: str) -> NewIngestionJob:
@@ -109,7 +120,9 @@ async def test_queue_claim_complete_and_replay(
         document,
         version,
     )
-    assert await objects.get(object_id) == b"# Rules\n"
+    assert (
+        await LocalObjectStore(api_engine, org_id, tmp_path).get_for_scan(object_id) == b"# Rules\n"
+    )
 
 
 async def test_retryable_failures_then_quarantine(
@@ -186,7 +199,7 @@ async def test_tampered_bytes_are_refused(
     digest = hashlib.sha256(b"original").hexdigest()
     (tmp_path / f"sha256/{digest[:2]}/{digest[2:4]}/{digest}").write_bytes(b"altered!")  # same size
     with pytest.raises(ValueError, match="sha256"):
-        await store.get(object_id)
+        await LocalObjectStore(api_engine, org_id, tmp_path).get_for_scan(object_id)
 
 
 async def test_object_exists_for_live_object(
@@ -276,6 +289,7 @@ async def _ingest_markdown(
 ) -> None:
     objects = create_object_store(api_engine, org_id, tmp_path)
     object_id = await objects.put(MARKDOWN, mime="text/markdown", privacy_class="ORG")
+    await clean(worker_engine, org_id, tmp_path, object_id)
     await create_ingestion_queue(api_engine, org_id, OWNER).create(
         new_job(collection, object_id, f"key-{object_id}")
     )

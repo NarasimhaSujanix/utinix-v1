@@ -586,8 +586,13 @@ class ObjectStore(Protocol):
 
     async def get(self, object_id: UUID) -> bytes:
         """The bytes, checked against their recorded size and sha256. `LookupError` when
-        unknown, `PermissionError` when the scanner blocked it (never ingest or serve those)."""
+        unknown, `PermissionError` when the scanner blocked it (never ingest or serve those),
+        `ScanPending` (a `ConnectionError`, so retryable) while the scan has no verdict yet."""
         ...
+
+
+class ScanPending(ConnectionError):
+    """The object has no scan verdict yet. Retry later; never read it before it is clean."""
 
 
 ScanVerdict = Literal["clean", "blocked"]
@@ -653,6 +658,11 @@ class ObjectLifecycle(Protocol):
         """Release up to `limit` objects whose `retention_until` has passed and that are not
         under a legal hold, oldest first; returns how many rows were released. Run it until it
         returns less than `limit` (the retention job, `utinix_worker`)."""
+        ...
+
+    async def get_for_scan(self, object_id: UUID) -> bytes:
+        """The bytes of an object still waiting for its verdict: for the scan job only. Same
+        checks as `ObjectStore.get`, but a pending object is readable (that is the point)."""
         ...
 
     async def pending(self, limit: int = 50) -> list[PendingObject]:

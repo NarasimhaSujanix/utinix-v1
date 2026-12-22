@@ -56,6 +56,7 @@ from utinix.vault.ports import (
     RetrievalScope,
     RetrievedChunk,
     ScannerUnavailableError,
+    ScanPending,
     ScanResult,
     ScanVerdict,
     SessionRecord,
@@ -593,9 +594,17 @@ class FakeObjectStore:
             raise LookupError("no such object") from None
 
     async def get(self, object_id: UUID) -> bytes:
+        return self._read(object_id, scanning=False)
+
+    async def get_for_scan(self, object_id: UUID) -> bytes:
+        return self._read(object_id, scanning=True)
+
+    def _read(self, object_id: UUID, *, scanning: bool) -> bytes:
         data = self._live(object_id)
         if self.status[object_id] == "blocked":
             raise PermissionError("the scanner blocked this object")
+        if self.status[object_id] != "clean" and not scanning:
+            raise ScanPending("the scan has not finished")
         return data
 
     async def record_verdict(

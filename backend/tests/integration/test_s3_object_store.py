@@ -31,7 +31,7 @@ from utinix.vault.api import (
 )
 from utinix.vault.fakes import EICAR, FakeVirusScanner
 from utinix.vault.internal.objects import LocalObjectStore, s3_client
-from utinix.vault.ports import ObjectOwner, ObjectUsage
+from utinix.vault.ports import ObjectOwner, ObjectUsage, ScanPending
 
 ENGINE = "clamav:1.4/27512"
 
@@ -89,7 +89,7 @@ async def test_put_lands_in_quarantine_once_and_reads_back(
     again = await store.put(data, mime="text/plain", privacy_class="ORG")
     assert first == again  # the same bytes in one org are one row
     assert count_rows(migrated_engine, org_id) == 1
-    assert await store.get(first) == data
+    assert await store.get_for_scan(first) == data
     digest = hashlib.sha256(data).hexdigest()
     key = f"sha256/{digest[:2]}/{digest[2:4]}/{digest}"
     head = client.head_object(Bucket="ut-quarantine", Key=key)
@@ -131,7 +131,7 @@ async def test_damaged_bytes_are_an_error_not_an_answer(
     key = f"sha256/{digest[:2]}/{digest[2:4]}/{digest}"
     client.put_object(Bucket="ut-quarantine", Key=key, Body=b"Supply Code amendment 4")
     with pytest.raises(ValueError, match="sha256"):
-        await store.get(object_id)
+        await store.get_for_scan(object_id)
 
 
 async def test_bad_input_is_refused(api_engine: AsyncEngine, seaweed: dict[str, str]) -> None:
@@ -297,7 +297,7 @@ async def test_same_file_in_two_chats_is_two_rows_with_separate_deletion(
     assert await api.put(data, mime="image/jpeg", privacy_class="ORG", owner=chat_a) == in_a
     janitor = create_s3_object_store(worker_engine, org_id, **seaweed)
     assert await janitor.release(in_a) is False  # chat B still uses the bytes
-    assert await api.get(in_b) == data
+    assert await api.get_for_scan(in_b) == data
     assert exists(client, "ut-quarantine", key_of(data))
 
 
@@ -374,6 +374,22 @@ async def test_a_blocked_object_is_never_read_back(
             await api.get(object_id)
 
 
+async def test_a_pending_object_is_not_read_until_the_scan_is_clean(
+    api_engine: AsyncEngine, worker_engine: AsyncEngine, tmp_path: Path
+) -> None:
+    """#93: ingestion waits for a verdict; only the scan job may read a pending object."""
+    org_id = uuid.uuid4()
+    api = LocalObjectStore(api_engine, org_id, tmp_path)
+    scanner = LocalObjectStore(worker_engine, org_id, tmp_path, roles=("scanner",))
+    data = b"Supply Code " + secrets.token_bytes(8)
+    object_id = await api.put(data, mime="text/plain", privacy_class="ORG")
+    with pytest.raises(ScanPending):
+        await api.get(object_id)
+    assert await scanner.get_for_scan(object_id) == data
+    await scanner.record_verdict(object_id, "clean", move_to="ut-documents", engine=ENGINE)
+    assert await api.get(object_id) == data
+
+
 async def test_a_wrong_size_is_refused_before_the_body_is_read(
     api_engine: AsyncEngine, seaweed: dict[str, str], client: S3Client
 ) -> None:
@@ -382,7 +398,7 @@ async def test_a_wrong_size_is_refused_before_the_body_is_read(
     object_id = await store.put(data, mime="text/plain", privacy_class="ORG")
     client.put_object(Bucket="ut-quarantine", Key=key_of(data), Body=data + b" and more")
     with pytest.raises(ValueError, match="size"):
-        await store.get(object_id)
+        await store.get_for_scan(object_id)
 
 
 async def test_concurrent_puts_of_one_file_make_one_row(
@@ -416,7 +432,7 @@ async def test_retention_sweep_releases_only_expired_unheld_objects(
     with pytest.raises(LookupError):
         await api.get(ids["expired"])
     for kept in ("held", "future", "forever"):
-        assert await api.get(ids[kept]) == files[kept]
+        assert await api.get_for_scan(ids[kept]) == files[kept]
     assert await janitor.release_expired(now) == 0
     with pytest.raises(ValueError, match="limit"):
         await janitor.release_expired(now, limit=0)

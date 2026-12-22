@@ -93,7 +93,7 @@ async def scan_pending(
     """Scan up to `limit` pending objects. Returns (clean, blocked)."""
     clean = blocked = 0
     for waiting in await store.pending(limit):
-        data = await store.get(waiting.id)
+        data = await store.get_for_scan(waiting.id)
         result = await scanner.scan(data)  # an outage propagates: nothing is judged unscanned
         if result.clean:
             await store.record_verdict(

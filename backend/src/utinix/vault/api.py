@@ -30,6 +30,7 @@ from utinix.vault.internal.ingestion import (
 from utinix.vault.internal.objects import LocalObjectStore, S3ObjectStore, ensure_buckets, s3_client
 from utinix.vault.internal.retrieval import PostgresRetrieval
 from utinix.vault.internal.tool_policy import PostgresToolPolicyStore
+from utinix.vault.internal.weave_events import PostgresMessageEventBuffer, PostgresWorkflowStepLog
 from utinix.vault.ports import (
     AuditRepository,
     ChatRepository,
@@ -39,11 +40,13 @@ from utinix.vault.ports import (
     IngestionQueue,
     KnowledgeIntake,
     ManagedObjectStore,
+    MessageEventBuffer,
     MessageRepository,
     ObjectStore,
     RetrievalPort,
     SessionStore,
     ToolPolicyStore,
+    WorkflowStepLog,
 )
 
 
@@ -190,3 +193,13 @@ def create_tool_policy_store(engine: AsyncEngine) -> ToolPolicyStore:
     """Connector tool policy (#268). The `utinix_api` engine: people set their own, admins
     block for everyone, Conduit's gate reads the effective value on every tool call."""
     return PostgresToolPolicyStore(engine)
+
+
+def create_message_event_buffer(engine: AsyncEngine) -> MessageEventBuffer:
+    """Weave's 5-minute SSE replay buffer (#306). The `utinix_api` engine."""
+    return PostgresMessageEventBuffer(engine)
+
+
+def create_workflow_step_log(engine: AsyncEngine) -> WorkflowStepLog:
+    """Weave's durable workflow log (#306), kept 180 days. The `utinix_api` engine."""
+    return PostgresWorkflowStepLog(engine)

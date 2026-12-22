@@ -24,7 +24,8 @@ MAX_K = 100
 
 _log = logging.getLogger(__name__)
 _SEARCH = text(
-    "SELECT chunk_id, document_version_id, clause_id, content, score "
+    "SELECT chunk_id, document_version_id, clause_id, content, score, "
+    "page_start, page_end, breadcrumb "
     "FROM retrieval.search_chunks(:org, :groups, :query, CAST(:dense AS vector), :as_of, :k)"
 )
 
@@ -78,6 +79,9 @@ class PostgresRetrieval:
                 clause_id=row.clause_id,
                 content=row.content,
                 score=float(row.score),
+                page_start=row.page_start,
+                page_end=row.page_end,
+                breadcrumb=tuple(row.breadcrumb),
             )
             for row in rows
         ]

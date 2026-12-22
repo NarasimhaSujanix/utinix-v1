@@ -590,3 +590,26 @@ async def test_update_forgets_a_recorded_loss(monkeypatch: pytest.MonkeyPatch) -
     assert job.job_id in store._lost  # pyright: ignore[reportPrivateUsage] - the loss is recorded
     await store.update(replace(job, state=JobState.SUCCEEDED))
     assert job.job_id not in store._lost  # pyright: ignore[reportPrivateUsage] - ended job leaves no loss
+
+
+async def test_chunk_store_passes_page_and_breadcrumb(tmp_path: Path) -> None:
+    world = World(tmp_path)
+    store = VaultChunkStore(world.chunks, world.intake, ORG, publications=Publications())
+    chunk = StoredChunk(
+        ordinal=0,
+        text="Rule 2.",
+        breadcrumb=("Policy", "3 Leave"),
+        page=4,
+        span=Span(0, 7),
+        embedding=Embedding(dense=(0.1,) * 1024, sparse={}),
+    )
+    await store.write(
+        collection_id=str(SAFETY.id),
+        doc_family_id="fam",
+        meta=DocumentMeta(title="t", media_type="text/plain"),
+        chunks=[chunk],
+        content_sha256="a" * 64,
+    )
+    (stored,) = world.retrieval.chunks
+    assert (stored.page_start, stored.page_end) == (4, 4)
+    assert stored.breadcrumb == ("Policy", "3 Leave")

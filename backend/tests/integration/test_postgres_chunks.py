@@ -102,3 +102,27 @@ async def test_worker_cannot_publish_into_another_orgs_document(
         await create_chunk_repository(worker_engine).publish_version(
             uuid.uuid4(), doc, [chunk("x")], JAN
         )
+
+
+async def test_publish_stores_page_and_breadcrumb(
+    worker_engine: AsyncEngine, api_engine: AsyncEngine, document: tuple[uuid.UUID, uuid.UUID]
+) -> None:
+    org, doc = document
+    paged = NewChunk(
+        content="leave rules",
+        embedding=DENSE,
+        audience=frozenset({"HR-CO"}),
+        page_start=5,
+        page_end=5,
+        breadcrumb=("Policy", "3 Leave"),
+    )
+    await create_chunk_repository(worker_engine).publish_version(
+        org, doc, [paged, chunk("leave rules plain")], JAN
+    )
+    scope = RetrievalScope(org, frozenset({"HR-CO"}))
+    hits = await create_retrieval(api_engine).retrieve(scope, "leave rules", DENSE, NOW)
+    found = {h.content: (h.page_start, h.page_end, h.breadcrumb) for h in hits}
+    assert found == {
+        "leave rules": (5, 5, ("Policy", "3 Leave")),
+        "leave rules plain": (None, None, ()),
+    }

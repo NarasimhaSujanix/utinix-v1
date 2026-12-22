@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 import pytest
 
 from utinix.vault.fakes import FakeChunkRepository, FakeRetrieval
-from utinix.vault.ports import NewChunk, RetrievalScope
+from utinix.vault.ports import NewChunk, RetrievalScope, validate_new_chunks
 
 ORG, DOC = uuid.uuid4(), uuid.uuid4()
 JAN, JUL, NOW = (datetime(2026, m, 1, tzinfo=UTC) for m in (1, 7, 12))
@@ -61,3 +61,62 @@ async def test_empty_version_and_naive_time_are_rejected() -> None:
         await repo.publish_version(ORG, DOC, [], JAN)
     with pytest.raises(ValueError, match="timezone-aware"):
         await repo.publish_version(ORG, DOC, [chunk("x")], datetime(2026, 1, 1))  # noqa: DTZ001
+
+
+async def test_fake_retrieval_returns_page_and_breadcrumb() -> None:
+    store = FakeRetrieval()
+    repo = FakeChunkRepository(store, documents={DOC: ORG})
+    await repo.publish_version(
+        ORG,
+        DOC,
+        [
+            NewChunk(
+                content="leave v1",
+                embedding=(1.0, 0.0),
+                audience=frozenset({"HR-CO"}),
+                page_start=3,
+                page_end=3,
+                breadcrumb=("Policy", "3 Leave"),
+            ),
+            chunk("leave plain"),
+        ],
+        JAN,
+    )
+    hits = {r.content: r for r in await store.retrieve(HR, "leave", (1.0, 0.0), NOW)}
+    first, plain = hits["leave v1"], hits["leave plain"]
+    assert (first.page_start, first.page_end, first.breadcrumb) == (3, 3, ("Policy", "3 Leave"))
+    assert (plain.page_start, plain.page_end, plain.breadcrumb) == (None, None, ())
+
+
+@pytest.mark.parametrize("page", [0, -1])
+def test_new_chunk_rejects_page_below_one(page: int) -> None:
+    bad = NewChunk(content="x", embedding=(1.0,), audience=frozenset({"HR-CO"}), page_start=page)
+    with pytest.raises(ValueError, match="page"):
+        validate_new_chunks([bad], JAN)
+
+
+def test_new_chunk_rejects_page_end_before_start() -> None:
+    bad = NewChunk(
+        content="x", embedding=(1.0,), audience=frozenset({"HR-CO"}), page_start=3, page_end=2
+    )
+    with pytest.raises(ValueError, match="page_end"):
+        validate_new_chunks([bad], JAN)
+
+
+@pytest.mark.parametrize(
+    "breadcrumb", [("a",) * 17, ("x" * 501,), ("a" * 300, "b" * 201)], ids=["deep", "long", "sum"]
+)
+def test_new_chunk_rejects_oversized_breadcrumb(breadcrumb: tuple[str, ...]) -> None:
+    bad = NewChunk(
+        content="x", embedding=(1.0,), audience=frozenset({"HR-CO"}), breadcrumb=breadcrumb
+    )
+    with pytest.raises(ValueError, match="breadcrumb"):
+        validate_new_chunks([bad], JAN)
+
+
+def test_new_chunk_rejects_nul_in_breadcrumb() -> None:
+    bad = NewChunk(
+        content="x", embedding=(1.0,), audience=frozenset({"HR-CO"}), breadcrumb=("a\x00b",)
+    )
+    with pytest.raises(ValueError, match="breadcrumb"):
+        validate_new_chunks([bad], JAN)

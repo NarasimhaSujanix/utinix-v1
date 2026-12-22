@@ -15,13 +15,17 @@ import pytest
 from sqlalchemy import Engine, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from utinix.api.lens_adapters import build_worker_deps
+from utinix.cortex.fakes import FakeEmbedder
+from utinix.lens.api import JobState, run_pending_job
 from utinix.vault.api import (
     create_chunk_repository,
     create_ingestion_queue,
     create_knowledge_intake,
     create_object_store,
+    create_retrieval,
 )
-from utinix.vault.ports import NewChunk, NewIngestionJob
+from utinix.vault.ports import NewChunk, NewIngestionJob, RetrievalScope
 
 pytestmark = pytest.mark.integration
 
@@ -257,3 +261,74 @@ async def test_foreign_org_object_is_not_live(
 
     assert await create_knowledge_intake(worker_engine, org_a).object_exists(object_id)
     assert not await create_knowledge_intake(worker_engine, uuid.uuid4()).object_exists(object_id)
+
+
+AS_OF = datetime(2100, 1, 1, tzinfo=UTC)  # after any effective_from the job takes
+MARKDOWN = b"# Policy\n\n## 3 Leave\n\nAn officer may take casual leave of twelve days a year.\n"
+
+
+async def _ingest_markdown(
+    api_engine: AsyncEngine,
+    worker_engine: AsyncEngine,
+    org_id: uuid.UUID,
+    collection: uuid.UUID,
+    tmp_path: Path,
+) -> None:
+    objects = create_object_store(api_engine, org_id, tmp_path)
+    object_id = await objects.put(MARKDOWN, mime="text/markdown", privacy_class="ORG")
+    await create_ingestion_queue(api_engine, org_id, OWNER).create(
+        new_job(collection, object_id, f"key-{object_id}")
+    )
+    deps = build_worker_deps(
+        org_id=org_id,
+        worker="w1",
+        queue=create_ingestion_queue(worker_engine, org_id),
+        intake=create_knowledge_intake(worker_engine, org_id),
+        chunks=create_chunk_repository(worker_engine),
+        objects=create_object_store(worker_engine, org_id, tmp_path),
+        embedder=FakeEmbedder(dim=1024),
+    )
+    job = await run_pending_job(deps)
+    assert job is not None
+    assert job.state is JobState.SUCCEEDED
+
+
+async def test_ingested_text_document_has_breadcrumbs_end_to_end(
+    api_engine: AsyncEngine,
+    worker_engine: AsyncEngine,
+    org: tuple[uuid.UUID, uuid.UUID],
+    tmp_path: Path,
+) -> None:
+    org_id, collection = org
+    await _ingest_markdown(api_engine, worker_engine, org_id, collection, tmp_path)
+    scope = RetrievalScope(org_id, frozenset({"field-staff"}))
+    hits = await create_retrieval(api_engine).retrieve(scope, "casual leave", DENSE, AS_OF)
+    assert hits
+    body = [h for h in hits if "casual leave" in h.content]
+    assert body
+    assert {h.breadcrumb for h in body} == {("Policy", "3 Leave")}
+    assert all((h.page_start, h.page_end) == (None, None) for h in hits), "no pages in Markdown"
+
+
+@pytest.mark.leak
+async def test_document_for_one_audience_is_invisible_to_another_group(
+    api_engine: AsyncEngine,
+    worker_engine: AsyncEngine,
+    org: tuple[uuid.UUID, uuid.UUID],
+    tmp_path: Path,
+) -> None:
+    """#132 leak probe: page and breadcrumb ride the same filter as the content."""
+    org_id, collection = org
+    await _ingest_markdown(api_engine, worker_engine, org_id, collection, tmp_path)
+    port, later = create_retrieval(api_engine), AS_OF
+    staff = await port.retrieve(
+        RetrievalScope(org_id, frozenset({"field-staff"})), "casual leave", DENSE, later
+    )
+    other = await port.retrieve(
+        RetrievalScope(org_id, frozenset({"vigilance"})), "casual leave", DENSE, later
+    )
+    other_org = await port.retrieve(
+        RetrievalScope(uuid.uuid4(), frozenset({"field-staff"})), "casual leave", DENSE, later
+    )
+    assert staff
+    assert (other, other_org) == ([], [])

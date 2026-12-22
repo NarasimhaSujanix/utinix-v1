@@ -112,13 +112,15 @@ class PostgresChunkRepository:
                 await conn.execute(
                     text(
                         "INSERT INTO knowledge.chunk (id, org_id, document_version_id, "
-                        "clause_id, ordinal, audience, status, valid, content, embedding) "
+                        "clause_id, ordinal, audience, status, valid, content, embedding, "
+                        "page_start, page_end, breadcrumb) "
                         "VALUES (:id, :o, :v, :c, :n, :a, 'effective', tstzrange(:t, NULL), "
-                        ":content, CAST(:e AS vector))"
+                        ":content, CAST(:e AS vector), :ps, :pe, :bc)"
                     ),
                     {"id": uuid.uuid4(), "o": org_id, "v": version_id,
                      "c": clauses.get(chunk.clause_key or ""), "n": ordinal,
                      "a": sorted(chunk.audience), "t": effective_from, "content": chunk.content,
-                     "e": "[" + ",".join(repr(float(x)) for x in chunk.embedding) + "]"},
+                     "e": "[" + ",".join(repr(float(x)) for x in chunk.embedding) + "]",
+                     "ps": chunk.page_start, "pe": chunk.page_end, "bc": list(chunk.breadcrumb)},
                 )  # fmt: skip
         return version_id

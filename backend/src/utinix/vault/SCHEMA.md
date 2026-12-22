@@ -78,7 +78,7 @@ Built in 0001–0002: `collection`, `document`, `document_version`, `clause`, `c
 | `collection_source` | `kind` (`upload`, `smb`; P1 `sharepoint`, `web`), `config jsonb` without secrets, `enabled` |
 | `document` + `source_id`, `external_ref` | where the file came from |
 | `document_version` + `sha256`, `byte_size`, `mime_type`, `page_count`, `uploaded_by`, `approved_by`, `approved_at` | four-eyes: uploader never approves (Verity V0012) |
-| `chunk` + `page_start`, `page_end`, `section_path`, `bboxes jsonb` | source drawer (MR-14) highlights the quote |
+| `chunk` + `page_start`, `page_end` (1-based, NULL without pages), `breadcrumb text[]` (masked heading path, at most 16 segments and 500 characters; replaces `section_path`), `bboxes jsonb` | citations show the page; source drawer (MR-14) highlights the quote |
 | `ingestion_job` | `status`, `attempts`, `run_after`, `locked_by`, `locked_at`, `error_code` | AD-KN-13 first-read pipeline; claim with `FOR UPDATE SKIP LOCKED`, heartbeat, backoff, stale-lock reaper (Verity V0005) |
 
 ### `retrieval` (P0): functions only

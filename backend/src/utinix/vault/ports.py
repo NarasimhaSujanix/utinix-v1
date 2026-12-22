@@ -35,6 +35,9 @@ class RetrievedChunk:
     clause_id: UUID | None
     content: str
     score: float
+    page_start: int | None = None
+    page_end: int | None = None
+    breadcrumb: tuple[str, ...] = ()
 
 
 class RetrievalPort(Protocol):
@@ -72,6 +75,9 @@ class NewChunk:
     embedding: Sequence[float]
     audience: frozenset[str]
     clause_key: str | None = None
+    page_start: int | None = None  # 1-based source pages the chunk spans; None without pages
+    page_end: int | None = None
+    breadcrumb: tuple[str, ...] = ()  # heading path from the document root, already masked
 
 
 class ChunkRepository(Protocol):
@@ -96,6 +102,27 @@ class ChunkRepository(Protocol):
         ...
 
 
+MAX_BREADCRUMB_DEPTH = 16
+MAX_BREADCRUMB_CHARS = 500
+
+
+def _validate_pages(chunk: NewChunk) -> None:
+    start, end = chunk.page_start, chunk.page_end
+    if (start is not None and start < 1) or (end is not None and end < 1):
+        raise ValueError("page must be 1 or more")
+    if end is not None and start is not None and end < start:
+        raise ValueError("page_end must not be before page_start")
+
+
+def _validate_breadcrumb(breadcrumb: tuple[str, ...]) -> None:
+    if len(breadcrumb) > MAX_BREADCRUMB_DEPTH:
+        raise ValueError("breadcrumb is too deep")
+    if sum(len(segment) for segment in breadcrumb) > MAX_BREADCRUMB_CHARS:
+        raise ValueError("breadcrumb is too long")
+    if any("\x00" in segment for segment in breadcrumb):
+        raise ValueError("breadcrumb segments must not contain NUL")
+
+
 def validate_new_chunks(chunks: Sequence[NewChunk], effective_from: datetime) -> None:
     """Reject input that would create unreachable or over-shared chunks."""
     require_aware(effective_from)
@@ -104,6 +131,8 @@ def validate_new_chunks(chunks: Sequence[NewChunk], effective_from: datetime) ->
     for chunk in chunks:
         if not chunk.audience or any(not g or "," in g for g in chunk.audience):
             raise ValueError("audience must be non-empty group names without commas")
+        _validate_pages(chunk)
+        _validate_breadcrumb(chunk.breadcrumb)
 
 
 class GatewayRequestRow(Protocol):

@@ -375,6 +375,9 @@ class VaultChunkStore:
                 content=chunk.text,
                 embedding=list(chunk.embedding.dense),
                 audience=collection.audience,
+                page_start=chunk.page,
+                page_end=chunk.page,  # a Lens chunk never crosses a page
+                breadcrumb=chunk.breadcrumb,
             )
             for chunk in chunks
         ]

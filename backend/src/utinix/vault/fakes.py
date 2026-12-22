@@ -86,6 +86,9 @@ class FakeChunk:
     valid_from: datetime
     valid_to: datetime | None = None  # None = open-ended, like '[from,)'
     clause_id: UUID | None = None
+    page_start: int | None = None
+    page_end: int | None = None
+    breadcrumb: tuple[str, ...] = ()
 
     def visible(self, scope: RetrievalScope, as_of: datetime) -> bool:
         in_force = self.valid_from <= as_of and (self.valid_to is None or as_of < self.valid_to)
@@ -147,6 +150,9 @@ class FakeRetrieval:
                 clause_id=by_id[chunk_id].clause_id,
                 content=by_id[chunk_id].content,
                 score=score,
+                page_start=by_id[chunk_id].page_start,
+                page_end=by_id[chunk_id].page_end,
+                breadcrumb=by_id[chunk_id].breadcrumb,
             )
             for chunk_id, score in top
         ]
@@ -202,6 +208,9 @@ class FakeChunkRepository:
                 audience=c.audience,
                 status="effective",
                 valid_from=effective_from,
+                page_start=c.page_start,
+                page_end=c.page_end,
+                breadcrumb=c.breadcrumb,
             )
             for c in chunks
         ]

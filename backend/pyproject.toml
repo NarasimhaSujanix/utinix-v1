@@ -29,8 +29,9 @@ dependencies = [
 [project.optional-dependencies]
 # Docling and its CPU torch stack (ADR 0026). Only utinix.lens imports them (docling-only-lens);
 # the API process never does. Weights are fetched by `make docling-weights`, never at runtime.
+# pypdfium2 is imported directly (PDF page facts) and pinned to the version Docling locked.
 # torch and torchvision are listed only so that [tool.uv.sources] can route them to the CPU index.
-parsers = ["docling==2.159.1", "torch", "torchvision"]
+parsers = ["docling==2.159.1", "pypdfium2==5.16.0", "torch", "torchvision"]
 
 [project.scripts]
 utinix-api = "utinix_server.main:main"

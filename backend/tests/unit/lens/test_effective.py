@@ -79,8 +79,9 @@ def test_invalid_date_is_ignored() -> None:
     assert effective_dates(_doc("w.e.f. 31.02.2026")) == (None, None)
 
 
-def test_two_digit_year_is_ignored() -> None:
-    assert effective_dates(_doc("w.e.f. 01.04.26")) == (None, None)
+def test_two_digit_year_is_read_as_20yy_and_19yy_from_70() -> None:
+    assert effective_dates(_doc("w.e.f. 01.04.26"))[0] == date(2026, 4, 1)
+    assert effective_dates(_doc("w.e.f. 01.04.99"))[0] == date(1999, 4, 1)
 
 
 def test_request_dates_win() -> None:
@@ -206,3 +207,72 @@ def test_an_end_date_after_another_instruments_sentence_is_still_read() -> None:
 
 def test_an_end_trigger_and_date_in_different_blocks_set_nothing() -> None:
     assert effective_dates(_doc("This order is valid till", "31.03.2027")) == (None, None)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("The tariff is effective from 01.04.2024.", date(2024, 4, 1)),
+        ("w.e.f. 01.04.2024", date(2024, 4, 1)),
+        ("W.E.F. 01/04/2024 the rates below apply", date(2024, 4, 1)),
+        ("with effect from 15.04.2024", date(2024, 4, 15)),
+        ("w.e.f. 1st April, 2024", date(2024, 4, 1)),
+        ("Effective date: 13.04.2024", date(2024, 4, 13)),
+        ("effective from April 1, 2024", date(2024, 4, 1)),
+        ("This order shall come into force on 01.04.2024", date(2024, 4, 1)),
+        (
+            "The regulations come into force with effect from the 1st day of April, 2024.",
+            date(2024, 4, 1),
+        ),
+        ("w.e.f. 16-04-24", date(2024, 4, 16)),
+        ("effective from 01-Apr-2024", date(2024, 4, 1)),
+        ("effective from 2024-04-01", date(2024, 4, 1)),
+        (
+            "effective from 01.04.2024 superseding the order effective from 01.04.2023",
+            date(2024, 4, 1),
+        ),
+        (
+            "Date of issue: 20.03.2024. The revised tariff applies w.e.f. 01.04.2024.",
+            date(2024, 4, 1),
+        ),
+        ("यह आदेश 01.04.2024 से प्रभावी होगा।", date(2024, 4, 1)),
+        ("effective from 31.02.2024", None),
+        ("Revised in 2024 after the hearing.", None),
+    ],
+)
+def test_effective_dates_in_indian_forms(text: str, expected: date | None) -> None:
+    assert effective_dates(_doc(text))[0] == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("यह दर 1 अप्रैल 2026 से लागू होगी", date(2026, 4, 1)),
+        ("w.e.f. 15 जनवरी 2026", date(2026, 1, 15)),
+        ("with effect from 3 फ़रवरी 2026", date(2026, 2, 3)),
+        ("effective from सितंबर 5, 2026", date(2026, 9, 5)),
+        ("05.10.2026 से प्रभावी", date(2026, 10, 5)),
+    ],
+)
+def test_hindi_month_names_and_lead_words(text: str, expected: date) -> None:
+    assert effective_dates(_doc(text))[0] == expected
+
+
+def test_a_stronger_phrase_beats_a_weaker_one() -> None:
+    text = "Valid from 1 January 2026. The tariff applies w.e.f. 1 April 2026."
+    assert effective_dates(_doc(text))[0] == date(2026, 4, 1)
+
+
+def test_valid_from_and_date_of_effect_are_triggers() -> None:
+    assert effective_dates(_doc("valid from 1 April 2026"))[0] == date(2026, 4, 1)
+    assert effective_dates(_doc("date of effect: 1 April 2026"))[0] == date(2026, 4, 1)
+
+
+def test_two_dates_under_one_phrase_stay_ambiguous_with_hindi_lead_words() -> None:
+    text = "1 April 2026 से लागू and 1 July 2026 से लागू"
+    assert effective_dates(_doc(text)) == (None, None)
+
+
+def test_an_earlier_instruments_date_is_used_only_when_nothing_else_is() -> None:
+    text = "This replaces the order effective from 01.04.2023."
+    assert effective_dates(_doc(text))[0] == date(2023, 4, 1)

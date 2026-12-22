@@ -337,7 +337,8 @@ class PostgresKnowledgeIntake:
                     "SELECT EXISTS (SELECT 1 FROM knowledge.document d "
                     "JOIN knowledge.document_version v ON v.document_id = d.id "
                     "WHERE d.org_id = :o AND d.collection_id = :c AND d.external_ref = :f "
-                    "AND v.sha256 = :s AND v.status = 'effective' AND upper_inf(v.valid))"
+                    "AND v.sha256 = :s AND v.status = 'effective' "
+                    "AND (upper_inf(v.valid) OR upper(v.valid) > now()))"
                 ),
                 {"o": self._org, "c": collection_id, "f": family, "s": sha256},
             )

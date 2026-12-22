@@ -16,7 +16,6 @@ P0 gaps, on purpose:
 - Masking is Shield's document view (`ShieldMask`): identifiers masked, names kept.
 - The audit record goes to the log, as ids and counts only, until the audit database is wired.
 - Titles for citations go to the dev manifest the chat API reads (`ManifestWriter`).
-- `effective_to` is kept on the job but not applied: Vault's `publish_version` has no end date.
 - Embeddings are dense only. Vault stores no sparse vector; the full-text leg covers lexical.
 """
 
@@ -30,7 +29,7 @@ import random
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Final
 from uuid import UUID
@@ -66,6 +65,7 @@ from utinix.vault.ports import (
     NewIngestionJob,
     ObjectStore,
     validate_new_chunks,
+    validate_window,
 )
 
 _log = logging.getLogger("utinix.api.lens")
@@ -387,6 +387,16 @@ class VaultChunkStore:
             return self._clock()
         return datetime.combine(effective_from, time.min, tzinfo=IST)
 
+    def _end(self, effective_to: date | None) -> datetime | None:
+        """When the version stops being in force: 00:00 IST on the day after ``effective_to``.
+
+        ``effective_to`` is the last day in force, inclusive, so a chunk is still retrievable at
+        23:59 IST on that day and gone at 00:00 IST the next.
+        """
+        if effective_to is None:
+            return None
+        return datetime.combine(effective_to + timedelta(days=1), time.min, tzinfo=IST)
+
     async def write(
         self,
         *,
@@ -402,6 +412,10 @@ class VaultChunkStore:
         title = (meta.title.strip() or UNTITLED)[:_TITLE_MAX]
         document_id = await self._intake.family_document(collection.id, doc_family_id, title)
         start = self._start(meta.effective_from)
+        end = self._end(meta.effective_to)
+        if end is not None and end <= start:
+            # Not a back-dated version (below): the document is already out of force.
+            raise IngestionError(FailureReason.CORRUPT, "expired_before_start")
         new_chunks = [
             NewChunk(
                 content=chunk.text,
@@ -416,9 +430,10 @@ class VaultChunkStore:
         # Vault's own input check, run here so its ValueError (an empty audience, no chunks)
         # reaches the pipeline as it is and is not read as a back-dated version below.
         validate_new_chunks(new_chunks, start)
+        validate_window(start, end)
         try:
             version = await self._chunks.publish_version(
-                self._org, document_id, new_chunks, start, sha256=content_sha256
+                self._org, document_id, new_chunks, start, sha256=content_sha256, effective_to=end
             )
         except ValueError as error:
             # Vault refuses an effective_from that is not after the current version's start.

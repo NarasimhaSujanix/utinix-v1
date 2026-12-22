@@ -69,6 +69,7 @@ from utinix.vault.ports import (
     require_aware,
     require_masked,
     validate_new_chunks,
+    validate_window,
 )
 
 Status = Literal["draft", "effective", "superseded", "withdrawn"]
@@ -164,15 +165,18 @@ class FakeChunkRepository:
 
     retrieval: FakeRetrieval
     documents: dict[UUID, UUID] = field(default_factory=lambda: {})  # document id -> org id
-    _current: dict[UUID, tuple[UUID, datetime]] = field(default_factory=lambda: {})
+    _current: dict[UUID, tuple[UUID, datetime, datetime | None]] = field(default_factory=lambda: {})
     version_sha256: dict[UUID, str | None] = field(default_factory=lambda: {})
     version_document: dict[UUID, UUID] = field(default_factory=lambda: {})
 
     def current_version(self, document_id: UUID) -> UUID | None:
         current = self._current.get(document_id)
-        return None if current is None else current[0]
+        if current is None:
+            return None
+        ends = current[2]
+        return current[0] if ends is None or ends > datetime.now(UTC) else None
 
-    async def publish_version(
+    async def publish_version(  # noqa: PLR0913 - keyword-only options after the version
         self,
         org_id: UUID,
         document_id: UUID,
@@ -180,20 +184,23 @@ class FakeChunkRepository:
         effective_from: datetime,
         *,
         sha256: str | None = None,
+        effective_to: datetime | None = None,
     ) -> UUID:
         validate_new_chunks(chunks, effective_from)
+        validate_window(effective_from, effective_to)
         if sha256 is not None and not SHA256.fullmatch(sha256):
             raise ValueError("sha256 must be a hex digest")
         if self.documents.get(document_id) != org_id:
             raise LookupError("document not found for this org")
         current = self._current.get(document_id)
         if current is not None:
-            old_version, starts = current
+            old_version, starts, _ = current
             if effective_from <= starts:
                 raise ValueError("effective_from must be after the current version starts")
             self.retrieval.chunks = [
                 replace(c, valid_to=effective_from)
-                if c.document_version_id == old_version and c.valid_to is None
+                if c.document_version_id == old_version
+                and (c.valid_to is None or c.valid_to > effective_from)
                 else c
                 for c in self.retrieval.chunks
             ]
@@ -211,10 +218,11 @@ class FakeChunkRepository:
                 page_start=c.page_start,
                 page_end=c.page_end,
                 breadcrumb=c.breadcrumb,
+                valid_to=effective_to,
             )
             for c in chunks
         ]
-        self._current[document_id] = (version, effective_from)
+        self._current[document_id] = (version, effective_from, effective_to)
         self.version_sha256[version] = sha256
         self.version_document[version] = document_id
         return version

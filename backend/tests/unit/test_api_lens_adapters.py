@@ -694,3 +694,41 @@ async def test_an_oversized_breadcrumb_is_stored_not_quarantined(tmp_path: Path)
     stored = [chunk.breadcrumb for chunk in world.retrieval.chunks]
     assert len(stored) == 2
     assert all(_fits_vault(breadcrumb) for breadcrumb in stored)
+
+
+async def test_already_expired_document_is_typed(tmp_path: Path) -> None:
+    world = World(tmp_path)
+    store = VaultChunkStore(world.chunks, world.intake, ORG, publications=Publications())
+    chunk = StoredChunk(
+        ordinal=0,
+        text="Rule 2.",
+        breadcrumb=(),
+        page=None,
+        span=Span(0, 7),
+        embedding=Embedding(dense=(0.1,) * 1024, sparse={}),
+    )
+    meta = DocumentMeta(
+        title="t",
+        media_type="text/plain",
+        effective_from=date(2026, 4, 1),
+        effective_to=date(2026, 3, 31),
+    )
+    with pytest.raises(IngestionError) as caught:
+        await store.write(
+            collection_id=str(SAFETY.id),
+            doc_family_id="fam",
+            meta=meta,
+            chunks=[chunk],
+            content_sha256="a" * 64,
+        )
+    assert (caught.value.reason, caught.value.detail_code) == (
+        FailureReason.CORRUPT,
+        "expired_before_start",
+    )
+
+
+def test_effective_to_is_the_start_of_the_next_day_in_ist(world: World) -> None:
+    store = VaultChunkStore(world.chunks, world.intake, ORG, publications=Publications())
+    end = store._end(date(2026, 3, 31))  # pyright: ignore[reportPrivateUsage]
+    assert end == datetime(2026, 4, 1, 0, 0, tzinfo=IST)
+    assert store._end(None) is None  # pyright: ignore[reportPrivateUsage]

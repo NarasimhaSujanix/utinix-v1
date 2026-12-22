@@ -88,7 +88,7 @@ class ChunkRepository(Protocol):
     never sees two current versions or none. Errors raise; writers must know they failed.
     """
 
-    async def publish_version(
+    async def publish_version(  # noqa: PLR0913 - keyword-only options after the version
         self,
         org_id: UUID,
         document_id: UUID,
@@ -96,9 +96,13 @@ class ChunkRepository(Protocol):
         effective_from: datetime,
         *,
         sha256: str | None = None,
+        effective_to: datetime | None = None,
     ) -> UUID:
         """`sha256` is the hash of the masked text this version was built from, if known; it
-        lets an ingester see that a family already holds exactly this content."""
+        lets an ingester see that a family already holds exactly this content.
+
+        `effective_to` is the instant the version stops being in force (exclusive); None leaves
+        it open-ended. It must be after `effective_from` (`validate_window`)."""
         ...
 
 
@@ -121,6 +125,15 @@ def _validate_breadcrumb(breadcrumb: tuple[str, ...]) -> None:
         raise ValueError("breadcrumb is too long")
     if any("\x00" in segment for segment in breadcrumb):
         raise ValueError("breadcrumb segments must not contain NUL")
+
+
+def validate_window(effective_from: datetime, effective_to: datetime | None) -> None:
+    """Reject an end that is naive or not after the start; None means open-ended."""
+    if effective_to is None:
+        return
+    require_aware(effective_to)
+    if effective_to <= effective_from:
+        raise ValueError("effective_to must be after effective_from")
 
 
 def validate_new_chunks(chunks: Sequence[NewChunk], effective_from: datetime) -> None:

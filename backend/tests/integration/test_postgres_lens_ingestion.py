@@ -332,3 +332,26 @@ async def test_document_for_one_audience_is_invisible_to_another_group(
     )
     assert staff
     assert (other, other_org) == ([], [])
+
+
+async def test_expired_version_is_not_current_for_dedup_but_in_force_bounded_one_is(
+    worker_engine: AsyncEngine, org: tuple[uuid.UUID, uuid.UUID]
+) -> None:
+    org_id, collection = org
+    intake = create_knowledge_intake(worker_engine, org_id)
+    repo = create_chunk_repository(worker_engine)
+    now = datetime.now(UTC)
+    new = [NewChunk("Rules", DENSE, frozenset({"field-staff"}))]
+    live_sha, dead_sha = hashlib.sha256(b"live").hexdigest(), hashlib.sha256(b"dead").hexdigest()
+    live = await intake.family_document(collection, "live", "Live")
+    await repo.publish_version(
+        org_id, live, new, now - timedelta(days=2), sha256=live_sha,
+        effective_to=now + timedelta(days=2),
+    )  # fmt: skip
+    dead = await intake.family_document(collection, "dead", "Dead")
+    await repo.publish_version(
+        org_id, dead, new, now - timedelta(days=2), sha256=dead_sha,
+        effective_to=now - timedelta(days=1),
+    )  # fmt: skip
+    assert await intake.has_content(collection, "live", live_sha)
+    assert not await intake.has_content(collection, "dead", dead_sha)

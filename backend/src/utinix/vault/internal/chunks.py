@@ -16,11 +16,11 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from utinix.vault.internal.outages import outages_as_connection_error
-from utinix.vault.ports import SHA256, NewChunk, validate_new_chunks
+from utinix.vault.ports import SHA256, NewChunk, validate_new_chunks, validate_window
 
 _CLOSE = (
     "UPDATE knowledge.{table} SET valid = tstzrange(lower(valid), :t) "
-    "WHERE {key} = :id AND status = 'effective' AND upper_inf(valid)"
+    "WHERE {key} = :id AND status = 'effective' AND (upper_inf(valid) OR upper(valid) > :t)"
 )
 
 
@@ -36,7 +36,7 @@ class PostgresChunkRepository:
     def __init__(self, engine: AsyncEngine) -> None:
         self._engine = engine
 
-    async def publish_version(
+    async def publish_version(  # noqa: PLR0913 - keyword-only options after the version
         self,
         org_id: uuid.UUID,
         document_id: uuid.UUID,
@@ -44,8 +44,10 @@ class PostgresChunkRepository:
         effective_from: datetime,
         *,
         sha256: str | None = None,
+        effective_to: datetime | None = None,
     ) -> uuid.UUID:
         validate_new_chunks(chunks, effective_from)
+        validate_window(effective_from, effective_to)
         if sha256 is not None and not SHA256.fullmatch(sha256):
             raise ValueError("sha256 must be a hex digest")
         version_id = uuid.uuid4()
@@ -64,7 +66,8 @@ class PostgresChunkRepository:
                 await conn.execute(
                     text(
                         "SELECT id, lower(valid) AS starts FROM knowledge.document_version "
-                        "WHERE document_id = :d AND status = 'effective' AND upper_inf(valid)"
+                        "WHERE document_id = :d AND status = 'effective' "
+                        "ORDER BY lower(valid) DESC LIMIT 1"
                     ),
                     {"d": document_id},
                 )
@@ -85,7 +88,7 @@ class PostgresChunkRepository:
                 text(
                     "INSERT INTO knowledge.document_version (id, org_id, document_id, "
                     "version_no, status, valid, sha256) SELECT :v, :o, :d, "
-                    "coalesce(max(version_no), 0) + 1, 'effective', tstzrange(:t, NULL), :sha "
+                    "coalesce(max(version_no), 0) + 1, 'effective', tstzrange(:t, :until), :sha "
                     "FROM knowledge.document_version WHERE document_id = :d"
                 ),
                 {
@@ -93,6 +96,7 @@ class PostgresChunkRepository:
                     "o": org_id,
                     "d": document_id,
                     "t": effective_from,
+                    "until": effective_to,
                     "sha": sha256,
                 },
             )
@@ -103,10 +107,10 @@ class PostgresChunkRepository:
                     text(
                         "INSERT INTO knowledge.clause (id, org_id, document_id, "
                         "document_version_id, clause_key, status, valid) VALUES "
-                        "(:id, :o, :d, :v, :k, 'effective', tstzrange(:t, NULL))"
+                        "(:id, :o, :d, :v, :k, 'effective', tstzrange(:t, :u))"
                     ),
                     {"id": clauses[key], "o": org_id, "d": document_id, "v": version_id,
-                     "k": key, "t": effective_from},
+                     "k": key, "t": effective_from, "u": effective_to},
                 )  # fmt: skip
             for ordinal, chunk in enumerate(chunks):
                 await conn.execute(
@@ -114,12 +118,13 @@ class PostgresChunkRepository:
                         "INSERT INTO knowledge.chunk (id, org_id, document_version_id, "
                         "clause_id, ordinal, audience, status, valid, content, embedding, "
                         "page_start, page_end, breadcrumb) "
-                        "VALUES (:id, :o, :v, :c, :n, :a, 'effective', tstzrange(:t, NULL), "
+                        "VALUES (:id, :o, :v, :c, :n, :a, 'effective', tstzrange(:t, :u), "
                         ":content, CAST(:e AS vector), :ps, :pe, :bc)"
                     ),
                     {"id": uuid.uuid4(), "o": org_id, "v": version_id,
                      "c": clauses.get(chunk.clause_key or ""), "n": ordinal,
-                     "a": sorted(chunk.audience), "t": effective_from, "content": chunk.content,
+                     "a": sorted(chunk.audience), "t": effective_from, "u": effective_to,
+                     "content": chunk.content,
                      "e": "[" + ",".join(repr(float(x)) for x in chunk.embedding) + "]",
                      "ps": chunk.page_start, "pe": chunk.page_end, "bc": list(chunk.breadcrumb)},
                 )  # fmt: skip

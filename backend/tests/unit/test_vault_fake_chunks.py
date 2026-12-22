@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 import pytest
 
 from utinix.vault.fakes import FakeChunkRepository, FakeRetrieval
-from utinix.vault.ports import NewChunk, RetrievalScope, validate_new_chunks
+from utinix.vault.ports import NewChunk, RetrievalScope, validate_new_chunks, validate_window
 
 ORG, DOC = uuid.uuid4(), uuid.uuid4()
 JAN, JUL, NOW = (datetime(2026, m, 1, tzinfo=UTC) for m in (1, 7, 12))
@@ -120,3 +120,27 @@ def test_new_chunk_rejects_nul_in_breadcrumb() -> None:
     )
     with pytest.raises(ValueError, match="breadcrumb"):
         validate_new_chunks([bad], JAN)
+
+
+def test_window_end_must_follow_start() -> None:
+    validate_window(JAN, None)
+    validate_window(JAN, JUL)
+    for bad in (
+        JAN,
+        datetime(2025, 1, 1, tzinfo=UTC),
+        datetime.fromisoformat("2026-08-01T00:00:00"),
+    ):
+        with pytest.raises(ValueError, match=r"effective_to|timezone|aware"):
+            validate_window(JAN, bad)
+
+
+async def test_fake_publish_respects_effective_to() -> None:
+    store = FakeRetrieval()
+    repo = FakeChunkRepository(store, documents={DOC: ORG})
+    await repo.publish_version(ORG, DOC, [chunk("leave v1")], JAN, effective_to=JUL)
+    assert await seen(store, datetime(2026, 6, 30, tzinfo=UTC)) == {"leave v1"}
+    assert await seen(store, JUL) == set()
+    assert repo.current_version(DOC) is None  # an ended version is not current
+    await repo.publish_version(ORG, DOC, [chunk("leave v2")], datetime(2026, 3, 1, tzinfo=UTC))
+    assert await seen(store, datetime(2026, 2, 1, tzinfo=UTC)) == {"leave v1"}
+    assert await seen(store, datetime(2026, 4, 1, tzinfo=UTC)) == {"leave v2"}

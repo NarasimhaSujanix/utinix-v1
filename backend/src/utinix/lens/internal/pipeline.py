@@ -293,7 +293,9 @@ async def _pipeline(deps: IngestionDeps, job: IngestionJob) -> _Outcome:
     with _dependency("object_fetch", errors=_FETCH_ERRORS):
         payload = await deps.objects.fetch(job.object_ref)
 
-    detected = refine_container(payload, detect_type(payload[:_SNIFF_BYTES], job.filename))
+    detected = await asyncio.to_thread(
+        refine_container, payload, detect_type(payload[:_SNIFF_BYTES], job.filename)
+    )
     candidates = deps.registry.resolve(detected.media_type)
     if not candidates:
         raise IngestionError(FailureReason.UNSUPPORTED_TYPE, detected.media_type.replace("/", "_"))

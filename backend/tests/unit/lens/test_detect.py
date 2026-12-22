@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import io
 import random
+import struct
 import zipfile
 
 import pytest
 
+from utinix.lens.internal import detect
 from utinix.lens.internal.detect import (
     DOCX_MEDIA_TYPE,
     PPTX_MEDIA_TYPE,
@@ -274,3 +276,46 @@ def test_oversized_archive_stays_zip() -> None:
 def test_non_zip_is_untouched() -> None:
     pdf = DetectedType(media_type="application/pdf", source="magic")
     assert refine_container(_zip_with("word/document.xml"), pdf) is pdf
+
+
+def _eocd(entries: int, directory_bytes: int) -> bytes:
+    return b"PK\x05\x06" + struct.pack("<HHHHIIH", 0, 0, entries, entries, directory_bytes, 0, 0)
+
+
+def _forbid_zipfile(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise AssertionError("the central directory must not be parsed")
+
+    monkeypatch.setattr(detect.zipfile, "ZipFile", refuse)
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        _eocd(1, 5 * 1024 * 1024),
+        _eocd(0xFFFF, 100),
+        _eocd(1, 0xFFFFFFFF),
+        _eocd(10_001, 100),
+    ],
+    ids=["directory-over-cap", "zip64-entries", "zip64-size", "entries-over-cap"],
+)
+def test_a_declared_oversized_directory_is_not_parsed(
+    record: bytes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    payload = _zip_with("word/document.xml") + record
+    _forbid_zipfile(monkeypatch)
+    assert refine_container(payload, _ZIP) == _ZIP
+
+
+def test_a_zip_without_an_end_record_is_not_parsed(monkeypatch: pytest.MonkeyPatch) -> None:
+    _forbid_zipfile(monkeypatch)
+    assert refine_container(b"PK\x03\x04" + b"junk" * 20, _ZIP) == _ZIP
+
+
+def test_a_utf8_flagged_invalid_name_stays_zip() -> None:
+    payload = bytearray(_zip_with("aaaa.txt").replace(b"aaaa.txt", b"\xff\xfe\xfd\xfc.txt"))
+    for signature, flag_offset in ((b"PK\x03\x04", 6), (b"PK\x01\x02", 8)):
+        payload[payload.index(signature) + flag_offset + 1] |= 0x08  # the UTF-8 name flag, 0x800
+    with pytest.raises(UnicodeDecodeError):
+        zipfile.ZipFile(io.BytesIO(bytes(payload)))
+    assert refine_container(bytes(payload), _ZIP) == _ZIP

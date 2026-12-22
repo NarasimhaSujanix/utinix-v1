@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import uuid
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Literal
@@ -488,3 +490,103 @@ async def test_create_rejects_unknown_object(world: World) -> None:
         await store.create(job, idempotency_key="k" * 16)
 
     assert not world.queue.jobs, "nothing is queued for an object that is not live"
+
+
+class _FlakyQueue(FakeIngestionQueue):
+    """A queue whose first heartbeat raises (a database blip), then answers `answer`."""
+
+    def __init__(self, *, answer: bool = True) -> None:
+        super().__init__()
+        self.calls = 0
+        self.answer = answer
+        self.second_call = asyncio.Event()
+
+    async def heartbeat(self, job_id: uuid.UUID, worker: str) -> bool:
+        del job_id, worker
+        self.calls += 1
+        if self.calls == 1:
+            raise ConnectionError("blip")
+        self.second_call.set()
+        return self.answer
+
+
+async def _claimed(
+    monkeypatch: pytest.MonkeyPatch, queue: _FlakyQueue
+) -> tuple[VaultJobStore, IngestionJob]:
+    """Queue one job and claim it, which starts its heartbeat task."""
+    monkeypatch.setattr("utinix.api.lens_adapters.random.uniform", _no_jitter)
+    intake = FakeKnowledgeIntake(
+        FakeChunkRepository(FakeRetrieval()), ORG, collections={SAFETY.id: SAFETY}
+    )
+    object_id = uuid.uuid4()
+    intake.objects.add(object_id)  # create() refuses an object that is not live (#93)
+    store = VaultJobStore(queue, intake, worker="w1", heartbeat_seconds=0.001)
+    await store.create(
+        IngestionJob(
+            job_id=str(uuid.uuid4()),
+            collection_id="Safety",
+            object_ref=str(object_id),
+            filename="rules.md",
+            request_fingerprint="a" * 64,
+        ),
+        idempotency_key="k",
+    )
+    job = await store.claim_pending()
+    assert job is not None
+    return store, job
+
+
+def _no_jitter(low: float, high: float) -> float:
+    del low, high
+    return 0.0
+
+
+async def test_heartbeat_survives_one_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review Focus 2: one failed heartbeat must not end heartbeating for the whole job."""
+    queue = _FlakyQueue()
+    store, job = await _claimed(monkeypatch, queue)
+    async with asyncio.timeout(5):
+        await queue.second_call.wait()
+    assert queue.calls >= 2
+    assert await store.still_held(job) is True
+    assert not store._beats[job.job_id].done()  # pyright: ignore[reportPrivateUsage] - beat must still run
+    await store.update(replace(job, state=JobState.SUCCEEDED))  # stops the beat task
+
+
+async def test_still_held_false_after_claim_lost(monkeypatch: pytest.MonkeyPatch) -> None:
+    queue = _FlakyQueue(answer=False)
+    store, job = await _claimed(monkeypatch, queue)
+    async with asyncio.timeout(5):
+        await queue.second_call.wait()
+    assert await store.still_held(job) is False
+    await store.update(replace(job, state=JobState.SUCCEEDED))
+
+
+async def test_lost_flag_short_circuits_and_a_reclaim_starts_clean(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    queue = _FlakyQueue(answer=True)
+    store, job = await _claimed(monkeypatch, queue)
+    async with asyncio.timeout(5):
+        await queue.second_call.wait()
+    store._lost.add(job.job_id)  # pyright: ignore[reportPrivateUsage] - queue says held, flag says lost
+    calls = queue.calls
+    assert await store.still_held(job) is False
+    assert queue.calls == calls  # answered from the flag, no heartbeat
+    assert job.job_id not in store._beats  # pyright: ignore[reportPrivateUsage] - stale beat stopped
+    # The same job is claimed again (another worker failed it back to the queue).
+    queue.jobs[uuid.UUID(job.job_id)] = replace(queue.jobs[uuid.UUID(job.job_id)], status="queued")
+    again = await store.claim_pending()
+    assert again is not None
+    assert await store.still_held(again) is True
+    await store.update(replace(again, state=JobState.SUCCEEDED))
+
+
+async def test_update_forgets_a_recorded_loss(monkeypatch: pytest.MonkeyPatch) -> None:
+    queue = _FlakyQueue(answer=False)
+    store, job = await _claimed(monkeypatch, queue)
+    async with asyncio.timeout(5):
+        await store._beats[job.job_id]  # pyright: ignore[reportPrivateUsage] - beat ends on a loss
+    assert job.job_id in store._lost  # pyright: ignore[reportPrivateUsage] - the loss is recorded
+    await store.update(replace(job, state=JobState.SUCCEEDED))
+    assert job.job_id not in store._lost  # pyright: ignore[reportPrivateUsage] - ended job leaves no loss

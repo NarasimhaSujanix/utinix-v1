@@ -172,3 +172,13 @@ async def test_fake_mask_covers_issue_93_formats(sample: str) -> None:
     masked, count = await FakeMask().mask(f"call {sample} now")
     assert count >= 1
     assert not re.search(r"\d{5,}", masked)
+
+
+async def test_fake_job_store_reports_a_lost_job_as_no_longer_held() -> None:
+    store = FakeJobStore()
+    job = IngestionJob(
+        job_id="j1", collection_id="c", object_ref="o", doc_family_id="f", state=JobState.RUNNING
+    )
+    assert await store.still_held(job) is True
+    store.lost.add("j1")
+    assert await store.still_held(job) is False

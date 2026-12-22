@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
 import zipfile
 from collections.abc import Sequence
@@ -395,3 +396,66 @@ async def test_pipeline_routes_docx_by_content() -> None:
     result = await ingest_object(deps, job)
     assert calls == [DOCX_MEDIA_TYPE]
     assert result.state is JobState.SUCCEEDED
+
+
+class _StuckEmbedder:
+    """Embedding that never answers, so only the job deadline can end the job."""
+
+    async def embed(self, texts: Sequence[str]) -> tuple[Embedding, ...]:
+        del texts
+        await asyncio.Event().wait()
+        raise AssertionError("unreachable")  # pragma: no cover
+
+
+async def test_lost_claim_writes_nothing() -> None:
+    """Review Focus 3: a job whose claim was lost mid-run stores, updates and audits nothing."""
+    deps = _deps(payload=b"a body worth indexing")
+    assert isinstance(deps.jobs, FakeJobStore)
+    deps.jobs.lost.add("j1")
+    job = replace(_job(), state=JobState.RUNNING)
+    result = await ingest_object(deps, job)
+    assert result == job
+    assert _written(deps) == ()
+    assert _audit(deps).events == []
+    assert await deps.jobs.get("j1") is None
+
+
+async def test_job_deadline_fails_retryably() -> None:
+    deps = replace(
+        _deps(payload=b"a body worth indexing", embedder=_StuckEmbedder()),
+        job_deadline_seconds=0.05,
+    )
+    result = await ingest_object(deps, _job())
+    assert result.state is JobState.FAILED
+    assert result.failure is not None
+    assert result.failure.reason is FailureReason.DEPENDENCY_UNAVAILABLE
+    assert result.failure.detail_code == "job_deadline"
+    assert result.failure.retryable is True
+
+
+async def test_job_deadline_after_max_attempts_quarantines() -> None:
+    deps = replace(
+        _deps(payload=b"a body worth indexing", embedder=_StuckEmbedder()),
+        job_deadline_seconds=0.05,
+    )
+    result = await ingest_object(deps, replace(_job(), attempts=MAX_ATTEMPTS + 1))
+    assert result.state is JobState.QUARANTINED
+    assert result.failure is not None
+    assert result.failure.detail_code == "job_deadline"
+    assert result.failure.retryable is False
+
+
+class _FailingJobs(FakeJobStore):
+    async def still_held(self, job: IngestionJob) -> bool:
+        del job
+        raise ConnectionError("queue down")
+
+
+async def test_claim_check_outage_fails_retryably() -> None:
+    deps = replace(_deps(payload=b"a body worth indexing"), jobs=_FailingJobs())
+    result = await ingest_object(deps, _job())
+    assert result.state is JobState.FAILED
+    assert result.failure is not None
+    assert result.failure.detail_code == "claim_check"
+    assert result.failure.retryable is True
+    assert _written(deps) == ()

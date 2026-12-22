@@ -46,12 +46,22 @@ Control flow: `_pipeline` raises on any failure and the handlers in `ingest_obje
 into a typed outcome, so there is exactly one place where a job's state is persisted and
 audited. Every path through ingestion is recorded - including an unexpected exception, which
 used to escape and leave the job in RUNNING with no audit row at all.
+
+Two guards bound a job's life. Right before the store write the pipeline asks the job store
+whether this worker still holds the claim; a lost claim ends the run without a store, a job
+update or an audit row, because the job now belongs to another worker. The whole run is also
+under a deadline (`IngestionDeps.job_deadline_seconds`); expiry is a retryable dependency
+failure with detail code `job_deadline`. Note that a timed-out `asyncio.to_thread` parse keeps
+running in its thread until it returns: cancellation cannot stop a thread. The parser sandbox
+(a later PR) is what actually stops it. The deadline can also cancel inside the store call
+after a version was published; the Vault atomic publish-and-complete PR closes that gap.
 """
 
 from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
@@ -86,6 +96,8 @@ from utinix.lens.ports import (
     StoredChunk,
 )
 
+_log = logging.getLogger("utinix.lens.pipeline")
+
 # Errors that mean "a dependency is down", not "this document is bad". Deliberately narrow:
 # anything broader would classify a bug in our own code as a retryable outage and spin on it.
 _TRANSIENT_ERRORS: tuple[type[Exception], ...] = (ConnectionError, TimeoutError, OSError)
@@ -111,6 +123,7 @@ class IngestionDeps:
     jobs: JobStorePort
     audit: AuditPort
     registry: ExtractorRegistry
+    job_deadline_seconds: float = 900.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,6 +142,10 @@ class _DependencyDown(Exception):
     def __init__(self, stage: str) -> None:
         super().__init__(stage)
         self.stage = stage
+
+
+class _ClaimLost(Exception):
+    """The job's claim moved to another worker; this run must write nothing."""
 
 
 @contextmanager
@@ -264,6 +281,12 @@ async def _embed_and_store(
 ) -> None:
     """One batched embedding call for the whole document, then one write."""
     embeddings = await deps.embedder.embed([chunk.text for chunk in chunks])
+    # Right before the write, after the slowest stage: a job reaped and handed to a second
+    # worker must not publish a second copy of the document.
+    with _dependency("claim_check"):
+        held = await deps.jobs.still_held(job)
+    if not held:
+        raise _ClaimLost
     stored = tuple(
         StoredChunk(
             ordinal=chunk.ordinal,
@@ -366,7 +389,19 @@ async def _finish(deps: IngestionDeps, job: IngestionJob, outcome: _Outcome) -> 
 async def ingest_object(deps: IngestionDeps, job: IngestionJob) -> IngestionJob:
     """Run one job to completion. Never raises for a bad document; returns a typed outcome."""
     try:
-        outcome = await _pipeline(deps, job)
+        deadline = asyncio.timeout(deps.job_deadline_seconds)
+        try:
+            async with deadline:
+                outcome = await _pipeline(deps, job)
+        except TimeoutError as error:
+            if not deadline.expired():
+                raise
+            # The deadline cancels the running task, which `_dependency` does not catch; the
+            # `TimeoutError` only appears here, at the `asyncio.timeout` exit.
+            raise _DependencyDown("job_deadline") from error
+    except _ClaimLost:
+        _log.warning("lens.job.claim_lost")
+        return job
     except IngestionError as error:
         outcome = _Outcome(state=JobState.QUARANTINED, failure=error.as_record())
     except _DependencyDown as error:

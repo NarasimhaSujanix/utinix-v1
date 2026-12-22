@@ -50,7 +50,12 @@ from utinix.cortex.ports import (
     TextDelta,
     Usage,
 )
-from utinix.vault.fakes import FakeChunk, FakeConversations, FakeRetrieval
+from utinix.vault.fakes import (
+    FakeChunk,
+    FakeConversations,
+    FakeMessageEventBuffer,
+    FakeRetrieval,
+)
 from utinix.vault.ports import AssistantReply, NewCitation, Requester
 from utinix.weave import WeaveEvent
 from utinix.weave.internal.events import EventEmitter
@@ -101,6 +106,7 @@ async def services(
     principal: bool = True,
     known: bool = True,
     messages: FakeConversations | None = None,
+    events: FakeMessageEventBuffer | None = None,
 ) -> ChatServices:
     embedder = FakeEmbedder()
     [vector] = await embedder.embed([TEXT], kind="document")
@@ -124,6 +130,7 @@ async def services(
         hmac_key=b"k" * 32,
         chats=messages,  # one Vault store holds both, as in the server
         messages=messages,
+        events=events,
     )
 
 
@@ -887,6 +894,137 @@ async def test_message_completed_reports_real_usage() -> None:
     assert completed["outcome"] == "answered"
     # two model calls (lane + generator), each reporting (10, 4)
     assert completed["usage"] == {"input_tokens": 20, "output_tokens": 8}
+
+
+# -------------------------------- CH-51 Last-Event-ID resume (#134, #306) -------------------- #
+
+
+async def _resume(chat: ChatServices, mid: str, last_event_id: str | None) -> httpx.Response:
+    transport = httpx.ASGITransport(app=create_app(chat))
+    headers = {"Last-Event-ID": last_event_id} if last_event_id is not None else {}
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        return await client.get(f"/api/v1/messages/{mid}:events", headers=headers)
+
+
+async def test_post_appends_every_event_to_the_replay_buffer() -> None:
+    """CH-51: each event emitted during the answer is also written to the 5-minute buffer,
+    with the same seq / type / payload the live client saw. A later resume replays them."""
+    conv = FakeConversations()
+    buffer = FakeMessageEventBuffer(conversations=conv)
+    chat = await services(LANE, answer(), messages=conv, events=buffer)
+    transport = httpx.ASGITransport(app=create_app(chat))
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        created = await client.post("/api/v1/chats", json={"prompt": QUESTION})
+        chat_id = created.json()["id"]
+        response = await client.post(
+            f"/api/v1/chats/{chat_id}/messages",
+            content=json.dumps({"content": QUESTION}),
+            headers={"Content-Type": "application/json"},
+        )
+    live = events(response)
+    mid = live[0]["message_id"]
+    who = chat.requester_for(chat.principal)  # type: ignore[arg-type]
+    replayed = await buffer.replay(who, UUID(mid), after_seq=-1)
+    assert [e.seq for e in replayed] == [e["seq"] for e in live]
+    assert [e.event_type for e in replayed] == [e["type"] for e in live]
+
+
+async def test_resume_from_the_beginning_returns_every_buffered_event() -> None:
+    """Last-Event-ID absent (or missing header) means `after_seq = -1`: the client gets
+    every event in the buffer, in seq order."""
+    conv = FakeConversations()
+    buffer = FakeMessageEventBuffer(conversations=conv)
+    chat = await services(LANE, answer(), messages=conv, events=buffer)
+    transport = httpx.ASGITransport(app=create_app(chat))
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        created = await client.post("/api/v1/chats", json={"prompt": QUESTION})
+        chat_id = created.json()["id"]
+        response = await client.post(
+            f"/api/v1/chats/{chat_id}/messages",
+            content=json.dumps({"content": QUESTION}),
+            headers={"Content-Type": "application/json"},
+        )
+    live = events(response)
+    mid = live[0]["message_id"]
+
+    resumed = await _resume(chat, mid, last_event_id=None)
+    assert resumed.status_code == 200
+    replayed = events(resumed)
+    assert [e["seq"] for e in replayed] == [e["seq"] for e in live]
+    assert [e["type"] for e in replayed] == [e["type"] for e in live]
+
+
+async def test_resume_with_last_event_id_skips_already_seen_events() -> None:
+    """With Last-Event-ID = N, only events with seq > N come back — a mid-stream reconnect
+    does not re-deliver what the client already has."""
+    conv = FakeConversations()
+    buffer = FakeMessageEventBuffer(conversations=conv)
+    chat = await services(LANE, answer(), messages=conv, events=buffer)
+    transport = httpx.ASGITransport(app=create_app(chat))
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        created = await client.post("/api/v1/chats", json={"prompt": QUESTION})
+        chat_id = created.json()["id"]
+        response = await client.post(
+            f"/api/v1/chats/{chat_id}/messages",
+            content=json.dumps({"content": QUESTION}),
+            headers={"Content-Type": "application/json"},
+        )
+    live = events(response)
+    mid = live[0]["message_id"]
+    assert len(live) > 2  # need at least three events to prove the skip
+
+    last_seen = live[1]["seq"]
+    resumed = await _resume(chat, mid, last_event_id=str(last_seen))
+    assert resumed.status_code == 200
+    replayed = events(resumed)
+    assert [e["seq"] for e in replayed] == [e["seq"] for e in live if e["seq"] > last_seen]
+
+
+async def test_resume_of_another_users_message_is_not_found() -> None:
+    """I-2: ownership is the Keystone session's Requester, not the id in the URL. Another
+    user's message id answers 404, without leaking whether it exists."""
+    conv = FakeConversations()
+    buffer = FakeMessageEventBuffer(conversations=conv)
+    chat = await services(LANE, answer(), messages=conv, events=buffer)
+    transport = httpx.ASGITransport(app=create_app(chat))
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        created = await client.post("/api/v1/chats", json={"prompt": QUESTION})
+        chat_id = created.json()["id"]
+        response = await client.post(
+            f"/api/v1/chats/{chat_id}/messages",
+            content=json.dumps({"content": QUESTION}),
+            headers={"Content-Type": "application/json"},
+        )
+    mid = events(response)[0]["message_id"]
+
+    chat.principal = Principal("user-2", ORG, frozenset({"billing"}))  # a different user
+    denied = await _resume(chat, mid, last_event_id=None)
+    assert denied.status_code == 404
+    assert denied.json()["code"] == "message_not_found"
+
+
+async def test_resume_of_an_unknown_message_or_bad_header_or_bad_id() -> None:
+    conv = FakeConversations()
+    chat = await services(messages=conv, events=FakeMessageEventBuffer(conversations=conv))
+
+    unknown = await _resume(chat, str(uuid4()), last_event_id=None)
+    assert unknown.status_code == 404
+    assert unknown.json()["code"] == "message_not_found"
+
+    bad_id = await _resume(chat, "not-a-uuid", last_event_id=None)
+    assert bad_id.status_code == 404
+    assert bad_id.json()["code"] == "message_not_found"
+
+    bad_header = await _resume(chat, str(uuid4()), last_event_id="not-a-number")
+    assert bad_header.status_code == 400
+    assert bad_header.json()["code"] == "invalid_request"
+
+
+def test_the_resume_endpoint_is_in_the_contract() -> None:
+    spec = yaml.safe_load((REPO / "contracts/openapi/chat.yaml").read_text(encoding="utf-8"))
+    operation = spec["paths"]["/api/v1/messages/{mid}:events"]["get"]
+    assert operation["operationId"] == "resumeMessage"
+    assert set(operation["responses"]) == {"200", "400", "401", "404"}
 
 
 # -------------------------------- CH-25/26 feedback (#134) -------------------------------- #

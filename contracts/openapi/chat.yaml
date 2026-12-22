@@ -390,8 +390,10 @@ paths:
         general questions get a plain reply with no citations (ADR 0021).
         Identity comes from the session (I-2); retrieval is filtered by the caller's groups in
         SQL (I-5). The chat must be the caller's (createChat); the question and the answer
-        with its citations are stored, masked (I-6). P0: the server keeps no replay buffer, so
-        Last-Event-ID is not honoured.
+        with its citations are stored, masked (I-6). Each event is also appended to a 5-minute
+        server replay buffer keyed by message id; a client that drops mid-stream reconnects
+        with `GET /api/v1/messages/{mid}:events` and the `Last-Event-ID` header to resume
+        (CH-51).
       parameters:
         - name: chat_id
           in: path
@@ -466,6 +468,36 @@ paths:
       operationId: editUserMessage
       requestBody: { required: true, content: { application/json: { schema: { type: object, required: [text], properties: { text: { type: string } } } } } }
       responses: { "200": { description: ok } }
+  /api/v1/messages/{mid}:events:
+    parameters: [{ name: mid, in: path, required: true, schema: { type: string } }]
+    get:
+      tags: [messages]
+      operationId: resumeMessage
+      summary: Resume an SSE stream dropped mid-answer (CH-51)
+      description: |
+        The server keeps a 5-minute replay buffer of the SSE events it emitted for each
+        answer (migration 0019, `conversation.message_event`). The client sends the last
+        `seq` it saw as the `Last-Event-ID` header; the server replays events with
+        `seq > last` in order, from that buffer only. If the answer is still running when
+        the resume lands, the client gets what has been buffered so far and must reconnect
+        to see more (P0 does not fan a single live stream out to multiple subscribers).
+        An unknown id, another user's message, or an expired window all answer 404 (I-2 —
+        ownership from the session, not the id in the URL).
+      parameters:
+        - name: Last-Event-ID
+          in: header
+          required: false
+          schema: { type: integer, minimum: 0 }
+      responses:
+        "200":
+          description: Buffered events as SSE frames
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        "400": { description: malformed Last-Event-ID header }
+        "401": { description: unauthenticated }
+        "404": { description: "no such message, or its events have expired" }
   /api/v1/messages/{mid}:retry:
     parameters: [{ name: mid, in: path, required: true, schema: { type: string } }]
     post:

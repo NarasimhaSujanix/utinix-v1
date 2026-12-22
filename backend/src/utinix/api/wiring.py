@@ -61,6 +61,7 @@ from utinix.vault.ports import (
     AuditEvent,
     AuditRepository,
     ChatRepository,
+    MessageEventBuffer,
     MessageRepository,
     Requester,
     RetrievalPort,
@@ -781,6 +782,11 @@ class ChatServices:
     audit: AuditRepository | None = None
     chats: ChatRepository | None = None
     messages: MessageRepository | None = None
+    # Five-minute SSE replay buffer (CH-51, #306): events for each live answer go here so a
+    # client that drops mid-stream can reconnect with Last-Event-ID and resume without replaying
+    # the whole answer. Unset in the retrieval-only CLI path; chat.py skips buffering and resume
+    # answers 404 when None.
+    events: MessageEventBuffer | None = None
     history_limit: int = 20  # earlier turns given to the model, newest kept
     clock: Clock = field(default_factory=UtcClock)
     # Shield's wired engine (ADR 0020). ``None`` leaves the FSM without harm/abuse/hidden-text

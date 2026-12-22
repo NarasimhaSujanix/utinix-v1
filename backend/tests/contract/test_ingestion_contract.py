@@ -424,3 +424,42 @@ def test_the_default_wiring_still_builds_without_a_profile(
 ) -> None:
     monkeypatch.delenv("UTINIX_ENV", raising=False)
     assert build_ingestion_deps().jobs is not None
+
+
+@pytest.mark.parametrize(
+    ("effective_from", "effective_to"),
+    [("2026-04-01", "2026-04-01"), ("2026-04-02", "2026-04-01")],
+)
+async def test_effective_to_not_after_from_is_422(
+    client: httpx.AsyncClient, effective_from: str, effective_to: str
+) -> None:
+    response = await client.post(
+        "/admin/v1/ingestions",
+        json={**GOOD_BODY, "effective_from": effective_from, "effective_to": effective_to},
+        headers=HEADERS,
+    )
+    _assert_problem(response, status_code=422, code="validation_failed")
+
+
+async def test_effective_to_after_from_is_accepted(client: httpx.AsyncClient) -> None:
+    response = await client.post(
+        "/admin/v1/ingestions",
+        json={**GOOD_BODY, "effective_from": "2026-04-01", "effective_to": "2026-04-02"},
+        headers=HEADERS,
+    )
+    assert response.status_code == 202
+
+
+async def test_doc_family_id_over_200_chars_is_422(client: httpx.AsyncClient) -> None:
+    refused = await client.post(
+        "/admin/v1/ingestions",
+        json={**GOOD_BODY, "doc_family_id": "f" * 201},
+        headers=HEADERS,
+    )
+    _assert_problem(refused, status_code=422, code="validation_failed")
+    accepted = await client.post(
+        "/admin/v1/ingestions",
+        json={**GOOD_BODY, "doc_family_id": "f" * 200},
+        headers=HEADERS,
+    )
+    assert accepted.status_code == 202

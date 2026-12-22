@@ -18,14 +18,13 @@ from __future__ import annotations
 import csv
 import io
 
-from utinix.lens.internal.extractors.text import decode, render_row
+from utinix.lens.internal.extractors.text import DEFAULT_MAX_BYTES, decode, render_row
 from utinix.lens.internal.failures import FailureReason, IngestionError
 from utinix.lens.internal.model import Block, BlockKind, DocumentMeta, ParsedDocument
 
 _CLAIMED = frozenset({"text/csv", "text/tab-separated-values"})
 _DELIMITERS = {"text/tab-separated-values": "\t", "text/csv": ","}
 DEFAULT_MAX_ROWS = 50_000
-DEFAULT_MAX_BYTES = 64 * 1024 * 1024
 
 
 class TabularExtractor:

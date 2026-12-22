@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta
@@ -17,6 +18,7 @@ from utinix.api.lens_adapters import (
     IST,
     CortexDocumentEmbedder,
     Publications,
+    ShieldMask,
     UnknownCollection,
     VaultChunkStore,
     VaultJobStore,
@@ -35,10 +37,14 @@ from utinix.cortex.fakes import FakeEmbedder
 from utinix.cortex.ports import Vector
 from utinix.lens.api import (
     MAX_ATTEMPTS,
+    DocumentMeta,
+    Embedding,
     FailureReason,
     IngestionError,
     IngestionJob,
     JobState,
+    Span,
+    StoredChunk,
     run_pending_job,
 )
 from utinix.vault.fakes import (
@@ -372,3 +378,91 @@ async def test_blocked_object_quarantines_without_retry(world: World) -> None:
 async def test_object_store_outage_still_retries() -> None:
     with pytest.raises(ConnectionError):
         await _objects(ConnectionError("store down")).fetch(str(uuid.uuid4()))
+
+
+SAMPLES_93 = [
+    "+91 98765 43210",
+    "98765 43210",
+    "98765-43210",
+    "09876543210",
+    "1234  5678  9012",
+    "1234.5678.9012",
+    "Aadhaar123456789012",
+    "Mob9876543210",
+    "phone_9876543210",
+    "51-0000012345",
+]
+
+_SHIELD_MISSES = {"1234  5678  9012", "1234.5678.9012", "Aadhaar123456789012"}
+_SHIELD_MISS = pytest.mark.xfail(
+    strict=True, reason="Shield misses this format; reported to Shield owner"
+)
+_SHIELD_SAMPLES = [
+    pytest.param(sample, marks=_SHIELD_MISS) if sample in _SHIELD_MISSES else sample
+    for sample in SAMPLES_93
+]
+
+
+@pytest.mark.parametrize("sample", _SHIELD_SAMPLES)
+async def test_shield_mask_covers_issue_93_formats(sample: str) -> None:
+    masked, count = await ShieldMask().mask(f"call {sample} now")
+    assert count >= 1
+    assert not re.search(r"\d{5,}", masked)
+
+
+class _BackdatedChunks(FakeChunkRepository):
+    async def publish_version(self, *args: object, **kwargs: object) -> uuid.UUID:
+        raise ValueError("effective_from must be after the current version starts")
+
+
+async def test_backdated_version_is_typed(tmp_path: Path) -> None:
+    world = World(tmp_path)
+    store = VaultChunkStore(
+        _BackdatedChunks(world.retrieval), world.intake, ORG, publications=Publications()
+    )
+    chunk = StoredChunk(
+        ordinal=0,
+        text="Rule 2.",
+        breadcrumb=(),
+        page=None,
+        span=Span(0, 7),
+        embedding=Embedding(dense=(0.1,) * 1024, sparse={}),
+    )
+    with pytest.raises(IngestionError) as caught:
+        await store.write(
+            collection_id=str(SAFETY.id),
+            doc_family_id="fam",
+            meta=DocumentMeta(title="t", media_type="text/plain"),
+            chunks=[chunk],
+            content_sha256="a" * 64,
+        )
+    assert caught.value.reason is FailureReason.CORRUPT
+    assert caught.value.detail_code == "backdated_version"
+
+
+async def test_an_empty_audience_is_not_mislabelled_as_backdated(tmp_path: Path) -> None:
+    open_collection = CollectionRef(uuid.uuid4(), "Open", "ORG", frozenset())
+    world = World(tmp_path)
+    intake = FakeKnowledgeIntake(
+        world.chunks, ORG, collections={open_collection.id: open_collection}
+    )
+    store = VaultChunkStore(
+        _BackdatedChunks(world.retrieval), intake, ORG, publications=Publications()
+    )
+    chunk = StoredChunk(
+        ordinal=0,
+        text="Rule 2.",
+        breadcrumb=(),
+        page=None,
+        span=Span(0, 7),
+        embedding=Embedding(dense=(0.1,) * 1024, sparse={}),
+    )
+    with pytest.raises(ValueError, match="audience") as caught:
+        await store.write(
+            collection_id=str(open_collection.id),
+            doc_family_id="fam",
+            meta=DocumentMeta(title="t", media_type="text/plain"),
+            chunks=[chunk],
+            content_sha256="a" * 64,
+        )
+    assert not isinstance(caught.value, IngestionError)

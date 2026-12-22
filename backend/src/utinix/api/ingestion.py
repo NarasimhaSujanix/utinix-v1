@@ -21,7 +21,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Header, Query, Request, Response, status
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from utinix.api.auth import authenticate, forbidden
 from utinix.api.problems import Problem, problem_response
@@ -43,10 +43,20 @@ class IngestionRequest(BaseModel):
 
     collection_id: str = Field(min_length=1)
     object_ref: str = Field(min_length=1)
-    doc_family_id: str | None = None
+    doc_family_id: str | None = Field(default=None, max_length=200)
     filename: str | None = None
     effective_from: date | None = None
     effective_to: date | None = None
+
+    @model_validator(mode="after")
+    def _window_is_forward(self) -> IngestionRequest:
+        if (
+            self.effective_from is not None
+            and self.effective_to is not None
+            and self.effective_to <= self.effective_from
+        ):
+            raise ValueError("effective_to must be after effective_from")
+        return self
 
 
 class IngestionFailure(BaseModel):

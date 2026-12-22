@@ -35,6 +35,9 @@ _HEADING_TAGS = frozenset({"h1", "h2", "h3", "h4", "h5", "h6"})
 _DROPPED_TAGS = frozenset({"script", "style"})
 _CELL_TAGS = frozenset({"td", "th"})
 
+# Shared with the tabular extractor, which imports it from here: text is the lower module.
+DEFAULT_MAX_BYTES = 64 * 1024 * 1024
+
 _UTF8_BOM = b"\xef\xbb\xbf"
 
 _MARKDOWN_HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
@@ -311,7 +314,14 @@ class TextExtractor:
     def media_types(self) -> frozenset[str]:
         return _CLAIMED
 
+    def __init__(self, max_bytes: int = DEFAULT_MAX_BYTES) -> None:
+        self._max_bytes = max_bytes
+
     def parse(self, payload: bytes, meta: DocumentMeta) -> ParsedDocument:
+        # Before `decode`, which would materialise the whole file as a str (same bound as the
+        # tabular extractor).
+        if len(payload) > self._max_bytes:
+            raise IngestionError(FailureReason.TOO_LARGE, "byte_cap_exceeded")
         text = decode(payload)
         if meta.media_type in _HTML_TYPES:
             items = _html_items(text)

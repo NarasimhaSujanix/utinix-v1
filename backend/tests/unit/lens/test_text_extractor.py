@@ -214,3 +214,14 @@ def test_the_extractor_claims_the_four_text_types() -> None:
     assert TextExtractor().media_types == frozenset(
         {"text/plain", "text/markdown", "text/html", "application/xml"}
     )
+
+
+def test_text_extractor_refuses_over_byte_cap() -> None:
+    with pytest.raises(IngestionError) as caught:
+        TextExtractor(max_bytes=10).parse(b"x" * 11, _meta("text/plain"))
+    assert caught.value.reason is FailureReason.TOO_LARGE
+    assert caught.value.detail_code == "byte_cap_exceeded"
+
+
+def test_text_extractor_accepts_exactly_the_byte_cap() -> None:
+    assert not TextExtractor(max_bytes=10).parse(b"x" * 10, _meta("text/plain")).is_empty()

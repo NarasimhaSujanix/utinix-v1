@@ -188,12 +188,13 @@ async def run_chat_answer(  # noqa: PLR0912, PLR0915 - state transitions are the
                     regenerate_hint = "language_body_mismatch"
                     continue
 
-                citations = _citations_from(verdict)
-                if citations is None:
+                resolved = _citations_from(verdict)
+                if resolved is None:
                     # refs/quotes length mismatch → treat as a verify fail,
                     # not a silent drop of the extra refs.
                     regenerate_hint = "refs_quotes_mismatch"
                     continue
+                citations, answer_text = resolved
 
                 verify_result = await ports.verifier.verify(citations, evidence)
                 if not verify_result.ok:
@@ -201,7 +202,7 @@ async def run_chat_answer(  # noqa: PLR0912, PLR0915 - state transitions are the
                     # body is a dangling extra the model attached. Drop it and keep going,
                     # instead of refusing the whole answer. Only quotes the body cites with
                     # ``[n]`` affect whether the answer is grounded.
-                    body_refs = {int(m) for m in _MARKER_RE.findall(verdict.answer)}
+                    body_refs = {int(m) for m in _MARKER_RE.findall(answer_text)}
                     invalid_refs = frozenset(verify_result.invalid_refs or ())
                     bad_cited = body_refs & invalid_refs
                     if bad_cited:
@@ -222,7 +223,6 @@ async def run_chat_answer(  # noqa: PLR0912, PLR0915 - state transitions are the
                     regenerate_hint = "verifier_bug"
                     continue
 
-                answer_text = verdict.answer
                 if answer_text:
                     yield emitter.text_delta(answer_text)
                 for citation, chunk in cited:
@@ -342,35 +342,40 @@ def _retrieval_is_sufficient(evidence: Sequence[EvidenceChunk], threshold: float
 _MARKER_RE = re.compile(r"\[(\d+)\]")
 
 
-def _citations_from(verdict: Answered) -> tuple[Citation, ...] | None:
-    """Build Citations from parallel refs+quotes lists; ``None`` on mismatch (#78, I-4).
+def _citations_from(verdict: Answered) -> tuple[tuple[Citation, ...], str] | None:
+    """Build Citations and the answer with its ``[n]`` markers renumbered to ``1..n``.
 
-    The FSM treats a ``None`` return as a failed verify and regenerates. Four rules the
-    verdict must pass before a user sees a footnote:
+    Returns ``(citations, answer)`` or ``None`` on mismatch (#78, I-4); the FSM treats a
+    ``None`` return as a failed verify and regenerates. Three rules the verdict must pass
+    before a user sees a footnote:
 
-    - lengths match: ``len(refs) == len(quotes)``; otherwise the dangling refs would ship
-      with no source behind them.
+    - lengths match: ``len(refs) == len(quotes)``; otherwise a dangling ref would ship with
+      no source behind it.
     - refs are unique: ``[1, 1]`` would collapse two different quotes under one footnote in
       the UI.
-    - refs are a contiguous ``1..n`` set: ``[1, 3]`` would show ``[3]`` with nothing at
-      ``[2]``, implying a missing source.
     - every ``[n]`` marker in ``verdict.answer`` is in ``refs``: a model that writes
       ``cites [1][2][3]`` with only two refs would ship a footnote the verifier never saw.
+
+    The model often numbers refs by source label (``[2], [3]``) rather than ``1..n``. Rather
+    than refuse a sound answer over that, renumber refs to a contiguous ``1..n`` in quote
+    order and rewrite the body's markers to match, so the UI shows ``[1], [2]`` with a
+    source behind each.
     """
     refs, quotes = verdict.refs, verdict.quotes
     if len(refs) != len(quotes):
         return None
     if len(set(refs)) != len(refs):
         return None
-    if sorted(refs) != list(range(1, len(refs) + 1)):
-        return None
     markers_in_text = {int(m) for m in _MARKER_RE.findall(verdict.answer)}
-    if not markers_in_text.issubset(refs):
+    if not markers_in_text.issubset(set(refs)):
         return None
-    return tuple(
-        Citation(ref=ref, chunk_id=quote.chunk_id, quote=quote.text)
-        for ref, quote in zip(refs, quotes, strict=True)
+    remap = {old: new for new, old in enumerate(refs, start=1)}
+    answer = _MARKER_RE.sub(lambda m: f"[{remap[int(m.group(1))]}]", verdict.answer)
+    citations = tuple(
+        Citation(ref=new, chunk_id=quote.chunk_id, quote=quote.text)
+        for new, quote in enumerate(quotes, start=1)
     )
+    return citations, answer
 
 
 def original_span(chunk_text: str, quote: str) -> str:

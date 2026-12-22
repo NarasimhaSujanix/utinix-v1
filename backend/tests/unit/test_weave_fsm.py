@@ -287,16 +287,18 @@ async def test_fsm_regenerates_on_duplicate_refs() -> None:
     assert not [e for e in events if isinstance(e, CitationEvent)]
 
 
-async def test_fsm_regenerates_on_non_contiguous_refs() -> None:
-    """Refs like ``[1, 3]`` skip ``2`` and must not reach the wire."""
-    bad = _answered(
-        answer="Maternity [1] and paternity [3] leave.",
+async def test_fsm_renumbers_non_contiguous_refs() -> None:
+    """Refs like ``[2, 3]`` (the model numbered by source label) are renumbered to a
+    contiguous ``1..n`` and the body's markers rewritten, so a sound answer ships instead
+    of being refused."""
+    out = _answered(
+        answer="Maternity [2] and paternity [3] leave.",
         quotes=_two_quotes(),
-        refs=[1, 3],
+        refs=[2, 3],
     )
     generator = FakeGenerator(
-        token_batches=[tokens_for("one"), tokens_for("two")],
-        outputs=[bad, bad],
+        token_batches=[tokens_for("one")],
+        outputs=[out],
     )
     ports = make_ports(
         classifier=policy_classifier(),
@@ -307,9 +309,11 @@ async def test_fsm_regenerates_on_non_contiguous_refs() -> None:
 
     events = [e async for e in run_chat_answer(request=req, ports=ports)]
 
-    assert_refused(events, "not_found")
-    assert generator.stream_calls == 2
-    assert not [e for e in events if isinstance(e, CitationEvent)]
+    assert_answered(events)
+    assert generator.stream_calls == 1  # shipped on the first attempt, no regenerate
+    assert [e.ref for e in events if isinstance(e, CitationEvent)] == [1, 2]
+    body = "".join(e.text for e in events if isinstance(e, TextDelta))
+    assert body == "Maternity [1] and paternity [2] leave."
 
 
 async def test_fsm_accepts_answer_with_no_markers_if_refs_valid() -> None:

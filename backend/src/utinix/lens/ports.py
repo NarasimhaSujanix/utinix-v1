@@ -219,3 +219,13 @@ class ExtractorPort(Protocol):
     def media_types(self) -> frozenset[str]: ...
 
     def parse(self, payload: bytes, meta: DocumentMeta) -> ParsedDocument: ...
+
+
+@runtime_checkable
+class PageCounter(Protocol):
+    """An extractor that can count a document's pages cheaply, before it parses them.
+
+    The parser sandbox sizes a parse's deadline from this count; None means unknown.
+    """
+
+    def count_pages(self, payload: bytes, meta: DocumentMeta) -> int | None: ...

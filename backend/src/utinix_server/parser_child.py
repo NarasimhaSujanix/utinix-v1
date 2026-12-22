@@ -5,6 +5,8 @@ environment is an allowlist) and says nothing but JSON frames: a 4-byte big-endi
 then the bytes. Its original stdout carries the frames; fd 1 is pointed at stderr, which the
 parent sends to DEVNULL, so a library's stray print can neither corrupt a reply nor leak
 document text (I-1). Every failure leaves as a `FailureReason` and a slug, never a message.
+An extractor that is a `PageCounter` first sends ``{"type": "pages", "count": n}``, from which
+the parent sets the parse's deadline.
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ from utinix.lens.api import (
     ExtractorPort,
     FailureReason,
     IngestionError,
+    PageCounter,
     document_to_wire,
     failure_to_wire,
 )
@@ -69,6 +72,9 @@ def _serve(extractor: ExtractorPort, requests: IO[bytes], replies: IO[bytes]) ->
             return
         meta = DocumentMeta(title="", media_type=str(json.loads(request)["media_type"]))
         try:
+            if isinstance(extractor, PageCounter):
+                pages = extractor.count_pages(payload, meta)
+                write_frame(replies, encode({"type": "pages", "count": pages}))
             document = document_to_wire(extractor.parse(payload, meta))
             reply = encode({"type": "document", "document": document})
         except IngestionError as error:

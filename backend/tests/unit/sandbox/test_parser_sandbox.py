@@ -8,12 +8,12 @@ from __future__ import annotations
 
 import io
 import subprocess
+import time
 from collections.abc import Iterator
-from pathlib import Path
-from typing import Any, cast
 
 import pytest
 
+from tests.unit.sandbox.support import make_sandbox
 from utinix.lens.api import (
     BlockKind,
     DocumentMeta,
@@ -25,44 +25,17 @@ from utinix_server import parser_sandbox
 from utinix_server.parser_child import read_frame
 from utinix_server.parser_sandbox import (
     SandboxedExtractor,
-    SandboxLimits,
     child_environment,
     decode_reply,
 )
 
-BACKEND_DIR = Path(__file__).resolve().parents[3]
 META = DocumentMeta(title="", media_type="text/plain")
 FAILED = FailureReason.EXTRACTION_FAILED
 
 
-def _sandbox(
-    factory: str = "tests.unit.sandbox.probes:probe_extractor", **limits: int
-) -> SandboxedExtractor:
-    return SandboxedExtractor(
-        factory,
-        frozenset({"text/plain"}),
-        name="probe",
-        sys_path=(str(BACKEND_DIR),),
-        limits=SandboxLimits(cap_seconds=2.0, base_seconds=2.0, **limits),
-    )
-
-
-@pytest.fixture
-def popens(monkeypatch: pytest.MonkeyPatch) -> list[subprocess.Popen[bytes]]:
-    started: list[subprocess.Popen[bytes]] = []
-    real = subprocess.Popen
-
-    def record(*args: Any, **kwargs: Any) -> subprocess.Popen[bytes]:
-        started.append(cast("subprocess.Popen[bytes]", real(*args, **kwargs)))
-        return started[-1]
-
-    monkeypatch.setattr(parser_sandbox.subprocess, "Popen", record)
-    return started
-
-
 @pytest.fixture
 def sandbox(popens: list[subprocess.Popen[bytes]]) -> Iterator[SandboxedExtractor]:
-    box = _sandbox()
+    box = make_sandbox()
     yield box
     box.close()
 
@@ -116,7 +89,7 @@ def test_bad_child_is_replaced_and_sandbox_recovers(
 def test_oversized_reply_is_bad_reply_and_sandbox_recovers(
     popens: list[subprocess.Popen[bytes]],
 ) -> None:
-    box = _sandbox(reply_bytes=300)
+    box = make_sandbox(reply_bytes=300)
     try:
         assert _failure(box, b"echo:" + b"y" * 400) == (FAILED, "parser_bad_reply")
         assert _text(box, b"echo:x") == "x"
@@ -147,16 +120,39 @@ def test_child_environment_is_allowlisted() -> None:
 
 
 def test_oversized_payload_refused_before_send(popens: list[subprocess.Popen[bytes]]) -> None:
-    box = _sandbox(payload_bytes=8)
+    box = make_sandbox(payload_bytes=8)
     assert _failure(box, b"echo:123456789") == (FailureReason.TOO_LARGE, "byte_cap_exceeded")
     assert popens == []
 
 
 def test_unstartable_child_is_extractor_unavailable(popens: list[subprocess.Popen[bytes]]) -> None:
-    box = _sandbox("nope.missing:x")
+    box = make_sandbox("nope.missing:x")
     with pytest.raises(ExtractorUnavailable):
         box.parse(b"echo:x", META)
-    assert popens[0].poll() is not None
+    assert popens[0].returncode == 0  # it said init_failed and left: not a start-up timeout
+
+
+def test_start_up_hang_is_unavailable_after_init_seconds(
+    popens: list[subprocess.Popen[bytes]],
+) -> None:
+    box = make_sandbox(
+        "tests.unit.sandbox.probes:hanging_extractor", init_seconds=0.5, cap_seconds=60
+    )
+    started = time.monotonic()
+    with pytest.raises(ExtractorUnavailable):
+        box.parse(b"echo:x", META)
+    assert time.monotonic() - started < 30  # init_seconds bounds start-up, not cap_seconds
+    assert popens[0].returncode != 0  # killed at the init deadline
+
+
+def test_failed_spawn_is_extractor_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(*_args: object, **_kwargs: object) -> subprocess.Popen[bytes]:
+        raise FileNotFoundError
+
+    monkeypatch.setattr(parser_sandbox.subprocess, "Popen", refuse)
+    with pytest.raises(ExtractorUnavailable) as info:
+        make_sandbox().parse(b"echo:x", META)
+    assert isinstance(info.value.__cause__, FileNotFoundError)
 
 
 def test_close_stops_the_child(
@@ -190,3 +186,11 @@ def test_malformed_reply_is_bad_reply(frame: bytes) -> None:
 def test_truncated_or_oversized_frame_is_refused(stream: bytes) -> None:
     with pytest.raises(ValueError, match="frame"):
         read_frame(io.BytesIO(stream), limit=16)
+
+
+def test_bad_reply_carries_no_reply_bytes() -> None:
+    with pytest.raises(IngestionError) as info:
+        decode_reply(b'{"text":"secret clause', META)
+    assert info.value.__cause__ is None
+    assert info.value.__context__ is None  # JSONDecodeError.doc would hold the whole reply (I-1)
+    assert "secret" not in f"{info.value!s}{info.value!r}"

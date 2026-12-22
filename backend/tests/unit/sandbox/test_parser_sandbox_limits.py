@@ -1,0 +1,129 @@
+"""The parser sandbox's limits: a page-sized deadline, a memory cap, recycling and a pool.
+
+Real children run the probe extractor. A parse that must outlast a deadline waits on a socket
+the test writes to; the write is driven by the parent's own poll loop, never by a sleep.
+"""
+
+from __future__ import annotations
+
+import socket
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import pytest
+
+from utinix.lens.api import DocumentMeta, FailureReason, IngestionError
+from utinix_server import parser_sandbox
+from utinix_server.parser_sandbox import (
+    SandboxedExtractor,
+    SandboxLimits,
+    deadline_seconds,
+    rss_bytes,
+)
+
+META = DocumentMeta(title="", media_type="text/plain")
+Boxes = Callable[..., SandboxedExtractor]
+
+
+def _text(box: SandboxedExtractor, payload: bytes) -> str:
+    return box.parse(payload, META).blocks[0].text
+
+
+def _failure(box: SandboxedExtractor, payload: bytes) -> tuple[FailureReason, str]:
+    with pytest.raises(IngestionError) as info:
+        box.parse(payload, META)
+    return info.value.reason, info.value.detail_code
+
+
+@pytest.mark.parametrize(
+    ("pages", "expected"), [(0, 60.0), (10, 90.0), (280, 900.0), (None, 300.0)]
+)
+def test_deadline_seconds(pages: int | None, expected: float) -> None:
+    assert deadline_seconds(pages, SandboxLimits()) == expected
+
+
+def test_pages_frame_extends_the_deadline(boxes: Boxes, monkeypatch: pytest.MonkeyPatch) -> None:
+    box = boxes(base_seconds=0.2, per_page_seconds=0.5, cap_seconds=5.0, poll_seconds=0.05)
+    assert _text(box, b"echo:warm") == "warm"  # the child's start-up is not on the clock
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        listener.settimeout(5)
+        released: list[bool] = []
+        sent = time.monotonic()
+
+        def release_late(_pid: int) -> None:  # the parent calls this every poll slice
+            if not released and time.monotonic() - sent > 0.6:  # base 0.2 s is long gone
+                released.append(True)
+                conn, _ = listener.accept()
+                with conn:
+                    conn.sendall(b"go")
+
+        monkeypatch.setattr(parser_sandbox, "rss_bytes", release_late)
+        assert _text(box, b"slow:%d" % listener.getsockname()[1]).isdigit()
+    assert released  # it outlived base_seconds: 3 pages gave it 0.2 + 3 x 0.5 s
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="memory cap polls /proc (Linux only)")
+def test_memory_blowup_is_memory_cap_and_pool_recovers(
+    boxes: Boxes, popens: list[subprocess.Popen[bytes]]
+) -> None:
+    box = boxes(memory_bytes=200 * 1024**2, cap_seconds=30.0, base_seconds=30.0)
+    assert _failure(box, b"hog") == (FailureReason.TOO_LARGE, "parse_memory_cap")
+    assert popens[0].poll() is not None
+    assert _text(box, b"echo:x") == "x"
+
+
+def test_rss_is_none_without_proc(tmp_path: Path) -> None:
+    assert rss_bytes(4242, proc_root=tmp_path) is None
+    (tmp_path / "4242").mkdir()
+    (tmp_path / "4242" / "status").write_text("Name:\tpython\nVmRSS:\t    2048 kB\n")
+    assert rss_bytes(4242, proc_root=tmp_path) == 2048 * 1024
+
+
+def test_child_recycled_after_k_parses(boxes: Boxes, popens: list[subprocess.Popen[bytes]]) -> None:
+    box = boxes(recycle_after=2)
+    a1, a2, b = (_text(box, b"pid") for _ in range(3))
+    assert a1 == a2 != b
+    assert popens[0].returncode == 0  # closed, not killed
+
+
+def test_pool_serves_two_parses_at_once(boxes: Boxes) -> None:
+    box = boxes(pool_size=2, base_seconds=10.0, cap_seconds=10.0)
+    with socket.create_server(("127.0.0.1", 0)) as listener, ThreadPoolExecutor(2) as pool:
+        listener.settimeout(10)
+        payload = b"slow:%d" % listener.getsockname()[1]
+        parses = [pool.submit(_text, box, payload) for _ in range(2)]
+        conns = [listener.accept()[0] for _ in range(2)]  # both children are mid-parse at once
+        for conn in conns:
+            with conn:
+                conn.sendall(b"go")
+        pids = {parse.result(timeout=10) for parse in parses}
+    assert len(pids) == 2
+
+
+def test_child_that_died_while_idle_is_replaced(
+    boxes: Boxes, popens: list[subprocess.Popen[bytes]]
+) -> None:
+    box = boxes()
+    pid = _text(box, b"pid")
+    popens[0].kill()  # the OOM killer or an operator, between two documents
+    popens[0].wait()
+    assert _text(box, b"pid") != pid
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="os.fork and process groups are POSIX only")
+def test_forked_grandchild_does_not_stall_the_timeout(
+    boxes: Boxes, popens: list[subprocess.Popen[bytes]]
+) -> None:
+    box = boxes(base_seconds=1.0, cap_seconds=1.0)
+    assert _text(box, b"echo:warm") == "warm"
+    reader = next(t for t in threading.enumerate() if t.name == f"parser-reply-{popens[0].pid}")
+    started = time.monotonic()
+    assert _failure(box, b"fork") == (FailureReason.EXTRACTION_FAILED, "parse_timeout")
+    assert time.monotonic() - started < 5
+    reader.join(timeout=5)  # end of stream only once the grandchild holding the pipe is dead
+    assert not reader.is_alive()

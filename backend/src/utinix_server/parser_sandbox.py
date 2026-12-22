@@ -8,11 +8,16 @@ title is ignored and it may not claim an outage. Every outcome is typed:
 
 - the extractor's `IngestionError` comes back as itself; any other error is ``parser_error``;
 - no reply by the deadline: the child is killed, ``parse_timeout`` (not terminal for routing);
+- above the memory cap (Linux, VmRSS polled each slice): killed, ``TOO_LARGE parse_memory_cap``;
 - the child died: ``parser_crashed``; a malformed or oversized reply: ``parser_bad_reply``;
 - the child cannot start or load its extractor: `ExtractorUnavailable` (retried as an outage).
 
-A killed child is replaced lazily on the next parse. Windows and Linux differ only in how the
-kill lands (``TerminateProcess`` versus ``SIGKILL``); no signals are sent or handled here.
+The deadline starts at ``base_seconds`` and is reset from the page count the child sends first
+when its extractor is a `PageCounter`. Up to ``pool_size`` children serve parses at once; each
+is closed after ``recycle_after`` parses, and a killed or dead child is replaced lazily. On
+POSIX a child leads its own process group and a kill takes the whole group, so a grandchild
+cannot outlive it holding the reply pipe; on Windows only the child is killed. The reader
+thread owns the reply stream, so stopping a child never waits for end of stream.
 
 Owner: Bedrock (Lourdu Raju).
 """
@@ -23,12 +28,15 @@ import contextlib
 import json
 import os
 import queue
+import re
+import signal
 import subprocess
 import sys
 import threading
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import IO, Final, cast
 
 from utinix.lens.api import (
@@ -54,6 +62,9 @@ _ENV_ALLOWLIST: Final = frozenset(
 _READY: Final = encode({"type": "ready"})
 _GRACE_SECONDS: Final = 5.0
 _BAD_FRAME: Final = object()  # queued by the reader for a truncated or oversized frame
+_PROC: Final = Path("/proc")
+_PAGES_PREFIX: Final = b'{"type":"pages",'
+_PAGES_FRAME: Final = re.compile(rb'\{"type":"pages","count":(null|0|[1-9][0-9]{0,8})\}')
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,6 +79,30 @@ class SandboxLimits:
     pool_size: int = 1
     reply_bytes: int = 256 * 1024**2
     poll_seconds: float = 0.25
+    init_seconds: float = 30.0
+
+
+def deadline_seconds(pages: int | None, limits: SandboxLimits) -> float:
+    """How long a parse of `pages` pages may run; ``unpaged_seconds`` when the count is unknown."""
+    if pages is None:
+        return min(limits.unpaged_seconds, limits.cap_seconds)
+    return min(limits.base_seconds + limits.per_page_seconds * pages, limits.cap_seconds)
+
+
+def rss_bytes(pid: int, proc_root: Path = _PROC) -> int | None:
+    """A process's resident memory (VmRSS), or None without ``/proc`` (any OS but Linux)."""
+    try:
+        status = (proc_root / str(pid) / "status").read_text(encoding="utf-8", errors="replace")
+    except (FileNotFoundError, ProcessLookupError):
+        return None
+    for line in status.splitlines():
+        if line.startswith("VmRSS:"):
+            return int(line.split()[1]) * 1024
+    return None  # a zombie has no VmRSS line
+
+
+class _MemoryCapError(Exception):
+    """The child's resident memory went over ``memory_bytes``."""
 
 
 def child_environment(parent: Mapping[str, str]) -> dict[str, str]:
@@ -97,39 +132,78 @@ def decode_reply(frame: bytes, seed: DocumentMeta) -> ParsedDocument | Ingestion
         if body.get("type") == "failure" and "failure" in body:
             return failure_from_wire(body["failure"])
         raise WireError("wire reply: unknown type")
-    except (ValueError, RecursionError) as error:
-        raise _failed("parser_bad_reply") from error
+    except (ValueError, RecursionError):
+        bad_reply = _failed("parser_bad_reply")
+    # Raised outside the handler, so neither __cause__ nor __context__ holds the reply (I-1).
+    raise bad_reply from None
+
+
+def _pages_deadline(frame: bytes, limits: SandboxLimits) -> float | None:
+    """Seconds a pages frame allows, or None when `frame` is not one (so it is the reply)."""
+    if not frame.startswith(_PAGES_PREFIX):
+        return None
+    if (match := _PAGES_FRAME.fullmatch(frame)) is None:
+        raise _failed("parser_bad_reply")
+    return deadline_seconds(None if match[1] == b"null" else int(match[1]), limits)
 
 
 def _pump(stream: IO[bytes], frames: queue.Queue[object], limit: int) -> None:
-    """Reader thread: every reply frame into the queue, then None at end of stream."""
-    while True:
-        try:
-            frame = read_frame(stream, limit)
-        except ValueError:
-            frames.put(_BAD_FRAME)
-            return
-        except OSError:
-            frame = None
-        frames.put(frame)
-        if frame is None:
-            return
+    """Reader thread: every reply frame into the queue, then None at end of stream.
+
+    It owns the stream and closes it on the way out, so `_Child.stop` never blocks on it.
+    """
+    with stream:
+        while True:
+            try:
+                frame = read_frame(stream, limit)
+            except ValueError:
+                frames.put(_BAD_FRAME)
+                return
+            except OSError:
+                frame = None
+            frames.put(frame)
+            if frame is None:
+                return
+
+
+def _kill(proc: subprocess.Popen[bytes]) -> None:
+    """Kill the child; on POSIX, its whole process group, grandchildren included."""
+    if sys.platform == "win32":
+        if proc.poll() is None:
+            proc.kill()
+    else:
+        with contextlib.suppress(ProcessLookupError, PermissionError):  # the group is gone
+            os.killpg(proc.pid, signal.SIGKILL)
 
 
 @dataclass(slots=True)
 class _Child:
     proc: subprocess.Popen[bytes]
     frames: queue.Queue[object] = field(default_factory=queue.Queue[object])
+    parses: int = 0
+
+    def alive(self) -> bool:
+        """Still running, with nothing (an end of stream) left over from before."""
+        return self.proc.poll() is None and self.frames.empty()
 
     def send(self, *frames: bytes) -> None:
         for frame in frames:
             write_frame(cast("IO[bytes]", self.proc.stdin), frame)
 
-    def next_frame(self, deadline: float, poll_seconds: float) -> object:
-        """The next frame, None at end of stream; `TimeoutError` at the deadline."""
+    def next_frame(self, deadline: float, poll_seconds: float, memory: int | None = None) -> object:
+        """The next frame, None at end of stream; `TimeoutError` at the deadline.
+
+        Between slices, `_MemoryCapError` once the child's resident memory exceeds `memory`.
+        """
         while (left := deadline - time.monotonic()) > 0:
             with contextlib.suppress(queue.Empty):
                 return self.frames.get(timeout=min(poll_seconds, left))
+            if (
+                memory is not None
+                and (rss := rss_bytes(self.proc.pid)) is not None
+                and rss > memory
+            ):
+                raise _MemoryCapError
         raise TimeoutError
 
     def stop(self, *, graceful: bool) -> None:
@@ -138,14 +212,12 @@ class _Child:
         if graceful:
             with contextlib.suppress(subprocess.TimeoutExpired):
                 self.proc.wait(timeout=_GRACE_SECONDS)
-        if self.proc.poll() is None:
-            self.proc.kill()
+        _kill(self.proc)
         self.proc.wait()
-        cast("IO[bytes]", self.proc.stdout).close()
 
 
 class SandboxedExtractor:
-    """An `ExtractorPort` that parses in a sandboxed child. One child, one parse at a time."""
+    """An `ExtractorPort` that parses in sandboxed children, up to ``pool_size`` at once."""
 
     def __init__(  # noqa: PLR0913 - the plan fixes this signature; all but two are keywords
         self,
@@ -165,8 +237,10 @@ class SandboxedExtractor:
         self._name = name
         self._limits = limits
         self._environ = environ
-        self._lock = threading.Lock()
-        self._child: _Child | None = None
+        # One entry per pool slot: an idle child, or None until a parse needs one (lazy fill).
+        self._idle: queue.Queue[_Child | None] = queue.Queue()
+        for _ in range(limits.pool_size):
+            self._idle.put(None)
 
     @property
     def media_types(self) -> frozenset[str]:
@@ -179,35 +253,60 @@ class SandboxedExtractor:
     def parse(self, payload: bytes, meta: DocumentMeta) -> ParsedDocument:
         if len(payload) > self._limits.payload_bytes:
             raise IngestionError(FailureReason.TOO_LARGE, "byte_cap_exceeded")
-        with self._lock:
-            child = self._child or self._start()
-            deadline = time.monotonic() + self._limits.cap_seconds
-            try:
-                child.send(encode({"media_type": meta.media_type}), payload)
-                frame = child.next_frame(deadline, self._limits.poll_seconds)
-            except TimeoutError:
-                self._discard()
-                raise _failed("parse_timeout") from None
-            except OSError as error:  # the pipe broke: the child is gone
-                self._discard()
-                raise _failed("parser_crashed") from error
-            if not isinstance(frame, bytes):
-                self._discard()
-                raise _failed("parser_crashed" if frame is None else "parser_bad_reply")
-            try:
-                outcome = decode_reply(frame, meta)
-            except IngestionError:
-                self._discard()
-                raise
+        child = self._idle.get()
+        try:
+            if child is not None and not child.alive():  # died while idle: not this document's
+                child.stop(graceful=False)
+                child = None
+            child = child if child is not None else self._start()
+            outcome = self._exchange(child, payload, meta)
+            child.parses += 1
+            if child.parses >= self._limits.recycle_after:
+                child.stop(graceful=True)
+                child = None
+        except BaseException:
+            if child is not None:
+                child.stop(graceful=False)
+                child = None
+            raise
+        finally:
+            self._idle.put(child)
         if isinstance(outcome, IngestionError):
             raise outcome
         return outcome
 
     def close(self) -> None:
-        with self._lock:
-            if self._child is not None:
-                self._child.stop(graceful=True)
-                self._child = None
+        """Stop every child; a parse in flight finishes (or times out) first."""
+        slots = [self._idle.get() for _ in range(self._limits.pool_size)]
+        try:
+            for child in slots:
+                if child is not None:
+                    child.stop(graceful=True)
+        finally:
+            for _ in slots:
+                self._idle.put(None)
+
+    def _exchange(
+        self, child: _Child, payload: bytes, meta: DocumentMeta
+    ) -> ParsedDocument | IngestionError:
+        """One request and its reply. A sandbox failure raises; the caller then kills the child."""
+        limits = self._limits
+        start = time.monotonic()
+        deadline = start + min(limits.base_seconds, limits.cap_seconds)
+        try:
+            child.send(encode({"media_type": meta.media_type}), payload)
+            frame = child.next_frame(deadline, limits.poll_seconds, limits.memory_bytes)
+            if isinstance(frame, bytes) and (allowed := _pages_deadline(frame, limits)) is not None:
+                frame = child.next_frame(start + allowed, limits.poll_seconds, limits.memory_bytes)
+        except TimeoutError:
+            raise _failed("parse_timeout") from None
+        except _MemoryCapError:
+            raise IngestionError(FailureReason.TOO_LARGE, "parse_memory_cap") from None
+        except OSError as error:  # the pipe broke: the child is gone
+            raise _failed("parser_crashed") from error
+        if not isinstance(frame, bytes):
+            raise _failed("parser_crashed" if frame is None else "parser_bad_reply")
+        return decode_reply(frame, meta)
 
     def _start(self) -> _Child:
         env = child_environment(os.environ if self._environ is None else self._environ)
@@ -218,26 +317,22 @@ class SandboxedExtractor:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
                 env=env,
+                start_new_session=sys.platform != "win32",  # its own group, killed as one
             )
         except OSError as error:
             raise ExtractorUnavailable("parser_unavailable") from error
         child = _Child(proc)
         reader_args = (proc.stdout, child.frames, self._limits.reply_bytes)
-        threading.Thread(target=_pump, args=reader_args, daemon=True).start()
+        name = f"parser-reply-{proc.pid}"
+        threading.Thread(target=_pump, args=reader_args, name=name, daemon=True).start()
         try:
             child.send(self._hello)
             ready = child.next_frame(
-                time.monotonic() + self._limits.cap_seconds, self._limits.poll_seconds
+                time.monotonic() + self._limits.init_seconds, self._limits.poll_seconds
             )
         except (OSError, TimeoutError):
             ready = None
         if ready != _READY:
-            child.stop(graceful=False)
+            child.stop(graceful=ready is not None)  # init_failed: it leaves on its own
             raise ExtractorUnavailable("parser_unavailable")
-        self._child = child
         return child
-
-    def _discard(self) -> None:
-        if self._child is not None:
-            self._child.stop(graceful=False)
-            self._child = None

@@ -48,6 +48,7 @@ from utinix.lens.ports import (
     JobStorePort,
     MaskPort,
     ObjectStorePort,
+    PageCounter,
     StoredChunk,
 )
 
@@ -86,6 +87,7 @@ __all__ = [
     "MaskPort",
     "MaskedDocument",
     "ObjectStorePort",
+    "PageCounter",
     "PageFacts",
     "ParsedDocument",
     "Span",

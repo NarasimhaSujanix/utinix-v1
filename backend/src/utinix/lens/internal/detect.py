@@ -24,8 +24,13 @@ PDF_MEDIA_TYPE = "application/pdf"
 DOCX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 PPTX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-# The formats the Docling extractor parses.
-DOCLING_MEDIA_TYPES = frozenset({PDF_MEDIA_TYPE, DOCX_MEDIA_TYPE, PPTX_MEDIA_TYPE})
+# The formats the Docling extractor parses, each with the suffix of the name Docling is shown.
+DOCLING_SUFFIXES: dict[str, str] = {
+    PDF_MEDIA_TYPE: ".pdf",
+    DOCX_MEDIA_TYPE: ".docx",
+    PPTX_MEDIA_TYPE: ".pptx",
+}
+DOCLING_MEDIA_TYPES = frozenset(DOCLING_SUFFIXES)
 
 # Exact top-level part names only. A part such as `evil/word/document.xml` is just a file in
 # a folder of some other archive, and Office itself would not open it.

@@ -21,18 +21,24 @@ from typing import Final, Protocol
 
 from docling.datamodel.base_models import ConversionStatus, InputFormat
 from docling.datamodel.pipeline_options import (
+    ConvertPipelineOptions,
     PdfPipelineOptions,
     TableFormerMode,
     TableStructureOptions,
 )
-from docling.document_converter import DocumentConverter, PdfFormatOption
+from docling.document_converter import (
+    DocumentConverter,
+    PdfFormatOption,
+    PowerpointFormatOption,
+    WordFormatOption,
+)
 from docling.exceptions import ConversionError, SecurityError
 from docling_core.types.doc.document import DoclingDocument
 from docling_core.types.io import DocumentStream
 
 from utinix.lens.internal.detect import (
     DOCLING_MEDIA_TYPES,
-    DOCX_MEDIA_TYPE,
+    DOCLING_SUFFIXES,
     PDF_MEDIA_TYPE,
     PPTX_MEDIA_TYPE,
 )
@@ -44,11 +50,6 @@ from utinix.lens.internal.model import DocumentMeta, PageFacts, ParsedDocument
 from utinix.lens.internal.quality import check_text_layer
 
 _FORMATS: Final = (InputFormat.PDF, InputFormat.DOCX, InputFormat.PPTX)
-_STREAM_NAMES: Final = {
-    PDF_MEDIA_TYPE: "upload.pdf",
-    DOCX_MEDIA_TYPE: "upload.docx",
-    PPTX_MEDIA_TYPE: "upload.pptx",
-}
 _SLIDE_PART: Final = re.compile(r"ppt/slides/slide\d+\.xml")
 
 
@@ -78,14 +79,40 @@ def pdf_pipeline_options(artifacts_path: Path) -> PdfPipelineOptions:
         table_structure_options=TableStructureOptions(mode=TableFormerMode.ACCURATE),
         generate_page_images=False,
         generate_picture_images=False,
+        enable_remote_services=False,
+        allow_external_plugins=False,
+        artifacts_path=artifacts_path,
+    )
+
+
+def office_pipeline_options(artifacts_path: Path) -> ConvertPipelineOptions:
+    """DOCX and PPTX options: no picture, chart or media models, nothing remote.
+
+    Pinned rather than left to Docling's defaults, so an upgrade that turns an enrichment on
+    cannot make the office path load, or fetch, a model.
+    """
+    return ConvertPipelineOptions(
+        do_picture_classification=False,
+        do_picture_description=False,
+        do_chart_extraction=False,
+        do_media_conversion=False,
+        enable_remote_services=False,
+        allow_external_plugins=False,
         artifacts_path=artifacts_path,
     )
 
 
 def build_converter(artifacts_path: Path) -> DocumentConverter:
     """A converter for exactly PDF, DOCX and PPTX. Models load lazily, or on initialize."""
-    pdf = PdfFormatOption(pipeline_options=pdf_pipeline_options(artifacts_path))
-    return DocumentConverter(allowed_formats=list(_FORMATS), format_options={InputFormat.PDF: pdf})
+    office = office_pipeline_options(artifacts_path)
+    return DocumentConverter(
+        allowed_formats=list(_FORMATS),
+        format_options={
+            InputFormat.PDF: PdfFormatOption(pipeline_options=pdf_pipeline_options(artifacts_path)),
+            InputFormat.DOCX: WordFormatOption(pipeline_options=office),
+            InputFormat.PPTX: PowerpointFormatOption(pipeline_options=office),
+        },
+    )
 
 
 def _count_slides(payload: bytes) -> int:
@@ -136,15 +163,15 @@ class DoclingExtractor:
     def parse(self, payload: bytes, meta: DocumentMeta) -> ParsedDocument:
         if len(payload) > self._max_bytes:
             raise IngestionError(FailureReason.TOO_LARGE, "byte_cap_exceeded")
-        name = _STREAM_NAMES.get(meta.media_type)
-        if name is None:
+        suffix = DOCLING_SUFFIXES.get(meta.media_type)
+        if suffix is None:
             raise IngestionError(FailureReason.UNSUPPORTED_TYPE, "docling_media_type")
         facts: tuple[PageFacts, ...] = ()
         if meta.media_type == PDF_MEDIA_TYPE:
             facts = pdf_page_facts(payload)
             check_text_layer(ParsedDocument(meta=meta, pages=facts))
 
-        source = DocumentStream(name=name, stream=io.BytesIO(payload))
+        source = DocumentStream(name="upload" + suffix, stream=io.BytesIO(payload))
         try:
             result = self._converter.convert(source, raises_on_error=False)
         except (ConversionError, SecurityError):

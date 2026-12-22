@@ -12,7 +12,11 @@ import pytest
 pytest.importorskip("docling")
 
 from docling.datamodel.base_models import ConversionStatus, InputFormat
-from docling.datamodel.pipeline_options import PdfPipelineOptions, TableFormerMode
+from docling.datamodel.pipeline_options import (
+    ConvertPipelineOptions,
+    PdfPipelineOptions,
+    TableFormerMode,
+)
 from docling.exceptions import ConversionError
 from docling_core.types.doc.base import BoundingBox, Size
 from docling_core.types.doc.common.reference import ProvenanceItem
@@ -174,8 +178,24 @@ def test_pipeline_options_turn_ocr_off_and_read_weights_from_artifacts(tmp_path:
     assert options.generate_page_images is False
     assert options.generate_picture_images is False
     assert options.enable_remote_services is False
+    assert options.allow_external_plugins is False
     assert options.artifacts_path == tmp_path
     assert getattr(options.table_structure_options, "mode", None) is TableFormerMode.ACCURATE
+
+
+def test_office_pipeline_options_pin_every_model_off(tmp_path: Path) -> None:
+    converter = build_converter(tmp_path)
+    for fmt in (InputFormat.DOCX, InputFormat.PPTX):
+        options = converter.format_to_options[fmt].pipeline_options
+        assert isinstance(options, ConvertPipelineOptions)
+        assert not isinstance(options, PdfPipelineOptions)
+        assert options.do_picture_classification is False
+        assert options.do_picture_description is False
+        assert options.do_chart_extraction is False
+        assert options.do_media_conversion is False
+        assert options.enable_remote_services is False
+        assert options.allow_external_plugins is False
+        assert options.artifacts_path == tmp_path
 
 
 def test_api_module_does_not_import_docling() -> None:

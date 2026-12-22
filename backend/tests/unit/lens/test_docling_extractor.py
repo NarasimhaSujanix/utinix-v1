@@ -31,6 +31,7 @@ from utinix.lens.internal.extractors.docling import DoclingExtractor, build_conv
 from utinix.lens.internal.extractors.pdf_facts import pdf_page_facts
 from utinix.lens.internal.failures import FailureReason, IngestionError
 from utinix.lens.internal.model import DocumentMeta
+from utinix.lens.ports import NamedExtractor
 
 PDF = DocumentMeta(title="", media_type=PDF_MEDIA_TYPE)
 DOCX = DocumentMeta(title="", media_type=DOCX_MEDIA_TYPE)
@@ -79,6 +80,12 @@ def test_claims_pdf_docx_and_pptx() -> None:
         DOCX_MEDIA_TYPE,
         PPTX_MEDIA_TYPE,
     }
+
+
+def test_names_its_parser_for_telemetry() -> None:
+    extractor = _extractor(_FakeConverter())
+    assert isinstance(extractor, NamedExtractor)
+    assert extractor.parser_name == "docling"
 
 
 def test_unclaimed_type_is_unsupported() -> None:

@@ -1,8 +1,8 @@
 """The public surface of the Lens layer: what other layers may call.
 
 Everything else in `utinix.lens` is private. Callers get the pipeline, the dependency bundle
-it needs, the chunk and job types, and the default handler registry - and nothing about how
-any particular format is parsed.
+it needs, the chunk and job types, the default handler registry and the handlers a worker
+composes into its own - and nothing about how any particular format is parsed.
 """
 
 from __future__ import annotations
@@ -111,6 +111,8 @@ __all__ = [
     "ParsedDocument",
     "Span",
     "StoredChunk",
+    "TabularExtractor",
+    "TextExtractor",
     "WireError",
     "chunk_document",
     "default_registry",

@@ -145,6 +145,10 @@ class DoclingExtractor:
     def media_types(self) -> frozenset[str]:
         return DOCLING_MEDIA_TYPES
 
+    @property
+    def parser_name(self) -> str:
+        return "docling"
+
     def initialize_pipeline(self) -> None:
         """Load every format's pipeline now, so the first document does not pay for it."""
         for fmt in _FORMATS:

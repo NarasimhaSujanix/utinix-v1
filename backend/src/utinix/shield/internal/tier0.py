@@ -13,10 +13,12 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass, field
 from types import MappingProxyType
 
 from utinix.contracts.text import MaskedText
+from utinix.shield.internal.fold import fold
 from utinix.shield.internal.personal import mask_email, mask_names_and_addresses
 from utinix.shield.internal.pii_policy import PROMPT, PiiAction, PiiView
 from utinix.shield.ports import IdentifierKind, MaskReport
@@ -57,12 +59,24 @@ _P = (
 
 _L = r"(?<![0-9A-Za-z])"
 _R = r"(?![0-9A-Za-z])"
-# Groups may be split by up to two spaces, dots or dashes ("2345.6789.0124", "98765  43210").
+# Groups may be split by up to two spaces, dots, dashes, slashes or underscores
+# ("2345.6789.0124", "98765  43210", "2345/6789/0124"); the fold makes en dashes, middle dots,
+# no-break spaces and zero-width characters read as one of these.
 # A letter may touch the number on the left ("Aadhaar234567890124", "Mob9876543210"): labels
 # are often typed without a space, and over-masking a code is safer than missing a number.
-_SEP = r"[ .-]{0,2}"
-_AADHAAR = re.compile(r"(?<![0-9+])[2-9](?:" + _SEP + r"[0-9]){11}" + _R)  # "+91 ..." is a phone
-_PHONE = re.compile(r"(?<![0-9])(?:\+91[ -]?|91[ -]?|0)?[6-9](?:" + _SEP + r"[0-9]){9}" + _R)
+_SEP = r"[ ./_-]{0,2}"
+
+
+def _overlapping(body: str) -> re.Pattern[str]:
+    """Every candidate at every start, overlaps included, as group ``c``. A candidate that a
+    later check rejects (a bad checksum) then never hides the identifier that starts inside it:
+    ``Plot 4521 2345 6789 0124`` yields ``4521 2345 6789`` (rejected) and ``2345 6789 0124``.
+    Each start costs one bounded match attempt, so the scan stays linear."""
+    return re.compile(r"(?=(?P<c>" + body + r"))")
+
+
+_AADHAAR = _overlapping(r"(?<![0-9+])[2-9](?:" + _SEP + r"[0-9]){11}" + _R)  # "+91" is a phone
+_PHONE = _overlapping(r"(?<![0-9])(?:\+91[ -]?|91[ -]?|0)?[6-9](?:" + _SEP + r"[0-9]){9}" + _R)
 _PAN = re.compile(_L + r"[A-Za-z]{3}[ABCFGHJLPTabcfghjlpt][A-Za-z][0-9]{4}[A-Za-z]" + _R)
 _IFSC = re.compile(_L + r"[A-Za-z]{4}0[A-Za-z0-9]{6}" + _R)
 _EPIC = re.compile(_L + r"[A-Za-z]{3}[0-9]{7}" + _R)
@@ -73,8 +87,6 @@ _BANK_WORDS = re.compile(r"bank|account|a/c|acct|खाता|बैंक|ব�
 _CONSUMER_WORDS = re.compile(
     r"consumer|customer|cons\.? ?no|\bcid\b|उपभोक्ता|ग्राहक|গ্রাহক|কনজিউমার", re.IGNORECASE
 )
-
-Rule = Callable[[re.Match[str], str], str]
 
 
 def verhoeff_valid(digits: str) -> bool:
@@ -106,6 +118,130 @@ def _only_digits(raw: str) -> str:
     return "".join(c for c in raw if c.isdigit())
 
 
+@dataclass(frozen=True, slots=True)
+class IdentifierSpan:
+    """One identifier at ``[start, end)`` of the text given to ``identifier_spans``, its kind,
+    and the mask that replaces it. The repr leaves out the mask, which keeps the last digits."""
+
+    start: int
+    end: int
+    kind: IdentifierKind
+    mask: str = field(repr=False)
+
+
+type _Candidate = tuple[int, int, IdentifierKind]
+K = IdentifierKind
+
+
+def _aadhaar(work: str) -> Iterator[_Candidate]:
+    for m in _AADHAAR.finditer(work):
+        if verhoeff_valid(_only_digits(m["c"])):  # else the digit-run rule decides
+            yield m.start("c"), m.end("c"), K.AADHAAR
+
+
+def _phone(work: str) -> Iterator[_Candidate]:
+    for m in _PHONE.finditer(work):
+        yield m.start("c"), m.end("c"), K.PHONE
+
+
+def _shape(pattern: re.Pattern[str], kind: IdentifierKind) -> Callable[[str], Iterator[_Candidate]]:
+    def find(work: str) -> Iterator[_Candidate]:
+        for m in pattern.finditer(work):
+            yield m.start(), m.end(), kind
+
+    return find
+
+
+def _digit_runs(work: str) -> Iterator[_Candidate]:
+    for m in _DIGIT_RUN.finditer(work):
+        window = (max(0, m.start() - _BANK_CONTEXT), m.end() + _BANK_CONTEXT)
+        if len(m[0]) > _LONGEST_ACCOUNT:
+            kind = K.LONG_NUMBER
+        elif _CONSUMER_WORDS.search(work, *window) or not _BANK_WORDS.search(work, *window):
+            kind = K.CONSUMER_NUMBER  # WBSEDCL consumer IDs have 9 digits, others 10 to 12
+        else:
+            kind = K.BANK_ACCOUNT
+        yield m.start(), m.end(), kind
+
+
+# In priority order: where candidates overlap, the earliest rule names the kind.
+_RULES: tuple[Callable[[str], Iterator[_Candidate]], ...] = (
+    _aadhaar,
+    _phone,
+    _shape(_PAN, K.PAN),
+    _shape(_IFSC, K.IFSC),
+    _shape(_EPIC, K.VOTER_ID),
+    _shape(_METER, K.METER_SERIAL),
+    _digit_runs,
+)
+_PRIORITY = {K.AADHAAR: 0, K.PHONE: 1, K.PAN: 2, K.IFSC: 3, K.VOTER_ID: 4, K.METER_SERIAL: 5}
+
+
+def _meter_mask(raw: str) -> str:
+    m = _METER.fullmatch(raw)
+    return f"{m['make'].upper()}-XXXX{m['digits'][-_KEEP:]}" if m else _keep_last(raw)
+
+
+# The mask of a span that is exactly one match of a shaped rule, as the PII pack shows it.
+_SHAPE_MASKS: dict[IdentifierKind, Callable[[str], str]] = {
+    K.PAN: lambda raw: "XXXXX" + raw[5:9] + "X",
+    K.IFSC: lambda raw: raw[:5].upper() + "XXXXXX",
+    K.VOTER_ID: _keep_last,
+    K.METER_SERIAL: _meter_mask,
+}
+
+
+def _render(kind: IdentifierKind, raw: str, single: bool) -> str:
+    """The mask for ``raw`` (folded text). A shape keeps its own form only when the span is that
+    one match; a merged span keeps at most its last four digits."""
+    digits = _only_digits(raw)
+    if kind is K.AADHAAR:
+        return "XXXX XXXX " + digits[-_KEEP:]
+    if kind is K.PHONE:
+        return "XXXXXX" + digits[-_KEEP:]
+    if single and kind in _SHAPE_MASKS:
+        return _SHAPE_MASKS[kind](raw)
+    return _keep_last(digits) if len(digits) > _KEEP else "X" * len(raw)
+
+
+def identifier_spans(text: str, view: PiiView = PROMPT) -> tuple[IdentifierSpan, ...]:
+    """The Tier-0 identifiers in ``text`` that ``view`` masks: sorted, disjoint, with offsets
+    into ``text`` itself. Rules match on a same-length fold (``fold.fold``), every candidate is
+    found, overlaps included, and overlapping candidates merge into one span. One pass per rule
+    and one sort: linear in the text, however many identifiers it holds."""
+    work = fold(text)
+    found = sorted(
+        (start, _PRIORITY.get(kind, len(_PRIORITY)), end, kind)
+        for rule in _RULES
+        for start, end, kind in rule(work)
+        if not view.keeps(kind, work[start:end])
+    )
+    merged: list[tuple[int, int, int, IdentifierKind, bool]] = []  # start, end, rank, kind, single
+    for start, rank, end, kind in found:
+        if merged and start < merged[-1][1]:  # overlaps: merge; the higher-priority kind wins
+            first, last_end, last_rank, last_kind, _ = merged[-1]
+            best = (last_rank, last_kind) if last_rank <= rank else (rank, kind)
+            merged[-1] = (first, max(end, last_end), *best, False)
+        else:
+            merged.append((start, end, rank, kind, True))
+    return tuple(
+        IdentifierSpan(start, end, kind, _render(kind, work[start:end], single))
+        for start, end, _, kind, single in merged
+    )
+
+
+def redact(text: str, spans: Sequence[IdentifierSpan], offset: int = 0) -> str:
+    """``text`` with each span replaced by its mask; span offsets count from ``offset``, so a
+    slice of the scanned text can be redacted with the spans that fall inside it."""
+    out: list[str] = []
+    cursor = 0
+    for span in spans:
+        out += (text[cursor : span.start - offset], span.mask)
+        cursor = span.end - offset
+    out.append(text[cursor:])
+    return "".join(out)
+
+
 def mask_text(text: str, view: PiiView = PROMPT, own_name: str | None = None) -> MaskReport:
     """Mask every identifier in ``text`` that ``view`` (prompt, answer or log, from the Personal
     data policy) does not keep, and count them by kind.
@@ -120,61 +256,20 @@ def mask_text(text: str, view: PiiView = PROMPT, own_name: str | None = None) ->
     def hit(kind: IdentifierKind, masked: str, original: str) -> str:
         if view.keeps(kind, original):
             return original
+        count(kind)
+        return masked
+
+    def count(kind: IdentifierKind) -> None:
         counts[kind] += 1
         if view.action(kind) is PiiAction.BLOCK:
             blocked.add(kind)
-        return masked
 
-    def aadhaar(m: re.Match[str], _: str) -> str:
-        digits = _only_digits(m[0])
-        if not verhoeff_valid(digits):
-            return m[0]  # not an Aadhaar; the digit-run rule still masks it if contiguous
-        return hit(IdentifierKind.AADHAAR, "XXXX XXXX " + digits[-_KEEP:], m[0])
-
-    def phone(m: re.Match[str], _: str) -> str:
-        return hit(IdentifierKind.PHONE, "XXXXXX" + _only_digits(m[0])[-_KEEP:], m[0])
-
-    def pan(m: re.Match[str], _: str) -> str:
-        return hit(IdentifierKind.PAN, "XXXXX" + m[0][5:9] + "X", m[0])
-
-    def ifsc(m: re.Match[str], _: str) -> str:
-        return hit(IdentifierKind.IFSC, m[0][:5].upper() + "XXXXXX", m[0])
-
-    def epic(m: re.Match[str], _: str) -> str:
-        return hit(IdentifierKind.VOTER_ID, _keep_last(m[0]), m[0])
-
-    def meter(m: re.Match[str], _: str) -> str:
-        masked = f"{m['make'].upper()}-XXXX{m['digits'][-_KEEP:]}"
-        return hit(IdentifierKind.METER_SERIAL, masked, m[0])
-
-    def digit_run(m: re.Match[str], current: str) -> str:
-        digits = m[0]
-        window = (max(0, m.start() - _BANK_CONTEXT), m.end() + _BANK_CONTEXT)
-        if len(digits) > _LONGEST_ACCOUNT:
-            return hit(IdentifierKind.LONG_NUMBER, _keep_last(digits), digits)
-        near_consumer = _CONSUMER_WORDS.search(current, *window) is not None
-        if near_consumer or not _BANK_WORDS.search(current, *window):
-            # WBSEDCL consumer IDs have 9 digits, other DISCOMs 10 to 12 (phones are masked first)
-            return hit(IdentifierKind.CONSUMER_NUMBER, _keep_last(digits), digits)
-        return hit(IdentifierKind.BANK_ACCOUNT, _keep_last(digits), digits)
-
-    rules: tuple[tuple[re.Pattern[str], Rule], ...] = (
-        (_AADHAAR, aadhaar),
-        (_PHONE, phone),
-        (_PAN, pan),
-        (_IFSC, ifsc),
-        (_EPIC, epic),
-        (_METER, meter),
-        (_DIGIT_RUN, digit_run),
-    )
     masked = _normalise(text)
     masked = mask_email(masked, hit)  # first, so digits in an address are not a phone
-    for pattern, rule in rules:
-        masked = _apply(pattern, rule, masked)
+    spans = identifier_spans(masked, view)
+    for span in spans:
+        count(span.kind)
+    masked = redact(masked, spans)
     masked = mask_names_and_addresses(masked, hit, own_name)
     kinds = tuple(sorted(blocked))
     return MaskReport(MaskedText(masked), MappingProxyType(dict(counts)), blocked=kinds)
-
-
-def _apply(pattern: re.Pattern[str], rule: Rule, text: str) -> str:
-    return pattern.sub(lambda m: rule(m, text), text)

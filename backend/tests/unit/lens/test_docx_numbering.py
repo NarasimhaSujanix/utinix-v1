@@ -17,10 +17,10 @@ from utinix.lens.internal.extractors.docx_numbering import (
 _NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
 
 
-def _lvl(ilvl: int, fmt: str, text: str, *, legal: bool = False, start: int = 1) -> str:
+def _lvl(ilvl: int, fmt: str, text: str, *, start: int = 1, extra: str = "") -> str:
     return (
         f'<w:lvl w:ilvl="{ilvl}"><w:start w:val="{start}"/><w:numFmt w:val="{fmt}"/>'
-        f'{"<w:isLgl/>" if legal else ""}<w:lvlText w:val="{text}"/></w:lvl>'
+        f'{extra}<w:lvlText w:val="{text}"/></w:lvl>'
     )
 
 
@@ -40,7 +40,7 @@ _CLAUSES = (
 _CHAPTERS = (
     '<w:abstractNum w:abstractNumId="91">'
     + _lvl(0, "upperRoman", "Chapter %1")
-    + _lvl(1, "decimal", "%1.%2", legal=True)
+    + _lvl(1, "decimal", "%1.%2", extra="<w:isLgl/>")
     + "</w:abstractNum>"
 )
 
@@ -165,3 +165,43 @@ def test_a_paragraph_takes_its_numbering_from_its_own_ppr_then_its_styles() -> N
 
 def test_numid_zero_switches_numbering_off() -> None:
     assert resolve([_ppr("0", 0), _ppr("8", 0)]) is None
+
+
+def test_lvl_restart_zero_never_restarts_a_level() -> None:
+    numbering = _numbering(
+        '<w:abstractNum w:abstractNumId="7">'
+        + _lvl(0, "decimal", "%1.")
+        + _lvl(1, "decimal", "%2)", extra='<w:lvlRestart w:val="0"/>')
+        + "</w:abstractNum>",
+        _num(7, 7),
+    )
+    assert [numbering.label("7", lvl) for lvl in (0, 1, 1, 0, 1)] == ["1.", "1)", "2)", "2.", "3)"]
+
+
+def test_lvl_restart_names_the_last_level_that_restarts() -> None:
+    numbering = _numbering(
+        '<w:abstractNum w:abstractNumId="8">'
+        + _lvl(0, "decimal", "%1.")
+        + _lvl(1, "decimal", "%1.%2")
+        + _lvl(2, "decimal", "%3)", extra='<w:lvlRestart w:val="1"/>')
+        + "</w:abstractNum>",
+        _num(8, 8),
+    )
+    labels = [numbering.label("8", lvl) for lvl in (0, 1, 2, 1, 2, 0, 1, 2)]
+    # level 3 restarts after level 1 only, not after level 2
+    assert labels == ["1.", "1.1", "1)", "1.2", "2)", "2.", "2.1", "1)"]
+
+
+def test_a_style_that_sets_only_numid_takes_its_level_from_the_list() -> None:
+    numbering = _numbering(
+        '<w:abstractNum w:abstractNumId="9">'
+        + _lvl(0, "decimal", "%1.")
+        + _lvl(1, "decimal", "%1.%2", extra='<w:pStyle w:val="Clause2"/>')
+        + "</w:abstractNum>",
+        _num(9, 9),
+    )
+    assert numbering.ilvl_for_style("9", "Clause2") == 1
+    assert numbering.ilvl_for_style("9", "Other") is None
+    style_ppr = _ppr("9")
+    assert resolve([None, style_ppr], numbering, "Clause2") == ("9", 1)
+    assert resolve([None, style_ppr]) == ("9", 0)

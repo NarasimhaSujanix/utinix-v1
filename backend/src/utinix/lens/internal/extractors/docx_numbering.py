@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Protocol
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
@@ -45,6 +45,8 @@ class _Level:
     text: str
     start: int
     legal: bool
+    restart: int | None = None  # lvlRestart: last level (1-based) that restarts it; 0 never
+    pstyle: str | None = None  # the style linked to this level
 
 
 _ROMAN = (
@@ -99,6 +101,15 @@ def _int(raw: str | None, default: int) -> int:
         return default
 
 
+def _attr(node: XmlNode | None) -> str | None:
+    return node.get(f"{W}val") if node is not None else None
+
+
+def _restart(node: XmlNode | None) -> int | None:
+    raw = _attr(node)
+    return _int(raw, 0) if raw is not None else None
+
+
 def _levels_from(lvls: Iterable[XmlNode]) -> dict[int, _Level]:
     out: dict[int, _Level] = {}
     for lvl in lvls:
@@ -113,6 +124,8 @@ def _levels_from(lvls: Iterable[XmlNode]) -> dict[int, _Level]:
             text=val("lvlText", ""),
             start=_int(val("start", "1"), 1),
             legal=legal is not None and legal.get(f"{W}val") not in ("0", "false"),
+            restart=_restart(lvl.find(f"{W}lvlRestart")),
+            pstyle=_attr(lvl.find(f"{W}pStyle")),
         )
     return out
 
@@ -155,12 +168,17 @@ class DocxNumbering:
                 start = override.find(f"{W}startOverride")
                 if start is not None and ilvl in levels:
                     old = levels[ilvl]
-                    levels[ilvl] = _Level(
-                        old.fmt, old.text, _int(start.get(f"{W}val"), 1), old.legal
-                    )
+                    levels[ilvl] = replace(old, start=_int(start.get(f"{W}val"), 1))
                     numbering._restarts.setdefault(num_id, []).append(ilvl)
             numbering._levels[num_id] = levels
         return numbering
+
+    def ilvl_for_style(self, num_id: str, style_id: str) -> int | None:
+        """The level a list links to a paragraph style (`w:pStyle`), None when it links none."""
+        for ilvl, level in sorted(self._levels.get(num_id, {}).items()):
+            if level.pstyle == style_id:
+                return ilvl
+        return None
 
     def label(self, num_id: str, ilvl: int) -> str:
         """The label Word shows for the next paragraph of this list level ("" when none)."""
@@ -175,7 +193,9 @@ class DocxNumbering:
                     del counters[level]
         counters[ilvl] = counters.get(ilvl, levels[ilvl].start - 1) + 1
         for deeper in [k for k in counters if k > ilvl]:
-            del counters[deeper]
+            restart = levels[deeper].restart if deeper in levels else None
+            if restart is None or (restart != 0 and ilvl + 1 <= restart):
+                del counters[deeper]
         current = levels[ilvl]
         if current.fmt in ("bullet", "none") or not current.text:
             return ""
@@ -205,9 +225,14 @@ def num_pr(ppr: XmlNode | None) -> tuple[str | None, int | None]:
     return num_id, ilvl
 
 
-def resolve(chain: Iterable[XmlNode | None]) -> tuple[str, int] | None:
+def resolve(
+    chain: Iterable[XmlNode | None],
+    numbering: DocxNumbering | None = None,
+    style_id: str | None = None,
+) -> tuple[str, int] | None:
     """The (numId, ilvl) of a paragraph from its pPr and then its styles' pPr, nearest first;
-    None when the paragraph is not numbered (no numId, or numId 0)."""
+    None when the paragraph is not numbered (no numId, or numId 0). When nothing sets ilvl, the
+    level the list links to the paragraph's style (`style_id`) is used, else 0."""
     num_id: str | None = None
     ilvl: int | None = None
     for ppr in chain:
@@ -218,4 +243,6 @@ def resolve(chain: Iterable[XmlNode | None]) -> tuple[str, int] | None:
             break
     if num_id is None or num_id == "0":
         return None
+    if ilvl is None and numbering is not None and style_id is not None:
+        ilvl = numbering.ilvl_for_style(num_id, style_id)
     return num_id, ilvl or 0

@@ -20,6 +20,7 @@ from utinix.api.lens_adapters import (
     Publications,
     ShieldMask,
     UnknownCollection,
+    UnknownObject,
     VaultChunkStore,
     VaultJobStore,
     VaultObjects,
@@ -84,6 +85,7 @@ class World:
 
     async def submit(self, data: bytes = DOC, **job: object) -> IngestionJob:
         object_id = await self.objects.put(data, mime="text/markdown", privacy_class="ORG")
+        self.intake.objects.add(object_id)
         fields: dict[str, object] = {
             "job_id": str(uuid.uuid4()),
             "collection_id": "Safety",
@@ -274,6 +276,10 @@ async def test_the_api_answers_422_for_an_unknown_collection_and_202_for_a_known
         assert refused.status_code == 422
         assert refused.json()["code"] == "unknown_reference"
         body["collection_id"] = "Safety"
+        unknown_object = await post(body, "i" * 16)
+        assert unknown_object.status_code == 422
+        assert unknown_object.json()["code"] == "unknown_reference"
+        world.intake.objects.add(uuid.UUID(body["object_ref"]))
         accepted = await post(body, "j" * 16)
         assert accepted.status_code == 202
         assert accepted.json()["state"] == "pending"
@@ -466,3 +472,19 @@ async def test_an_empty_audience_is_not_mislabelled_as_backdated(tmp_path: Path)
             content_sha256="a" * 64,
         )
     assert not isinstance(caught.value, IngestionError)
+
+
+async def test_create_rejects_unknown_object(world: World) -> None:
+    store = VaultJobStore(world.queue, world.intake)
+    job = IngestionJob(
+        job_id=str(uuid.uuid4()),
+        collection_id="Safety",
+        object_ref=str(uuid.uuid4()),
+        filename="rules.md",
+        request_fingerprint="a" * 64,
+    )
+
+    with pytest.raises(UnknownObject):
+        await store.create(job, idempotency_key="k" * 16)
+
+    assert not world.queue.jobs, "nothing is queued for an object that is not live"

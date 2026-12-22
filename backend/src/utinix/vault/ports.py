@@ -626,6 +626,12 @@ class KnowledgeIntake(Protocol):
         """Whether the family's current version was built from exactly this content."""
         ...
 
+    async def object_exists(self, object_id: UUID) -> bool:
+        """Whether the object is live in this organisation: stored here, not deleted and not
+        blocked by the scanner. Another organisation's object is not live, the same as a
+        missing one."""
+        ...
+
 
 def check_new_job(job: NewIngestionJob) -> None:
     """Shared by the Postgres queue and its fake, so both refuse the same input."""

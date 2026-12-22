@@ -188,6 +188,8 @@ class VaultJobStore:
             object_id = UUID(job.object_ref)
         except ValueError:
             raise UnknownObject(job.object_ref) from None
+        if not await self._intake.object_exists(object_id):
+            raise UnknownObject(job.object_ref)  # not ours, deleted or blocked: 422, not a 500
         # The family is fixed here, against the collection's id: a request naming the collection
         # and one using its id must supersede the same document, and the worker never sees the
         # filename the automatic family is derived from.

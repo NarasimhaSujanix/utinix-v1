@@ -349,6 +349,7 @@ async def test_heartbeat_survives_one_failure(monkeypatch: pytest.MonkeyPatch) -
         await queue.second_call.wait()
     assert queue.calls >= 2
     assert await store.still_held(job) is True
+    assert not store._beats[job.job_id].done()  # pyright: ignore[reportPrivateUsage] - beat must still run
     await store.update(replace(job, state=JobState.SUCCEEDED))  # stops the beat task
 
 
@@ -359,3 +360,23 @@ async def test_still_held_false_after_claim_lost(monkeypatch: pytest.MonkeyPatch
         await queue.second_call.wait()
     assert await store.still_held(job) is False
     await store.update(replace(job, state=JobState.SUCCEEDED))
+
+
+async def test_lost_flag_short_circuits_and_a_reclaim_starts_clean(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    queue = _FlakyQueue(answer=True)
+    store, job = await _claimed(monkeypatch, queue)
+    async with asyncio.timeout(5):
+        await queue.second_call.wait()
+    store._lost.add(job.job_id)  # pyright: ignore[reportPrivateUsage] - queue says held, flag says lost
+    calls = queue.calls
+    assert await store.still_held(job) is False
+    assert queue.calls == calls  # answered from the flag, no heartbeat
+    assert job.job_id not in store._beats  # pyright: ignore[reportPrivateUsage] - stale beat stopped
+    # The same job is claimed again (another worker failed it back to the queue).
+    queue.jobs[uuid.UUID(job.job_id)] = replace(queue.jobs[uuid.UUID(job.job_id)], status="queued")
+    again = await store.claim_pending()
+    assert again is not None
+    assert await store.still_held(again) is True
+    await store.update(replace(again, state=JobState.SUCCEEDED))

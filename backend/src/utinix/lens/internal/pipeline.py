@@ -47,13 +47,14 @@ into a typed outcome, so there is exactly one place where a job's state is persi
 audited. Every path through ingestion is recorded - including an unexpected exception, which
 used to escape and leave the job in RUNNING with no audit row at all.
 
-Two guards bound a job's life. Right before the store stage the pipeline asks the job store
+Two guards bound a job's life. Right before the store write the pipeline asks the job store
 whether this worker still holds the claim; a lost claim ends the run without a store, a job
 update or an audit row, because the job now belongs to another worker. The whole run is also
 under a deadline (`IngestionDeps.job_deadline_seconds`); expiry is a retryable dependency
 failure with detail code `job_deadline`. Note that a timed-out `asyncio.to_thread` parse keeps
 running in its thread until it returns: cancellation cannot stop a thread. The parser sandbox
-(a later PR) is what actually stops it.
+(a later PR) is what actually stops it. The deadline can also cancel inside the store call
+after a version was published; the Vault atomic publish-and-complete PR closes that gap.
 """
 
 from __future__ import annotations
@@ -280,6 +281,12 @@ async def _embed_and_store(
 ) -> None:
     """One batched embedding call for the whole document, then one write."""
     embeddings = await deps.embedder.embed([chunk.text for chunk in chunks])
+    # Right before the write, after the slowest stage: a job reaped and handed to a second
+    # worker must not publish a second copy of the document.
+    with _dependency("claim_check"):
+        held = await deps.jobs.still_held(job)
+    if not held:
+        raise _ClaimLost
     stored = tuple(
         StoredChunk(
             ordinal=chunk.ordinal,
@@ -345,11 +352,6 @@ async def _pipeline(deps: IngestionDeps, job: IngestionJob) -> _Outcome:
             redaction_count=masked.redaction_count,
         )
 
-    with _dependency("claim_check"):
-        held = await deps.jobs.still_held(job)
-    if not held:
-        raise _ClaimLost
-
     with _dependency("embed_or_store"):
         await _embed_and_store(deps, job, masked, chunks, content_sha256)
 
@@ -385,10 +387,13 @@ async def _finish(deps: IngestionDeps, job: IngestionJob, outcome: _Outcome) -> 
 async def ingest_object(deps: IngestionDeps, job: IngestionJob) -> IngestionJob:
     """Run one job to completion. Never raises for a bad document; returns a typed outcome."""
     try:
+        deadline = asyncio.timeout(deps.job_deadline_seconds)
         try:
-            async with asyncio.timeout(deps.job_deadline_seconds):
+            async with deadline:
                 outcome = await _pipeline(deps, job)
         except TimeoutError as error:
+            if not deadline.expired():
+                raise
             # The deadline cancels the running task, which `_dependency` does not catch; the
             # `TimeoutError` only appears here, at the `asyncio.timeout` exit.
             raise _DependencyDown("job_deadline") from error

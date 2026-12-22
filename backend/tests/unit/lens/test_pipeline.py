@@ -391,8 +391,10 @@ async def test_lost_claim_writes_nothing() -> None:
 
 
 async def test_job_deadline_fails_retryably() -> None:
-    deps = replace(_deps(payload=b"a body worth indexing", embedder=_StuckEmbedder()))
-    deps = replace(deps, job_deadline_seconds=0.05)
+    deps = replace(
+        _deps(payload=b"a body worth indexing", embedder=_StuckEmbedder()),
+        job_deadline_seconds=0.05,
+    )
     result = await ingest_object(deps, _job())
     assert result.state is JobState.FAILED
     assert result.failure is not None
@@ -411,3 +413,19 @@ async def test_job_deadline_after_max_attempts_quarantines() -> None:
     assert result.failure is not None
     assert result.failure.detail_code == "job_deadline"
     assert result.failure.retryable is False
+
+
+class _FailingJobs(FakeJobStore):
+    async def still_held(self, job: IngestionJob) -> bool:
+        del job
+        raise ConnectionError("queue down")
+
+
+async def test_claim_check_outage_fails_retryably() -> None:
+    deps = replace(_deps(payload=b"a body worth indexing"), jobs=_FailingJobs())
+    result = await ingest_object(deps, _job())
+    assert result.state is JobState.FAILED
+    assert result.failure is not None
+    assert result.failure.detail_code == "claim_check"
+    assert result.failure.retryable is True
+    assert _written(deps) == ()

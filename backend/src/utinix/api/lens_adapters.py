@@ -220,6 +220,7 @@ class VaultJobStore:
         if row is None:
             return None
         job = to_job(row)
+        self._lost.discard(job.job_id)
         self._beats[job.job_id] = asyncio.create_task(self._beat(row.id))
         return job
 
@@ -230,7 +231,7 @@ class VaultJobStore:
             await asyncio.sleep(delay)
             try:
                 held = await self._queue.heartbeat(job_id, self._worker)
-            except Exception as error:  # noqa: BLE001 - logged and retried, never swallowed
+            except (ConnectionError, TimeoutError, OSError) as error:
                 # One database blip must not end heartbeating for the rest of the job, or the
                 # reaper hands a healthy job to a second worker. Retry with capped backoff.
                 failures += 1
@@ -245,9 +246,15 @@ class VaultJobStore:
                 return
 
     async def still_held(self, job: IngestionJob) -> bool:
-        if job.job_id in self._lost:
-            return False
-        return await self._queue.heartbeat(UUID(job.job_id), self._worker)
+        held = job.job_id not in self._lost and await self._queue.heartbeat(
+            UUID(job.job_id), self._worker
+        )
+        if not held:
+            # The claim is gone and no outcome will be reported, so `update` never stops the
+            # beat; stop it here, and forget the loss so a later re-claim starts clean.
+            await self._stop_beat(job.job_id)
+            self._lost.discard(job.job_id)
+        return held
 
     async def _stop_beat(self, job_id: str) -> None:
         task = self._beats.pop(job_id, None)

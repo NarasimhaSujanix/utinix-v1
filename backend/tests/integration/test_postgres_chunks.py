@@ -170,3 +170,15 @@ async def test_window_end_must_follow_start(
     repo = create_chunk_repository(worker_engine)
     with pytest.raises(ValueError, match="effective_to"):
         await repo.publish_version(org, doc, [chunk("x")], JUL, effective_to=JAN)
+
+
+async def test_backdated_publish_against_a_bounded_current_version_is_rejected(
+    worker_engine: AsyncEngine, document: tuple[uuid.UUID, uuid.UUID]
+) -> None:
+    org, doc = document
+    repo = create_chunk_repository(worker_engine)
+    await repo.publish_version(
+        org, doc, [chunk("v1")], datetime(2026, 3, 1, tzinfo=UTC), effective_to=JUL
+    )
+    with pytest.raises(ValueError, match="after the current version"):
+        await repo.publish_version(org, doc, [chunk("v0")], JAN)

@@ -136,11 +136,20 @@ def test_window_end_must_follow_start() -> None:
 
 async def test_fake_publish_respects_effective_to() -> None:
     store = FakeRetrieval()
-    repo = FakeChunkRepository(store, documents={DOC: ORG})
+    repo = FakeChunkRepository(store, documents={DOC: ORG}, clock=lambda: NOW)
     await repo.publish_version(ORG, DOC, [chunk("leave v1")], JAN, effective_to=JUL)
     assert await seen(store, datetime(2026, 6, 30, tzinfo=UTC)) == {"leave v1"}
     assert await seen(store, JUL) == set()
-    assert repo.current_version(DOC) is None  # an ended version is not current
+    assert repo.current_version(DOC) is None  # NOW is after its end, so it is not current
     await repo.publish_version(ORG, DOC, [chunk("leave v2")], datetime(2026, 3, 1, tzinfo=UTC))
     assert await seen(store, datetime(2026, 2, 1, tzinfo=UTC)) == {"leave v1"}
     assert await seen(store, datetime(2026, 4, 1, tzinfo=UTC)) == {"leave v2"}
+
+
+async def test_backdated_publish_against_a_bounded_current_version_is_rejected() -> None:
+    repo = FakeChunkRepository(FakeRetrieval(), documents={DOC: ORG})
+    await repo.publish_version(
+        ORG, DOC, [chunk("v1")], datetime(2026, 3, 1, tzinfo=UTC), effective_to=JUL
+    )
+    with pytest.raises(ValueError, match="after the current version"):
+        await repo.publish_version(ORG, DOC, [chunk("v0")], JAN)

@@ -8,16 +8,16 @@ from __future__ import annotations
 
 import hashlib
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pytest
 from sqlalchemy import Engine, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from utinix.api.lens_adapters import build_worker_deps
+from utinix.api.lens_adapters import IST, Publications, VaultChunkStore, build_worker_deps
 from utinix.cortex.fakes import FakeEmbedder
-from utinix.lens.api import JobState, run_pending_job
+from utinix.lens.api import DocumentMeta, Embedding, JobState, Span, StoredChunk, run_pending_job
 from utinix.vault.api import (
     create_chunk_repository,
     create_ingestion_queue,
@@ -355,3 +355,47 @@ async def test_expired_version_is_not_current_for_dedup_but_in_force_bounded_one
     )  # fmt: skip
     assert await intake.has_content(collection, "live", live_sha)
     assert not await intake.has_content(collection, "dead", dead_sha)
+
+
+async def test_effective_to_is_inclusive_in_ist(
+    api_engine: AsyncEngine, worker_engine: AsyncEngine, org: tuple[uuid.UUID, uuid.UUID]
+) -> None:
+    """The adapter, not a hand-made bound, carries the last day in force to Vault (#132)."""
+    org_id, collection = org
+    store = VaultChunkStore(
+        create_chunk_repository(worker_engine),
+        create_knowledge_intake(worker_engine, org_id),
+        org_id,
+        publications=Publications(),
+    )
+    await store.write(
+        collection_id=str(collection),
+        doc_family_id="fam",
+        meta=DocumentMeta(
+            title="t",
+            media_type="text/plain",
+            effective_from=date(2026, 1, 1),
+            effective_to=date(2026, 3, 31),
+        ),
+        chunks=[
+            StoredChunk(
+                ordinal=0,
+                text="Rule 2.",
+                breadcrumb=(),
+                page=None,
+                span=Span(0, 7),
+                embedding=Embedding(dense=tuple(DENSE), sparse={}),
+            )
+        ],
+        content_sha256="b" * 64,
+    )
+    retrieval, scope = (
+        create_retrieval(api_engine),
+        RetrievalScope(org_id, frozenset({"field-staff"})),
+    )
+
+    async def found(as_of: datetime) -> int:
+        return len(await retrieval.retrieve(scope, "rule", DENSE, as_of))
+
+    assert await found(datetime(2026, 3, 31, 23, 59, tzinfo=IST)) == 1
+    assert await found(datetime(2026, 4, 1, 0, 0, tzinfo=IST)) == 0

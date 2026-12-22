@@ -732,3 +732,52 @@ def test_effective_to_is_the_start_of_the_next_day_in_ist(world: World) -> None:
     end = store._end(date(2026, 3, 31))  # pyright: ignore[reportPrivateUsage]
     assert end == datetime(2026, 4, 1, 0, 0, tzinfo=IST)
     assert store._end(None) is None  # pyright: ignore[reportPrivateUsage]
+
+
+_ONE = StoredChunk(
+    ordinal=0,
+    text="Rule 2.",
+    breadcrumb=(),
+    page=None,
+    span=Span(0, 7),
+    embedding=Embedding(dense=(0.1,) * 1024, sparse={}),
+)
+
+
+async def test_effective_to_reaches_vault_through_the_store(tmp_path: Path) -> None:
+    """The store passes the end to Vault: gone at 00:00 IST the day after `effective_to`."""
+    world = World(tmp_path)
+    store = VaultChunkStore(world.chunks, world.intake, ORG, publications=Publications())
+    await store.write(
+        collection_id=str(SAFETY.id),
+        doc_family_id="fam",
+        meta=DocumentMeta(
+            title="t",
+            media_type="text/plain",
+            effective_from=date(2026, 1, 1),
+            effective_to=date(2026, 3, 31),
+        ),
+        chunks=[_ONE],
+        content_sha256="a" * 64,
+    )
+    scope = RetrievalScope(ORG, SAFETY.audience)
+    dense = [0.1] * 1024
+
+    async def found(as_of: datetime) -> int:
+        return len(await world.retrieval.retrieve(scope, "rule", dense, as_of))
+
+    assert await found(datetime(2026, 3, 31, 23, 59, tzinfo=IST)) == 1
+    assert await found(datetime(2026, 4, 1, 0, 0, tzinfo=IST)) == 0
+
+
+async def test_a_one_day_window_is_accepted(tmp_path: Path) -> None:
+    world = World(tmp_path)
+    store = VaultChunkStore(world.chunks, world.intake, ORG, publications=Publications())
+    day = date(2026, 4, 1)
+    await store.write(
+        collection_id=str(SAFETY.id),
+        doc_family_id="fam",
+        meta=DocumentMeta(title="t", media_type="text/plain", effective_from=day, effective_to=day),
+        chunks=[_ONE],
+        content_sha256="a" * 64,
+    )

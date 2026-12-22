@@ -166,6 +166,7 @@ class FakeChunkRepository:
     retrieval: FakeRetrieval
     documents: dict[UUID, UUID] = field(default_factory=lambda: {})  # document id -> org id
     _current: dict[UUID, tuple[UUID, datetime, datetime | None]] = field(default_factory=lambda: {})
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC)  # what `current_version` calls now
     version_sha256: dict[UUID, str | None] = field(default_factory=lambda: {})
     version_document: dict[UUID, UUID] = field(default_factory=lambda: {})
 
@@ -174,7 +175,7 @@ class FakeChunkRepository:
         if current is None:
             return None
         ends = current[2]
-        return current[0] if ends is None or ends > datetime.now(UTC) else None
+        return current[0] if ends is None or ends > self.clock() else None
 
     async def publish_version(  # noqa: PLR0913 - keyword-only options after the version
         self,

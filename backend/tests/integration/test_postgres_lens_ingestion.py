@@ -211,10 +211,11 @@ async def test_deleted_object_is_not_live(
     objects = create_object_store(api_engine, org_id, tmp_path)
     object_id = await objects.put(b"# Gone\n", mime="text/markdown", privacy_class="ORG")
     with migrated_engine.begin() as conn:
-        conn.execute(
+        updated = conn.execute(
             text("UPDATE storage.stored_object SET deleted_at = now() WHERE id = :i"),
             {"i": object_id},
         )
+        assert updated.rowcount == 1
 
     assert not await create_knowledge_intake(worker_engine, org_id).object_exists(object_id)
 
@@ -230,10 +231,15 @@ async def test_blocked_object_is_not_live(
     objects = create_object_store(api_engine, org_id, tmp_path)
     object_id = await objects.put(b"# Bad\n", mime="text/markdown", privacy_class="ORG")
     with migrated_engine.begin() as conn:
-        conn.execute(
-            text("UPDATE storage.stored_object SET scan_status = 'blocked' WHERE id = :i"),
+        conn.execute(text("SELECT set_config('app.user_roles', 'scanner', true)"))
+        updated = conn.execute(
+            text(
+                "UPDATE storage.stored_object SET scan_status = 'blocked', scanned_at = now(), "
+                "scan_engine = 'clamav:1.4/27512', scan_reason = 'encrypted' WHERE id = :i"
+            ),
             {"i": object_id},
         )
+        assert updated.rowcount == 1
 
     assert not await create_knowledge_intake(worker_engine, org_id).object_exists(object_id)
 

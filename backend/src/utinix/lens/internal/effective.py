@@ -4,10 +4,11 @@ Only a date attached to a trigger phrase counts ("with effect from ...", "valid 
 order's issue date or a date inside a tariff table says nothing about when the document is in
 force. Numeric dates are read day-first, the Indian convention, so "01.04.2026" is 1 April.
 Two different trigger-attached dates on the same side are ambiguous, so that side is unset,
-with two exceptions for a start date. Trigger phrases have a priority ("with effect from" beats
-"valid from"; a Hindi "<date> से प्रभावी" beats both), and only the best phrase present counts.
-A trigger that follows a supersession word ("superseding the order effective from ...") names
-the earlier instrument's date, so it counts only when nothing else does. Numeric dates may have
+whatever phrase they come from: "Effective date: 01.04.2024 ... Item 7 w.e.f. 01.07.2024" is
+unset, not ranked. "valid from" and "applicable on" are not start triggers: they scope a rate
+to a category as often as they start a document. A trigger that follows a supersession word
+("superseding the order effective from ...") names the earlier instrument's date, so it never
+sets the start, even when it is the only one. Numeric dates may have
 a two-digit year (20yy, or 19yy from 70) and months may be written in Devanagari.
 
 An end date is read more narrowly than a start date, because a wrong one takes a document out
@@ -93,16 +94,12 @@ _DATE_SOURCE = (
 )
 _DATE = re.compile(_DATE_SOURCE, re.IGNORECASE)
 
-# Start triggers by priority, best first. The best phrase present decides the start date.
-_FROM_RANKED = tuple(
-    re.compile(pattern, re.IGNORECASE)
-    for pattern in (
-        r"with\s+effect\s+from|w\.\s?e\.\s?f\.?|\bwef\b|effective\s+(?:from|on)"
-        r"|come(?:s)?\s+into\s+(?:force|effect|operation)\s+(?:on|from|with\s+effect\s+from)"
-        r"|in\s+force\s+from|takes\s+effect\s+(?:on|from)",
-        r"effective\s+date\s*:|date\s+of\s+effect\s*:?",
-        r"valid\s+from|applicable\s+(?:from|on)",
-    )
+_FROM = re.compile(
+    r"with\s+effect\s+from|w\.\s?e\.\s?f\.?|\bwef\b|effective\s+(?:from|on)"
+    r"|come(?:s)?\s+into\s+(?:force|effect|operation)\s+(?:on|from|with\s+effect\s+from)"
+    r"|in\s+force\s+from|takes\s+effect\s+(?:on|from)"
+    r"|effective\s+date\s*:|date\s+of\s+effect\s*:?",
+    re.IGNORECASE,
 )
 # Hindi puts the date first: "01.04.2026 से प्रभावी" (effective from) or "से लागू" (in force from).
 _FROM_HINDI = re.compile(rf"(?:{_DATE_SOURCE})\s*(?:तारीख\s+)?से\s+(?:प्रभावी|लागू)", re.IGNORECASE)
@@ -154,25 +151,21 @@ def _parse(match: re.Match[str]) -> date | None:
 
 
 def _start_dates(text: str) -> set[date]:
-    """The start dates under the best trigger phrase present, earlier instruments' dates last."""
-    candidates: list[tuple[int, bool, date]] = []
+    """Every start date a trigger gives, except those in a clause about an earlier instrument."""
+    found: set[date] = set()
     for match in _FROM_HINDI.finditer(text):
         parsed = _parse(match)
         if parsed is not None:
-            candidates.append((0, False, parsed))
-    for rank, trigger in enumerate(_FROM_RANKED, start=1):
-        for hit in trigger.finditer(text):
-            found = _DATE.search(text[hit.end() : hit.end() + _WINDOW])
-            parsed = _parse(found) if found else None
-            if parsed is not None:
-                before = text[max(0, hit.start() - _SUPERSEDE_LOOKBACK) : hit.start()]
-                candidates.append((rank, _SUPERSEDING.search(before) is not None, parsed))
-    if any(not earlier for _, earlier, _ in candidates):
-        candidates = [item for item in candidates if not item[1]]
-    if not candidates:
-        return set()
-    best = min(rank for rank, _, _ in candidates)
-    return {found for rank, _, found in candidates if rank == best}
+            found.add(parsed)
+    for hit in _FROM.finditer(text):
+        before = text[max(0, hit.start() - _SUPERSEDE_LOOKBACK) : hit.start()]
+        if _SUPERSEDING.search(before) is not None:
+            continue
+        match = _DATE.search(text[hit.end() : hit.end() + _WINDOW])
+        parsed = _parse(match) if match else None
+        if parsed is not None:
+            found.add(parsed)
+    return found
 
 
 def _about_another_instrument(clause: str) -> bool:

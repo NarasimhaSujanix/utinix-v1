@@ -258,21 +258,43 @@ def test_hindi_month_names_and_lead_words(text: str, expected: date) -> None:
     assert effective_dates(_doc(text))[0] == expected
 
 
-def test_a_stronger_phrase_beats_a_weaker_one() -> None:
-    text = "Valid from 1 January 2026. The tariff applies w.e.f. 1 April 2026."
-    assert effective_dates(_doc(text))[0] == date(2026, 4, 1)
+def test_different_dates_under_different_phrases_are_ambiguous() -> None:
+    text = "Effective date: 01.04.2024. Item 7 is revised w.e.f. 01.07.2024."
+    assert effective_dates(_doc(text)) == (None, None)
 
 
-def test_valid_from_and_date_of_effect_are_triggers() -> None:
-    assert effective_dates(_doc("valid from 1 April 2026"))[0] == date(2026, 4, 1)
+def test_the_same_date_under_different_phrases_is_not_ambiguous() -> None:
+    text = "Effective date: 01.04.2024. The tariff applies w.e.f. 1 April 2024."
+    assert effective_dates(_doc(text))[0] == date(2024, 4, 1)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "valid from 1 April 2026",
+        "Category A rates applicable on 01.04.2024 apply to new connections.",
+        "applicable from 1 April 2026",
+    ],
+)
+def test_valid_from_and_applicable_on_are_not_start_triggers(text: str) -> None:
+    assert effective_dates(_doc(text)) == (None, None)
+
+
+def test_date_of_effect_is_a_trigger() -> None:
     assert effective_dates(_doc("date of effect: 1 April 2026"))[0] == date(2026, 4, 1)
 
 
-def test_two_dates_under_one_phrase_stay_ambiguous_with_hindi_lead_words() -> None:
+def test_two_dates_under_hindi_lead_words_stay_ambiguous() -> None:
     text = "1 April 2026 से लागू and 1 July 2026 से लागू"
     assert effective_dates(_doc(text)) == (None, None)
 
 
-def test_an_earlier_instruments_date_is_used_only_when_nothing_else_is() -> None:
-    text = "This replaces the order effective from 01.04.2023."
-    assert effective_dates(_doc(text))[0] == date(2023, 4, 1)
+@pytest.mark.parametrize(
+    "text",
+    [
+        "This replaces the order effective from 01.04.2023.",
+        "This order supersedes the earlier order w.e.f. 01.04.2023.",
+    ],
+)
+def test_a_trigger_in_a_supersession_clause_never_sets_the_start(text: str) -> None:
+    assert effective_dates(_doc(text)) == (None, None)

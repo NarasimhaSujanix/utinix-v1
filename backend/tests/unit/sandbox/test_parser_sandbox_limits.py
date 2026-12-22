@@ -59,7 +59,7 @@ def _failure(box: SandboxedExtractor, payload: bytes) -> tuple[FailureReason, st
 
 
 @pytest.mark.parametrize(
-    ("pages", "expected"), [(0, 60.0), (10, 90.0), (280, 900.0), (None, 300.0)]
+    ("pages", "expected"), [(0, 60.0), (10, 90.0), (240, 780.0), (280, 780.0), (None, 300.0)]
 )
 def test_deadline_seconds(pages: int | None, expected: float) -> None:
     assert deadline_seconds(pages, SandboxLimits()) == expected

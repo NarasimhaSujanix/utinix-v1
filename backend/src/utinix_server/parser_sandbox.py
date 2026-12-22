@@ -88,9 +88,13 @@ _PAGES_FRAME: Final = re.compile(rb'\{"type":"pages","count":(null|0|[1-9][0-9]{
 
 @dataclass(frozen=True, slots=True)
 class SandboxLimits:
+    """How far one parse may go. ``cap_seconds`` is 780 s, not the spec's 900 s, so a slow parse
+    ends as ``parse_timeout`` inside the Lens job deadline (900 s) instead of as
+    ``job_deadline``; the worker checks the relation at start-up (`worst_case_seconds`)."""
+
     base_seconds: float = 60.0
     per_page_seconds: float = 3.0
-    cap_seconds: float = 900.0
+    cap_seconds: float = 780.0
     unpaged_seconds: float = 300.0
     memory_bytes: int = 3 * 1024**3
     payload_bytes: int = 64 * 1024**2
@@ -115,6 +119,12 @@ class SandboxLimits:
         frames = (self.payload_bytes, self.reply_bytes)
         if self.memory_bytes < 1 or not all(1 <= size <= MAX_FRAME for size in frames):
             raise ValueError("sandbox limits: byte caps must be positive and fit one frame")
+
+    @property
+    def worst_case_seconds(self) -> float:
+        """The longest one `parse` call can take: a child's start-up, the capped parse, then a
+        graceful stop when the child is recycled."""
+        return self.init_seconds + self.cap_seconds + _GRACE_SECONDS
 
 
 def deadline_seconds(pages: int | None, limits: SandboxLimits) -> float:

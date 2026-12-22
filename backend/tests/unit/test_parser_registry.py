@@ -30,6 +30,7 @@ from utinix_server.parser_registry import (
     docling_enabled,
     worker_parsers,
 )
+from utinix_server.parser_sandbox import SandboxLimits
 
 PDF = "application/pdf"
 ORG = uuid.uuid4()
@@ -117,8 +118,9 @@ WORKER_ENV = {"UTINIX_WORKER_DATABASE_URL": "postgresql://unused", "UTINIX_DEV_O
 
 
 class _Parsers:
-    def __init__(self) -> None:
+    def __init__(self, limits: SandboxLimits | None = None) -> None:
         self.registry = ExtractorRegistry(())
+        self.limits = limits or SandboxLimits()
         self.closed_on: list[threading.Thread] = []
 
     def close(self) -> None:
@@ -140,7 +142,7 @@ async def test_worker_passes_the_registry_and_closes_parsers_off_the_loop(
 ) -> None:
     _fake_services(monkeypatch)
     parsers = _Parsers()
-    build = MagicMock(return_value="deps")
+    build = MagicMock(return_value=MagicMock(job_deadline_seconds=900.0))
     monkeypatch.setattr(lens_worker, "worker_parsers", MagicMock(return_value=parsers))
     monkeypatch.setattr(lens_worker, "build_worker_deps", build)
     monkeypatch.setattr(lens_worker, "work", AsyncMock(side_effect=RuntimeError("stop")))
@@ -158,3 +160,56 @@ async def test_bad_flag_stops_the_worker_before_any_connection(
     with pytest.raises(ValueError, match=DOCLING_FLAG):
         await lens_worker.run({**WORKER_ENV, DOCLING_FLAG: "yes"})
     cast("MagicMock", vault.create_engine).assert_not_called()
+
+
+def _worker_job_deadline(tmp_path: Path) -> float:
+    chunks = FakeChunkRepository(FakeRetrieval())
+    return build_worker_deps(
+        org_id=ORG,
+        worker="w1",
+        queue=FakeIngestionQueue(),
+        intake=FakeKnowledgeIntake(chunks, ORG, collections={}),
+        chunks=chunks,
+        objects=FakeObjectStore(),
+        embedder=FakeEmbedder(dim=1024),
+        manifest=tmp_path / "sources.json",
+    ).job_deadline_seconds
+
+
+def test_the_default_parse_worst_case_ends_inside_the_job_deadline(tmp_path: Path) -> None:
+    limits = worker_parsers(ON).limits
+    job_deadline = _worker_job_deadline(tmp_path)
+    assert limits.worst_case_seconds + lens_worker.STAGE_MARGIN_SECONDS < job_deadline
+    lens_worker.check_job_deadline(limits, job_deadline)  # does not raise
+
+
+@pytest.mark.parametrize(
+    "limits",
+    [
+        SandboxLimits(cap_seconds=900.0),  # the old cap: 30 + 900 + 5 outlasts a 900 s job
+        SandboxLimits(cap_seconds=805.0),  # 30 + 805 + 5 + 60 margin is exactly 900: too tight
+        SandboxLimits(init_seconds=120.0),
+    ],
+)
+def test_limits_a_parse_could_outlast_the_job_with_are_refused(limits: SandboxLimits) -> None:
+    with pytest.raises(ValueError, match="job deadline"):
+        lens_worker.check_job_deadline(limits, 900.0)
+
+
+async def test_the_worker_refuses_to_start_when_a_parse_can_outlast_the_job(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _fake_services(monkeypatch)
+    parsers = _Parsers(SandboxLimits(cap_seconds=900.0))
+    work = AsyncMock()
+    monkeypatch.setattr(lens_worker, "worker_parsers", MagicMock(return_value=parsers))
+    monkeypatch.setattr(
+        lens_worker,
+        "build_worker_deps",
+        MagicMock(return_value=MagicMock(job_deadline_seconds=900.0)),
+    )
+    monkeypatch.setattr(lens_worker, "work", work)
+    with pytest.raises(ValueError, match="job deadline"):
+        await lens_worker.run(WORKER_ENV)
+    work.assert_not_called()
+    assert parsers.closed_on  # what was built is still closed

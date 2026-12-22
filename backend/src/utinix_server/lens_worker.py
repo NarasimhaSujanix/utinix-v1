@@ -15,8 +15,13 @@ Environment:
                                 Docling in a sandboxed child (``parser_registry``)
     UTINIX_DOCLING_ARTIFACTS    Docling's model weights folder; required when that flag is on
 
-Stopping waits for a parse in flight: up to 900 s (the parse cap) plus 5 s per busy sandbox
+Stopping waits for a parse in flight: up to 780 s (the parse cap) plus 5 s per busy sandbox
 slot, so the service manager's stop timeout must allow for that.
+
+A parse must end, even at its worst, well inside the Lens job deadline: otherwise a slow
+document always fails as ``job_deadline`` (retried in full) and never as ``parse_timeout``, and
+the abandoned parse keeps the sandbox slot into the next job. `check_job_deadline` refuses to
+start a worker whose limits break that.
 
 Owner: Lens (Narasimha), wiring by Bedrock (Lourdu Raju).
 """
@@ -44,6 +49,7 @@ from utinix.pulse import PulseSettings, configure
 from utinix.vault import api as vault
 from utinix.vault.ports import IngestionQueue
 from utinix_server.parser_registry import worker_parsers
+from utinix_server.parser_sandbox import SandboxLimits
 
 _log = logging.getLogger("utinix.lens.worker")
 
@@ -52,6 +58,17 @@ IDLE_SECONDS: Final = 2.0
 ERROR_BACKOFF_SECONDS: Final = 10.0
 REAP_EVERY_SECONDS: Final = 60.0
 STALE_AFTER: Final = timedelta(minutes=5)  # heartbeats come every 30 s
+# What a job needs besides the parse: fetch, mask, embed, store.
+STAGE_MARGIN_SECONDS: Final = 60.0
+
+
+def check_job_deadline(limits: SandboxLimits, job_deadline_seconds: float) -> None:
+    """Refuse limits under which a parse can outlast the job (see the module docstring)."""
+    if limits.worst_case_seconds + STAGE_MARGIN_SECONDS >= job_deadline_seconds:
+        raise ValueError(
+            "sandbox init_seconds + cap_seconds + grace + stage margin must be less than the"
+            " job deadline"
+        )
 
 
 def default_object_root(env: Mapping[str, str]) -> Path:
@@ -118,12 +135,13 @@ async def run(env: Mapping[str, str]) -> None:
         manifest=Path(sources) if sources else None,
         registry=parsers.registry,
     )
-    stop = asyncio.Event()
-    loop = asyncio.get_running_loop()
-    for signum in (signal.SIGTERM, signal.SIGINT):
-        loop.add_signal_handler(signum, stop.set)
-    _log.info("lens.worker.started")
     try:
+        check_job_deadline(parsers.limits, deps.job_deadline_seconds)  # before any job runs
+        stop = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        for signum in (signal.SIGTERM, signal.SIGINT):
+            loop.add_signal_handler(signum, stop.set)
+        _log.info("lens.worker.started")
         await work(deps, queue, stop)
     finally:
         await asyncio.to_thread(parsers.close)  # blocks while a parse is in flight

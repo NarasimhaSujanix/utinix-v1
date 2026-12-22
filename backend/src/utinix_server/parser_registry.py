@@ -52,6 +52,7 @@ class WorkerParsers:
 
     registry: ExtractorRegistry
     sandboxes: tuple[SandboxedExtractor, ...]
+    limits: SandboxLimits = _LIMITS
 
     def close(self) -> None:
         """Stop every child. It blocks: each slot busy with a parse is waited for, up to the
@@ -84,4 +85,4 @@ def worker_parsers(env: Mapping[str, str], *, limits: SandboxLimits = _LIMITS) -
         for name, factory, media_types in SANDBOXED_FALLBACKS
     )
     in_process = tuple(make() for make in IN_PROCESS)
-    return WorkerParsers(ExtractorRegistry((*sandboxes, *in_process)), tuple(sandboxes))
+    return WorkerParsers(ExtractorRegistry((*sandboxes, *in_process)), tuple(sandboxes), limits)

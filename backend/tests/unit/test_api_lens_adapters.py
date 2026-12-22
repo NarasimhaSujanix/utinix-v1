@@ -41,6 +41,7 @@ from utinix.cortex.fakes import FakeEmbedder
 from utinix.cortex.ports import Vector
 from utinix.lens.api import (
     MAX_ATTEMPTS,
+    ClaimLost,
     DocumentMeta,
     Embedding,
     FailureReason,
@@ -61,6 +62,7 @@ from utinix.vault.fakes import (
 from utinix.vault.ports import (
     MAX_BREADCRUMB_CHARS,
     MAX_BREADCRUMB_DEPTH,
+    ClaimLostError,
     CollectionRef,
     IngestionJobRow,
     RetrievalScope,
@@ -71,14 +73,38 @@ SAFETY = CollectionRef(uuid.uuid4(), "Safety", "ORG", frozenset({"field-staff"})
 DOC = b"# Pole rules\n\nRule 2. The lineman attaches two earthing sets. Call 9876543210.\n"
 
 
+class _CountingQueue(FakeIngestionQueue):
+    """Counts completions, whoever asks: the publish transaction or the job store."""
+
+    completions = 0
+
+    async def complete(
+        self,
+        job_id: uuid.UUID,
+        worker: str,
+        *,
+        chunk_count: int,
+        document_id: uuid.UUID | None,
+        version_id: uuid.UUID | None,
+    ) -> bool:
+        self.completions += 1
+        return await super().complete(
+            job_id,
+            worker,
+            chunk_count=chunk_count,
+            document_id=document_id,
+            version_id=version_id,
+        )
+
+
 class World:
     """Fakes for every Vault and Cortex port, wired as the worker wires the real ones."""
 
     def __init__(self, tmp: Path, embedder: object | None = None) -> None:
         self.retrieval = FakeRetrieval()
-        self.chunks = FakeChunkRepository(self.retrieval)
+        self.queue = _CountingQueue()
+        self.chunks = FakeChunkRepository(self.retrieval, queue=self.queue)
         self.intake = FakeKnowledgeIntake(self.chunks, ORG, collections={SAFETY.id: SAFETY})
-        self.queue = FakeIngestionQueue()
         self.objects = FakeObjectStore()
         self.manifest = tmp / "sources.json"
         self.deps = build_worker_deps(
@@ -314,6 +340,7 @@ def test_effective_from_is_start_of_day_ist_not_utc(world: World) -> None:
         world.intake,
         ORG,
         publications=Publications(),
+        worker="w1",
     )
     start = store._start(date(2026, 4, 1))  # pyright: ignore[reportPrivateUsage]
     assert start == datetime(2026, 4, 1, 0, 0, tzinfo=IST)
@@ -433,7 +460,11 @@ class _BackdatedChunks(FakeChunkRepository):
 async def test_backdated_version_is_typed(tmp_path: Path) -> None:
     world = World(tmp_path)
     store = VaultChunkStore(
-        _BackdatedChunks(world.retrieval), world.intake, ORG, publications=Publications()
+        _BackdatedChunks(world.retrieval),
+        world.intake,
+        ORG,
+        publications=Publications(),
+        worker="w1",
     )
     chunk = StoredChunk(
         ordinal=0,
@@ -462,7 +493,7 @@ async def test_an_empty_audience_is_not_mislabelled_as_backdated(tmp_path: Path)
         world.chunks, ORG, collections={open_collection.id: open_collection}
     )
     store = VaultChunkStore(
-        _BackdatedChunks(world.retrieval), intake, ORG, publications=Publications()
+        _BackdatedChunks(world.retrieval), intake, ORG, publications=Publications(), worker="w1"
     )
     chunk = StoredChunk(
         ordinal=0,
@@ -599,9 +630,23 @@ async def test_update_forgets_a_recorded_loss(monkeypatch: pytest.MonkeyPatch) -
     assert job.job_id not in store._lost  # pyright: ignore[reportPrivateUsage] - ended job leaves no loss
 
 
+async def _claimed_store(world: World, family: str = "fam") -> VaultChunkStore:
+    """A chunk store whose worker "w1" holds a queued job for `family`, as a real run has.
+
+    Since #88 a write publishes and completes the claimed job in one step, so a direct write
+    needs a claim (an unclaimed one raises `UnclaimedWrite`).
+    """
+    await world.submit(doc_family_id=family)
+    row = await world.queue.claim("w1")
+    assert row is not None
+    publications = Publications()
+    publications.claim(str(SAFETY.id), family, row.id)
+    return VaultChunkStore(world.chunks, world.intake, ORG, publications=publications, worker="w1")
+
+
 async def test_chunk_store_passes_page_and_breadcrumb(tmp_path: Path) -> None:
     world = World(tmp_path)
-    store = VaultChunkStore(world.chunks, world.intake, ORG, publications=Publications())
+    store = await _claimed_store(world)
     chunk = StoredChunk(
         ordinal=0,
         text="Rule 2.",
@@ -670,7 +715,7 @@ def test_nul_is_removed_from_breadcrumb_segments() -> None:
 
 async def test_an_oversized_breadcrumb_is_stored_not_quarantined(tmp_path: Path) -> None:
     world = World(tmp_path)
-    store = VaultChunkStore(world.chunks, world.intake, ORG, publications=Publications())
+    store = await _claimed_store(world)
     heading = "Explanation " + "x" * 602
     deep = tuple(f"Level {depth}" for depth in range(1, 21))
     chunks = [
@@ -698,7 +743,9 @@ async def test_an_oversized_breadcrumb_is_stored_not_quarantined(tmp_path: Path)
 
 async def test_already_expired_document_is_typed(tmp_path: Path) -> None:
     world = World(tmp_path)
-    store = VaultChunkStore(world.chunks, world.intake, ORG, publications=Publications())
+    store = VaultChunkStore(
+        world.chunks, world.intake, ORG, publications=Publications(), worker="w1"
+    )
     chunk = StoredChunk(
         ordinal=0,
         text="Rule 2.",
@@ -728,7 +775,9 @@ async def test_already_expired_document_is_typed(tmp_path: Path) -> None:
 
 
 def test_effective_to_is_the_start_of_the_next_day_in_ist(world: World) -> None:
-    store = VaultChunkStore(world.chunks, world.intake, ORG, publications=Publications())
+    store = VaultChunkStore(
+        world.chunks, world.intake, ORG, publications=Publications(), worker="w1"
+    )
     end = store._end(date(2026, 3, 31))  # pyright: ignore[reportPrivateUsage]
     assert end == datetime(2026, 4, 1, 0, 0, tzinfo=IST)
     assert store._end(None) is None  # pyright: ignore[reportPrivateUsage]
@@ -747,7 +796,7 @@ _ONE = StoredChunk(
 async def test_effective_to_reaches_vault_through_the_store(tmp_path: Path) -> None:
     """The store passes the end to Vault: gone at 00:00 IST the day after `effective_to`."""
     world = World(tmp_path)
-    store = VaultChunkStore(world.chunks, world.intake, ORG, publications=Publications())
+    store = await _claimed_store(world)
     await store.write(
         collection_id=str(SAFETY.id),
         doc_family_id="fam",
@@ -772,7 +821,7 @@ async def test_effective_to_reaches_vault_through_the_store(tmp_path: Path) -> N
 
 async def test_a_one_day_window_is_accepted(tmp_path: Path) -> None:
     world = World(tmp_path)
-    store = VaultChunkStore(world.chunks, world.intake, ORG, publications=Publications())
+    store = await _claimed_store(world)
     day = date(2026, 4, 1)
     await store.write(
         collection_id=str(SAFETY.id),
@@ -781,3 +830,62 @@ async def test_a_one_day_window_is_accepted(tmp_path: Path) -> None:
         chunks=[_ONE],
         content_sha256="a" * 64,
     )
+
+
+async def test_update_does_not_complete_twice(world: World) -> None:
+    """The publish finished the job in its transaction; `update` must not finish it again."""
+    await world.submit(doc_family_id="pole-rules")
+    done = await run_pending_job(world.deps)
+    assert done is not None
+    assert done.state is JobState.SUCCEEDED
+    assert world.queue.completions == 1  # the publish's, none from update
+    row = world.queue.jobs[uuid.UUID(done.job_id)]
+    assert (row.status, row.document_id, row.document_version_id) != ("done", None, None)
+
+
+async def test_dedup_success_still_completes(world: World) -> None:
+    await world.submit(doc_family_id="pole-rules")
+    await run_pending_job(world.deps)
+    await world.submit(doc_family_id="pole-rules")
+    second = await run_pending_job(world.deps)  # same content: nothing is written
+    assert second is not None
+    assert second.state is JobState.SUCCEEDED
+    assert world.queue.completions == 2  # one per job, the second by `update`
+    assert world.queue.jobs[uuid.UUID(second.job_id)].status == "done"
+
+
+class _LostChunks(FakeChunkRepository):
+    async def publish_version(self, *args: object, **kwargs: object) -> uuid.UUID:
+        raise ClaimLostError("reaped")
+
+
+async def test_chunk_store_maps_claim_lost(tmp_path: Path) -> None:
+    world = World(tmp_path)
+    store = VaultChunkStore(
+        _LostChunks(world.retrieval), world.intake, ORG, publications=Publications(), worker="w1"
+    )
+    chunk = StoredChunk(
+        ordinal=0,
+        text="Rule 2.",
+        breadcrumb=(),
+        page=None,
+        span=Span(0, 7),
+        embedding=Embedding(dense=(0.1,) * 1024, sparse={}),
+    )
+    with pytest.raises(ClaimLost):
+        await store.write(
+            collection_id=str(SAFETY.id),
+            doc_family_id="fam",
+            meta=DocumentMeta(title="t", media_type="text/plain"),
+            chunks=[chunk],
+            content_sha256="a" * 64,
+        )
+
+
+async def test_a_lost_beat_removes_its_own_entry(monkeypatch: pytest.MonkeyPatch) -> None:
+    queue = _FlakyQueue(answer=False)
+    store, job = await _claimed(monkeypatch, queue)
+    task = store._beats[job.job_id]  # pyright: ignore[reportPrivateUsage] - the beat under test
+    async with asyncio.timeout(5):
+        await task
+    assert job.job_id not in store._beats  # pyright: ignore[reportPrivateUsage] - removed itself

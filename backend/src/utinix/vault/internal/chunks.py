@@ -16,7 +16,14 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from utinix.vault.internal.outages import outages_as_connection_error
-from utinix.vault.ports import SHA256, NewChunk, validate_new_chunks, validate_window
+from utinix.vault.ports import (
+    SHA256,
+    ClaimLostError,
+    JobCompletion,
+    NewChunk,
+    validate_new_chunks,
+    validate_window,
+)
 
 _CLOSE = (
     "UPDATE knowledge.{table} SET valid = tstzrange(lower(valid), :t) "
@@ -45,6 +52,7 @@ class PostgresChunkRepository:
         *,
         sha256: str | None = None,
         effective_to: datetime | None = None,
+        complete: JobCompletion | None = None,
     ) -> uuid.UUID:
         validate_new_chunks(chunks, effective_from)
         validate_window(effective_from, effective_to)
@@ -128,4 +136,25 @@ class PostgresChunkRepository:
                      "e": "[" + ",".join(repr(float(x)) for x in chunk.embedding) + "]",
                      "ps": chunk.page_start, "pe": chunk.page_end, "bc": list(chunk.breadcrumb)},
                 )  # fmt: skip
+            if complete is not None:
+                await _complete(conn, complete, document_id, version_id)
         return version_id
+
+
+async def _complete(
+    conn: AsyncConnection, complete: JobCompletion, document_id: uuid.UUID, version_id: uuid.UUID
+) -> None:
+    """Finish the job inside the publishing transaction; a lost claim rolls the publish back."""
+    await conn.execute(
+        text(
+            "UPDATE knowledge.ingestion_job SET document_id = :d "
+            "WHERE id = :j AND status = 'running' AND locked_by = :w"
+        ),
+        {"d": document_id, "j": complete.job_id, "w": complete.worker},
+    )
+    done = await conn.execute(
+        text("SELECT knowledge.complete_ingestion_job(:j, :w, :v, :n)"),
+        {"j": complete.job_id, "w": complete.worker, "v": version_id, "n": complete.chunk_count},
+    )
+    if not done.scalar_one():
+        raise ClaimLostError("the job is no longer held by this worker")

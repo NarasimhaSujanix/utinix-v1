@@ -16,6 +16,7 @@ from utinix.lens.api import (
     MAX_ATTEMPTS,
     Block,
     BlockKind,
+    ClaimLost,
     DocumentMeta,
     IngestionDeps,
     IngestionError,
@@ -787,3 +788,27 @@ async def test_a_past_request_end_date_is_left_to_the_store() -> None:
     store = deps.chunks
     assert isinstance(store, FakeChunkStore)
     assert store.writes[0].meta.effective_to == date(2025, 3, 31)
+
+
+class _LosingChunkStore(FakeChunkStore):
+    """The claim is lost during the write itself, after the claim check passed."""
+
+    async def write(
+        self,
+        *,
+        collection_id: str,
+        doc_family_id: str,
+        meta: DocumentMeta,
+        chunks: Sequence[StoredChunk],
+        content_sha256: str,
+    ) -> None:
+        raise ClaimLost
+
+
+async def test_claim_lost_during_store_writes_no_audit() -> None:
+    deps = replace(_deps(payload=b"a body worth indexing"), chunks=_LosingChunkStore())
+    job = replace(_job(), state=JobState.RUNNING)
+    result = await ingest_object(deps, job)
+    assert result == job
+    assert _audit(deps).events == []
+    assert await deps.jobs.get("j1") is None

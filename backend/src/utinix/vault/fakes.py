@@ -32,6 +32,7 @@ from utinix.vault.ports import (
     BufferedEvent,
     Caller,
     ChatSummary,
+    ClaimLostError,
     CleanBucket,
     CollectionRef,
     ConnectionInfo,
@@ -41,6 +42,7 @@ from utinix.vault.ports import (
     IdempotencyKeyReusedError,
     IngestionJobRow,
     IngestionStatus,
+    JobCompletion,
     MessageRef,
     NewChunk,
     NewIngestionJob,
@@ -169,6 +171,7 @@ class FakeChunkRepository:
     clock: Callable[[], datetime] = lambda: datetime.now(UTC)  # what `current_version` calls now
     version_sha256: dict[UUID, str | None] = field(default_factory=lambda: {})
     version_document: dict[UUID, UUID] = field(default_factory=lambda: {})
+    queue: FakeIngestionQueue | None = None  # finishes a job with the publish, as the SQL does
 
     def current_version(self, document_id: UUID) -> UUID | None:
         current = self._current.get(document_id)
@@ -186,6 +189,7 @@ class FakeChunkRepository:
         *,
         sha256: str | None = None,
         effective_to: datetime | None = None,
+        complete: JobCompletion | None = None,
     ) -> UUID:
         validate_new_chunks(chunks, effective_from)
         validate_window(effective_from, effective_to)
@@ -193,6 +197,11 @@ class FakeChunkRepository:
             raise ValueError("sha256 must be a hex digest")
         if self.documents.get(document_id) != org_id:
             raise LookupError("document not found for this org")
+        if complete is not None:
+            if self.queue is None:
+                raise ValueError("a completion needs the fake to be given its queue")
+            if not await self.queue.heartbeat(complete.job_id, complete.worker):
+                raise ClaimLostError("the job is no longer held by this worker")
         current = self._current.get(document_id)
         if current is not None:
             old_version, starts, _ = current
@@ -226,6 +235,14 @@ class FakeChunkRepository:
         self._current[document_id] = (version, effective_from, effective_to)
         self.version_sha256[version] = sha256
         self.version_document[version] = document_id
+        if complete is not None and self.queue is not None:
+            await self.queue.complete(
+                complete.job_id,
+                complete.worker,
+                chunk_count=complete.chunk_count,
+                document_id=document_id,
+                version_id=version,
+            )
         return version
 
 

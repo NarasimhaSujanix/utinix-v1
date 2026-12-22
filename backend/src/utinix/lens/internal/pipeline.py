@@ -66,8 +66,9 @@ own deadline, and the worker refuses to start unless that worst case ends well i
 deadline, so a slow document fails as `parse_timeout` and never strands a parse past its job.
 An in-process parser (text, tabular) has no such stop.
 
-The deadline can also cancel inside the store call after a version was published; the Vault
-atomic publish-and-complete PR closes that gap.
+The store call publishes and completes the job in one transaction, so a deadline that cancels
+it leaves either both or neither, and a claim lost during the write surfaces as `ClaimLost`
+with nothing published.
 
 The page quality check (`quality.check_text_layer`) runs on whichever extractor's output won,
 which is what closes the fallback gap: a part-scanned PDF that only a fallback parser could
@@ -108,6 +109,7 @@ from utinix.lens.ports import (
     AuditEntry,
     AuditPort,
     ChunkStorePort,
+    ClaimLost,
     EmbedPort,
     ExtractorPort,
     ExtractorUnavailable,
@@ -183,10 +185,6 @@ class _DependencyDown(Exception):
     def __init__(self, stage: str) -> None:
         super().__init__(stage)
         self.stage = stage
-
-
-class _ClaimLost(Exception):
-    """The job's claim moved to another worker; this run must write nothing."""
 
 
 @contextmanager
@@ -362,7 +360,7 @@ async def _embed_and_store(
     with _dependency("claim_check"):
         held = await deps.jobs.still_held(job)
     if not held:
-        raise _ClaimLost
+        raise ClaimLost
     stored = tuple(
         StoredChunk(
             ordinal=chunk.ordinal,
@@ -493,7 +491,7 @@ async def ingest_object(deps: IngestionDeps, job: IngestionJob) -> IngestionJob:
             # The deadline cancels the running task, which `_dependency` does not catch; the
             # `TimeoutError` only appears here, at the `asyncio.timeout` exit.
             raise _DependencyDown("job_deadline") from error
-    except _ClaimLost:
+    except ClaimLost:
         _log.warning("lens.job.claim_lost")
         return job
     except IngestionError as error:

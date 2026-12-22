@@ -40,6 +40,7 @@ from utinix.cortex.ports import EmbedderPort
 from utinix.lens.api import (
     MAX_ATTEMPTS,
     AuditEntry,
+    ClaimLost,
     DocumentMeta,
     Embedding,
     ExtractorRegistry,
@@ -58,8 +59,10 @@ from utinix.vault.ports import (
     MAX_BREADCRUMB_CHARS,
     MAX_BREADCRUMB_DEPTH,
     ChunkRepository,
+    ClaimLostError,
     IngestionJobRow,
     IngestionQueue,
+    JobCompletion,
     KnowledgeIntake,
     NewChunk,
     NewIngestionJob,
@@ -182,13 +185,30 @@ class Publications:
     id the job row records travels between them here, keyed by what both calls know.
     """
 
-    _published: dict[tuple[str, str], tuple[UUID, UUID]] = field(default_factory=lambda: {})
+    _claimed: dict[tuple[str, str], UUID] = field(default_factory=lambda: {})
+    _published: dict[tuple[str, str], tuple[UUID, UUID, bool]] = field(default_factory=lambda: {})
 
-    def record(self, collection_id: str, family: str, document_id: UUID, version: UUID) -> None:
-        self._published[collection_id, family] = (document_id, version)
+    def claim(self, collection_id: str, family: str, job_id: UUID) -> None:
+        """The job a worker holds for this family, so the chunk store can complete it."""
+        self._claimed[collection_id, family] = job_id
 
-    def take(self, collection_id: str, family: str) -> tuple[UUID | None, UUID | None]:
-        return self._published.pop((collection_id, family), (None, None))
+    def claimed(self, collection_id: str, family: str) -> UUID | None:
+        return self._claimed.get((collection_id, family))
+
+    def record(
+        self,
+        collection_id: str,
+        family: str,
+        document_id: UUID,
+        version: UUID,
+        *,
+        completed: bool = False,
+    ) -> None:
+        self._published[collection_id, family] = (document_id, version, completed)
+
+    def take(self, collection_id: str, family: str) -> tuple[UUID | None, UUID | None, bool]:
+        self._claimed.pop((collection_id, family), None)
+        return self._published.pop((collection_id, family), (None, None, False))
 
 
 class VaultJobStore:
@@ -264,6 +284,7 @@ class VaultJobStore:
             return None
         job = to_job(row)
         self._lost.discard(job.job_id)
+        self._publications.claim(job.collection_id, document_family(job), row.id)
         self._beats[job.job_id] = asyncio.create_task(self._beat(row.id))
         return job
 
@@ -286,6 +307,8 @@ class VaultJobStore:
             if not held:
                 _log.warning("lens.job.claim_lost")
                 self._lost.add(str(job_id))
+                if self._beats.get(str(job_id)) is asyncio.current_task():
+                    del self._beats[str(job_id)]  # nothing left to stop; a re-claim starts clean
                 return
 
     async def still_held(self, job: IngestionJob) -> bool:
@@ -314,9 +337,13 @@ class VaultJobStore:
         self._lost.discard(job.job_id)
         job_id = UUID(job.job_id)
         failure = job.failure
+        document_id, version, completed = self._publications.take(
+            job.collection_id, document_family(job)
+        )
         if job.state is JobState.SUCCEEDED:
-            document_id, version = self._publications.take(job.collection_id, document_family(job))
-            held = await self._queue.complete(
+            # A publish finished the job in its own transaction; only the dedup path, which
+            # wrote nothing, still has a job to complete here.
+            held = completed or await self._queue.complete(
                 job_id,
                 self._worker,
                 chunk_count=job.chunk_count,
@@ -366,6 +393,7 @@ class VaultChunkStore:
         org_id: UUID,
         *,
         publications: Publications,
+        worker: str,
         on_published: ManifestHook | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
@@ -373,6 +401,7 @@ class VaultChunkStore:
         self._intake = intake
         self._org = org_id
         self._publications = publications
+        self._worker = worker
         self._on_published = on_published
         self._clock = clock
 
@@ -431,15 +460,27 @@ class VaultChunkStore:
         # reaches the pipeline as it is and is not read as a back-dated version below.
         validate_new_chunks(new_chunks, start)
         validate_window(start, end)
+        job_id = self._publications.claimed(collection_id, doc_family_id)
+        complete = None if job_id is None else JobCompletion(job_id, self._worker, len(new_chunks))
         try:
             version = await self._chunks.publish_version(
-                self._org, document_id, new_chunks, start, sha256=content_sha256, effective_to=end
+                self._org,
+                document_id,
+                new_chunks,
+                start,
+                sha256=content_sha256,
+                effective_to=end,
+                complete=complete,
             )
+        except ClaimLostError as error:
+            raise ClaimLost from error
         except ValueError as error:
             # Vault refuses an effective_from that is not after the current version's start.
             # Retrying cannot change that, so it is a typed bad document, not an outage.
             raise IngestionError(FailureReason.CORRUPT, "backdated_version") from error
-        self._publications.record(collection_id, doc_family_id, document_id, version)
+        self._publications.record(
+            collection_id, doc_family_id, document_id, version, completed=complete is not None
+        )
         if self._on_published is not None:
             self._on_published(version, document_id, title)
 
@@ -616,6 +657,7 @@ def build_worker_deps(  # noqa: PLR0913 - keyword-only; one per port the worker 
             intake,
             org_id,
             publications=publications,
+            worker=worker,
             on_published=None if manifest is None else ManifestWriter(manifest),
         ),
         jobs=VaultJobStore(queue, intake, worker=worker, publications=publications),

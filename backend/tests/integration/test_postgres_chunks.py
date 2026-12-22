@@ -2,15 +2,29 @@
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from datetime import UTC, datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 from sqlalchemy import Engine, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from utinix.vault.api import create_chunk_repository, create_retrieval
-from utinix.vault.ports import NewChunk, RetrievalScope
+from utinix.vault.api import (
+    create_chunk_repository,
+    create_ingestion_queue,
+    create_object_store,
+    create_retrieval,
+)
+from utinix.vault.ports import (
+    ClaimLostError,
+    IngestionQueue,
+    JobCompletion,
+    NewChunk,
+    NewIngestionJob,
+    RetrievalScope,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -182,3 +196,98 @@ async def test_backdated_publish_against_a_bounded_current_version_is_rejected(
     )
     with pytest.raises(ValueError, match="after the current version"):
         await repo.publish_version(org, doc, [chunk("v0")], JAN)
+
+
+async def _queued_job(  # noqa: PLR0913 - the engines, the document and a scratch directory
+    api_engine: AsyncEngine,
+    worker_engine: AsyncEngine,
+    migrated_engine: Engine,
+    org: uuid.UUID,
+    doc: uuid.UUID,
+    *,
+    tmp_path: Path,
+) -> tuple[uuid.UUID, IngestionQueue]:
+    """One job for this document's collection, queued by the API, and the worker's queue."""
+    with migrated_engine.connect() as conn:
+        collection = conn.execute(
+            text("SELECT collection_id FROM knowledge.document WHERE id = :d"), {"d": doc}
+        ).scalar_one()
+    queued = await create_ingestion_queue(api_engine, org, ("knowledge_owner",)).create(
+        NewIngestionJob(
+            collection_id=collection,
+            object_id=await create_object_store(api_engine, org, tmp_path).put(
+                b"x", mime="text/plain", privacy_class="ORG"
+            ),
+            idempotency_key=f"k-{uuid.uuid4()}",
+            request_fingerprint=hashlib.sha256(b"k").hexdigest(),
+            doc_family_id="leave",
+            max_attempts=4,
+        )
+    )
+    return queued.id, create_ingestion_queue(worker_engine, org)
+
+
+async def test_publish_and_complete_are_one_transaction(
+    api_engine: AsyncEngine,
+    worker_engine: AsyncEngine,
+    migrated_engine: Engine,
+    document: tuple[uuid.UUID, uuid.UUID],
+    tmp_path: Path,
+) -> None:
+    org, doc = document
+    job, worker = await _queued_job(
+        api_engine, worker_engine, migrated_engine, org, doc, tmp_path=tmp_path
+    )
+    assert await worker.claim("w1") is not None
+    version = await create_chunk_repository(worker_engine).publish_version(
+        org, doc, [chunk("a"), chunk("b")], JAN, complete=JobCompletion(job, "w1", 2)
+    )
+    done = await create_ingestion_queue(api_engine, org, ("knowledge_owner",)).get(job)
+    assert done is not None
+    assert (done.status, done.document_id, done.document_version_id, done.chunk_count) == (
+        "done",
+        doc,
+        version,
+        2,
+    )
+
+
+async def test_lost_claim_publishes_nothing(
+    api_engine: AsyncEngine,
+    worker_engine: AsyncEngine,
+    migrated_engine: Engine,
+    document: tuple[uuid.UUID, uuid.UUID],
+    tmp_path: Path,
+) -> None:
+    org, doc = document
+    job, worker = await _queued_job(
+        api_engine, worker_engine, migrated_engine, org, doc, tmp_path=tmp_path
+    )
+    assert await worker.claim("A") is not None
+    with migrated_engine.begin() as conn:  # A went quiet: the reaper hands the job on
+        conn.execute(
+            text("UPDATE knowledge.ingestion_job SET locked_at = now() - interval '1 hour' "
+                 "WHERE id = :j"),
+            {"j": job},
+        )  # fmt: skip
+        conn.execute(text("SELECT knowledge.reap_stale_ingestion_jobs(interval '15 minutes')"))
+        conn.execute(
+            text("UPDATE knowledge.ingestion_job SET run_after = now() WHERE id = :j"), {"j": job}
+        )
+    assert await worker.claim("B") is not None
+
+    with pytest.raises(ClaimLostError):
+        await create_chunk_repository(worker_engine).publish_version(
+            org, doc, [chunk("a")], JAN, complete=JobCompletion(job, "A", 1)
+        )
+    with migrated_engine.connect() as conn:
+        versions = conn.execute(
+            text("SELECT count(*) FROM knowledge.document_version WHERE document_id = :d"),
+            {"d": doc},
+        ).scalar_one()
+        held = conn.execute(
+            text("SELECT status, locked_by FROM knowledge.ingestion_job WHERE id = :j"),
+            {"j": job},
+        ).one()
+    assert versions == 0
+    assert (held.status, held.locked_by) == ("running", "B")

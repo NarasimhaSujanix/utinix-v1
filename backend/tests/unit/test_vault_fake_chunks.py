@@ -7,8 +7,16 @@ from datetime import UTC, datetime
 
 import pytest
 
-from utinix.vault.fakes import FakeChunkRepository, FakeRetrieval
-from utinix.vault.ports import NewChunk, RetrievalScope, validate_new_chunks, validate_window
+from utinix.vault.fakes import FakeChunkRepository, FakeIngestionQueue, FakeRetrieval
+from utinix.vault.ports import (
+    ClaimLostError,
+    JobCompletion,
+    NewChunk,
+    NewIngestionJob,
+    RetrievalScope,
+    validate_new_chunks,
+    validate_window,
+)
 
 ORG, DOC = uuid.uuid4(), uuid.uuid4()
 JAN, JUL, NOW = (datetime(2026, m, 1, tzinfo=UTC) for m in (1, 7, 12))
@@ -153,3 +161,49 @@ async def test_backdated_publish_against_a_bounded_current_version_is_rejected()
     )
     with pytest.raises(ValueError, match="after the current version"):
         await repo.publish_version(ORG, DOC, [chunk("v0")], JAN)
+
+
+async def _claimed_job(queue: FakeIngestionQueue, worker: str) -> uuid.UUID:
+    await queue.create(
+        NewIngestionJob(
+            collection_id=uuid.uuid4(),
+            object_id=uuid.uuid4(),
+            idempotency_key="k",
+            request_fingerprint="f" * 64,
+            doc_family_id="fam",
+            max_attempts=4,
+        )
+    )
+    claimed = await queue.claim(worker)
+    assert claimed is not None
+    return claimed.id
+
+
+async def test_fake_publish_with_complete_finishes_the_job_with_the_version() -> None:
+    queue = FakeIngestionQueue()
+    repo = FakeChunkRepository(FakeRetrieval(), documents={DOC: ORG}, queue=queue)
+    job = await _claimed_job(queue, "w1")
+    version = await repo.publish_version(
+        ORG, DOC, [chunk("a"), chunk("b")], JAN, complete=JobCompletion(job, "w1", 2)
+    )
+    row = queue.jobs[job]
+    assert (row.status, row.document_id, row.document_version_id, row.chunk_count) == (
+        "done",
+        DOC,
+        version,
+        2,
+    )
+
+
+async def test_fake_publish_with_lost_claim_keeps_no_version() -> None:
+    queue = FakeIngestionQueue()
+    store = FakeRetrieval()
+    repo = FakeChunkRepository(store, documents={DOC: ORG}, queue=queue)
+    job = await _claimed_job(queue, "w1")
+    with pytest.raises(ClaimLostError):
+        await repo.publish_version(
+            ORG, DOC, [chunk("a")], JAN, complete=JobCompletion(job, "w2", 1)
+        )
+    assert store.chunks == []
+    assert repo.current_version(DOC) is None
+    assert queue.jobs[job].status == "running"

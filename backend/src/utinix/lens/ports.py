@@ -32,6 +32,14 @@ back, while still surviving a brief outage.
 """
 
 
+class ClaimLost(Exception):
+    """The job's claim moved to another worker: the run must write nothing more.
+
+    Raised by a port (the claim check, or a store write that finds the claim gone); the
+    pipeline ends the run without updating the job or auditing it.
+    """
+
+
 @dataclass(frozen=True, slots=True)
 class Embedding:
     """One chunk's vectors.

@@ -358,15 +358,30 @@ async def test_expired_version_is_not_current_for_dedup_but_in_force_bounded_one
 
 
 async def test_effective_to_is_inclusive_in_ist(
-    api_engine: AsyncEngine, worker_engine: AsyncEngine, org: tuple[uuid.UUID, uuid.UUID]
+    api_engine: AsyncEngine,
+    worker_engine: AsyncEngine,
+    org: tuple[uuid.UUID, uuid.UUID],
+    tmp_path: Path,
 ) -> None:
     """The adapter, not a hand-made bound, carries the last day in force to Vault (#132)."""
     org_id, collection = org
+    # The write publishes and completes a claimed job in one transaction (#88), so claim one.
+    object_id = await create_object_store(api_engine, org_id, tmp_path).put(
+        b"Rule 2.", mime="text/plain", privacy_class="ORG"
+    )
+    await create_ingestion_queue(api_engine, org_id, OWNER).create(
+        new_job(collection, object_id, f"key-{object_id}")
+    )
+    claimed = await create_ingestion_queue(worker_engine, org_id).claim("w1")
+    assert claimed is not None
+    publications = Publications()
+    publications.claim(str(collection), "fam", claimed.id)
     store = VaultChunkStore(
         create_chunk_repository(worker_engine),
         create_knowledge_intake(worker_engine, org_id),
         org_id,
-        publications=Publications(),
+        publications=publications,
+        worker="w1",
     )
     await store.write(
         collection_id=str(collection),

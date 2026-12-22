@@ -80,6 +80,19 @@ class NewChunk:
     breadcrumb: tuple[str, ...] = ()  # heading path from the document root, already masked
 
 
+@dataclass(frozen=True, slots=True)
+class JobCompletion:
+    """The ingestion job to finish in the same transaction as a publish, and by whom."""
+
+    job_id: UUID
+    worker: str
+    chunk_count: int
+
+
+class ClaimLostError(Exception):
+    """The worker no longer holds the job it tried to complete; nothing was published."""
+
+
 class ChunkRepository(Protocol):
     """The write path for Lens and Relay (runs as `utinix_worker`).
 
@@ -97,12 +110,17 @@ class ChunkRepository(Protocol):
         *,
         sha256: str | None = None,
         effective_to: datetime | None = None,
+        complete: JobCompletion | None = None,
     ) -> UUID:
         """`sha256` is the hash of the masked text this version was built from, if known; it
         lets an ingester see that a family already holds exactly this content.
 
         `effective_to` is the instant the version stops being in force (exclusive); None leaves
-        it open-ended. It must be after `effective_from` (`validate_window`)."""
+        it open-ended. It must be after `effective_from` (`validate_window`).
+
+        With `complete`, the job is finished in the same transaction, so a worker whose claim
+        was reaped cannot leave a version behind: it raises `ClaimLostError` and publishes
+        nothing."""
         ...
 
 

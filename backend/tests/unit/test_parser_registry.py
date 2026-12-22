@@ -114,7 +114,10 @@ def test_build_worker_deps_uses_given_registry(tmp_path: Path) -> None:
 
 # The worker's wiring. `lens_worker.run` cannot start on Windows (signal handlers), so these
 # fake every service it builds and check only how it uses the parsers.
-WORKER_ENV = {"UTINIX_WORKER_DATABASE_URL": "postgresql://unused", "UTINIX_DEV_ORG_ID": str(ORG)}
+WORKER_ENV = {
+    "UTINIX_WORKER_DATABASE_URL": "postgresql://u:p@localhost/db",
+    "UTINIX_DEV_ORG_ID": str(ORG),
+}
 
 
 class _Parsers:
@@ -147,7 +150,7 @@ async def test_worker_passes_the_registry_and_closes_parsers_off_the_loop(
     monkeypatch.setattr(lens_worker, "build_worker_deps", build)
     monkeypatch.setattr(lens_worker, "work", AsyncMock(side_effect=RuntimeError("stop")))
     with pytest.raises(RuntimeError):
-        await lens_worker.run(WORKER_ENV)
+        await lens_worker.run(dict(WORKER_ENV))
     assert build.call_args.kwargs["registry"] is parsers.registry
     (closer,) = parsers.closed_on  # closed even though the work loop failed
     assert closer is not threading.current_thread()  # a busy slot must not block the loop
@@ -210,6 +213,6 @@ async def test_the_worker_refuses_to_start_when_a_parse_can_outlast_the_job(
     )
     monkeypatch.setattr(lens_worker, "work", work)
     with pytest.raises(ValueError, match="job deadline"):
-        await lens_worker.run(WORKER_ENV)
+        await lens_worker.run(dict(WORKER_ENV))
     work.assert_not_called()
     assert parsers.closed_on  # what was built is still closed

@@ -7,7 +7,10 @@ P0: one organisation per worker (the dev org), objects on a local folder, maskin
 document view. Several workers may run: the queue's claim skips locked jobs.
 
 Environment:
-    UTINIX_WORKER_DATABASE_URL  a login in ``utinix_worker``
+    UTINIX_WORKER_DATABASE_URL_FILE  an owner-only file (chmod 600) holding the URL of a
+                                login in ``utinix_worker``: the URL is then in no environment
+    UTINIX_WORKER_DATABASE_URL  the same URL as a variable (development); it is removed from
+                                the environment at start-up, and the file wins when both are set
     UTINIX_DEV_ORG_ID           the organisation whose queue this worker serves
     UTINIX_OBJECT_ROOT          the object store's folder (default ~/.local/share/utinix/objects)
     UTINIX_DEV_SOURCES          dev manifest of titles for citations (optional)
@@ -34,7 +37,7 @@ import os
 import signal
 import socket
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, MutableMapping
 from datetime import timedelta
 from pathlib import Path
 from typing import Final
@@ -48,6 +51,7 @@ from utinix.lens.api import IngestionDeps, run_pending_job
 from utinix.pulse import PulseSettings, configure
 from utinix.vault import api as vault
 from utinix.vault.ports import IngestionQueue
+from utinix_server.hardening import database_url_or_exit, harden_parent
 from utinix_server.parser_registry import worker_parsers
 from utinix_server.parser_sandbox import SandboxLimits
 
@@ -111,11 +115,11 @@ async def work(deps: IngestionDeps, queue: IngestionQueue, stop: asyncio.Event) 
             )
 
 
-async def run(env: Mapping[str, str]) -> None:
-    database_url = env.get("UTINIX_WORKER_DATABASE_URL", "")
+async def run(env: MutableMapping[str, str]) -> None:
     org = env.get("UTINIX_DEV_ORG_ID", "")
-    if not database_url or not org:
-        raise SystemExit("set UTINIX_WORKER_DATABASE_URL and UTINIX_DEV_ORG_ID")
+    if not org:
+        raise SystemExit("set UTINIX_DEV_ORG_ID")
+    database_url = database_url_or_exit(env)  # exit 2 on a bad file or URL; never echoed
     org_id = UUID(org)
     catalogue = env.get("UTINIX_CORTEX_CATALOGUE", str(REPO / "deploy/cortex/catalogue.yaml"))
     sources = env.get("UTINIX_DEV_SOURCES")
@@ -151,5 +155,6 @@ async def run(env: Mapping[str, str]) -> None:
 
 
 def main() -> None:
+    harden_parent()  # before the first child is spawned
     configure(PulseSettings.from_env("utinix-lens-worker", __version__))
     asyncio.run(run(os.environ))

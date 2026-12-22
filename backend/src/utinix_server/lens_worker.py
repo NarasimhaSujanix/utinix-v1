@@ -11,6 +11,12 @@ Environment:
     UTINIX_DEV_ORG_ID           the organisation whose queue this worker serves
     UTINIX_OBJECT_ROOT          the object store's folder (default ~/.local/share/utinix/objects)
     UTINIX_DEV_SOURCES          dev manifest of titles for citations (optional)
+    UTINIX_LENS_DOCLING         ``on`` or ``off`` (default): parse PDF, DOCX and PPTX with
+                                Docling in a sandboxed child (``parser_registry``)
+    UTINIX_DOCLING_ARTIFACTS    Docling's model weights folder; required when that flag is on
+
+Stopping waits for a parse in flight: up to 900 s (the parse cap) plus 5 s per busy sandbox
+slot, so the service manager's stop timeout must allow for that.
 
 Owner: Lens (Narasimha), wiring by Bedrock (Lourdu Raju).
 """
@@ -37,6 +43,7 @@ from utinix.lens.api import IngestionDeps, run_pending_job
 from utinix.pulse import PulseSettings, configure
 from utinix.vault import api as vault
 from utinix.vault.ports import IngestionQueue
+from utinix_server.parser_registry import worker_parsers
 
 _log = logging.getLogger("utinix.lens.worker")
 
@@ -95,6 +102,7 @@ async def run(env: Mapping[str, str]) -> None:
     org_id = UUID(org)
     catalogue = env.get("UTINIX_CORTEX_CATALOGUE", str(REPO / "deploy/cortex/catalogue.yaml"))
     sources = env.get("UTINIX_DEV_SOURCES")
+    parsers = worker_parsers(env)  # a bad flag stops start-up here, before any connection
 
     engine = vault.create_engine(database_url)
     cortex = VLLMCortex(load_catalogue(catalogue))
@@ -108,6 +116,7 @@ async def run(env: Mapping[str, str]) -> None:
         objects=vault.create_object_store_from_env(engine, org_id, env, default_object_root(env)),
         embedder=cortex,
         manifest=Path(sources) if sources else None,
+        registry=parsers.registry,
     )
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -117,6 +126,7 @@ async def run(env: Mapping[str, str]) -> None:
     try:
         await work(deps, queue, stop)
     finally:
+        await asyncio.to_thread(parsers.close)  # blocks while a parse is in flight
         await cortex.aclose()
         await engine.dispose()
         _log.info("lens.worker.stopped")

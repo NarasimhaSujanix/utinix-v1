@@ -43,6 +43,7 @@ from utinix.lens.api import (
     AuditEntry,
     DocumentMeta,
     Embedding,
+    ExtractorRegistry,
     FailureReason,
     FailureRecord,
     IngestionDeps,
@@ -551,8 +552,10 @@ def build_worker_deps(  # noqa: PLR0913 - keyword-only; one per port the worker 
     objects: ObjectStore,
     embedder: EmbedderPort,
     manifest: Path | None = None,
+    registry: ExtractorRegistry | None = None,
 ) -> IngestionDeps:
-    """The Lens worker, with every port real."""
+    """The Lens worker, with every port real. `registry` is the worker's parsers, sandboxed
+    ones included (``utinix_server.parser_registry``); the default is the in-process set."""
     publications = Publications()
     return IngestionDeps(
         objects=VaultObjects(objects),
@@ -567,5 +570,5 @@ def build_worker_deps(  # noqa: PLR0913 - keyword-only; one per port the worker 
         ),
         jobs=VaultJobStore(queue, intake, worker=worker, publications=publications),
         audit=LoggedAudit(),
-        registry=default_registry(),
+        registry=registry if registry is not None else default_registry(),
     )

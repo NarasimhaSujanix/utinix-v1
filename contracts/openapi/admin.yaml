@@ -186,7 +186,9 @@ components:
         effective_to:
           type: [string, "null"]
           format: date
-          description: Must be after effective_from; otherwise 422.
+          description: >-
+            The last day the version is in force (inclusive, Asia/Kolkata). Overrides the date
+            extracted from the document. Must be after effective_from; otherwise 422.
     IngestionAccepted:
       type: object
       additionalProperties: false

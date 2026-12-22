@@ -29,6 +29,7 @@ dependencies = [
 [project.scripts]
 utinix-api = "utinix_server.main:main"
 utinix-lens-worker = "utinix_server.lens_worker:main"
+utinix-scan-worker = "utinix_server.scan_worker:main"
 
 [dependency-groups]
 dev = [

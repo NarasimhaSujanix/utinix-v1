@@ -44,6 +44,7 @@ dev = [
     "types-jsonschema>=4.23",
     "testcontainers[postgres]>=4.9",  # Apache-2.0; integration tests only
     "types-boto3-lite[s3]>=1.40",  # MIT; type stubs for boto3, checking only
+    "docling-core==2.110.0",  # MIT; Docling document types, mapping tests only
 ]
 
 [build-system]

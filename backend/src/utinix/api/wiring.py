@@ -783,6 +783,9 @@ class ChatServices:
     messages: MessageRepository | None = None
     history_limit: int = 20  # earlier turns given to the model, newest kept
     clock: Clock = field(default_factory=UtcClock)
+    # Shield's wired engine (ADR 0020). ``None`` leaves the FSM without harm/abuse/hidden-text
+    # rails; a real deployment wires a ``Shield`` here so ``ShieldSafetyGate`` can call it.
+    shield_engine: shield.Shield | None = None
 
     def caller_for(self, principal: Principal) -> Caller:
         return principal
@@ -821,6 +824,9 @@ class ChatServices:
             _log.warning("chat.audit_sink.missing", extra={"utinix.request_id": str(request_id)})
             audit_sink = NoopAuditSink()
         usage = UsageTracker()  # one tracker for the whole request: classifier + rewriter + model
+        from utinix.weave.shield_gate import ShieldSafetyGate  # noqa: PLC0415
+
+        safety = ShieldSafetyGate(shield=self.shield_engine) if self.shield_engine else None
         return WeavePorts(
             classifier=GatewayLaneClassifier(self.gateway, caller, usage=usage),
             retriever=VaultRetriever(
@@ -839,6 +845,7 @@ class ChatServices:
             rewriter=GatewayQueryRewriter(
                 self.gateway, caller, usage=usage, own_name=principal.display_name or None
             ),
+            safety=safety,
             usage=usage,
         )
 

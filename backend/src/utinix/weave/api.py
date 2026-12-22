@@ -26,6 +26,7 @@ if TYPE_CHECKING:
         QueryRewriter,
         QuoteVerifier,
         Retriever,
+        SafetyGate,
     )
 
 
@@ -160,6 +161,27 @@ class ModelOutput(BaseModel):
 
 
 Outcome = Literal["answered", "refused"]
+
+
+@dataclass(frozen=True, slots=True)
+class GateVerdict:
+    """What a ``SafetyGate`` returns to the FSM.
+
+    ``outcome`` is the effective verdict after the gate has consulted its rails and their
+    policy modes: ``block`` means the FSM must refuse (``not_permitted``); ``allow`` means
+    proceed. The gate itself resolves SHADOW vs ENFORCE from Shield policy, so the FSM sees
+    only the effective decision — a shadow BLOCK is recorded in the decision log by the gate
+    and returned here as ``allow`` (I-1: the gate never passes user text back to the FSM).
+
+    ``refusal`` is a short localized message the gate may hand back for the SSE ``error`` or
+    the completed event's ``refusal_type`` — the FSM uses it only when ``outcome`` is
+    ``block``. ``reason`` is a stable rail-level code (``harm``, ``hidden_text``, ``abuse``),
+    never user text, suitable for logs and telemetry.
+    """
+
+    outcome: Literal["allow", "block"]
+    reason: str = ""
+    refusal: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -312,6 +334,9 @@ class WeavePorts:
     general: GeneralResponder | None = None
     # Follow-ups made standalone before routing and retrieval (ADR 0022). ``None``: as typed.
     rewriter: QueryRewriter | None = None
+    # Shield's harm, hidden-text and abuse rails (ADR 0020). ``None``: no guardrail checks run
+    # (dev/test paths only). In production the composition root wires ``ShieldSafetyGate``.
+    safety: SafetyGate | None = None
     # What the models consumed for this request (#80); the adapters share the one tracker.
     usage: UsageTracker = field(default_factory=UsageTracker)
 

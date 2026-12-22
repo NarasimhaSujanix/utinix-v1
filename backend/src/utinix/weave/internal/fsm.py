@@ -36,6 +36,7 @@ from utinix.weave.api import (
     ChatAnswerRequest,
     Citation,
     EvidenceChunk,
+    GateVerdict,
     Lane,
     LaneDecision,
     RefusalType,
@@ -56,7 +57,7 @@ OUT_OF_SCOPE_LANES: frozenset[Lane] = frozenset({Lane.OUT_OF_SCOPE, Lane.CHIT_CH
 _MAX_ATTEMPTS = 2
 
 
-async def run_chat_answer(  # noqa: PLR0912, PLR0915 - state transitions are the module
+async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transitions are the module
     *, request: ChatAnswerRequest, ports: WeavePorts
 ) -> AsyncIterator[WeaveEvent]:
     """Run one CH-32 answer and stream its events.
@@ -83,16 +84,42 @@ async def run_chat_answer(  # noqa: PLR0912, PLR0915 - state transitions are the
             query = await _standalone_query(request=request, ports=ports)
             lane, as_of = await _resolve_lane(request=request, ports=ports, query=query)
 
+            # Shield's input rails (ADR 0020): hidden text, injection, abuse, harm. The gate
+            # resolves SHADOW vs ENFORCE from policy; a block here never calls the model.
+            prompt_gate = await _check_prompt(request=request, ports=ports)
+            if prompt_gate.outcome == "block":
+                await _record_refused(request, ports, RefusalType.NOT_PERMITTED)
+                yield emitter.message_completed(
+                    outcome="refused",
+                    refusal_type=RefusalType.NOT_PERMITTED,
+                    usage=ports.usage.totals,
+                )
+                return
+
             if lane in OUT_OF_SCOPE_LANES and ports.general is not None:
                 # General chat (ADR 0021): a plain reply, no sources, so nothing to verify.
+                # The reply is buffered until Shield's output rails pass (I-4: unverified text
+                # never reaches the wire; here "verified" means the harm rail is content).
                 reply: list[str] = []
                 async for tok in ports.general.stream(query=request.query, history=request.history):
                     if tok.kind == "done":
                         break
                     if tok.kind == "text" and tok.delta:
                         reply.append(tok.delta)
-                        yield emitter.text_delta(tok.delta)
                 if reply:
+                    response_gate = await _check_response(
+                        request=request, ports=ports, answer="".join(reply)
+                    )
+                    if response_gate.outcome == "block":
+                        await _record_refused(request, ports, RefusalType.NOT_PERMITTED)
+                        yield emitter.message_completed(
+                            outcome="refused",
+                            refusal_type=RefusalType.NOT_PERMITTED,
+                            usage=ports.usage.totals,
+                        )
+                        return
+                    for part in reply:
+                        yield emitter.text_delta(part)
                     await ports.audit.record_answered(
                         chat_id=request.chat_id,
                         message_id=request.message_id,
@@ -224,6 +251,23 @@ async def run_chat_answer(  # noqa: PLR0912, PLR0915 - state transitions are the
                     regenerate_hint = "verifier_bug"
                     continue
 
+                # Shield's output rails (ADR 0020): harm, format, grounding. Called after
+                # citation verify so the answer is already grounded; a block here replaces
+                # the completed event with a typed refusal (I-4: no text has been emitted).
+                # ``answer_text`` is the renumbered body (#369) — what the user will see, so
+                # that is what the gate judges, not the model's original ``verdict.answer``.
+                response_gate = await _check_response(
+                    request=request, ports=ports, answer=answer_text
+                )
+                if response_gate.outcome == "block":
+                    await _record_refused(request, ports, RefusalType.NOT_PERMITTED)
+                    yield emitter.message_completed(
+                        outcome="refused",
+                        refusal_type=RefusalType.NOT_PERMITTED,
+                        usage=ports.usage.totals,
+                    )
+                    return
+
                 if answer_text:
                     yield emitter.text_delta(answer_text)
                 for citation, chunk in cited:
@@ -295,6 +339,31 @@ async def _record_refused(
         message_id=request.message_id,
         actor_hmac=request.actor_hmac,
         refusal_type=refusal_type,
+    )
+
+
+async def _check_prompt(*, request: ChatAnswerRequest, ports: WeavePorts) -> GateVerdict:
+    """Run Shield's input rails on the question; ``allow`` when no gate is wired."""
+    if ports.safety is None:
+        return GateVerdict(outcome="allow")
+    return await ports.safety.check_prompt(
+        query=request.query,
+        request_id=str(request.message_id),
+        assistant_id=request.assistant_id or "",
+    )
+
+
+async def _check_response(
+    *, request: ChatAnswerRequest, ports: WeavePorts, answer: str
+) -> GateVerdict:
+    """Run Shield's output rails on the answer; ``allow`` when no gate is wired."""
+    if ports.safety is None:
+        return GateVerdict(outcome="allow")
+    return await ports.safety.check_response(
+        question=request.query,
+        answer=answer,
+        request_id=str(request.message_id),
+        assistant_id=request.assistant_id or "",
     )
 
 

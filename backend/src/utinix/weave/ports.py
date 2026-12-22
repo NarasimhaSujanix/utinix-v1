@@ -16,6 +16,7 @@ from uuid import UUID
 from utinix.weave.api import (
     Citation,
     EvidenceChunk,
+    GateVerdict,
     GenToken,
     Lane,
     LaneDecision,
@@ -163,6 +164,33 @@ class QueryRewriter(Protocol):
     """
 
     async def standalone(self, *, query: str, history: Sequence[PriorTurn]) -> str: ...
+
+
+@runtime_checkable
+class SafetyGate(Protocol):
+    """Shield's prompt and response rails, fronted so the FSM never depends on Shield types.
+
+    One adapter wraps Shield's ``check_input`` / ``check_output`` and returns a ``GateVerdict``.
+    The adapter resolves SHADOW vs ENFORCE from policy and records every rail result to the
+    Shield decision log; the FSM only acts on the effective outcome. The two methods must
+    never raise: a classifier-unavailable failure comes back as ``GateVerdict("allow")`` plus
+    a decision-log row with ``outcome=BLOCK`` iff the rail is marked ``fail_closed`` in
+    policy (none are, in P0). I-1: the gate never returns user text; ``refusal`` is a short
+    localized message built from policy, not from the input.
+    """
+
+    async def check_prompt(
+        self, *, query: str, request_id: str, assistant_id: str
+    ) -> GateVerdict: ...
+
+    async def check_response(
+        self,
+        *,
+        question: str,
+        answer: str,
+        request_id: str,
+        assistant_id: str,
+    ) -> GateVerdict: ...
 
 
 @runtime_checkable

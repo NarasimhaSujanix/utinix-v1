@@ -27,6 +27,7 @@ from utinix.weave.fakes import (
     FakeLaneClassifier,
     FakeQuoteVerifier,
     FakeRetriever,
+    FakeSafetyGate,
 )
 from utinix.weave.internal.events import MessageCompleted, WeaveEvent
 
@@ -92,6 +93,7 @@ def make_ports(  # noqa: PLR0913 - test builder; one kw per Weave port
     verifier: FakeQuoteVerifier | None = None,
     clock: FakeClock | None = None,
     audit: FakeAuditSink | None = None,
+    safety: FakeSafetyGate | None = None,
 ) -> WeavePorts:
     return WeavePorts(
         classifier=classifier or FakeLaneClassifier(),
@@ -100,6 +102,7 @@ def make_ports(  # noqa: PLR0913 - test builder; one kw per Weave port
         verifier=verifier or FakeQuoteVerifier(),
         clock=clock or FakeClock(start=datetime(2026, 12, 15, 10, 0, tzinfo=UTC)),
         audit=audit or FakeAuditSink(),
+        safety=safety,
     )
 
 

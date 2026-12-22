@@ -17,6 +17,7 @@ from utinix.weave.api import (
     Answered,
     Citation,
     EvidenceChunk,
+    GateVerdict,
     GenToken,
     Lane,
     LaneDecision,
@@ -266,6 +267,40 @@ class NoopAuditSink:
 
 
 @dataclass(slots=True)
+class FakeSafetyGate:
+    """Implements ``SafetyGate``: blocks the first query/answer that contains a configured
+    phrase; otherwise ``allow``. Records every call so tests can assert the gate was consulted.
+
+    Separate rule sets for prompt and response so tests can exercise either side without
+    cross-firing. Phrases are matched on casefolded substrings.
+    """
+
+    prompt_blocks: tuple[str, ...] = ()
+    response_blocks: tuple[str, ...] = ()
+    refusal: str | None = None
+    prompt_calls: list[str] = field(default_factory=list[str])
+    response_calls: list[tuple[str, str]] = field(default_factory=list[tuple[str, str]])
+
+    async def check_prompt(self, *, query: str, request_id: str, assistant_id: str) -> GateVerdict:
+        del request_id, assistant_id
+        self.prompt_calls.append(query)
+        folded = query.casefold()
+        if any(p.casefold() in folded for p in self.prompt_blocks):
+            return GateVerdict(outcome="block", reason="harm", refusal=self.refusal)
+        return GateVerdict(outcome="allow")
+
+    async def check_response(
+        self, *, question: str, answer: str, request_id: str, assistant_id: str
+    ) -> GateVerdict:
+        del request_id, assistant_id
+        self.response_calls.append((question, answer))
+        folded = answer.casefold()
+        if any(p.casefold() in folded for p in self.response_blocks):
+            return GateVerdict(outcome="block", reason="output_safety", refusal=self.refusal)
+        return GateVerdict(outcome="allow")
+
+
+@dataclass(slots=True)
 class FakeClock:
     """Deterministic clock for tests.
 
@@ -295,6 +330,7 @@ __all__ = [
     "FakeLaneClassifier",
     "FakeQuoteVerifier",
     "FakeRetriever",
+    "FakeSafetyGate",
     "NoopAuditSink",
     "Quote",
     "Refused",

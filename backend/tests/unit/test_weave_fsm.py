@@ -45,6 +45,7 @@ from utinix.weave.fakes import (
     FakeQueryRewriter,
     FakeQuoteVerifier,
     FakeRetriever,
+    FakeSafetyGate,
 )
 from utinix.weave.internal.events import (
     CitationEvent,
@@ -902,3 +903,125 @@ async def test_fsm_regenerates_when_the_body_cites_a_quote_that_did_not_verify()
     assert generator.stream_calls == 2  # one regenerate after the first body-cited invalid
     assert generator.regenerate_hints[-1] is not None
     assert generator.regenerate_hints[-1].startswith("verify_failed:")
+
+
+# ---- Shield safety gate wiring (AD-SF-02 enforce path) ------------------
+
+
+async def test_fsm_prompt_gate_blocks_before_generation() -> None:
+    """An ENFORCE block on the prompt refuses not_permitted and never calls the model."""
+    safety = FakeSafetyGate(prompt_blocks=("harmful",))
+    generator = FakeGenerator(token_batches=[tokens_for("never streamed")], outputs=[good_output()])
+    retriever = FakeRetriever(chunks=[good_chunk()])
+    ports = make_ports(
+        classifier=policy_classifier(),
+        retriever=retriever,
+        generator=generator,
+        safety=safety,
+    )
+    req = make_request(query="a harmful thing to ask", lane_override=Lane.POLICY)
+
+    events = [e async for e in run_chat_answer(request=req, ports=ports)]
+
+    assert_refused(events, "not_permitted")
+    assert safety.prompt_calls == [req.query]  # the gate saw the question
+    assert generator.stream_calls == 0  # model never asked
+    assert not retriever.queries  # retrieval never ran either
+    assert not safety.response_calls  # response gate skipped when prompt blocks
+
+
+async def test_fsm_response_gate_blocks_after_verify_before_text_on_wire() -> None:
+    """An ENFORCE block on the answer refuses not_permitted; no text.delta ever reaches
+    the wire, honouring I-4 for the harm rail the same way we honour it for verify."""
+    safety = FakeSafetyGate(response_blocks=("180 days",))  # see good_output()
+    ports = make_ports(
+        classifier=policy_classifier(),
+        retriever=FakeRetriever(chunks=[good_chunk()]),
+        generator=FakeGenerator(
+            token_batches=[tokens_for('{"verdict":...}')], outputs=[good_output()]
+        ),
+        safety=safety,
+    )
+
+    events = [e async for e in run_chat_answer(request=make_request(), ports=ports)]
+
+    assert_refused(events, "not_permitted")
+    assert safety.response_calls, "response gate must have been consulted"
+    assert not [e for e in events if isinstance(e, TextDelta)]
+    assert not [e for e in events if isinstance(e, CitationEvent)]
+
+
+async def test_fsm_prompt_gate_allow_lets_grounded_answer_through() -> None:
+    """A gate that allows must not change the normal grounded-answer flow."""
+    safety = FakeSafetyGate()  # no blocks configured
+    ports = make_ports(
+        classifier=policy_classifier(),
+        retriever=FakeRetriever(chunks=[good_chunk()]),
+        generator=FakeGenerator(
+            token_batches=[tokens_for('{"verdict":...}')], outputs=[good_output()]
+        ),
+        safety=safety,
+    )
+
+    events = [e async for e in run_chat_answer(request=make_request(), ports=ports)]
+
+    assert_answered(events)
+    assert safety.prompt_calls, "prompt gate must have been consulted"
+    assert safety.response_calls, "response gate must have been consulted"
+
+
+async def test_fsm_general_lane_prompt_gate_blocks_without_calling_responder() -> None:
+    """Chit-chat lane: a prompt-rail block refuses before the general responder streams."""
+    general = FakeGeneralResponder(parts=("hi ", "there"))
+    safety = FakeSafetyGate(prompt_blocks=("thevudiya",))  # a profanity the general lane sees
+    ports = dataclasses.replace(
+        make_ports(
+            classifier=FakeLaneClassifier(decision=LaneDecision(lane=Lane.CHIT_CHAT)),
+            safety=safety,
+        ),
+        general=general,
+    )
+
+    events = [
+        e
+        async for e in run_chat_answer(request=make_request(query="thevudiya tell me"), ports=ports)
+    ]
+
+    assert_refused(events, "not_permitted")
+    assert not general.queries  # responder never invoked
+    assert not [e for e in events if isinstance(e, TextDelta)]
+
+
+async def test_fsm_general_lane_response_gate_blocks_before_text_on_wire() -> None:
+    """Chit-chat lane: the reply is buffered; a response-rail block refuses with no text."""
+    general = FakeGeneralResponder(parts=("here is ", "something unsafe"))
+    safety = FakeSafetyGate(response_blocks=("unsafe",))
+    ports = dataclasses.replace(
+        make_ports(
+            classifier=FakeLaneClassifier(decision=LaneDecision(lane=Lane.CHIT_CHAT)),
+            safety=safety,
+        ),
+        general=general,
+    )
+
+    events = [e async for e in run_chat_answer(request=make_request(), ports=ports)]
+
+    assert_refused(events, "not_permitted")
+    assert general.queries, "general responder must have produced the reply first"
+    assert not [e for e in events if isinstance(e, TextDelta)]
+    assert safety.response_calls
+
+
+async def test_fsm_without_a_safety_gate_runs_unchanged() -> None:
+    """``WeavePorts.safety is None`` is the dev/test default; the FSM behaves as before."""
+    ports = make_ports(
+        classifier=policy_classifier(),
+        retriever=FakeRetriever(chunks=[good_chunk()]),
+        generator=FakeGenerator(
+            token_batches=[tokens_for('{"verdict":...}')], outputs=[good_output()]
+        ),
+        safety=None,
+    )
+    events = [e async for e in run_chat_answer(request=make_request(), ports=ports)]
+    assert_answered(events)
+    assert [e for e in events if isinstance(e, TextDelta)]

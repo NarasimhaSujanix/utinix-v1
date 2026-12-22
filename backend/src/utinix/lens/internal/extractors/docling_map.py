@@ -30,7 +30,10 @@ SUBCLAUSE = -1
 
 _WHITESPACE = re.compile(r"\s+")
 _NUMBERED = re.compile(r"^(\d{1,3}(?:\.\d{1,3})*)\.?(?:\s|$)")
-_NAMED = re.compile(r"^(?:annexure|annex|appendix|schedule)\s+[A-Za-z0-9]+\b", re.IGNORECASE)
+_NAMED = re.compile(
+    r"^(?:annexure|annex|appendix|schedule)[\s-]+(?:[A-Za-z]|\d{1,3}|[ivxlc]{1,6})(?:[:.\-\u2013]|\s*$)",
+    re.IGNORECASE,
+)
 _SUBCLAUSE = re.compile(r"^\((?:[a-z]{1,2}|[ivxlc]{1,6})\)(?:\s|$)", re.IGNORECASE)
 
 _PAGE_FURNITURE = frozenset({DocItemLabel.PAGE_HEADER, DocItemLabel.PAGE_FOOTER})
@@ -95,11 +98,15 @@ def _table_rows(item: TableItem) -> tuple[list[str], list[list[str]]]:
     grid: dict[int, list[str]] = {}
     header_rows: set[int] = set()
     for cell in item.data.table_cells:
-        row = grid.setdefault(cell.start_row_offset_idx, [""] * cols)
-        if cell.start_col_offset_idx < cols:
-            row[cell.start_col_offset_idx] = _collapse(cell.text)
-        if cell.column_header:
-            header_rows.add(cell.start_row_offset_idx)
+        text = _collapse(cell.text)
+        for r in range(
+            cell.start_row_offset_idx, max(cell.end_row_offset_idx, cell.start_row_offset_idx + 1)
+        ):
+            row = grid.setdefault(r, [""] * cols)
+            for c in range(cell.start_col_offset_idx, min(cell.end_col_offset_idx, cols)):
+                row[c] = text
+            if cell.column_header:
+                header_rows.add(r)
     headers = [
         " / ".join(part for part in (grid[r][c] for r in sorted(header_rows)) if part)
         for c in range(cols)

@@ -80,6 +80,9 @@ def test_clause_level() -> None:
     assert clause_level("(iv)") == SUBCLAUSE
     assert clause_level("Introduction") is None
     assert clause_level("Annexation") is None
+    assert clause_level("Annexure-A") == 1
+    for text in ("Schedule of Rates", "Annex to the Order", "Appendix to Circular"):
+        assert clause_level(text) is None
 
 
 def test_clause_numbers_set_heading_levels() -> None:
@@ -145,11 +148,55 @@ def test_table_becomes_one_block_per_row_with_headers() -> None:
     ]
 
 
-def test_multi_row_headers_are_joined_per_column() -> None:
+def _span_table(doc: DoclingDocument, cells: list[tuple[str, int, int, int, int, bool]]) -> None:
+    table_cells = [
+        TableCell(
+            text=text,
+            start_row_offset_idx=r0,
+            end_row_offset_idx=r1,
+            start_col_offset_idx=c0,
+            end_col_offset_idx=c1,
+            column_header=header,
+        )
+        for text, r0, r1, c0, c1, header in cells
+    ]
+    data = TableData(table_cells=table_cells, num_rows=3, num_cols=2)
+    doc.add_table(data=data, prov=_prov(1))
+
+
+def test_multi_row_headers_use_colspan() -> None:
     doc = _doc()
-    _table(doc, [["Tariff", "Tariff"], ["Slab", "Rate"], ["0-100", "4.5"]], header_rows=2)
-    blocks = docling_to_parsed(doc, META).blocks
-    assert blocks[0].text == "Tariff / Slab: 0-100 | Tariff / Rate: 4.5"
+    _span_table(
+        doc,
+        [
+            ("Tariff", 0, 1, 0, 2, True),
+            ("Slab", 1, 2, 0, 1, True),
+            ("Rate", 1, 2, 1, 2, True),
+            ("0-100", 2, 3, 0, 1, False),
+            ("4.5", 2, 3, 1, 2, False),
+        ],
+    )
+    assert docling_to_parsed(doc, META).blocks[0].text == (
+        "Tariff / Slab: 0-100 | Tariff / Rate: 4.5"
+    )
+
+
+def test_rowspan_body_cell_fills_following_rows() -> None:
+    doc = _doc()
+    _span_table(
+        doc,
+        [
+            ("Category", 0, 1, 0, 1, True),
+            ("Rate", 0, 1, 1, 2, True),
+            ("Domestic", 1, 3, 0, 1, False),
+            ("4.5", 1, 2, 1, 2, False),
+            ("5.5", 2, 3, 1, 2, False),
+        ],
+    )
+    assert [b.text for b in docling_to_parsed(doc, META).blocks] == [
+        "Category: Domestic | Rate: 4.5",
+        "Category: Domestic | Rate: 5.5",
+    ]
 
 
 def test_table_continued_on_next_page_reuses_headers() -> None:

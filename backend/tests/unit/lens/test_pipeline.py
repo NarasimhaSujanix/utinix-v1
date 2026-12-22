@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import io
+import zipfile
 from collections.abc import Sequence
 from dataclasses import replace
 
@@ -9,6 +11,8 @@ import pytest
 
 from utinix.lens.api import (
     MAX_ATTEMPTS,
+    Block,
+    BlockKind,
     DocumentMeta,
     IngestionDeps,
     ParsedDocument,
@@ -24,6 +28,7 @@ from utinix.lens.fakes import (
     FakeMask,
     FakeObjectStore,
 )
+from utinix.lens.internal.detect import DOCX_MEDIA_TYPE
 from utinix.lens.internal.failures import FailureReason
 from utinix.lens.internal.registry import ExtractorRegistry
 from utinix.lens.ports import Embedding, IngestionJob, JobState, StoredChunk
@@ -365,3 +370,28 @@ async def test_every_outcome_is_persisted_to_the_job_store(state: JobState) -> N
     stored = await deps.jobs.get(job.job_id)
     assert stored is not None
     assert stored.state is state
+
+
+async def test_pipeline_routes_docx_by_content() -> None:
+    """A DOCX arrives as a ZIP by signature and by filename; its parts decide the handler."""
+    calls: list[str] = []
+
+    class _Docx:
+        @property
+        def media_types(self) -> frozenset[str]:
+            return frozenset({DOCX_MEDIA_TYPE})
+
+        def parse(self, payload: bytes, meta: DocumentMeta) -> ParsedDocument:
+            del payload
+            calls.append(meta.media_type)
+            return ParsedDocument(meta=meta, blocks=(Block(BlockKind.PARAGRAPH, "tariff text"),))
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("word/document.xml", b"<w/>")
+    deps = _deps(payload=buffer.getvalue(), registry=ExtractorRegistry((_Docx(),)))
+    job = _job(filename="upload.zip")
+    await deps.jobs.create(job, idempotency_key="k-docx")
+    result = await ingest_object(deps, job)
+    assert calls == [DOCX_MEDIA_TYPE]
+    assert result.state is JobState.SUCCEEDED

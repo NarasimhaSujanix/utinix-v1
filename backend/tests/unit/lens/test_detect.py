@@ -2,11 +2,22 @@
 
 from __future__ import annotations
 
+import io
 import random
+import struct
+import zipfile
 
 import pytest
 
-from utinix.lens.internal.detect import DetectedType, detect_type
+from utinix.lens.internal import detect
+from utinix.lens.internal.detect import (
+    DOCX_MEDIA_TYPE,
+    PPTX_MEDIA_TYPE,
+    XLSX_MEDIA_TYPE,
+    DetectedType,
+    detect_type,
+    refine_container,
+)
 
 
 def test_magic_bytes_win_over_a_lying_extension() -> None:
@@ -219,3 +230,107 @@ def test_every_zip_local_header_variant_is_a_zip(head: bytes) -> None:
     assert detect_type(head + b"\x00" * 20, None) == DetectedType(
         media_type="application/zip", source="magic"
     )
+
+
+_ZIP = DetectedType(media_type="application/zip", source="magic")
+
+
+def _zip_with(*names: str) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name in names:
+            archive.writestr(name, b"x")
+    return buffer.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("part", "expected"),
+    [
+        ("word/document.xml", DOCX_MEDIA_TYPE),
+        ("ppt/presentation.xml", PPTX_MEDIA_TYPE),
+        ("xl/workbook.xml", XLSX_MEDIA_TYPE),
+    ],
+)
+def test_ooxml_container_is_refined(part: str, expected: str) -> None:
+    payload = _zip_with("[Content_Types].xml", part)
+    assert refine_container(payload, _ZIP) == DetectedType(media_type=expected, source="content")
+
+
+def test_plain_zip_stays_zip() -> None:
+    assert refine_container(_zip_with("a.txt", "b/c.txt"), _ZIP) == _ZIP
+
+
+def test_corrupt_zip_stays_zip() -> None:
+    assert refine_container(b"PK\x03\x04" + b"junk" * 20, _ZIP) == _ZIP
+
+
+def test_nested_part_name_is_not_ooxml() -> None:
+    assert refine_container(_zip_with("evil/word/document.xml"), _ZIP) == _ZIP
+
+
+def test_oversized_archive_stays_zip() -> None:
+    names = [f"f{i}.txt" for i in range(10_001)] + ["word/document.xml"]
+    assert refine_container(_zip_with(*names), _ZIP) == _ZIP
+
+
+def test_non_zip_is_untouched() -> None:
+    pdf = DetectedType(media_type="application/pdf", source="magic")
+    assert refine_container(_zip_with("word/document.xml"), pdf) is pdf
+
+
+def _eocd(entries: int, directory_bytes: int) -> bytes:
+    return b"PK\x05\x06" + struct.pack("<HHHHIIH", 0, 0, entries, entries, directory_bytes, 0, 0)
+
+
+def _forbid_zipfile(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise AssertionError("the central directory must not be parsed")
+
+    monkeypatch.setattr(detect.zipfile, "ZipFile", refuse)
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        _eocd(1, 5 * 1024 * 1024),
+        _eocd(0xFFFF, 100),
+        _eocd(1, 0xFFFFFFFF),
+        _eocd(10_001, 100),
+    ],
+    ids=["directory-over-cap", "zip64-entries", "zip64-size", "entries-over-cap"],
+)
+def test_a_declared_oversized_directory_is_not_parsed(
+    record: bytes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    payload = _zip_with("word/document.xml") + record
+    _forbid_zipfile(monkeypatch)
+    assert refine_container(payload, _ZIP) == _ZIP
+
+
+def test_a_zip64_locator_before_the_end_record_is_not_parsed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """CPython takes the counts from the ZIP64 record when a locator precedes the EOCD."""
+    base = _zip_with("word/document.xml")
+    body, eocd = base[:-22], base[-22:]
+    zip64_record = b"PK\x06\x06" + struct.pack(
+        "<QHHIIQQQQ", 44, 45, 45, 0, 0, 60_000, 60_000, 100, 0
+    )
+    locator = b"PK\x06\x07" + struct.pack("<IQI", 0, len(body), 1)
+    payload = body + zip64_record + locator + _eocd(1, 100) + eocd[22:]
+    _forbid_zipfile(monkeypatch)
+    assert refine_container(payload, _ZIP) == _ZIP
+
+
+def test_a_zip_without_an_end_record_is_not_parsed(monkeypatch: pytest.MonkeyPatch) -> None:
+    _forbid_zipfile(monkeypatch)
+    assert refine_container(b"PK\x03\x04" + b"junk" * 20, _ZIP) == _ZIP
+
+
+def test_a_utf8_flagged_invalid_name_stays_zip() -> None:
+    payload = bytearray(_zip_with("aaaa.txt").replace(b"aaaa.txt", b"\xff\xfe\xfd\xfc.txt"))
+    for signature, flag_offset in ((b"PK\x03\x04", 6), (b"PK\x01\x02", 8)):
+        payload[payload.index(signature) + flag_offset + 1] |= 0x08  # the UTF-8 name flag, 0x800
+    with pytest.raises(UnicodeDecodeError):
+        zipfile.ZipFile(io.BytesIO(bytes(payload)))
+    assert refine_container(bytes(payload), _ZIP) == _ZIP

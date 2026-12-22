@@ -11,11 +11,40 @@ router handles. `python-magic` would add a native libmagic build to every image 
 from __future__ import annotations
 
 import codecs
+import io
 import re
+import struct
+import zipfile
 from dataclasses import dataclass
 from typing import Literal
 
 UNKNOWN_MEDIA_TYPE = "application/octet-stream"
+
+DOCX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+PPTX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+# Exact top-level part names only. A part such as `evil/word/document.xml` is just a file in
+# a folder of some other archive, and Office itself would not open it.
+_OOXML_MAIN_PARTS: dict[str, str] = {
+    "word/document.xml": DOCX_MEDIA_TYPE,
+    "ppt/presentation.xml": PPTX_MEDIA_TYPE,
+    "xl/workbook.xml": XLSX_MEDIA_TYPE,
+}
+
+# Real Office files hold a few hundred parts at most; a central directory larger than this is
+# a bomb or not an Office file, and listing it would cost memory for nothing.
+_MAX_ZIP_ENTRIES = 10_000
+# The central directory is what `ZipFile` parses in full before any cap can be checked, so its
+# size is read from the end-of-central-directory record first. 4 MiB is far above any real
+# Office file's directory and bounds the parse time and memory.
+_MAX_ZIP_DIRECTORY_BYTES = 4 * 1024 * 1024
+_EOCD_SIGNATURE = b"PK\x05\x06"
+_EOCD_MIN_BYTES = 22
+# The record is 22 bytes plus a comment of at most 65,535 bytes, all at the end of the file.
+_EOCD_SEARCH_BYTES = 65_535 + _EOCD_MIN_BYTES
+_ZIP64_ENTRIES = 0xFFFF
+_ZIP64_DIRECTORY_BYTES = 0xFFFFFFFF
 
 DetectionSource = Literal["magic", "extension", "content", "unknown"]
 
@@ -137,6 +166,58 @@ def detect_type(head: bytes, filename: str | None) -> DetectedType:
         return DetectedType(media_type="text/plain", source="content")
 
     return DetectedType(media_type=UNKNOWN_MEDIA_TYPE, source="unknown")
+
+
+_ZIP64_LOCATOR_SIGNATURE = b"PK\x06\x07"
+_ZIP64_LOCATOR_BYTES = 20
+
+
+def _directory_is_bounded(payload: bytes) -> bool:
+    """True when the end-of-central-directory record declares a directory we will list.
+
+    Reads only the record at the tail, never the directory. No record, ZIP64 markers (the real
+    counts live elsewhere) or a declared size or entry count over the caps all say no.
+    """
+    tail_start = max(0, len(payload) - _EOCD_SEARCH_BYTES)
+    position = payload.rfind(_EOCD_SIGNATURE, tail_start)
+    if position < 0 or len(payload) - position < _EOCD_MIN_BYTES:
+        return False
+    # zipfile swaps in the ZIP64 record's count, size and offset when a locator sits right
+    # before the EOCD, so the counts below would be a lie. Real OOXML is never ZIP64. With
+    # fewer than 20 bytes before the EOCD we cannot tell, so refuse that too.
+    if position < _ZIP64_LOCATOR_BYTES or (
+        payload[position - _ZIP64_LOCATOR_BYTES : position].startswith(_ZIP64_LOCATOR_SIGNATURE)
+    ):
+        return False
+    entries, directory_bytes = struct.unpack_from("<HI", payload, position + 10)
+    if entries == _ZIP64_ENTRIES or directory_bytes == _ZIP64_DIRECTORY_BYTES:
+        return False
+    return entries <= _MAX_ZIP_ENTRIES and directory_bytes <= _MAX_ZIP_DIRECTORY_BYTES
+
+
+def refine_container(payload: bytes, detected: DetectedType) -> DetectedType:
+    """Tell DOCX, PPTX and XLSX apart from a plain ZIP by their part names.
+
+    Only the central directory is read (`namelist`); nothing is decompressed, and the directory
+    is not even opened until its declared size is known to be small. Anything that is not a ZIP,
+    is corrupt, or is oversized comes back unchanged. It is CPU work on the whole payload, so
+    async callers run it in a thread.
+    """
+    if detected.media_type != "application/zip" or not _directory_is_bounded(payload):
+        return detected
+    try:
+        with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+            infos = archive.infolist()
+            if len(infos) > _MAX_ZIP_ENTRIES:
+                return detected
+            names = {info.filename for info in infos}
+    except (zipfile.BadZipFile, ValueError, EOFError):
+        # ValueError covers a UTF-8-flagged name that is not UTF-8. Either way it is just a ZIP.
+        return detected
+    for part, media_type in _OOXML_MAIN_PARTS.items():
+        if part in names:
+            return DetectedType(media_type=media_type, source="content")
+    return detected
 
 
 def _looks_textual(head: bytes) -> bool:

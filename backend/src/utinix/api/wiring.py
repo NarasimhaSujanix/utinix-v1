@@ -25,6 +25,7 @@ import hmac
 import logging
 import os
 import re
+from collections import Counter
 from collections.abc import AsyncIterator, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time
@@ -479,6 +480,7 @@ _REWRITE_SCHEMA = OutputSchema(
         "properties": {"question": {"type": "string", "maxLength": _REWRITE_MAX}},
     },
 )
+_MASK_TOKEN = re.compile(r"\[[A-Z][A-Z_ ]*\]|X{4,}[0-9A-Z]{0,4}")  # Shield's mask placeholders
 _REWRITE_PROMPT = (
     "You rewrite the last message of a chat between a staff member of an Indian electricity "
     "distribution utility and its assistant, so that it can be understood without the chat.\n"
@@ -505,6 +507,7 @@ class GatewayQueryRewriter:
     gateway: GatewayPort
     caller: Caller
     usage: UsageTracker = field(default_factory=UsageTracker)
+    own_name: str | None = None  # the caller's verified name (I-2), left unmasked by CH-33
 
     async def standalone(self, *, query: str, history: Sequence[PriorTurn]) -> str:
         lines = "\n".join(f"{turn.role}: {turn.text}" for turn in history)
@@ -527,7 +530,23 @@ class GatewayQueryRewriter:
         if not any(ch.isalnum() for ch in question):  # e.g. a bare "}" from the small model
             _log.warning("api.rewrite.empty", extra={"utinix.outcome": "fallback"})
             return query
-        return shield.mask(question).value
+        masked = shield.mask(question).value
+        if self._imports_identity(masked, query):
+            _log.warning("api.rewrite.imported_identifier", extra={"utinix.outcome": "fallback"})
+            return query
+        return masked
+
+    def _imports_identity(self, rewrite: str, query: str) -> bool:
+        """True when the rewrite names a person or carries an identifier the message did not:
+        taken from earlier turns (the caller's own name from a self-introduction, or a masked
+        name or number), it would search for the person instead of the subject (#308)."""
+        if Counter(_MASK_TOKEN.findall(rewrite)) - Counter(_MASK_TOKEN.findall(query)):
+            return True
+        name = (self.own_name or "").strip()
+        if not name:
+            return False
+        said = re.compile(rf"\b{re.escape(name)}\b", re.IGNORECASE)
+        return said.search(rewrite) is not None and said.search(query) is None
 
 
 class _RewriteReply(BaseModel):
@@ -817,7 +836,9 @@ class ChatServices:
             clock=self.clock,
             audit=audit_sink,
             general=GatewayGeneralResponder(self.gateway, caller, usage=usage),
-            rewriter=GatewayQueryRewriter(self.gateway, caller, usage=usage),
+            rewriter=GatewayQueryRewriter(
+                self.gateway, caller, usage=usage, own_name=principal.display_name or None
+            ),
             usage=usage,
         )
 

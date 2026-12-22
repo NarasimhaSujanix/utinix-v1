@@ -791,6 +791,38 @@ async def test_fsm_a_question_about_the_chat_is_not_turned_into_the_earlier_ques
     assert general.histories == [_HISTORY]
 
 
+_CHAT_A = (  # #308: the live reproducer, masked as Weave would see it
+    PriorTurn(role="user", text="Hi, I am Madhan"),
+    PriorTurn(role="assistant", text="Hello Madhan. How can I assist you today?"),
+    PriorTurn(role="user", text="who is CM of tamilnadu?"),
+    PriorTurn(role="assistant", text="I do not have access to current political information."),
+)
+
+
+async def test_fsm_a_self_contained_question_after_unrelated_turns_is_searched_as_typed() -> None:
+    """#308: the rewriter is not asked, so it cannot pull "Madhan" into the HR question."""
+    question = "how much is maternity leave?"
+    rewriter = FakeQueryRewriter(rewrites={question: "how much maternity leave is [NAME] owed?"})
+    classifier = policy_classifier()
+    retriever = FakeRetriever(chunks=[good_chunk()])
+    generator = FakeGenerator(
+        token_batches=[tokens_for('{"verdict": ...}')], outputs=[good_output()]
+    )
+    ports = dataclasses.replace(
+        make_ports(classifier=classifier, retriever=retriever, generator=generator),
+        rewriter=rewriter,
+    )
+    req = make_request(query=question, history=_CHAT_A)
+
+    events = [e async for e in run_chat_answer(request=req, ports=ports)]
+
+    assert_answered(events)
+    assert rewriter.calls == []
+    assert classifier.queries == [question]
+    assert retriever.queries == [question]
+    assert generator.history_seen == _CHAT_A  # the answer still has the chat for continuity
+
+
 # -------------------------------------------------- #77: drop-invalid-uncited behaviour
 
 

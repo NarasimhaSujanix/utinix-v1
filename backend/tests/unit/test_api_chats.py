@@ -8,7 +8,7 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, cast
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import yaml
@@ -23,7 +23,7 @@ from utinix.conduit.fakes import FakeGateway
 from utinix.contracts.text import MaskedText
 from utinix.cortex.fakes import FakeChatModel
 from utinix.vault.fakes import FakeConversations
-from utinix.vault.ports import MessageRef, StoredMessage
+from utinix.vault.ports import AssistantReply, MessageRef, StoredMessage
 from utinix.weave import PriorTurn
 
 REPO = Path(__file__).resolve().parents[3]
@@ -234,6 +234,52 @@ async def test_a_rewrite_is_masked_and_an_unreadable_one_leaves_the_message_as_t
     assert await rewriter.standalone(query="Who can order it?", history=history) == (
         "Who can order it?"
     )
+
+
+async def test_a_rewrite_that_imports_a_name_from_the_chat_is_dropped() -> None:
+    """#308: a follow-up rewritten with a name from earlier turns is masked to [NAME], which
+    would search for nobody; the message as typed is searched instead."""
+    chat = await stored(_rewrite("How much maternity leave is Madhan entitled to?"),
+                        _rewrite("How much maternity leave does [NAME] get?"),
+                        _rewrite("How much is maternity leave for the third child?"))  # fmt: skip
+    assert chat.principal is not None
+    madhan = dataclasses.replace(chat.principal, display_name="Madhan")
+    rewriter = chat.ports_for(madhan, request_id=uuid4()).rewriter
+    assert rewriter is not None
+    history = (PriorTurn("user", "Hi, I am Madhan"), PriorTurn("assistant", "Hello Madhan."))
+    for _ in range(2):  # the caller's own name, then a masked one, pulled from the chat
+        assert await rewriter.standalone(query="and how much is it?", history=history) == (
+            "and how much is it?"
+        )
+    # A rewrite that adds no identifier still goes through.
+    assert await rewriter.standalone(query="and for the third child?", history=history) == (
+        "How much is maternity leave for the third child?"
+    )
+
+
+async def test_chat_a_is_answered_like_a_new_chat() -> None:
+    """#308 reproducer: after unrelated turns, a question that names its subject is answered
+    from the corpus exactly as in a fresh chat; no rewrite runs."""
+    chat = await stored("{}", answer())
+    assert chat.principal is not None
+    assert chat.messages is not None
+    chat_id = await new_chat(chat)
+    who = chat.requester_for(chat.principal)
+    for user, reply in (
+        ("Hi, I am Madhan", "Hello Madhan. How can I assist you today?"),
+        ("who is CM of tamilnadu?", "I do not have access to current political information."),
+    ):
+        await chat.messages.add_user_message(who, UUID(chat_id), MaskedText(user))
+        await chat.messages.add_reply(
+            who, UUID(chat_id), AssistantReply(status="answered", text=MaskedText(reply))
+        )
+
+    streamed = await call(chat, "POST", f"/api/v1/chats/{chat_id}/messages", {"text": QUESTION})
+
+    assert events(streamed)[-1]["outcome"] == "answered"
+    assert [e for e in events(streamed) if e["type"] == "citation"]
+    model = cast("FakeChatModel", cast("FakeGateway", chat.gateway).model)
+    assert not any("Last message:" in m.content for _, msgs, _ in model.calls for m in msgs)
 
 
 # -------------------------------------------------- #164: export the chat as markdown

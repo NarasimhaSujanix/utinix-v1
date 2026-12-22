@@ -243,9 +243,11 @@ class ChatAnswerRequest:
     the sink turns it into the ``utinix_audit`` row's ``actor_hmac``.
 
     ``history`` is the prior turns of this chat, oldest first, already
-    masked. The Generator uses them for conversational continuity; the
-    Retriever ignores them (retrieval is grounded in the *current*
-    question only, so follow-ups don't contaminate the lane).
+    masked. The Generator uses them for conversational continuity. The
+    Retriever never sees them: it searches the current question, which the
+    rewriter makes standalone only when it refers back to the chat (it,
+    that, "and ...", ADR 0022). A question that names its own subject is
+    searched as typed, so unrelated turns cannot reshape it (#308).
     """
 
     message_id: UUID

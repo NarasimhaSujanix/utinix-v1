@@ -43,6 +43,7 @@ from utinix.weave.api import (
     WeavePorts,
 )
 from utinix.weave.internal.events import EventEmitter, WeaveEvent
+from utinix.weave.internal.followup import refers_back
 from utinix.weave.internal.language import detect_language
 from utinix.weave.internal.verification import fold_char, normalize_for_verify
 from utinix.weave.ports import GatewayFailure, PortFailure
@@ -298,8 +299,10 @@ async def _record_refused(
 
 
 async def _standalone_query(*, request: ChatAnswerRequest, ports: WeavePorts) -> str:
-    """The question as it stands alone: rewritten only when the chat has earlier turns."""
-    if not request.history or ports.rewriter is None:
+    """The question as it stands alone: rewritten only when the chat has earlier turns and the
+    message may refer back to them (#308). A question that names its own subject goes as typed:
+    unrelated history must never reshape what is searched."""
+    if not request.history or ports.rewriter is None or not refers_back(request.query):
         return request.query
     rewritten = " ".join(
         (await ports.rewriter.standalone(query=request.query, history=request.history)).split()

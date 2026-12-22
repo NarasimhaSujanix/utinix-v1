@@ -19,6 +19,8 @@ from utinix.api.app import create_app
 from utinix.api.chat import _frames  # pyright: ignore[reportPrivateUsage] - test the guard
 from utinix.api.dev_identity import Principal, dev_principal_from_env
 from utinix.api.wiring import (
+    _GENERAL_PROMPT,  # pyright: ignore[reportPrivateUsage] - assert the general-lane intent
+    _LANE_PROMPT,  # pyright: ignore[reportPrivateUsage] - assert the draft-lane scope
     IST,
     ChatServices,
     InvalidAsOf,
@@ -643,6 +645,26 @@ async def test_manifest_sources_fail_closed(tmp_path: Path) -> None:
     assert await ManifestSources(path).describe({VERSION, uuid4()}) == {
         VERSION: Source(DOCUMENT, "T")
     }
+
+
+def test_general_prompt_answers_meta_and_general_questions_but_guards_utility_rules() -> None:
+    """The general lane must answer greetings, general knowledge and "what can you do"
+    directly, while still never stating or inventing the utility's own rules or PII."""
+    prompt = _GENERAL_PROMPT.lower()
+    assert "what you can do" in prompt  # may describe itself
+    assert "example question" in prompt  # may offer example questions
+    assert "do not deflect" in prompt
+    # the guardrail survives: no utility rules/figures/PII, invented or otherwise
+    assert "never state" in prompt
+    assert "invent" in prompt
+
+
+def test_draft_lane_is_scoped_to_the_utilitys_documents() -> None:
+    """A draft request is the grounded ``draft`` lane only when it is written from the
+    utility's documents; general writing falls to out_of_scope (the general responder),
+    not retrieval where it would refuse not_found."""
+    assert "from the utility's own documents or records" in _LANE_PROMPT
+    assert "not based on the utility's documents" in _LANE_PROMPT
 
 
 def test_dev_identity_is_off_unless_asked_and_complete() -> None:

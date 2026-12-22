@@ -32,6 +32,16 @@ back, while still surviving a brief outage.
 """
 
 
+SCAN_PENDING = "scan_pending"
+"""The detail code of a job that waits for its object's virus scan. Not a failure: the queue
+puts it back without counting an attempt, until the wait limit (`scan_timeout`)."""
+
+
+class ObjectNotReady(Exception):
+    """The object has no clean scan verdict yet. Raised by `ObjectStorePort.fetch`. The job
+    waits and is tried again later; it is neither corrupt nor a dependency outage."""
+
+
 class ClaimLost(Exception):
     """The job's claim moved to another worker: the run must write nothing more.
 

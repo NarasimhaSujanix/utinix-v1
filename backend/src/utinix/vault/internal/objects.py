@@ -201,6 +201,8 @@ class _RecordedObjectStore:
         return await self._read(object_id, scanning=False)
 
     async def get_for_scan(self, object_id: uuid.UUID) -> bytes:
+        if "scanner" not in self._roles:  # only the scan job reads what has no verdict yet
+            raise PermissionError("reading an unscanned object needs the scanner role")
         return await self._read(object_id, scanning=True)
 
     async def _read(self, object_id: uuid.UUID, *, scanning: bool) -> bytes:

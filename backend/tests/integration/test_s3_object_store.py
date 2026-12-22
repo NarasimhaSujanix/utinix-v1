@@ -12,7 +12,7 @@ import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Final
+from typing import Final, cast
 
 import pytest
 from botocore.exceptions import BotoCoreError, ClientError
@@ -31,9 +31,21 @@ from utinix.vault.api import (
 )
 from utinix.vault.fakes import EICAR, FakeVirusScanner
 from utinix.vault.internal.objects import LocalObjectStore, s3_client
-from utinix.vault.ports import ObjectOwner, ObjectUsage, ScanPending
+from utinix.vault.ports import (
+    ManagedObjectStore,
+    ObjectOwner,
+    ObjectUsage,
+    ScannerStore,
+    ScanPending,
+)
 
 ENGINE = "clamav:1.4/27512"
+
+
+def _scan(store: ManagedObjectStore) -> ScannerStore:
+    """The scan job's view of a store built with the `scanner` role."""
+    return cast("ScannerStore", store)
+
 
 pytestmark = pytest.mark.integration
 
@@ -83,13 +95,13 @@ async def test_put_lands_in_quarantine_once_and_reads_back(
     api_engine: AsyncEngine, migrated_engine: Engine, seaweed: dict[str, str], client: S3Client
 ) -> None:
     org_id = uuid.uuid4()
-    store = create_s3_object_store(api_engine, org_id, **seaweed)
+    store = create_s3_object_store(api_engine, org_id, roles=("scanner",), **seaweed)
     data = b"Tariff order 2026-27, clause 6.3: readings every 30 days.\n" * 50
     first = await store.put(data, mime="text/plain", privacy_class="ORG")
     again = await store.put(data, mime="text/plain", privacy_class="ORG")
     assert first == again  # the same bytes in one org are one row
     assert count_rows(migrated_engine, org_id) == 1
-    assert await store.get_for_scan(first) == data
+    assert await _scan(store).get_for_scan(first) == data
     digest = hashlib.sha256(data).hexdigest()
     key = f"sha256/{digest[:2]}/{digest[2:4]}/{digest}"
     head = client.head_object(Bucket="ut-quarantine", Key=key)
@@ -124,14 +136,14 @@ async def test_another_org_cannot_read_it(api_engine: AsyncEngine, seaweed: dict
 async def test_damaged_bytes_are_an_error_not_an_answer(
     api_engine: AsyncEngine, seaweed: dict[str, str], client: S3Client
 ) -> None:
-    store = create_s3_object_store(api_engine, uuid.uuid4(), **seaweed)
+    store = create_s3_object_store(api_engine, uuid.uuid4(), roles=("scanner",), **seaweed)
     data = b"Supply Code amendment 3"
     object_id = await store.put(data, mime="text/plain", privacy_class="ORG")
     digest = hashlib.sha256(data).hexdigest()
     key = f"sha256/{digest[:2]}/{digest[2:4]}/{digest}"
     client.put_object(Bucket="ut-quarantine", Key=key, Body=b"Supply Code amendment 4")
     with pytest.raises(ValueError, match="sha256"):
-        await store.get_for_scan(object_id)
+        await _scan(store).get_for_scan(object_id)
 
 
 async def test_bad_input_is_refused(api_engine: AsyncEngine, seaweed: dict[str, str]) -> None:
@@ -287,7 +299,7 @@ async def test_same_file_in_two_chats_is_two_rows_with_separate_deletion(
     api_engine: AsyncEngine, worker_engine: AsyncEngine, seaweed: dict[str, str], client: S3Client
 ) -> None:
     org_id, data = uuid.uuid4(), b"Meter photo " + secrets.token_bytes(8)
-    api = create_s3_object_store(api_engine, org_id, **seaweed)
+    api = create_s3_object_store(api_engine, org_id, roles=("scanner",), **seaweed)
     chat_a = ObjectOwner("message", uuid.uuid4())
     in_a = await api.put(data, mime="image/jpeg", privacy_class="ORG", owner=chat_a)
     in_b = await api.put(
@@ -297,7 +309,7 @@ async def test_same_file_in_two_chats_is_two_rows_with_separate_deletion(
     assert await api.put(data, mime="image/jpeg", privacy_class="ORG", owner=chat_a) == in_a
     janitor = create_s3_object_store(worker_engine, org_id, **seaweed)
     assert await janitor.release(in_a) is False  # chat B still uses the bytes
-    assert await api.get_for_scan(in_b) == data
+    assert await _scan(api).get_for_scan(in_b) == data
     assert exists(client, "ut-quarantine", key_of(data))
 
 
@@ -390,15 +402,25 @@ async def test_a_pending_object_is_not_read_until_the_scan_is_clean(
     assert await api.get(object_id) == data
 
 
+async def test_only_the_scanner_role_reads_unscanned_bytes(
+    api_engine: AsyncEngine, tmp_path: Path
+) -> None:
+    store = LocalObjectStore(api_engine, uuid.uuid4(), tmp_path)  # no scanner role
+    object_id = await store.put(b"waiting " + secrets.token_bytes(8), mime="text/plain",
+                                privacy_class="ORG")  # fmt: skip
+    with pytest.raises(PermissionError, match="scanner"):
+        await store.get_for_scan(object_id)
+
+
 async def test_a_wrong_size_is_refused_before_the_body_is_read(
     api_engine: AsyncEngine, seaweed: dict[str, str], client: S3Client
 ) -> None:
-    store = create_s3_object_store(api_engine, uuid.uuid4(), **seaweed)
+    store = create_s3_object_store(api_engine, uuid.uuid4(), roles=("scanner",), **seaweed)
     data = b"Supply Code amendment 5 " + secrets.token_bytes(8)
     object_id = await store.put(data, mime="text/plain", privacy_class="ORG")
     client.put_object(Bucket="ut-quarantine", Key=key_of(data), Body=data + b" and more")
     with pytest.raises(ValueError, match="size"):
-        await store.get_for_scan(object_id)
+        await _scan(store).get_for_scan(object_id)
 
 
 async def test_concurrent_puts_of_one_file_make_one_row(
@@ -417,7 +439,7 @@ async def test_retention_sweep_releases_only_expired_unheld_objects(
     api_engine: AsyncEngine, worker_engine: AsyncEngine, seaweed: dict[str, str], client: S3Client
 ) -> None:
     org_id, now = uuid.uuid4(), datetime.now(UTC)
-    api = create_s3_object_store(api_engine, org_id, **seaweed)
+    api = create_s3_object_store(api_engine, org_id, roles=("scanner",), **seaweed)
     admin = create_s3_object_store(api_engine, org_id, roles=("security_admin",), **seaweed)
     janitor = create_s3_object_store(worker_engine, org_id, **seaweed)
     files = {name: b"%s %s" % (name.encode(), secrets.token_hex(4).encode())
@@ -432,7 +454,7 @@ async def test_retention_sweep_releases_only_expired_unheld_objects(
     with pytest.raises(LookupError):
         await api.get(ids["expired"])
     for kept in ("held", "future", "forever"):
-        assert await api.get_for_scan(ids[kept]) == files[kept]
+        assert await _scan(api).get_for_scan(ids[kept]) == files[kept]
     assert await janitor.release_expired(now) == 0
     with pytest.raises(ValueError, match="limit"):
         await janitor.release_expired(now, limit=0)
@@ -453,7 +475,7 @@ async def test_the_scan_job_judges_only_its_own_orgs_uploads(
     )
     scanner = create_s3_object_store(worker_engine, org_id, roles=("scanner",), **seaweed)
     assert {p.id for p in await scanner.pending()} == {ok, bad}
-    assert await scan_uploads(scanner, FakeVirusScanner()) == (1, 1)
+    assert await scan_uploads(_scan(scanner), FakeVirusScanner()) == (1, 1)
     assert exists(client, "ut-documents", key_of(ok_data))
     assert exists(client, "ut-quarantine", key_of(bad_data))
     assert await api.download_link(bad) is None

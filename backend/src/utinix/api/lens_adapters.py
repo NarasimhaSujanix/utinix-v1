@@ -39,6 +39,7 @@ from utinix.cortex.errors import ModelOverloaded, ModelTimeout, ModelUnavailable
 from utinix.cortex.ports import EmbedderPort
 from utinix.lens.api import (
     MAX_ATTEMPTS,
+    SCAN_PENDING,
     AuditEntry,
     ClaimLost,
     DocumentMeta,
@@ -50,6 +51,7 @@ from utinix.lens.api import (
     IngestionError,
     IngestionJob,
     JobState,
+    ObjectNotReady,
     StoredChunk,
     default_registry,
     document_family,
@@ -67,6 +69,7 @@ from utinix.vault.ports import (
     NewChunk,
     NewIngestionJob,
     ObjectStore,
+    ScanPending,
     validate_new_chunks,
     validate_window,
 )
@@ -83,6 +86,10 @@ _REASONS: Final = frozenset(r.value for r in FailureReason)
 # A quarter of Vault's total, so a root and a leaf always fit together whatever their length.
 _SEGMENT_MAX: Final = MAX_BREADCRUMB_CHARS // 4
 _CLIPPED: Final = "\u2026"
+# Waiting for a virus scan: look again after this, and give up (a typed `scan_timeout`
+# failure that counts as an attempt) once the job is older than the limit.
+SCAN_RECHECK: Final = timedelta(seconds=30)
+SCAN_WAIT_LIMIT: Final = timedelta(minutes=30)
 
 
 class UnknownCollection(LookupError):
@@ -380,6 +387,24 @@ class VaultJobStore:
                 document_id=document_id,
                 version_id=version,
             )
+        elif (
+            job.state is JobState.FAILED
+            and failure is not None
+            and failure.detail_code == SCAN_PENDING
+        ):
+            # Waiting for the virus scan is not a failed attempt: back in the queue after a
+            # delay, until the wait limit makes it a typed `scan_timeout` failure.
+            held = (
+                await self._queue.defer(
+                    job_id,
+                    self._worker,
+                    delay=SCAN_RECHECK,
+                    wait_limit=SCAN_WAIT_LIMIT,
+                    error_code=failure.reason.value,
+                    detail=SCAN_PENDING,
+                )
+                is not None
+            )
         elif job.state is JobState.FAILED and failure is not None:
             held = (
                 await self._queue.fail(
@@ -563,6 +588,8 @@ class VaultObjects:
     async def fetch(self, object_ref: str) -> bytes:
         try:
             return await self.store.get(UUID(object_ref))
+        except ScanPending as error:  # a ConnectionError, so it must come before any retry
+            raise ObjectNotReady from error
         except PermissionError as error:
             raise IngestionError(FailureReason.CORRUPT, "object_blocked") from error
         except LookupError as error:

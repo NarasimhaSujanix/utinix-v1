@@ -107,6 +107,7 @@ from utinix.lens.internal.quality import check_text_layer
 from utinix.lens.internal.registry import ExtractorRegistry
 from utinix.lens.ports import (
     MAX_ATTEMPTS,
+    SCAN_PENDING,
     AuditEntry,
     AuditPort,
     ChunkStorePort,
@@ -119,6 +120,7 @@ from utinix.lens.ports import (
     JobStorePort,
     MaskPort,
     NamedExtractor,
+    ObjectNotReady,
     ObjectStorePort,
     StoredChunk,
 )
@@ -497,6 +499,17 @@ async def ingest_object(deps: IngestionDeps, job: IngestionJob) -> IngestionJob:
         return job
     except IngestionError as error:
         outcome = _Outcome(state=JobState.QUARANTINED, failure=error.as_record())
+    except ObjectNotReady:
+        # The virus scan has not finished: wait, and do not count it against the job. The
+        # queue's wait limit turns a scan that never finishes into a typed `scan_timeout`.
+        outcome = _Outcome(
+            state=JobState.FAILED,
+            failure=FailureRecord(
+                reason=FailureReason.DEPENDENCY_UNAVAILABLE,
+                detail_code=SCAN_PENDING,
+                retryable=True,
+            ),
+        )
     except _DependencyDown as error:
         # `>` not `>=`: a job accumulates exactly MAX_ATTEMPTS FAILED outcomes (claims increment
         # attempts to 1..MAX) and the claim that pushes attempts past MAX is the one quarantined.

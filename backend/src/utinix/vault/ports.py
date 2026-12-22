@@ -524,6 +524,23 @@ class IngestionQueue(Protocol):
         """Retry later with backoff (`queued`) or give up (`failed`). None: not this worker's."""
         ...
 
+    async def defer(  # noqa: PLR0913 - one job, who holds it, when and for how long
+        self,
+        job_id: UUID,
+        worker: str,
+        *,
+        delay: timedelta,
+        wait_limit: timedelta,
+        error_code: str,
+        detail: str,
+    ) -> IngestionStatus | None:
+        """Put a held job back in the queue after `delay` WITHOUT counting this claim as an
+        attempt: it waits for something that is not a failure (a virus scan). A job older than
+        `wait_limit` is failed instead, with `detail` replaced by `scan_timeout`, and that
+        failure counts as an attempt, so a scan that never finishes ends in quarantine.
+        None: not this worker's."""
+        ...
+
     async def quarantine(
         self, job_id: UUID, worker: str, *, error_code: str, detail: str | None
     ) -> bool: ...
@@ -589,6 +606,9 @@ class ObjectStore(Protocol):
         unknown, `PermissionError` when the scanner blocked it (never ingest or serve those),
         `ScanPending` (a `ConnectionError`, so retryable) while the scan has no verdict yet."""
         ...
+
+
+SCAN_TIMEOUT = "scan_timeout"  # the detail of a job whose object stayed unscanned too long
 
 
 class ScanPending(ConnectionError):
@@ -660,11 +680,6 @@ class ObjectLifecycle(Protocol):
         returns less than `limit` (the retention job, `utinix_worker`)."""
         ...
 
-    async def get_for_scan(self, object_id: UUID) -> bytes:
-        """The bytes of an object still waiting for its verdict: for the scan job only. Same
-        checks as `ObjectStore.get`, but a pending object is readable (that is the point)."""
-        ...
-
     async def pending(self, limit: int = 50) -> list[PendingObject]:
         """Uploads still waiting for a verdict, oldest first (the scan job, `scanner`)."""
         ...
@@ -674,6 +689,19 @@ class ObjectLifecycle(Protocol):
     async def download_link(self, object_id: UUID, seconds: int = LINK_SECONDS_MAX) -> str | None:
         """A short-lived link for clean `PUB` or `ORG` objects only. `None`: stream it instead
         (personal, consumer or restricted data, not yet clean, or a store without links)."""
+        ...
+
+
+class ScannerStore(ObjectLifecycle, Protocol):
+    """What the scan job holds, and nothing else does: it may read an object that has no
+    verdict yet. Built only by `create_scanner_store_from_env` (the `scanner` role); `ObjectStore`
+    and `ManagedObjectStore`, which Lens and the API receive, have no way to reach unscanned
+    bytes."""
+
+    async def get_for_scan(self, object_id: UUID) -> bytes:
+        """The bytes of an object still waiting for its verdict. Same checks as
+        `ObjectStore.get` (size, sha256, blocked), but a pending object is readable.
+        `PermissionError` without the `scanner` role."""
         ...
 
 

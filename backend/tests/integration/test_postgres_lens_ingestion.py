@@ -49,6 +49,10 @@ def org(migrated_engine: Engine) -> tuple[uuid.UUID, uuid.UUID]:
     return org_id, collection
 
 
+def _scanner(engine: AsyncEngine, org_id: uuid.UUID, root: Path) -> LocalObjectStore:
+    return LocalObjectStore(engine, org_id, root, roles=("scanner",))
+
+
 async def clean(
     worker_engine: AsyncEngine, org_id: uuid.UUID, tmp_path: Path, object_id: uuid.UUID
 ) -> None:
@@ -120,9 +124,7 @@ async def test_queue_claim_complete_and_replay(
         document,
         version,
     )
-    assert (
-        await LocalObjectStore(api_engine, org_id, tmp_path).get_for_scan(object_id) == b"# Rules\n"
-    )
+    assert await _scanner(api_engine, org_id, tmp_path).get_for_scan(object_id) == b"# Rules\n"
 
 
 async def test_retryable_failures_then_quarantine(
@@ -154,6 +156,55 @@ async def test_retryable_failures_then_quarantine(
     assert [(j.id, j.status, j.failure_detail, j.failure_retryable) for j in held] == [
         (job.id, "quarantined", "bad_zip", False)
     ]
+
+
+async def test_defer_waits_without_an_attempt_and_times_out_as_scan_timeout(
+    api_engine: AsyncEngine,
+    worker_engine: AsyncEngine,
+    migrated_engine: Engine,
+    org: tuple[uuid.UUID, uuid.UUID],
+    tmp_path: Path,
+) -> None:
+    org_id, collection = org
+    object_id = await create_object_store(api_engine, org_id, tmp_path).put(
+        b"scanning", mime="text/plain", privacy_class="ORG"
+    )
+    job = await create_ingestion_queue(api_engine, org_id, OWNER).create(
+        new_job(collection, object_id, "key-defer")
+    )
+    worker = create_ingestion_queue(worker_engine, org_id)
+    wait = {"delay": timedelta(seconds=30), "wait_limit": timedelta(minutes=30)}
+    code = "dependency_unavailable"
+
+    claimed = await worker.claim("w1")
+    assert claimed is not None
+    assert claimed.attempts == 1
+    assert await worker.defer(job.id, "w1", error_code=code, detail="scan_pending", **wait)
+    waiting = await worker.get(job.id)
+    assert waiting is not None
+    assert (waiting.status, waiting.attempts, waiting.failure_detail) == (
+        "queued",
+        0,
+        "scan_pending",
+    )
+    assert await worker.claim("w1") is None  # the delay has not passed
+    assert await worker.defer(job.id, "w2", error_code=code, detail="x", **wait) is None  # not ours
+
+    with migrated_engine.begin() as conn:  # the job is old, and the delay is over
+        conn.execute(
+            text(
+                "UPDATE knowledge.ingestion_job SET run_after = now(), "
+                "created_at = now() - interval '1 hour' WHERE id = :j"
+            ),
+            {"j": job.id},
+        )
+    assert await worker.claim("w1") is not None
+    assert await worker.defer(job.id, "w1", error_code=code, detail="scan_pending", **wait) == (
+        "queued"  # attempts 1 of max: the failure path counted it and retries
+    )
+    late = await worker.get(job.id)
+    assert late is not None
+    assert (late.attempts, late.failure_detail) == (1, "scan_timeout")
 
 
 async def test_another_organisation_sees_nothing(
@@ -199,7 +250,7 @@ async def test_tampered_bytes_are_refused(
     digest = hashlib.sha256(b"original").hexdigest()
     (tmp_path / f"sha256/{digest[:2]}/{digest[2:4]}/{digest}").write_bytes(b"altered!")  # same size
     with pytest.raises(ValueError, match="sha256"):
-        await LocalObjectStore(api_engine, org_id, tmp_path).get_for_scan(object_id)
+        await _scanner(api_engine, org_id, tmp_path).get_for_scan(object_id)
 
 
 async def test_object_exists_for_live_object(

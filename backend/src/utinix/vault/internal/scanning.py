@@ -22,8 +22,8 @@ from typing import Final
 
 from utinix.vault.ports import (
     CleanBucket,
-    ManagedObjectStore,
     OwnerKind,
+    ScannerStore,
     ScannerUnavailableError,
     ScanResult,
     VirusScanner,
@@ -88,7 +88,7 @@ class ClamdScanner:
 
 
 async def scan_pending(
-    store: ManagedObjectStore, scanner: VirusScanner, limit: int = 50
+    store: ScannerStore, scanner: VirusScanner, limit: int = 50
 ) -> tuple[int, int]:
     """Scan up to `limit` pending objects. Returns (clean, blocked)."""
     clean = blocked = 0

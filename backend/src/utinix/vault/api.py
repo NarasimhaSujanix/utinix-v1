@@ -10,6 +10,7 @@ import binascii
 import uuid
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import cast
 
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
@@ -45,6 +46,7 @@ from utinix.vault.ports import (
     MessageRepository,
     ObjectStore,
     RetrievalPort,
+    ScannerStore,
     SessionStore,
     ToolPolicyStore,
     VirusScanner,
@@ -142,6 +144,15 @@ def create_s3_object_store(  # noqa: PLR0913 - connection settings plus the call
     return S3ObjectStore(engine, org_id, client, roles)
 
 
+def create_scanner_store_from_env(
+    engine: AsyncEngine, org_id: uuid.UUID, env: Mapping[str, str], default_root: Path
+) -> ScannerStore:
+    """The scan job's store: `utinix_worker` with the `scanner` role. The only way to get a
+    store that may read an object before its scan verdict."""
+    store = create_object_store_from_env(engine, org_id, env, default_root, roles=("scanner",))
+    return cast("ScannerStore", store)
+
+
 def create_object_store_from_env(
     engine: AsyncEngine,
     org_id: uuid.UUID,
@@ -213,7 +224,7 @@ def create_clamd_scanner(host: str, port: int = 3310) -> VirusScanner:
 
 
 async def scan_uploads(
-    store: ManagedObjectStore, scanner: VirusScanner, limit: int = 50
+    store: ScannerStore, scanner: VirusScanner, limit: int = 50
 ) -> tuple[int, int]:
     """The scan job: verdicts for up to `limit` pending uploads; (clean, blocked). Run with a
     `utinix_worker` store built with `roles=("scanner",)`. A scanner outage raises

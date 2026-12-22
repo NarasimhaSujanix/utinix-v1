@@ -2,9 +2,10 @@
 
 `SandboxedExtractor` is an `ExtractorPort` whose `parse` runs the real extractor in
 ``python -I -m utinix_server.parser_child``: a fresh interpreter (no fork state), an allowlisted
-environment (no database URL, no keys), stderr to DEVNULL (I-1). The child's replies are
-untrusted JSON, decoded by Lens's wire codec against the parent's own seed, so the child's
-title is ignored and it may not claim an outage. Every outcome is typed:
+environment (no database URL, no keys, no model hub, a PATH without LibreOffice), stderr to
+DEVNULL (I-1). The child's replies are untrusted JSON, decoded by Lens's wire codec against
+the parent's own seed, so the child's title is ignored and it may not claim an outage. Every
+outcome is typed:
 
 - the extractor's `IngestionError` comes back as itself; any other error is ``parser_error``;
 - no reply by the deadline: the child is killed, ``parse_timeout`` (not terminal for routing);
@@ -26,6 +27,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import math
 import os
 import queue
 import re
@@ -50,16 +52,22 @@ from utinix.lens.api import (
     failure_from_wire,
 )
 from utinix.pulse import METRICS
-from utinix_server.parser_child import encode, read_frame, write_frame
+from utinix_server.parser_child import MAX_FRAME, encode, read_frame, write_frame
 
 CHILD_MODULE: Final = "utinix_server.parser_child"
 _ENV_ALLOWLIST: Final = frozenset(
     {
-        *("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT"),
+        *("HOME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT"),
         *("UTINIX_DOCLING_ARTIFACTS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"),
         *("OPENBLAS_NUM_THREADS", "TORCH_NUM_THREADS"),
     }
 )
+# Set, never inherited: nothing in the child may download a model at runtime.
+_OFFLINE: Final = {"HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"}
+# The child's PATH: only this interpreter's folder. Docling's DOCX backend runs LibreOffice
+# (`soffice`) when it finds one on PATH, and that process would escape the memory cap and the
+# kill. The child is started by absolute path, so it needs nothing else from PATH.
+_CHILD_PATH: Final = str(Path(sys.executable).parent)
 # A sandbox failure that kills its child, and the restart cause it is counted under.
 _RESTART_CAUSES: Final = {
     "parse_timeout": "timeout",
@@ -89,6 +97,22 @@ class SandboxLimits:
     poll_seconds: float = 0.25
     init_seconds: float = 30.0
 
+    def __post_init__(self) -> None:
+        """Refuse limits that would disable the sandbox: raised when the worker starts."""
+        seconds = (
+            *(self.base_seconds, self.cap_seconds, self.unpaged_seconds),
+            *(self.poll_seconds, self.init_seconds),
+        )
+        if not all(math.isfinite(s) and s > 0 for s in seconds):
+            raise ValueError("sandbox limits: every timeout must be finite and positive")
+        if not (math.isfinite(self.per_page_seconds) and self.per_page_seconds >= 0):
+            raise ValueError("sandbox limits: per_page_seconds must be finite and not negative")
+        if self.pool_size < 1 or self.recycle_after < 1:
+            raise ValueError("sandbox limits: pool_size and recycle_after must be at least 1")
+        frames = (self.payload_bytes, self.reply_bytes)
+        if self.memory_bytes < 1 or not all(1 <= size <= MAX_FRAME for size in frames):
+            raise ValueError("sandbox limits: byte caps must be positive and fit one frame")
+
 
 def deadline_seconds(pages: int | None, limits: SandboxLimits) -> float:
     """How long a parse of `pages` pages may run; ``unpaged_seconds`` when the count is unknown."""
@@ -114,10 +138,9 @@ class _MemoryCapError(Exception):
 
 
 def child_environment(parent: Mapping[str, str]) -> dict[str, str]:
-    """Only what a parser needs; never a secret. The child never reaches a model hub."""
+    """Only what a parser needs; never a secret, a model hub or LibreOffice."""
     env = {key: value for key, value in parent.items() if key in _ENV_ALLOWLIST}
-    env["HF_HUB_OFFLINE"] = "1"
-    return env
+    return env | _OFFLINE | {"PATH": _CHILD_PATH}
 
 
 def _failed(detail: str) -> IngestionError:

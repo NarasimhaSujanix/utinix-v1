@@ -11,12 +11,14 @@ the parent sets the parse's deadline.
 
 from __future__ import annotations
 
+import ctypes
 import importlib
 import json
 import logging
 import os
+import signal
 import sys
-from typing import IO, cast
+from typing import IO, Final, cast
 
 from utinix.lens.api import (
     DocumentMeta,
@@ -28,7 +30,11 @@ from utinix.lens.api import (
     failure_to_wire,
 )
 
-_NO_LIMIT = 2**32 - 1
+MAX_FRAME: Final = 2**32 - 1  # a frame's length is four bytes
+_PR_SET_PDEATHSIG: Final = 1
+# Docling logs only a content hash and its constant stream name, but even routine INFO stays
+# here. Logging is off in the child as a whole; these levels hold should that ever change.
+_QUIET_LOGGERS: Final = ("docling", "docling_core", "docling_parse", "docling_ibm_models")
 _PARSER_ERROR = IngestionError(FailureReason.EXTRACTION_FAILED, "parser_error")
 
 
@@ -57,6 +63,29 @@ def read_frame(stream: IO[bytes], limit: int) -> bytes | None:
     return body
 
 
+def _die_with_parent() -> None:
+    """Linux: the kernel SIGKILLs this child when the parent thread that started it ends.
+
+    So a worker that dies hard (SIGKILL, the OOM killer) leaves no parser running. The worker
+    starts children from its executor threads, which live as long as it does; were one to end,
+    its child dies and the next parse replaces it as crashed. A worker that died before this
+    call cannot strand the child either: its stdin reaches end of stream and the child leaves.
+    Other OSes (the Windows dev machine) have no such call; there end of stream is the only
+    signal, noticed between parses.
+    """
+    if sys.platform != "linux":
+        return
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.prctl(_PR_SET_PDEATHSIG, signal.SIGKILL) != 0:
+        raise OSError(ctypes.get_errno(), "prctl")
+
+
+def _quiet_logging() -> None:
+    logging.disable(logging.CRITICAL)
+    for name in _QUIET_LOGGERS:
+        logging.getLogger(name).setLevel(logging.WARNING)
+
+
 def _load(hello: bytes) -> ExtractorPort:
     spec = json.loads(hello)
     sys.path[:0] = spec["sys_path"]
@@ -66,8 +95,8 @@ def _load(hello: bytes) -> ExtractorPort:
 
 
 def _serve(extractor: ExtractorPort, requests: IO[bytes], replies: IO[bytes]) -> None:
-    while (request := read_frame(requests, _NO_LIMIT)) is not None:
-        payload = read_frame(requests, _NO_LIMIT)
+    while (request := read_frame(requests, MAX_FRAME)) is not None:
+        payload = read_frame(requests, MAX_FRAME)
         if payload is None:
             return
         meta = DocumentMeta(title="", media_type=str(json.loads(request)["media_type"]))
@@ -87,10 +116,11 @@ def _serve(extractor: ExtractorPort, requests: IO[bytes], replies: IO[bytes]) ->
 def main() -> None:
     replies = os.fdopen(os.dup(1), "wb")
     os.dup2(2, 1)
-    logging.disable(logging.CRITICAL)
+    _quiet_logging()
     requests = sys.stdin.buffer
     try:
-        extractor = _load(read_frame(requests, _NO_LIMIT) or b"{}")
+        _die_with_parent()
+        extractor = _load(read_frame(requests, MAX_FRAME) or b"{}")
     except Exception:  # noqa: BLE001 - reported to the parent as init_failed, which it raises
         write_frame(replies, encode({"type": "init_failed"}))
         return

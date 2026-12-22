@@ -3,12 +3,16 @@
 It runs inside the sandbox's child process. Each payload picks one behaviour (a result, a typed
 failure, a plain error, a hang, a crash, an invalid result, stdout noise, a memory blow-up, a
 forked grandchild, a parse that waits for the test's socket) that the parent must turn into a
-typed outcome. Hangs block on a pipe nothing writes to, never on a sleep.
+typed outcome, or reports what the child sees (its environment, PATH, logging, death signal).
+Hangs block on a pipe nothing writes to, never on a sleep.
 """
 
 from __future__ import annotations
 
+import ctypes
+import logging
 import os
+import shutil
 import socket
 import sys
 from dataclasses import replace
@@ -23,6 +27,7 @@ from utinix.lens.api import (
 )
 
 _PLANTED = "UTINIX_WORKER_DATABASE_URL"
+_PR_GET_PDEATHSIG = 2
 
 
 def _block() -> str:
@@ -36,6 +41,8 @@ class ProbeExtractor:
         return frozenset({"text/plain"})
 
     def count_pages(self, payload: bytes, meta: DocumentMeta) -> int | None:
+        if payload == b"badcount":  # a corrupt file found while counting, before `parse`
+            raise IngestionError(FailureReason.CORRUPT, "pdf_open_failed")
         return 3 if payload.startswith(b"slow:") else None
 
     def parse(self, payload: bytes, meta: DocumentMeta) -> ParsedDocument:  # noqa: PLR0912 - one branch per probe behaviour
@@ -64,7 +71,19 @@ class ProbeExtractor:
                 text = "noisy"
             case b"env":
                 seen = "present" if _PLANTED in os.environ else "absent"
-                text = f"{seen} {os.environ.get('HF_HUB_OFFLINE', '')}"
+                offline = (
+                    os.environ.get(name, "") for name in ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE")
+                )
+                text = " ".join((seen, *offline))
+            case b"which":
+                text = f"{shutil.which('soffice')} {shutil.which('libreoffice')}"
+            case b"logging":
+                docling = logging.getLogger("docling")
+                text = f"{docling.level} {docling.isEnabledFor(logging.WARNING)}"
+            case b"pdeathsig":
+                signum = ctypes.c_int()
+                ctypes.CDLL(None).prctl(_PR_GET_PDEATHSIG, ctypes.byref(signum))
+                text = str(signum.value)
             case b"pid":
                 text = str(os.getpid())
             case _ if payload.startswith(b"slow:"):  # waits until the test writes to its socket

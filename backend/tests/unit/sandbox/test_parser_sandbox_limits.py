@@ -17,7 +17,24 @@ from pathlib import Path
 
 import pytest
 
-from utinix.lens.api import DocumentMeta, FailureReason, IngestionError
+from utinix.lens.api import (
+    DocumentMeta,
+    ExtractorRegistry,
+    FailureReason,
+    IngestionDeps,
+    IngestionError,
+    IngestionJob,
+    JobState,
+    ingest_object,
+)
+from utinix.lens.fakes import (
+    FakeAudit,
+    FakeChunkStore,
+    FakeEmbedder,
+    FakeJobStore,
+    FakeMask,
+    FakeObjectStore,
+)
 from utinix.pulse import METRICS
 from utinix_server import parser_sandbox
 from utinix_server.parser_sandbox import (
@@ -154,6 +171,38 @@ def test_memory_cap_counts_restart(boxes: Boxes, monkeypatch: pytest.MonkeyPatch
     before = _restarts("memory_cap")
     assert _failure(box, b"block") == (FailureReason.TOO_LARGE, "parse_memory_cap")
     assert _restarts("memory_cap") == before + 1
+
+
+async def test_memory_cap_quarantines_the_document_as_too_large(
+    boxes: Boxes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Downstream, the cap is a typed, terminal Lens failure like every other sandbox outcome."""
+
+    def huge(_pid: int) -> int:
+        return 10**12
+
+    monkeypatch.setattr(parser_sandbox, "rss_bytes", huge)
+    chunks = FakeChunkStore()
+    deps = IngestionDeps(
+        objects=FakeObjectStore({"o1": b"block"}),
+        mask=FakeMask(),
+        embedder=FakeEmbedder(),
+        chunks=chunks,
+        jobs=FakeJobStore(),
+        audit=FakeAudit(),
+        registry=ExtractorRegistry((boxes(memory_bytes=1, poll_seconds=0.05),)),
+    )
+    job = IngestionJob(job_id="j1", collection_id="c1", object_ref="o1", filename="a.txt")
+    await deps.jobs.create(job, idempotency_key="k-cap")
+    result = await ingest_object(deps, job)
+    assert result.state is JobState.QUARANTINED
+    assert result.failure is not None
+    assert (result.failure.reason, result.failure.detail_code, result.failure.retryable) == (
+        FailureReason.TOO_LARGE,
+        "parse_memory_cap",
+        False,
+    )
+    assert chunks.writes == []
 
 
 @pytest.mark.parametrize(("payload", "cause"), [(b"crash", "crashed"), (b"invalid", "bad_reply")])

@@ -7,9 +7,15 @@ extractor, so these run on Windows and Linux alike. Hangs block on a pipe, never
 from __future__ import annotations
 
 import io
+import math
+import os
+import shutil
 import subprocess
+import sys
 import time
 from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -25,6 +31,7 @@ from utinix_server import parser_sandbox
 from utinix_server.parser_child import read_frame
 from utinix_server.parser_sandbox import (
     SandboxedExtractor,
+    SandboxLimits,
     child_environment,
     decode_reply,
 )
@@ -62,6 +69,7 @@ def test_echo_round_trips(sandbox: SandboxedExtractor) -> None:
     [
         (b"typed", (FailureReason.ENCRYPTED, "pdf_encrypted")),
         (b"plain", (FAILED, "parser_error")),
+        (b"badcount", (FailureReason.CORRUPT, "pdf_open_failed")),  # raised by count_pages
     ],
 )
 def test_child_failures_keep_the_child(
@@ -107,16 +115,62 @@ def test_child_cannot_see_planted_secret(
 ) -> None:
     monkeypatch.setenv("UTINIX_WORKER_DATABASE_URL", "postgresql://planted")
     monkeypatch.setenv("HF_HUB_OFFLINE", "0")
-    assert _text(sandbox, b"env") == "absent 1"
+    monkeypatch.setenv("TRANSFORMERS_OFFLINE", "0")
+    assert _text(sandbox, b"env") == "absent 1 1"
 
 
 def test_child_environment_is_allowlisted() -> None:
-    parent = {"PATH": "/bin", "OMP_NUM_THREADS": "2", "HF_HUB_OFFLINE": "0", "AWS_SECRET": "s"}
+    parent = {"PATH": "/usr/bin", "OMP_NUM_THREADS": "2", "HF_HUB_OFFLINE": "0", "AWS_SECRET": "s"}
     assert child_environment(parent) == {
-        "PATH": "/bin",
+        "PATH": str(Path(sys.executable).parent),  # only the interpreter's own folder
         "OMP_NUM_THREADS": "2",
         "HF_HUB_OFFLINE": "1",
+        "TRANSFORMERS_OFFLINE": "1",
     }
+
+
+def test_child_cannot_find_libreoffice(
+    sandbox: SandboxedExtractor, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Docling's DOCX backend runs `soffice` when it finds one: outside the memory cap."""
+    for name in ("soffice", "libreoffice"):
+        tool = tmp_path / (name + (".bat" if sys.platform == "win32" else ""))
+        tool.write_text("")
+        tool.chmod(0o755)
+        assert shutil.which(name, path=str(tmp_path)) is not None
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    assert _text(sandbox, b"which") == "None None"
+
+
+def test_child_quiets_docling_logging(sandbox: SandboxedExtractor) -> None:
+    assert _text(sandbox, b"logging") == "30 False"  # WARNING, and logging is off besides
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="PR_SET_PDEATHSIG is Linux only")
+def test_child_is_killed_when_its_parent_dies(sandbox: SandboxedExtractor) -> None:
+    assert _text(sandbox, b"pdeathsig") == "9"  # SIGKILL
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"pool_size": 0},
+        {"recycle_after": 0},
+        {"base_seconds": 0.0},
+        {"cap_seconds": -1.0},
+        {"unpaged_seconds": math.inf},
+        {"poll_seconds": math.nan},
+        {"init_seconds": 0.0},
+        {"per_page_seconds": -1.0},
+        {"memory_bytes": 0},
+        {"payload_bytes": 0},
+        {"payload_bytes": 2**32},
+        {"reply_bytes": 2**32},
+    ],
+)
+def test_invalid_limits_are_refused(bad: dict[str, Any]) -> None:
+    with pytest.raises(ValueError, match="sandbox limits"):
+        SandboxLimits(**bad)
 
 
 def test_oversized_payload_refused_before_send(popens: list[subprocess.Popen[bytes]]) -> None:

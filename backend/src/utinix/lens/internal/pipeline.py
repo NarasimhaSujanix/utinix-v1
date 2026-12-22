@@ -66,9 +66,10 @@ own deadline, and the worker refuses to start unless that worst case ends well i
 deadline, so a slow document fails as `parse_timeout` and never strands a parse past its job.
 An in-process parser (text, tabular) has no such stop.
 
-The store call publishes and completes the job in one transaction, so a deadline that cancels
-it leaves either both or neither, and a claim lost during the write surfaces as `ClaimLost`
-with nothing published.
+The store call publishes and completes the job in one transaction, so in the database the
+version and the job's completion exist together or not at all, and a claim lost during the
+write surfaces as `ClaimLost` with nothing published. The audit row is separate: a cancel or
+crash after the commit can leave a completed job with no audit row.
 
 The page quality check (`quality.check_text_layer`) runs on whichever extractor's output won,
 which is what closes the fallback gap: a part-scanned PDF that only a fallback parser could

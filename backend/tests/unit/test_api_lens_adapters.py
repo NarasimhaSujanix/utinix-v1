@@ -7,7 +7,7 @@ import json
 import re
 import uuid
 from collections.abc import Sequence
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Literal
@@ -21,6 +21,7 @@ from utinix.api.lens_adapters import (
     CortexDocumentEmbedder,
     Publications,
     ShieldMask,
+    UnclaimedWrite,
     UnknownCollection,
     UnknownObject,
     VaultChunkStore,
@@ -50,6 +51,7 @@ from utinix.lens.api import (
     JobState,
     Span,
     StoredChunk,
+    document_family,
     run_pending_job,
 )
 from utinix.vault.fakes import (
@@ -65,6 +67,8 @@ from utinix.vault.ports import (
     ClaimLostError,
     CollectionRef,
     IngestionJobRow,
+    JobCompletion,
+    NewChunk,
     RetrievalScope,
 )
 
@@ -97,13 +101,42 @@ class _CountingQueue(FakeIngestionQueue):
         )
 
 
+@dataclass
+class _SpyChunks(FakeChunkRepository):
+    """Records the `complete` each publish was given, so a test can see who finished the job."""
+
+    completes: list[JobCompletion | None] = field(default_factory=lambda: [])
+
+    async def publish_version(  # noqa: PLR0913 - mirrors the port
+        self,
+        org_id: uuid.UUID,
+        document_id: uuid.UUID,
+        chunks: Sequence[NewChunk],
+        effective_from: datetime,
+        *,
+        sha256: str | None = None,
+        effective_to: datetime | None = None,
+        complete: JobCompletion | None = None,
+    ) -> uuid.UUID:
+        self.completes.append(complete)
+        return await super().publish_version(
+            org_id,
+            document_id,
+            chunks,
+            effective_from,
+            sha256=sha256,
+            effective_to=effective_to,
+            complete=complete,
+        )
+
+
 class World:
     """Fakes for every Vault and Cortex port, wired as the worker wires the real ones."""
 
     def __init__(self, tmp: Path, embedder: object | None = None) -> None:
         self.retrieval = FakeRetrieval()
         self.queue = _CountingQueue()
-        self.chunks = FakeChunkRepository(self.retrieval, queue=self.queue)
+        self.chunks = _SpyChunks(self.retrieval, queue=self.queue)
         self.intake = FakeKnowledgeIntake(self.chunks, ORG, collections={SAFETY.id: SAFETY})
         self.objects = FakeObjectStore()
         self.manifest = tmp / "sources.json"
@@ -459,12 +492,10 @@ class _BackdatedChunks(FakeChunkRepository):
 
 async def test_backdated_version_is_typed(tmp_path: Path) -> None:
     world = World(tmp_path)
+    pubs = Publications()
+    pubs.claim(str(SAFETY.id), "fam", uuid.uuid4())
     store = VaultChunkStore(
-        _BackdatedChunks(world.retrieval),
-        world.intake,
-        ORG,
-        publications=Publications(),
-        worker="w1",
+        _BackdatedChunks(world.retrieval), world.intake, ORG, publications=pubs, worker="w1"
     )
     chunk = StoredChunk(
         ordinal=0,
@@ -833,14 +864,18 @@ async def test_a_one_day_window_is_accepted(tmp_path: Path) -> None:
 
 
 async def test_update_does_not_complete_twice(world: World) -> None:
-    """The publish finished the job in its transaction; `update` must not finish it again."""
+    """The publish finishes the job inside `publish_version`; `update` adds no completion."""
     await world.submit(doc_family_id="pole-rules")
     done = await run_pending_job(world.deps)
     assert done is not None
     assert done.state is JobState.SUCCEEDED
-    assert world.queue.completions == 1  # the publish's, none from update
-    row = world.queue.jobs[uuid.UUID(done.job_id)]
-    assert (row.status, row.document_id, row.document_version_id) != ("done", None, None)
+    job_id = uuid.UUID(done.job_id)
+    assert world.chunks.completes == [JobCompletion(job_id, "w1", done.chunk_count)]
+    assert world.queue.completions - len(world.chunks.completes) == 0  # none from update
+    row = world.queue.jobs[job_id]
+    published = {c.document_version_id for c in world.retrieval.chunks}
+    assert (row.status, row.document_version_id) == ("done", next(iter(published)))
+    assert row.document_id is not None
 
 
 async def test_dedup_success_still_completes(world: World) -> None:
@@ -850,7 +885,8 @@ async def test_dedup_success_still_completes(world: World) -> None:
     second = await run_pending_job(world.deps)  # same content: nothing is written
     assert second is not None
     assert second.state is JobState.SUCCEEDED
-    assert world.queue.completions == 2  # one per job, the second by `update`
+    assert len(world.chunks.completes) == 1  # only the first job published
+    assert world.queue.completions == 2  # the second was finished by `update`
     assert world.queue.jobs[uuid.UUID(second.job_id)].status == "done"
 
 
@@ -861,8 +897,10 @@ class _LostChunks(FakeChunkRepository):
 
 async def test_chunk_store_maps_claim_lost(tmp_path: Path) -> None:
     world = World(tmp_path)
+    pubs = Publications()
+    pubs.claim(str(SAFETY.id), "fam", uuid.uuid4())
     store = VaultChunkStore(
-        _LostChunks(world.retrieval), world.intake, ORG, publications=Publications(), worker="w1"
+        _LostChunks(world.retrieval), world.intake, ORG, publications=pubs, worker="w1"
     )
     chunk = StoredChunk(
         ordinal=0,
@@ -889,3 +927,61 @@ async def test_a_lost_beat_removes_its_own_entry(monkeypatch: pytest.MonkeyPatch
     async with asyncio.timeout(5):
         await task
     assert job.job_id not in store._beats  # pyright: ignore[reportPrivateUsage] - removed itself
+
+
+async def test_write_without_a_claim_fails_loudly_and_publishes_nothing(tmp_path: Path) -> None:
+    world = World(tmp_path)
+    store = VaultChunkStore(
+        world.chunks, world.intake, ORG, publications=Publications(), worker="w1"
+    )
+    with pytest.raises(UnclaimedWrite):
+        await store.write(
+            collection_id=str(SAFETY.id),
+            doc_family_id="fam",
+            meta=DocumentMeta(title="t", media_type="text/plain"),
+            chunks=[_stored_chunk()],
+            content_sha256="a" * 64,
+        )
+    assert world.chunks.completes == []
+    assert world.retrieval.chunks == []
+
+
+def _stored_chunk() -> StoredChunk:
+    return StoredChunk(
+        ordinal=0,
+        text="Rule 2.",
+        breadcrumb=(),
+        page=None,
+        span=Span(0, 7),
+        embedding=Embedding(dense=(0.1,) * 1024, sparse={}),
+    )
+
+
+async def test_a_completed_publish_ends_the_beat_without_a_loss(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    queue = _FlakyQueue(answer=False)  # the finished job no longer answers a heartbeat
+    store, job = await _claimed(monkeypatch, queue)
+    beat = store._beats[job.job_id]  # pyright: ignore[reportPrivateUsage] - the task to await
+    store._publications.record(  # pyright: ignore[reportPrivateUsage] - the publish just committed
+        job.collection_id, document_family(job), uuid.uuid4(), uuid.uuid4(), completed=True
+    )
+    caplog.set_level("WARNING")
+    async with asyncio.timeout(5):
+        await beat
+    assert job.job_id not in store._lost  # pyright: ignore[reportPrivateUsage] - no loss recorded
+    assert "lens.job.claim_lost" not in caplog.text
+    assert await store.still_held(job) is True
+
+
+async def test_a_lost_claim_leaves_no_publication_claim_behind(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    queue = _FlakyQueue(answer=False)
+    store, job = await _claimed(monkeypatch, queue)
+    async with asyncio.timeout(5):
+        await queue.second_call.wait()
+    key = (job.collection_id, document_family(job))
+    assert store._publications.claimed(*key) is not None  # pyright: ignore[reportPrivateUsage] - held until the loss is seen
+    assert await store.still_held(job) is False
+    assert store._publications.claimed(*key) is None  # pyright: ignore[reportPrivateUsage] - released

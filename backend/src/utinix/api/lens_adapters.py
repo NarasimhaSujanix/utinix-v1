@@ -195,6 +195,15 @@ class Publications:
     def claimed(self, collection_id: str, family: str) -> UUID | None:
         return self._claimed.get((collection_id, family))
 
+    def release(self, collection_id: str, family: str) -> None:
+        """Forget a claim that ended without a report (the claim was lost)."""
+        self._claimed.pop((collection_id, family), None)
+
+    def completed(self, collection_id: str, family: str) -> bool:
+        """The publish already finished the job, so a gone claim is no loss."""
+        published = self._published.get((collection_id, family))
+        return published is not None and published[2]
+
     def record(
         self,
         collection_id: str,
@@ -209,6 +218,13 @@ class Publications:
     def take(self, collection_id: str, family: str) -> tuple[UUID | None, UUID | None, bool]:
         self._claimed.pop((collection_id, family), None)
         return self._published.pop((collection_id, family), (None, None, False))
+
+
+class UnclaimedWrite(RuntimeError):
+    """A chunk write for a job this worker never claimed: a wiring bug, never a document fault."""
+
+    def __init__(self) -> None:
+        super().__init__("chunk write without a claimed job")
 
 
 class VaultJobStore:
@@ -234,6 +250,7 @@ class VaultJobStore:
         self._heartbeat_seconds = heartbeat_seconds
         self._beats: dict[str, asyncio.Task[None]] = {}
         self._lost: set[str] = set()
+        self._keys: dict[str, tuple[str, str]] = {}  # job id -> (collection, family)
 
     async def create(self, job: IngestionJob, *, idempotency_key: str) -> IngestionJob:
         collection = await self._intake.collection(job.collection_id)
@@ -284,7 +301,8 @@ class VaultJobStore:
             return None
         job = to_job(row)
         self._lost.discard(job.job_id)
-        self._publications.claim(job.collection_id, document_family(job), row.id)
+        self._keys[job.job_id] = (job.collection_id, document_family(job))
+        self._publications.claim(*self._keys[job.job_id], row.id)
         self._beats[job.job_id] = asyncio.create_task(self._beat(row.id))
         return job
 
@@ -305,13 +323,22 @@ class VaultJobStore:
             failures = 0
             delay = self._heartbeat_seconds
             if not held:
+                key = str(job_id)
+                if self._beats.get(key) is asyncio.current_task():
+                    del self._beats[key]  # nothing left to stop; a re-claim starts clean
+                if self._done(key):
+                    return  # our publish finished the job: the claim ended, it was not lost
                 _log.warning("lens.job.claim_lost")
-                self._lost.add(str(job_id))
-                if self._beats.get(str(job_id)) is asyncio.current_task():
-                    del self._beats[str(job_id)]  # nothing left to stop; a re-claim starts clean
+                self._lost.add(key)
                 return
 
+    def _done(self, job_id: str) -> bool:
+        key = self._keys.get(job_id)
+        return key is not None and self._publications.completed(*key)
+
     async def still_held(self, job: IngestionJob) -> bool:
+        if self._done(job.job_id):
+            return True
         held = job.job_id not in self._lost and await self._queue.heartbeat(
             UUID(job.job_id), self._worker
         )
@@ -323,6 +350,9 @@ class VaultJobStore:
         return held
 
     async def _stop_beat(self, job_id: str) -> None:
+        key = self._keys.pop(job_id, None)
+        if key is not None:
+            self._publications.release(*key)
         task = self._beats.pop(job_id, None)
         if task is None:
             return
@@ -461,7 +491,9 @@ class VaultChunkStore:
         validate_new_chunks(new_chunks, start)
         validate_window(start, end)
         job_id = self._publications.claimed(collection_id, doc_family_id)
-        complete = None if job_id is None else JobCompletion(job_id, self._worker, len(new_chunks))
+        if job_id is None:
+            raise UnclaimedWrite  # the pipeline only writes for a job this worker claimed
+        complete = JobCompletion(job_id, self._worker, len(new_chunks))
         try:
             version = await self._chunks.publish_version(
                 self._org,
@@ -479,7 +511,7 @@ class VaultChunkStore:
             # Retrying cannot change that, so it is a typed bad document, not an outage.
             raise IngestionError(FailureReason.CORRUPT, "backdated_version") from error
         self._publications.record(
-            collection_id, doc_family_id, document_id, version, completed=complete is not None
+            collection_id, doc_family_id, document_id, version, completed=True
         )
         if self._on_published is not None:
             self._on_published(version, document_id, title)

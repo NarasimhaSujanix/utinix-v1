@@ -199,7 +199,7 @@ class FakeChunkRepository:
             raise LookupError("document not found for this org")
         if complete is not None:
             if self.queue is None:
-                raise ValueError("a completion needs the fake to be given its queue")
+                raise TypeError("a completion needs the fake to be given its queue")
             if not await self.queue.heartbeat(complete.job_id, complete.worker):
                 raise ClaimLostError("the job is no longer held by this worker")
         current = self._current.get(document_id)

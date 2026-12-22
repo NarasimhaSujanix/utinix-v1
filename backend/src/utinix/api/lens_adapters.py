@@ -268,6 +268,7 @@ class VaultJobStore:
 
     async def update(self, job: IngestionJob) -> None:
         await self._stop_beat(job.job_id)
+        self._lost.discard(job.job_id)
         job_id = UUID(job.job_id)
         failure = job.failure
         if job.state is JobState.SUCCEEDED:

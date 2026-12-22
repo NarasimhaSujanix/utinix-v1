@@ -380,3 +380,13 @@ async def test_lost_flag_short_circuits_and_a_reclaim_starts_clean(
     assert again is not None
     assert await store.still_held(again) is True
     await store.update(replace(again, state=JobState.SUCCEEDED))
+
+
+async def test_update_forgets_a_recorded_loss(monkeypatch: pytest.MonkeyPatch) -> None:
+    queue = _FlakyQueue(answer=False)
+    store, job = await _claimed(monkeypatch, queue)
+    async with asyncio.timeout(5):
+        await store._beats[job.job_id]  # pyright: ignore[reportPrivateUsage] - beat ends on a loss
+    assert job.job_id in store._lost  # pyright: ignore[reportPrivateUsage] - the loss is recorded
+    await store.update(replace(job, state=JobState.SUCCEEDED))
+    assert job.job_id not in store._lost  # pyright: ignore[reportPrivateUsage] - ended job leaves no loss

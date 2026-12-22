@@ -29,7 +29,7 @@ import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Self
+from typing import Literal, Self
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Request
@@ -38,6 +38,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from utinix.api.auth import authenticate
 from utinix.api.wiring import ChatServices
+from utinix.contracts.text import MaskedText
 from utinix.shield import api as shield
 from utinix.vault.ports import (
     AssistantReply,
@@ -362,6 +363,55 @@ async def post_chat_message(chat_id: str, request: Request) -> Response:
         media_type="text/event-stream",
         headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
     )
+
+
+class FeedbackBody(BaseModel):
+    """``#/components/schemas/Feedback`` in the chat contract (CH-25/26).
+
+    ``reasons`` is a short list of category codes; the P0 message schema stores one, so only
+    the first reason is written and the rest are dropped. The free-text ``note`` is masked by
+    Shield before it reaches Vault (I-6), and ``note`` is never logged (I-1).
+    """
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    thumb: Literal["up", "down"]
+    reasons: list[str] = Field(default_factory=list, max_length=8)
+    note: str | None = Field(default=None, max_length=2000)
+
+
+@router.post("/api/v1/messages/{mid}:feedback", operation_id="submitFeedback")
+async def submit_feedback(mid: str, request: Request) -> Response:
+    """Thumbs-up/down on an assistant message (CH-25/26, #134).
+
+    The message id in the URL is resolved by Vault, scoped to the caller: a message that
+    is not in the caller's chats answers 404 (I-2). Feedback on a user turn also answers 404
+    (only an assistant reply has a rating). The optional ``note`` is masked at ingress.
+    """
+    services: ChatServices | None = getattr(request.app.state, "chat", None)
+    if services is None or services.messages is None:
+        return problem(503, "chat_unavailable", "Chat is not configured on this server")
+    principal = await authenticate(request)  # Keystone's session, or the dev principal (I-2)
+    if isinstance(principal, JSONResponse):
+        return principal
+    try:
+        message_id = UUID(mid)
+        body = FeedbackBody.model_validate_json(await request.body())
+    except (ValueError, ValidationError):
+        return problem(400, "invalid_request", "The message id or the feedback is not valid")
+
+    who = services.requester_for(principal)
+    stored = await services.messages.find(who, message_id)
+    if stored is None or stored.role != "assistant":
+        return problem(404, "message_not_found", "No such assistant message")
+
+    note: MaskedText | None = shield.mask(body.note) if body.note is not None else None
+    reason = body.reasons[0] if body.reasons else None
+    try:
+        await services.messages.rate(who, stored.ref, body.thumb, reason, note)
+    except LookupError:
+        return problem(404, "message_not_found", "No such assistant message")
+    return Response(status_code=204)
 
 
 @router.post("/api/v1/messages/{mid}:stop", operation_id="stopMessage")

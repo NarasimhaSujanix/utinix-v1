@@ -478,7 +478,11 @@ paths:
       tags: [messages]
       operationId: submitFeedback
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/Feedback' } } } }
-      responses: { "204": { description: ok } }
+      responses:
+        "204": { description: ok }
+        "400": { description: invalid message id or body }
+        "401": { description: unauthenticated }
+        "404": { description: no such assistant message }
   /api/v1/messages/{mid}/actions/{idx}:approve:
     parameters:
       - { name: mid, in: path, required: true, schema: { type: string } }

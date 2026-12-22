@@ -353,6 +353,8 @@ class MessageRepository(Protocol):
         self, who: Requester, chat_id: UUID, limit: int = 200
     ) -> list[StoredMessage]: ...
 
+    async def find(self, who: Requester, message_id: UUID) -> StoredMessage | None: ...
+
     async def rate(
         self,
         who: Requester,

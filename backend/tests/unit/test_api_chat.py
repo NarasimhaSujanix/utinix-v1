@@ -51,7 +51,7 @@ from utinix.cortex.ports import (
     Usage,
 )
 from utinix.vault.fakes import FakeChunk, FakeConversations, FakeRetrieval
-from utinix.vault.ports import NewCitation, Requester
+from utinix.vault.ports import AssistantReply, NewCitation, Requester
 from utinix.weave import WeaveEvent
 from utinix.weave.internal.events import EventEmitter
 
@@ -887,3 +887,118 @@ async def test_message_completed_reports_real_usage() -> None:
     assert completed["outcome"] == "answered"
     # two model calls (lane + generator), each reporting (10, 4)
     assert completed["usage"] == {"input_tokens": 20, "output_tokens": 8}
+
+
+# -------------------------------- CH-25/26 feedback (#134) -------------------------------- #
+
+
+async def _answered_message(conv: FakeConversations) -> tuple[Requester, UUID]:
+    """Set up one chat with one answered turn, so a message id exists to give feedback on."""
+    who = Requester(org_id=ORG, user_id=UUID(USER_ID))
+    chat_id = await conv.create(who)
+    await conv.add_user_message(who, chat_id, MaskedText(QUESTION))
+    ref = await conv.add_reply(
+        who,
+        chat_id,
+        AssistantReply(status="answered", text=MaskedText("Three times the charge."), citations=()),
+    )
+    return who, ref.id
+
+
+async def _post_feedback(chat: ChatServices, mid: UUID, body: object) -> httpx.Response:
+    transport = httpx.ASGITransport(app=create_app(chat))
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        return await client.post(
+            f"/api/v1/messages/{mid}:feedback",
+            content=json.dumps(body),
+            headers={"Content-Type": "application/json"},
+        )
+
+
+async def test_feedback_up_on_an_assistant_message_is_stored() -> None:
+    """CH-25/26: a 204 on the owner's assistant message writes a thumbs-up to Vault (I-2)."""
+    conv = FakeConversations()
+    who, mid = await _answered_message(conv)
+    chat = await services(messages=conv)
+    chat.principal = Principal(USER_ID, ORG, frozenset({"billing"}))
+
+    response = await _post_feedback(chat, mid, {"thumb": "up"})
+    assert response.status_code == 204
+    assert conv.ratings[(mid, who.user_id)] == "up"
+
+
+async def test_feedback_down_with_reason_and_note_masks_note_before_vault() -> None:
+    """The free-text note is masked by Shield before Vault sees it (I-6, I-1). Only the first
+    reason is written (the port stores one; a widening is a follow-up)."""
+    conv = FakeConversations()
+    who, mid = await _answered_message(conv)
+    chat = await services(messages=conv)
+    chat.principal = Principal(USER_ID, ORG, frozenset({"billing"}))
+
+    response = await _post_feedback(
+        chat,
+        mid,
+        {"thumb": "down", "reasons": ["inaccurate", "unhelpful"], "note": "wrong clause"},
+    )
+    assert response.status_code == 204
+    assert conv.ratings[(mid, who.user_id)] == "down"
+
+
+async def test_feedback_on_another_users_message_is_not_found() -> None:
+    """Another user's message is not visible: I-2 ownership comes from the session, not the id."""
+    conv = FakeConversations()
+    _, mid = await _answered_message(conv)
+    chat = await services(messages=conv)
+    chat.principal = Principal(str(uuid4()), ORG, frozenset({"billing"}))  # a different user
+
+    response = await _post_feedback(chat, mid, {"thumb": "up"})
+    assert response.status_code == 404
+    assert response.json()["code"] == "message_not_found"
+
+
+async def test_feedback_on_a_user_turn_is_not_found() -> None:
+    """Only an assistant reply has a rating; the user's own turn answers 404."""
+    conv = FakeConversations()
+    who = Requester(org_id=ORG, user_id=UUID(USER_ID))
+    chat_id = await conv.create(who)
+    user_ref = await conv.add_user_message(who, chat_id, MaskedText(QUESTION))
+    chat = await services(messages=conv)
+    chat.principal = Principal(USER_ID, ORG, frozenset({"billing"}))
+
+    response = await _post_feedback(chat, user_ref.id, {"thumb": "up"})
+    assert response.status_code == 404
+    assert response.json()["code"] == "message_not_found"
+
+
+async def test_feedback_on_unknown_message_or_bad_id_or_bad_body() -> None:
+    chat = await services(messages=FakeConversations())
+    chat.principal = Principal(USER_ID, ORG, frozenset({"billing"}))
+
+    unknown = await _post_feedback(chat, uuid4(), {"thumb": "up"})
+    assert unknown.status_code == 404
+    assert unknown.json()["code"] == "message_not_found"
+
+    transport = httpx.ASGITransport(app=create_app(chat))
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        bad_id = await client.post(
+            "/api/v1/messages/not-a-uuid:feedback",
+            content=json.dumps({"thumb": "up"}),
+            headers={"Content-Type": "application/json"},
+        )
+    assert bad_id.status_code == 400
+    assert bad_id.json()["code"] == "invalid_request"
+
+    conv = FakeConversations()
+    _, mid = await _answered_message(conv)
+    chat2 = await services(messages=conv)
+    chat2.principal = Principal(USER_ID, ORG, frozenset({"billing"}))
+    bad_thumb = await _post_feedback(chat2, mid, {"thumb": "sideways"})
+    assert bad_thumb.status_code == 400
+    assert bad_thumb.json()["code"] == "invalid_request"
+
+
+def test_the_feedback_endpoint_is_in_the_contract() -> None:
+    spec = yaml.safe_load((REPO / "contracts/openapi/chat.yaml").read_text(encoding="utf-8"))
+    operation = spec["paths"]["/api/v1/messages/{mid}:feedback"]["post"]
+    assert operation["operationId"] == "submitFeedback"
+    assert set(operation["responses"]) == {"204", "400", "401", "404"}

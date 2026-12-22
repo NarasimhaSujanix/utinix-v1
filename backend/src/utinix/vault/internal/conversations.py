@@ -183,6 +183,45 @@ class PostgresMessageRepository:
             for r in rows
         ]
 
+    async def find(self, who: Requester, message_id: UUID) -> StoredMessage | None:
+        """Resolve a bare message id to its `StoredMessage`, scoped to the caller.
+
+        RLS on `conversation.message` filters out rows whose chat is not owned by this user, so
+        another user's message answers `None` here without leaking whether the id exists.
+        """
+        async with _as_user(self._engine, who) as conn:
+            row = (
+                await conn.execute(
+                    sql(
+                        "SELECT id, created_at, role, text, status, refusal_reason "
+                        "FROM conversation.message WHERE id = :m"
+                    ),
+                    {"m": message_id},
+                )
+            ).first()
+            if row is None:
+                return None
+            cites = (
+                await conn.execute(
+                    sql(
+                        "SELECT chunk_id, document_version_id, quote, clause_id "
+                        "FROM conversation.citation "
+                        "WHERE message_id = :m AND message_created_at = :t ORDER BY ordinal"
+                    ),
+                    {"m": row.id, "t": row.created_at},
+                )
+            ).all()
+        return StoredMessage(
+            MessageRef(row.id, row.created_at),
+            row.role,
+            _masked(row.text),
+            row.status,
+            row.refusal_reason,
+            tuple(
+                NewCitation(c.chunk_id, c.document_version_id, c.quote, c.clause_id) for c in cites
+            ),
+        )
+
     async def rate(
         self,
         who: Requester,

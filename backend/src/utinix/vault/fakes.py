@@ -331,6 +331,20 @@ class FakeConversations:
         except LookupError:
             return []
 
+    async def find(self, who: Requester, message_id: UUID) -> StoredMessage | None:
+        """Resolve a bare message id to its `StoredMessage`, scoped to the caller's chats.
+
+        Mirrors RLS: a message in another user's chat behaves as missing, so the route can
+        answer 404 without leaking whether the id exists.
+        """
+        for chat in self.chats.values():
+            if chat.owner != who:
+                continue
+            for message in chat.messages:
+                if message.ref.id == message_id:
+                    return message
+        return None
+
     async def rate(
         self,
         who: Requester,

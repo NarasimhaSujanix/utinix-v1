@@ -357,3 +357,31 @@ async def test_backdated_version_is_typed(tmp_path: Path) -> None:
         )
     assert caught.value.reason is FailureReason.CORRUPT
     assert caught.value.detail_code == "backdated_version"
+
+
+async def test_an_empty_audience_is_not_mislabelled_as_backdated(tmp_path: Path) -> None:
+    open_collection = CollectionRef(uuid.uuid4(), "Open", "ORG", frozenset())
+    world = World(tmp_path)
+    intake = FakeKnowledgeIntake(
+        world.chunks, ORG, collections={open_collection.id: open_collection}
+    )
+    store = VaultChunkStore(
+        _BackdatedChunks(world.retrieval), intake, ORG, publications=Publications()
+    )
+    chunk = StoredChunk(
+        ordinal=0,
+        text="Rule 2.",
+        breadcrumb=(),
+        page=None,
+        span=Span(0, 7),
+        embedding=Embedding(dense=(0.1,) * 1024, sparse={}),
+    )
+    with pytest.raises(ValueError, match="audience") as caught:
+        await store.write(
+            collection_id=str(open_collection.id),
+            doc_family_id="fam",
+            meta=DocumentMeta(title="t", media_type="text/plain"),
+            chunks=[chunk],
+            content_sha256="a" * 64,
+        )
+    assert not isinstance(caught.value, IngestionError)

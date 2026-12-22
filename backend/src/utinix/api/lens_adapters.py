@@ -55,6 +55,7 @@ from utinix.vault.ports import (
     NewChunk,
     NewIngestionJob,
     ObjectStore,
+    validate_new_chunks,
 )
 
 _log = logging.getLogger("utinix.api.lens")
@@ -330,20 +331,21 @@ class VaultChunkStore:
             raise UnknownCollection(collection_id)
         title = (meta.title.strip() or UNTITLED)[:_TITLE_MAX]
         document_id = await self._intake.family_document(collection.id, doc_family_id, title)
+        start = self._start(meta.effective_from)
+        new_chunks = [
+            NewChunk(
+                content=chunk.text,
+                embedding=list(chunk.embedding.dense),
+                audience=collection.audience,
+            )
+            for chunk in chunks
+        ]
+        # Vault's own input check, run here so its ValueError (an empty audience, no chunks)
+        # reaches the pipeline as it is and is not read as a back-dated version below.
+        validate_new_chunks(new_chunks, start)
         try:
             version = await self._chunks.publish_version(
-                self._org,
-                document_id,
-                [
-                    NewChunk(
-                        content=chunk.text,
-                        embedding=list(chunk.embedding.dense),
-                        audience=collection.audience,
-                    )
-                    for chunk in chunks
-                ],
-                self._start(meta.effective_from),
-                sha256=content_sha256,
+                self._org, document_id, new_chunks, start, sha256=content_sha256
             )
         except ValueError as error:
             # Vault refuses an effective_from that is not after the current version's start.

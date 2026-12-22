@@ -1,0 +1,82 @@
+"""The page quality check: scanned and garbled pages are refused, blank pages are not."""
+
+from __future__ import annotations
+
+import pytest
+
+from utinix.lens.internal.failures import FailureReason, IngestionError
+from utinix.lens.internal.model import Block, BlockKind, DocumentMeta, PageFacts, ParsedDocument
+from utinix.lens.internal.quality import check_text_layer, pages_needing_ocr
+
+TEXT = PageFacts(1, 500, 0.0)
+SCAN = PageFacts(2, 0, 0.9)
+BLANK = PageFacts(3, 0, 0.0)
+
+
+def _doc(*pages: PageFacts, blocks: tuple[Block, ...] = ()) -> ParsedDocument:
+    return ParsedDocument(
+        meta=DocumentMeta(title="", media_type="application/pdf"), blocks=blocks, pages=pages
+    )
+
+
+def test_text_page_passes() -> None:
+    assert pages_needing_ocr(_doc(PageFacts(1, 500, 0.0))) == ()
+
+
+def test_image_page_without_text_needs_ocr() -> None:
+    assert pages_needing_ocr(_doc(PageFacts(1, 0, 0.9))) == (1,)
+
+
+def test_blank_page_does_not_need_ocr() -> None:
+    assert pages_needing_ocr(_doc(PageFacts(1, 0, 0.0))) == ()
+
+
+def test_cover_with_title_text_passes() -> None:
+    assert pages_needing_ocr(_doc(PageFacts(1, 40, 1.0))) == ()
+
+
+def test_garbled_page_needs_ocr() -> None:
+    text = "\ufffd" * 31 + "a" * 69
+    block = Block(BlockKind.PARAGRAPH, text, page=1)
+    assert pages_needing_ocr(_doc(PageFacts(1, 100, 0.0), blocks=(block,))) == (1,)
+
+
+def test_mostly_clean_page_is_not_garbled() -> None:
+    text = "\ufffd" * 30 + "a" * 70
+    block = Block(BlockKind.PARAGRAPH, text, page=1)
+    assert pages_needing_ocr(_doc(PageFacts(1, 100, 0.0), blocks=(block,))) == ()
+
+
+def test_all_pages_scanned_is_no_text_layer() -> None:
+    with pytest.raises(IngestionError) as info:
+        check_text_layer(_doc(PageFacts(1, 0, 0.9), PageFacts(2, 0, 0.9)))
+    assert info.value.reason is FailureReason.EMPTY_DOCUMENT
+    assert info.value.detail_code == "no_text_layer"
+
+
+def test_scanned_pages_plus_blank_pages_is_no_text_layer() -> None:
+    with pytest.raises(IngestionError) as info:
+        check_text_layer(_doc(PageFacts(1, 0, 0.9), PageFacts(2, 0, 0.0), PageFacts(3, 0, 0.9)))
+    assert info.value.reason is FailureReason.EMPTY_DOCUMENT
+    assert info.value.detail_code == "no_text_layer"
+
+
+def test_some_pages_scanned_is_needs_ocr() -> None:
+    with pytest.raises(IngestionError) as info:
+        check_text_layer(_doc(TEXT, SCAN))
+    assert info.value.reason is FailureReason.EXTRACTION_FAILED
+    assert info.value.detail_code == "needs_ocr"
+
+
+def test_text_and_blank_pages_pass() -> None:
+    check_text_layer(_doc(TEXT, PageFacts(2, 0, 0.0)))
+
+
+def test_document_without_pages_is_not_checked() -> None:
+    check_text_layer(_doc())
+
+
+def test_page_facts_reject_bad_values() -> None:
+    for args in ((0, 1, 0.0), (1, -1, 0.0), (1, 1, 1.5), (1, 1, -0.1)):
+        with pytest.raises(ValueError, match="invalid page facts"):
+            PageFacts(*args)

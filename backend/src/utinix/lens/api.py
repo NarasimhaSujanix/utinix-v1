@@ -16,6 +16,7 @@ from utinix.lens.internal.model import (
     BlockKind,
     DocumentMeta,
     MaskedDocument,
+    PageFacts,
     ParsedDocument,
     Span,
 )
@@ -76,6 +77,7 @@ __all__ = [
     "MaskPort",
     "MaskedDocument",
     "ObjectStorePort",
+    "PageFacts",
     "ParsedDocument",
     "Span",
     "StoredChunk",

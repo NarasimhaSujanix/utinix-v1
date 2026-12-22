@@ -69,6 +69,20 @@ class DocumentMeta:
     effective_to: date | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class PageFacts:
+    """What an extractor measured on one page, so a scanned page can be told from a text page."""
+
+    page: int
+    text_chars: int
+    image_coverage: float
+
+    def __post_init__(self) -> None:
+        if self.page < 1 or self.text_chars < 0 or not 0.0 <= self.image_coverage <= 1.0:
+            msg = "invalid page facts"
+            raise ValueError(msg)
+
+
 def _join(blocks: tuple[Block, ...]) -> str:
     return BLOCK_SEPARATOR.join(block.text for block in blocks)
 
@@ -79,6 +93,7 @@ class ParsedDocument:
 
     meta: DocumentMeta
     blocks: tuple[Block, ...] = field(default_factory=tuple)
+    pages: tuple[PageFacts, ...] = ()
 
     def text(self) -> str:
         return _join(self.blocks)

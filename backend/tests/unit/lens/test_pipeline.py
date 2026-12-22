@@ -16,6 +16,8 @@ from utinix.lens.api import (
     BlockKind,
     DocumentMeta,
     IngestionDeps,
+    IngestionError,
+    PageFacts,
     ParsedDocument,
     default_registry,
     ingest_object,
@@ -459,3 +461,60 @@ async def test_claim_check_outage_fails_retryably() -> None:
     assert result.failure.detail_code == "claim_check"
     assert result.failure.retryable is True
     assert _written(deps) == ()
+
+
+class _Fixed:
+    """A PDF extractor stub that returns a fixed document or raises a fixed error."""
+
+    def __init__(self, result: ParsedDocument | IngestionError) -> None:
+        self._result = result
+
+    @property
+    def media_types(self) -> frozenset[str]:
+        return frozenset({"application/pdf"})
+
+    def parse(self, payload: bytes, meta: DocumentMeta) -> ParsedDocument:
+        del payload, meta
+        if isinstance(self._result, IngestionError):
+            raise self._result
+        return self._result
+
+
+def _pdf_meta() -> DocumentMeta:
+    return DocumentMeta(title="", media_type="application/pdf")
+
+
+async def test_fallback_parse_of_part_scanned_pdf_quarantines() -> None:
+    """A fallback parser that read only the text page must not let the document be indexed."""
+    fallback = ParsedDocument(
+        meta=_pdf_meta(),
+        blocks=(Block(BlockKind.PARAGRAPH, "tariff text " * 20, page=1),),
+        pages=(PageFacts(1, 500, 0.0), PageFacts(2, 0, 0.95)),
+    )
+    registry = ExtractorRegistry(
+        (_Fixed(IngestionError(FailureReason.EXTRACTION_FAILED, "parse_timeout")), _Fixed(fallback))
+    )
+    deps = _deps(payload=b"%PDF-1.7 body", registry=registry)
+    job = _job(filename="doc.pdf")
+    await deps.jobs.create(job, idempotency_key="k-part")
+    result = await ingest_object(deps, job)
+    assert result.state is JobState.QUARANTINED
+    assert result.failure is not None
+    assert result.failure.reason is FailureReason.EXTRACTION_FAILED
+    assert result.failure.detail_code == "needs_ocr"
+    assert isinstance(deps.chunks, FakeChunkStore)
+    assert deps.chunks.writes == []
+
+
+async def test_scanned_pdf_with_no_blocks_is_no_text_layer() -> None:
+    scanned = ParsedDocument(
+        meta=_pdf_meta(), blocks=(), pages=(PageFacts(1, 0, 0.9), PageFacts(2, 0, 0.9))
+    )
+    deps = _deps(payload=b"%PDF-1.7 body", registry=ExtractorRegistry((_Fixed(scanned),)))
+    job = _job(filename="doc.pdf")
+    await deps.jobs.create(job, idempotency_key="k-scan")
+    result = await ingest_object(deps, job)
+    assert result.state is JobState.QUARANTINED
+    assert result.failure is not None
+    assert result.failure.reason is FailureReason.EMPTY_DOCUMENT
+    assert result.failure.detail_code == "no_text_layer"

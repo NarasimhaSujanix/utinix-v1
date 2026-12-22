@@ -83,3 +83,7 @@ def test_ingestion_error_carries_a_reason_and_no_document_text() -> None:
 
 def test_a_failure_record_defaults_to_terminal_not_retryable() -> None:
     assert not FailureRecord(reason=FailureReason.CORRUPT).retryable
+
+
+def test_parsed_document_pages_default_to_empty() -> None:
+    assert ParsedDocument(meta=_meta()).pages == ()

@@ -55,6 +55,10 @@ failure with detail code `job_deadline`. Note that a timed-out `asyncio.to_threa
 running in its thread until it returns: cancellation cannot stop a thread. The parser sandbox
 (a later PR) is what actually stops it. The deadline can also cancel inside the store call
 after a version was published; the Vault atomic publish-and-complete PR closes that gap.
+
+The page quality check (`quality.check_text_layer`) runs on whichever extractor's output won,
+which is what closes the fallback gap: a part-scanned PDF that only a fallback parser could
+read still quarantines instead of being indexed without its scanned pages.
 """
 
 from __future__ import annotations
@@ -80,6 +84,7 @@ from utinix.lens.internal.model import (
     as_masked,
     collapse_block_separators,
 )
+from utinix.lens.internal.quality import check_text_layer
 from utinix.lens.internal.registry import ExtractorRegistry
 from utinix.lens.ports import (
     MAX_ATTEMPTS,
@@ -324,6 +329,8 @@ async def _pipeline(deps: IngestionDeps, job: IngestionJob) -> _Outcome:
         raise IngestionError(FailureReason.UNSUPPORTED_TYPE, detected.media_type.replace("/", "_"))
 
     document = await _extract(candidates, payload, _seed_meta(detected.media_type))
+    if document.pages:
+        check_text_layer(document)
     if document.is_empty():
         raise IngestionError(FailureReason.EMPTY_DOCUMENT, "no_extractable_text")
 

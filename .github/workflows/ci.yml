@@ -46,6 +46,9 @@ jobs:
     # replaces it once Spark B is in use (docs/runbooks/repo-settings.md); never Spark A.
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
+    env:
+      # Docling weights (ADR 0026): fetched and checksum-checked by `make docling-weights`.
+      UTINIX_DOCLING_ARTIFACTS: /home/runner/.cache/utinix/docling
     steps:
       - uses: actions/checkout@v4
         with:
@@ -54,7 +57,12 @@ jobs:
         with:
           working-directory: backend
           enable-cache: true
-      - run: uv --directory backend sync --locked
+      - run: uv --directory backend sync --locked --extra parsers
+      - uses: actions/cache@v4
+        with:
+          path: ${{ env.UTINIX_DOCLING_ARTIFACTS }}
+          key: docling-weights-${{ hashFiles('deploy/lens/docling-weights.sha256') }}
+      - run: make docling-weights
       - run: make lint typecheck walls test
 
   web:

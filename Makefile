@@ -84,6 +84,22 @@ forge-smoke: ## Smoke + latency check against running model servers; reports to 
 	UTINIX_METRICS_PORT=19465 UTINIX_OTLP_ENDPOINT=http://127.0.0.1:14318 \
 	  $(UV) run python -m utinix.cortex.bench ../$(CATALOGUE)
 
+# ------------------------------------------------------------------ lens (Docling weights)
+# ADR 0026: the weights are fetched here, once, and checked against pinned checksums. Docling
+# runs with HF_HUB_OFFLINE=1 and never downloads at runtime. Weights never enter the repo.
+export UTINIX_DOCLING_ARTIFACTS ?= $(HOME)/.cache/utinix/docling
+DOCLING_DIR  := $(abspath $(UTINIX_DOCLING_ARTIFACTS))
+DOCLING_SUMS := $(CURDIR)/deploy/lens/docling-weights.sha256
+
+.PHONY: docling-weights
+docling-weights: ## Fetch Docling layout + TableFormer weights; fail on any checksum mismatch
+	mkdir -p "$(DOCLING_DIR)"
+	@if (cd "$(DOCLING_DIR)" && sha256sum --check --strict --quiet "$(DOCLING_SUMS)") \
+	  >/dev/null 2>&1; then echo "docling weights: present and verified in $(DOCLING_DIR)"; \
+	else HF_HUB_DISABLE_TELEMETRY=1 $(UV) run --extra parsers \
+	  docling-tools models download layout tableformer -o "$(DOCLING_DIR)"; fi
+	cd "$(DOCLING_DIR)" && sha256sum --check --strict "$(DOCLING_SUMS)"
+
 # ------------------------------------------------------------------ pulse (observability)
 export UTINIX_LOG_DIR   ?= $(HOME)/.local/state/utinix/logs
 export UTINIX_STATE_DIR ?= $(HOME)/.local/state/utinix/pulse

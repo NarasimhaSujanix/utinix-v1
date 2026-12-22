@@ -2,8 +2,8 @@
 
 Stage order:
 
-    fetch -> detect -> route -> extract -> reject-if-empty -> screen
-          -> mask -> dedup -> chunk -> embed -> store -> audit
+    fetch -> detect -> route -> extract -> text-layer check -> reject-if-empty -> screen
+          -> mask -> chunk -> dedup -> embed -> claim check -> store -> audit
 
 Four orderings here are deliberate and differ from the design document.
 
@@ -52,9 +52,14 @@ whether this worker still holds the claim; a lost claim ends the run without a s
 update or an audit row, because the job now belongs to another worker. The whole run is also
 under a deadline (`IngestionDeps.job_deadline_seconds`); expiry is a retryable dependency
 failure with detail code `job_deadline`. Note that a timed-out `asyncio.to_thread` parse keeps
-running in its thread until it returns: cancellation cannot stop a thread. The parser sandbox
-(a later PR) is what actually stops it. The deadline can also cancel inside the store call
-after a version was published; the Vault atomic publish-and-complete PR closes that gap.
+running in its thread until it returns: cancellation cannot stop a thread. What stops a heavy
+parse is the parser sandbox (`utinix_server.parser_sandbox`): it kills its child at the parse's
+own deadline, and the worker refuses to start unless that worst case ends well inside this job
+deadline, so a slow document fails as `parse_timeout` and never strands a parse past its job.
+An in-process parser (text, tabular) has no such stop.
+
+The deadline can also cancel inside the store call after a version was published; the Vault
+atomic publish-and-complete PR closes that gap.
 
 The page quality check (`quality.check_text_layer`) runs on whichever extractor's output won,
 which is what closes the fallback gap: a part-scanned PDF that only a fallback parser could

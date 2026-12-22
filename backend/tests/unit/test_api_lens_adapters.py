@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Literal
@@ -290,3 +292,70 @@ def test_effective_from_is_start_of_day_ist_not_utc(world: World) -> None:
     offset = start.utcoffset()
     assert offset is not None
     assert offset == timedelta(hours=5, minutes=30)
+
+
+class _FlakyQueue(FakeIngestionQueue):
+    """A queue whose first heartbeat raises (a database blip), then answers `answer`."""
+
+    def __init__(self, *, answer: bool = True) -> None:
+        super().__init__()
+        self.calls = 0
+        self.answer = answer
+        self.second_call = asyncio.Event()
+
+    async def heartbeat(self, job_id: uuid.UUID, worker: str) -> bool:
+        del job_id, worker
+        self.calls += 1
+        if self.calls == 1:
+            raise ConnectionError("blip")
+        self.second_call.set()
+        return self.answer
+
+
+async def _claimed(
+    monkeypatch: pytest.MonkeyPatch, queue: _FlakyQueue
+) -> tuple[VaultJobStore, IngestionJob]:
+    """Queue one job and claim it, which starts its heartbeat task."""
+    monkeypatch.setattr("utinix.api.lens_adapters.random.uniform", _no_jitter)
+    intake = FakeKnowledgeIntake(
+        FakeChunkRepository(FakeRetrieval()), ORG, collections={SAFETY.id: SAFETY}
+    )
+    store = VaultJobStore(queue, intake, worker="w1", heartbeat_seconds=0.001)
+    await store.create(
+        IngestionJob(
+            job_id=str(uuid.uuid4()),
+            collection_id="Safety",
+            object_ref=str(uuid.uuid4()),
+            filename="rules.md",
+            request_fingerprint="a" * 64,
+        ),
+        idempotency_key="k",
+    )
+    job = await store.claim_pending()
+    assert job is not None
+    return store, job
+
+
+def _no_jitter(low: float, high: float) -> float:
+    del low, high
+    return 0.0
+
+
+async def test_heartbeat_survives_one_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review Focus 2: one failed heartbeat must not end heartbeating for the whole job."""
+    queue = _FlakyQueue()
+    store, job = await _claimed(monkeypatch, queue)
+    async with asyncio.timeout(5):
+        await queue.second_call.wait()
+    assert queue.calls >= 2
+    assert await store.still_held(job) is True
+    await store.update(replace(job, state=JobState.SUCCEEDED))  # stops the beat task
+
+
+async def test_still_held_false_after_claim_lost(monkeypatch: pytest.MonkeyPatch) -> None:
+    queue = _FlakyQueue(answer=False)
+    store, job = await _claimed(monkeypatch, queue)
+    async with asyncio.timeout(5):
+        await queue.second_call.wait()
+    assert await store.still_held(job) is False
+    await store.update(replace(job, state=JobState.SUCCEEDED))

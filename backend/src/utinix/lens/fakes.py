@@ -162,6 +162,11 @@ class FakeJobStore:
     def __init__(self) -> None:
         self._jobs: dict[str, IngestionJob] = {}
         self._keys: dict[str, str] = {}
+        # Test hook: job ids this store reports as no longer held (claim lost).
+        self.lost: set[str] = set()
+
+    async def still_held(self, job: IngestionJob) -> bool:
+        return job.job_id not in self.lost
 
     async def create(self, job: IngestionJob, *, idempotency_key: str) -> IngestionJob:
         existing = self._keys.get(idempotency_key)

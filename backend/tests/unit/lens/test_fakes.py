@@ -149,3 +149,13 @@ def test_an_audit_entry_has_no_field_that_could_carry_text() -> None:
     """I-1: the audit surface is a closed type precisely so content cannot slip in."""
     text_bearing = {"text", "title", "filename", "content", "snippet", "detail"}
     assert not text_bearing & set(AuditEntry.__dataclass_fields__)
+
+
+async def test_fake_job_store_reports_a_lost_job_as_no_longer_held() -> None:
+    store = FakeJobStore()
+    job = IngestionJob(
+        job_id="j1", collection_id="c", object_ref="o", doc_family_id="f", state=JobState.RUNNING
+    )
+    assert await store.still_held(job) is True
+    store.lost.add("j1")
+    assert await store.still_held(job) is False

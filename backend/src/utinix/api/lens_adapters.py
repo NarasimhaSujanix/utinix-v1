@@ -21,6 +21,7 @@ import asyncio
 import json
 import logging
 import os
+import random
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
@@ -171,6 +172,7 @@ class VaultJobStore:
         self._publications = publications or Publications()
         self._heartbeat_seconds = heartbeat_seconds
         self._beats: dict[str, asyncio.Task[None]] = {}
+        self._lost: set[str] = set()
 
     async def create(self, job: IngestionJob, *, idempotency_key: str) -> IngestionJob:
         collection = await self._intake.collection(job.collection_id)
@@ -222,11 +224,30 @@ class VaultJobStore:
         return job
 
     async def _beat(self, job_id: UUID) -> None:
+        failures = 0
+        delay = self._heartbeat_seconds
         while True:
-            await asyncio.sleep(self._heartbeat_seconds)
-            if not await self._queue.heartbeat(job_id, self._worker):
+            await asyncio.sleep(delay)
+            try:
+                held = await self._queue.heartbeat(job_id, self._worker)
+            except Exception as error:  # noqa: BLE001 - logged and retried, never swallowed
+                # One database blip must not end heartbeating for the rest of the job, or the
+                # reaper hands a healthy job to a second worker. Retry with capped backoff.
+                failures += 1
+                _log.warning("lens.job.heartbeat_retry", extra={"error.type": type(error).__name__})
+                delay = min(self._heartbeat_seconds, 2**failures) + random.uniform(0, 1)  # noqa: S311 - jitter, not security
+                continue
+            failures = 0
+            delay = self._heartbeat_seconds
+            if not held:
                 _log.warning("lens.job.claim_lost")
+                self._lost.add(str(job_id))
                 return
+
+    async def still_held(self, job: IngestionJob) -> bool:
+        if job.job_id in self._lost:
+            return False
+        return await self._queue.heartbeat(UUID(job.job_id), self._worker)
 
     async def _stop_beat(self, job_id: str) -> None:
         task = self._beats.pop(job_id, None)

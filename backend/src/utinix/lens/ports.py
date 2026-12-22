@@ -165,6 +165,14 @@ class JobStorePort(Protocol):
 
     async def list_quarantined(self, *, limit: int) -> tuple[IngestionJob, ...]: ...
 
+    async def still_held(self, job: IngestionJob) -> bool:
+        """True while this worker still holds the job's claim.
+
+        Checked right before the store stage: a job reaped and handed to a second worker must
+        not publish a second copy of the document.
+        """
+        ...
+
 
 @dataclass(frozen=True, slots=True)
 class AuditEntry:

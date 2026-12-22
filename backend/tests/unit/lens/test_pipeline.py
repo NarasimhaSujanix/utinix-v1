@@ -686,3 +686,11 @@ async def test_pipeline_request_dates_win_over_text() -> None:
     assert isinstance(store, FakeChunkStore)
     assert store.writes[0].meta.effective_from == date(2026, 6, 1)
     assert store.writes[0].meta.effective_to == date(2028, 1, 1)
+
+
+async def test_pipeline_conflicting_text_from_dates_leave_from_unset() -> None:
+    deps = _deps(payload=b"Part A w.e.f. 1 April 2026. Part B w.e.f. 1 July 2026.")
+    await ingest_object(deps, _job())
+    store = deps.chunks
+    assert isinstance(store, FakeChunkStore)
+    assert store.writes[0].meta.effective_from is None

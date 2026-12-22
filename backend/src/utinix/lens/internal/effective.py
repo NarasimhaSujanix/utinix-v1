@@ -108,6 +108,8 @@ def resolve_window(
     """The window to store: the request (system of record) wins, text only fills gaps."""
     start = job_from or meta.effective_from
     if job_to is not None:
+        if job_from is None and start is not None and start >= job_to:
+            start = None  # a text-derived start that contradicts the request's end
         return start, job_to
     end = meta.effective_to
     if end is not None and start is not None and end <= start:

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import date
 
+import pytest
+
 from utinix.lens.internal.effective import effective_dates, resolve_window
 from utinix.lens.internal.model import Block, BlockKind, DocumentMeta, ParsedDocument
 
@@ -99,3 +101,57 @@ def test_text_to_before_request_from_is_dropped() -> None:
         date(2027, 6, 1),
         None,
     )
+
+
+def test_text_from_on_or_after_request_to_is_dropped() -> None:
+    meta = _meta(date(2026, 4, 1), None)
+    assert resolve_window(None, date(2026, 3, 31), meta) == (None, date(2026, 3, 31))
+    assert resolve_window(None, date(2026, 4, 1), meta) == (None, date(2026, 4, 1))
+
+
+def test_request_from_is_never_dropped() -> None:
+    meta = _meta(None, None)
+    assert resolve_window(date(2026, 4, 1), date(2026, 3, 31), meta) == (
+        date(2026, 4, 1),
+        date(2026, 3, 31),
+    )
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "with effect from",
+        "w.e.f.",
+        "wef",
+        "effective from",
+        "effective date:",
+        "comes into force on",
+        "come into force from",
+        "comes into force with effect from",
+        "in force from",
+        "takes effect on",
+        "takes effect from",
+    ],
+)
+def test_every_from_trigger(phrase: str) -> None:
+    assert effective_dates(_doc(f"{phrase} 1 April 2026"))[0] == date(2026, 4, 1)
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "valid till",
+        "valid until",
+        "valid up to",
+        "valid upto",
+        "in force till",
+        "shall remain in force until",
+        "in force up to",
+        "effective till",
+        "effective until",
+        "effective up to",
+        "expires on",
+    ],
+)
+def test_every_to_trigger(phrase: str) -> None:
+    assert effective_dates(_doc(f"{phrase} 31 March 2027")) == (None, date(2027, 3, 31))

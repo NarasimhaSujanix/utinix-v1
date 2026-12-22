@@ -66,6 +66,37 @@ def test_ordinary_text_is_not_masked(text: str) -> None:
     assert mask(text).value == text
 
 
+def test_the_callers_own_name_is_kept_after_a_self_introduction() -> None:
+    """#CH-33: a staff member who introduces themselves should see their name used, not masked.
+
+    The exception is the caller's own verified Keystone name only (I-2), matched whole or by
+    its first token, and only after a self-introduction cue.
+    """
+    assert mask("My name is Ajith", own_name="Ajith").value == "My name is Ajith"
+    assert mask("my name is ajith", own_name="Ajith Kumar").value == "my name is ajith"
+    assert mask("My name is Ajith Kumar", own_name="Ajith Kumar").value == "My name is Ajith Kumar"
+    assert mask("myself Ajith, AE", own_name="Ajith").value == "myself Ajith, AE"
+    assert mask("mera naam Ajith hai", own_name="Ajith").value == "mera naam Ajith hai"
+
+
+def test_a_name_that_is_not_the_callers_is_still_masked() -> None:
+    """#CH-33 / I-6: the exception can never reveal anyone else's name — a different name after
+    the cue, an extra surname, or a titled third party are all still masked, and with no
+    own-name (a dev principal or a document) every name is masked, exactly as before."""
+    assert mask("My name is Narendra", own_name="Ajith").value == "My name is [NAME]"
+    assert mask("My name is Ajith Sharma", own_name="Ajith Kumar").value == "My name is [NAME]"
+    assert mask("Shri Ajith, AE", own_name="Ajith").value == "Shri [NAME], AE"
+    assert mask("My name is Ajith").value == "My name is [NAME]"
+
+
+def test_keeping_the_own_name_does_not_spare_other_identifiers() -> None:
+    """#CH-33: even when the caller's own name is kept, numbers in the same message are masked."""
+    out = mask("My name is Ajith, consumer 9876543210", own_name="Ajith").value
+    assert out.startswith("My name is Ajith, consumer ")
+    assert "9876543210" not in out
+    assert "[NAME]" not in out
+
+
 async def test_answers_keep_names_and_emails_from_documents() -> None:
     ports = ShieldPorts(FakeDecisionSink(), FakeClock(), internal_domains=frozenset({"example.in"}))
     shield = Shield(ports)

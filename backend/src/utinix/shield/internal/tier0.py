@@ -106,9 +106,14 @@ def _only_digits(raw: str) -> str:
     return "".join(c for c in raw if c.isdigit())
 
 
-def mask_text(text: str, view: PiiView = PROMPT) -> MaskReport:
+def mask_text(text: str, view: PiiView = PROMPT, own_name: str | None = None) -> MaskReport:
     """Mask every identifier in ``text`` that ``view`` (prompt, answer or log, from the Personal
-    data policy) does not keep, and count them by kind."""
+    data policy) does not keep, and count them by kind.
+
+    ``own_name`` is the signed-in caller's own name from the verified session (I-2); a
+    self-introduction cue leaves that exact name as typed instead of masking it (#CH-33). It is
+    off by default, so every other caller and every document still masks every name.
+    """
     counts: Counter[IdentifierKind] = Counter()
     blocked: set[IdentifierKind] = set()
 
@@ -166,7 +171,7 @@ def mask_text(text: str, view: PiiView = PROMPT) -> MaskReport:
     masked = mask_email(masked, hit)  # first, so digits in an address are not a phone
     for pattern, rule in rules:
         masked = _apply(pattern, rule, masked)
-    masked = mask_names_and_addresses(masked, hit)
+    masked = mask_names_and_addresses(masked, hit, own_name)
     kinds = tuple(sorted(blocked))
     return MaskReport(MaskedText(masked), MappingProxyType(dict(counts)), blocked=kinds)
 

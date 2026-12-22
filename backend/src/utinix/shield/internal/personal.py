@@ -67,7 +67,23 @@ def mask_email(text: str, hit: Hit) -> str:
     return EMAIL.sub(lambda m: hit(IdentifierKind.EMAIL, "[EMAIL]", m[0]), text)
 
 
-def mask_names_and_addresses(text: str, hit: Hit) -> str:
+def own_name_tokens(own_name: str | None) -> frozenset[str]:
+    """The signed-in caller's own name, normalised for the self-introduction exception (#CH-33).
+
+    Returns the casefolded full name and its first token (both at least two characters), so a
+    caller may be spared masking when they introduce themselves by either. Empty when there is
+    no name, which turns the exception off and the masker masks every name, as before. The name
+    comes from the verified Keystone session (I-2); it is never read from the message.
+    """
+    if not own_name:
+        return frozenset()
+    parts = [p for p in own_name.casefold().split() if len(p) >= 2]
+    if not parts:
+        return frozenset()
+    return frozenset({" ".join(parts), parts[0]})
+
+
+def mask_names_and_addresses(text: str, hit: Hit, own_name: str | None = None) -> str:
     def group(name: str, kind: IdentifierKind, mask: str) -> Callable[[re.Match[str]], str]:
         def sub(m: re.Match[str]) -> str:
             start, end = m.span(name)
@@ -77,9 +93,20 @@ def mask_names_and_addresses(text: str, hit: Hit) -> str:
         return sub
 
     name = group("name", IdentifierKind.NAME, "[NAME]")
+    own = own_name_tokens(own_name)
+
+    def self_name(m: re.Match[str]) -> str:
+        # The caller's own name, after a self-introduction cue, is left as typed (#CH-33): only
+        # the exact verified name (I-2), matched whole or by first token. This masks nothing less
+        # and reverses nothing, so I-6 holds; a different name here is still masked.
+        if own and " ".join(m["name"].casefold().split()) in own:
+            return m[0]
+        return name(m)
+
     address = group("address", IdentifierKind.ADDRESS, "[ADDRESS]")
-    for pattern in (_NAME_ANY_CASE, _NAME_TITLED, _NAME_INDIC):
-        text = pattern.sub(name, text)
+    for pattern in (_NAME_ANY_CASE, _NAME_INDIC):  # self-introduction: the caller's own name
+        text = pattern.sub(self_name, text)
+    text = _NAME_TITLED.sub(name, text)  # a titled name is a third party; always masked
     text = _ADDRESS_CUE.sub(address, text)
     text = _ADDRESS_FIELD.sub(address, text)
     text = _STREET.sub(lambda m: hit(IdentifierKind.ADDRESS, "[ADDRESS]", m[0]), text)

@@ -210,7 +210,9 @@ async def post_chat_message(chat_id: str, request: Request) -> Response:
         return problem(400, "invalid_request", "The chat id or the message is not valid")
 
     message_id = uuid4()
-    question = shield.mask(body.question)
+    # The caller's own name (from the verified session, I-2) is the one name a self-introduction
+    # leaves unmasked, so the assistant can greet them by it (#CH-33); every other name is masked.
+    question = shield.mask(body.question, own_name=principal.display_name or None)
     keep: Keep | None = None
     history: tuple[PriorTurn, ...] = ()
     if services.chats is not None and services.messages is not None:

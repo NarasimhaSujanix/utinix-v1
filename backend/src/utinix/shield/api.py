@@ -98,13 +98,19 @@ from utinix.shield.ports import (
 )
 
 
-def mask(text: str) -> MaskedText:
+def mask(text: str, own_name: str | None = None) -> MaskedText:
     """Mask Aadhaar, phone, consumer, PAN and bank numbers in user text (CH-33).
 
     The only producer of ``MaskedText`` (I-6). Call it before the text is stored, embedded,
     logged or sent to a model. There is no unmask.
+
+    ``own_name`` is the signed-in caller's own name from the verified Keystone session (I-2,
+    never from the message). When given, a self-introduction cue ("my name is …", "myself …")
+    leaves that one exact name as typed instead of masking it, so the assistant can use it
+    (#CH-33). This is not an unmask path: it only skips masking the caller's own verified name
+    and reverses no stored or masked value, so I-6 holds; any other name is still masked.
     """
-    return mask_text(text).text
+    return mask_text(text, own_name=own_name).text
 
 
 def mask_for_logs(text: str) -> MaskedText:

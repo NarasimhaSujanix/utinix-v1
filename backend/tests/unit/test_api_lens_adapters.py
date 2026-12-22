@@ -15,19 +15,28 @@ import pytest
 from utinix.api.app import create_app
 from utinix.api.lens_adapters import (
     IST,
+    CortexDocumentEmbedder,
     Publications,
     UnknownCollection,
     VaultChunkStore,
     VaultJobStore,
+    VaultObjects,
     build_api_deps,
     build_worker_deps,
     to_job,
+)
+from utinix.cortex.errors import (
+    InvalidModelOutput,
+    ModelOverloaded,
+    ModelTimeout,
+    ModelUnavailable,
 )
 from utinix.cortex.fakes import FakeEmbedder
 from utinix.cortex.ports import Vector
 from utinix.lens.api import (
     MAX_ATTEMPTS,
     FailureReason,
+    IngestionError,
     IngestionJob,
     JobState,
     run_pending_job,
@@ -290,3 +299,76 @@ def test_effective_from_is_start_of_day_ist_not_utc(world: World) -> None:
     offset = start.utcoffset()
     assert offset is not None
     assert offset == timedelta(hours=5, minutes=30)
+
+
+class RaisingEmbedder:
+    def __init__(self, error: Exception) -> None:
+        self._error = error
+
+    async def embed(
+        self, texts: Sequence[str], *, kind: Literal["query", "document"]
+    ) -> list[Vector]:
+        raise self._error
+
+
+class RaisingStore:
+    """An object store whose `get` raises what Vault raises for each fault."""
+
+    def __init__(self, error: Exception) -> None:
+        self._error = error
+
+    async def get(self, object_id: uuid.UUID) -> bytes:
+        raise self._error
+
+
+def _objects(error: Exception) -> VaultObjects:
+    return VaultObjects(RaisingStore(error))  # type: ignore[arg-type] - a one-method port stand-in
+
+
+@pytest.mark.parametrize("error", [ModelUnavailable("x"), ModelTimeout("x"), ModelOverloaded("x")])
+async def test_model_outage_is_connection_error(error: Exception) -> None:
+    embedder = CortexDocumentEmbedder(RaisingEmbedder(error))
+    with pytest.raises(ConnectionError) as caught:
+        await embedder.embed(["secret policy text"])
+    assert caught.value.__cause__ is error
+    assert "secret" not in str(caught.value)
+
+
+async def test_invalid_model_output_is_not_an_outage() -> None:
+    error = InvalidModelOutput("bad shape")
+    with pytest.raises(InvalidModelOutput) as caught:
+        await CortexDocumentEmbedder(RaisingEmbedder(error)).embed(["a"])
+    assert caught.value is error
+
+
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (LookupError("gone"), "object_missing"),
+        (PermissionError("blocked"), "object_blocked"),
+        (ValueError("sha mismatch"), "object_checksum"),
+    ],
+)
+async def test_object_faults_are_typed_and_corrupt(error: Exception, code: str) -> None:
+    with pytest.raises(IngestionError) as caught:
+        await _objects(error).fetch(str(uuid.uuid4()))
+    assert (caught.value.reason, caught.value.detail_code) == (FailureReason.CORRUPT, code)
+    assert caught.value.__cause__ is error
+
+
+async def test_blocked_object_quarantines_without_retry(world: World) -> None:
+    queued = await world.submit()
+    object_id = uuid.UUID(queued.object_ref)
+    world.objects.status[object_id] = "blocked"
+    finished = await run_pending_job(world.deps)
+    assert finished is not None
+    assert finished.state is JobState.QUARANTINED
+    assert finished.attempts == 1
+    assert finished.failure is not None
+    assert finished.failure.retryable is False
+    assert finished.failure.detail_code == "object_blocked"
+
+
+async def test_object_store_outage_still_retries() -> None:
+    with pytest.raises(ConnectionError):
+        await _objects(ConnectionError("store down")).fetch(str(uuid.uuid4()))

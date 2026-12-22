@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import uuid
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 
 import pytest
 
@@ -59,5 +61,56 @@ async def test_a_scanner_outage_leaves_uploads_pending_and_the_worker_alive(
 
 
 async def test_the_worker_refuses_to_start_without_its_settings() -> None:
-    with pytest.raises(SystemExit, match="UTINIX_WORKER_DATABASE_URL"):
+    with pytest.raises(SystemExit, match="UTINIX_DEV_ORG_ID"):
         await scan_worker.run({})
+    with pytest.raises(SystemExit) as caught:
+        await scan_worker.run({"UTINIX_DEV_ORG_ID": str(uuid.uuid4())})
+    assert caught.value.code == 2  # no database URL at all: a configuration error
+
+
+class _Reached(Exception):
+    """`create_engine` was called: the URL got that far."""
+
+
+async def test_the_scan_worker_reads_its_url_from_the_owner_only_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    secret = tmp_path / "db.url"
+    secret.write_text("postgresql://u:pw@127.0.0.1:1/x\n", encoding="utf-8")
+    if os.name == "posix":
+        secret.chmod(0o600)
+    seen: list[str] = []
+
+    def fake_engine(url: str) -> object:
+        seen.append(url)
+        raise _Reached
+
+    monkeypatch.setattr(scan_worker.vault, "create_engine", fake_engine)
+    env = {
+        "UTINIX_DEV_ORG_ID": str(uuid.uuid4()),
+        "UTINIX_WORKER_DATABASE_URL_FILE": str(secret),
+        "UTINIX_WORKER_DATABASE_URL": "postgresql://u:other@127.0.0.1:1/y",
+    }
+    with pytest.raises(_Reached):
+        await scan_worker.run(env)
+    assert seen == ["postgresql://u:pw@127.0.0.1:1/x"]  # the file wins
+    assert "UTINIX_WORKER_DATABASE_URL" not in env  # popped from the environment
+
+
+@pytest.mark.parametrize("file_value", ["", "   ", "/nonexistent/db.url"])
+async def test_a_bad_or_empty_url_file_exits_2_and_never_falls_back(
+    file_value: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+
+    def never(url: str) -> object:
+        pytest.fail("connected")
+
+    monkeypatch.setattr(scan_worker.vault, "create_engine", never)
+    env = {
+        "UTINIX_DEV_ORG_ID": str(uuid.uuid4()),
+        "UTINIX_WORKER_DATABASE_URL_FILE": file_value,
+        "UTINIX_WORKER_DATABASE_URL": "postgresql://u:pw@127.0.0.1:1/x",
+    }
+    with pytest.raises(SystemExit) as caught:
+        await scan_worker.run(env)
+    assert caught.value.code == 2

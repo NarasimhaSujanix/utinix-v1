@@ -54,6 +54,14 @@ def test_no_url_at_all_and_no_fallback_from_a_bad_file(tmp_path: Path) -> None:
     assert "SECRETPW" not in str(caught.value)
 
 
+@pytest.mark.parametrize("blank", ["", " ", "\t"])
+def test_an_empty_url_file_variable_is_a_config_error_not_unset(blank: str) -> None:
+    env = {DB_URL_FILE_ENV: blank, DB_URL_ENV: URL}
+    with pytest.raises(DatabaseConfigError, match="empty"):
+        resolve_database_url(env)  # fail closed: never falls back to the plain variable
+    assert DB_URL_ENV not in env
+
+
 @pytest.mark.skipif(os.name != "posix", reason="POSIX mode bits")
 def test_db_url_file_must_be_owner_only(tmp_path: Path) -> None:
     secret = _secret(tmp_path, URL.encode() + b"\n")

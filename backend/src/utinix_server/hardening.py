@@ -89,8 +89,10 @@ def resolve_database_url(env: MutableMapping[str, str]) -> str:
     the plain variable. The plain variable is removed from `env` either way. A file that was
     asked for and cannot be used is an error; there is no fallback to the variable."""
     from_env = env.pop(DB_URL_ENV, "")
-    path = env.get(DB_URL_FILE_ENV, "")
-    if path:
+    path = env.get(DB_URL_FILE_ENV)
+    if path is not None:  # set but empty is a mistake, not "unset": fail closed
+        if not path.strip():
+            raise DatabaseConfigError(f"{DB_URL_FILE_ENV} is set but empty")
         try:
             url = read_db_url_file(path)
         except OSError:

@@ -6,7 +6,10 @@ look at it; only then can anyone download it (ADR 0014).
 P0: one organisation per worker (the dev org), like the Lens worker.
 
 Environment:
-    UTINIX_WORKER_DATABASE_URL  a login in ``utinix_worker``
+    UTINIX_WORKER_DATABASE_URL_FILE  an owner-only file (chmod 600) holding the URL of a
+                                login in ``utinix_worker``: the URL is then in no environment
+    UTINIX_WORKER_DATABASE_URL  the same URL as a variable (development); removed from the
+                                environment at start-up. The file wins; see ``hardening``
     UTINIX_DEV_ORG_ID           the organisation whose uploads this worker scans
     UTINIX_CLAMD_HOST           clamd's address (default 127.0.0.1)
     UTINIX_CLAMD_PORT           clamd's TCP port (default 3310)
@@ -24,7 +27,7 @@ import contextlib
 import logging
 import os
 import signal
-from collections.abc import Mapping
+from collections.abc import MutableMapping
 from typing import Final
 from uuid import UUID
 
@@ -32,6 +35,7 @@ from utinix import __version__
 from utinix.pulse import PulseSettings, configure
 from utinix.vault import api as vault
 from utinix.vault.ports import ManagedObjectStore, ScannerUnavailableError, VirusScanner
+from utinix_server.hardening import database_url_or_exit, harden_parent
 from utinix_server.lens_worker import default_object_root
 
 _log = logging.getLogger("utinix.vault.scan_worker")
@@ -62,11 +66,11 @@ async def work(store: ManagedObjectStore, scanner: VirusScanner, stop: asyncio.E
             await _pause(stop, IDLE_SECONDS)
 
 
-async def run(env: Mapping[str, str]) -> None:
-    database_url = env.get("UTINIX_WORKER_DATABASE_URL", "")
+async def run(env: MutableMapping[str, str]) -> None:
     org = env.get("UTINIX_DEV_ORG_ID", "")
-    if not database_url or not org:
-        raise SystemExit("set UTINIX_WORKER_DATABASE_URL and UTINIX_DEV_ORG_ID")
+    if not org:
+        raise SystemExit("set UTINIX_DEV_ORG_ID")
+    database_url = database_url_or_exit(env)  # exit 2 on a bad file or URL; never echoed
     org_id = UUID(org)
     engine = vault.create_engine(database_url)
     root = default_object_root(env)
@@ -88,5 +92,6 @@ async def run(env: Mapping[str, str]) -> None:
 
 
 def main() -> None:
+    harden_parent()
     configure(PulseSettings.from_env("utinix-scan-worker", __version__))
     asyncio.run(run(os.environ))

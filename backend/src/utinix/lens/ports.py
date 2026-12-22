@@ -198,6 +198,13 @@ class AuditPort(Protocol):
     async def record(self, entry: AuditEntry) -> None: ...
 
 
+class ExtractorUnavailable(ConnectionError):
+    """The parser could not run at all; the pipeline retries this as an outage.
+
+    Distinct from a plain `OSError` raised for a bad file, which is quarantined, not retried.
+    """
+
+
 @runtime_checkable
 class ExtractorPort(Protocol):
     """One format handler.

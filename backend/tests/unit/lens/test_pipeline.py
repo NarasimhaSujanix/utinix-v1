@@ -34,7 +34,13 @@ from utinix.lens.fakes import (
 from utinix.lens.internal.detect import DOCX_MEDIA_TYPE
 from utinix.lens.internal.failures import FailureReason
 from utinix.lens.internal.registry import ExtractorRegistry
-from utinix.lens.ports import Embedding, IngestionJob, JobState, StoredChunk
+from utinix.lens.ports import (
+    Embedding,
+    ExtractorUnavailable,
+    IngestionJob,
+    JobState,
+    StoredChunk,
+)
 
 OBJECT_REF = "o1"
 
@@ -518,3 +524,43 @@ async def test_scanned_pdf_with_no_blocks_is_no_text_layer() -> None:
     assert result.failure is not None
     assert result.failure.reason is FailureReason.EMPTY_DOCUMENT
     assert result.failure.detail_code == "no_text_layer"
+
+
+class _Raises:
+    """A PDF extractor stub that raises a fixed exception."""
+
+    def __init__(self, error: Exception) -> None:
+        self._error = error
+
+    @property
+    def media_types(self) -> frozenset[str]:
+        return frozenset({"application/pdf"})
+
+    def parse(self, payload: bytes, meta: DocumentMeta) -> ParsedDocument:
+        del payload, meta
+        raise self._error
+
+
+async def test_extractor_unavailable_retries() -> None:
+    registry = ExtractorRegistry((_Raises(ExtractorUnavailable("pool down")),))
+    deps = _deps(payload=b"%PDF-1.7 body", registry=registry)
+    job = _job(filename="doc.pdf")
+    await deps.jobs.create(job, idempotency_key="k-unavail")
+    result = await ingest_object(deps, job)
+    assert result.state is JobState.FAILED
+    assert result.failure is not None
+    assert result.failure.reason is FailureReason.DEPENDENCY_UNAVAILABLE
+    assert result.failure.detail_code == "extract"
+    assert result.failure.retryable is True
+
+
+async def test_plain_oserror_from_extractor_still_quarantines() -> None:
+    registry = ExtractorRegistry((_Raises(OSError("bad file")),))
+    deps = _deps(payload=b"%PDF-1.7 body", registry=registry)
+    job = _job(filename="doc.pdf")
+    await deps.jobs.create(job, idempotency_key="k-oserr")
+    result = await ingest_object(deps, job)
+    assert result.state is JobState.QUARANTINED
+    assert result.failure is not None
+    assert result.failure.reason is FailureReason.EXTRACTION_FAILED
+    assert result.failure.retryable is False

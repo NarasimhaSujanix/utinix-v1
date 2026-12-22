@@ -93,6 +93,7 @@ from utinix.lens.ports import (
     ChunkStorePort,
     EmbedPort,
     ExtractorPort,
+    ExtractorUnavailable,
     IngestionJob,
     JobState,
     JobStorePort,
@@ -328,7 +329,8 @@ async def _pipeline(deps: IngestionDeps, job: IngestionJob) -> _Outcome:
     if not candidates:
         raise IngestionError(FailureReason.UNSUPPORTED_TYPE, detected.media_type.replace("/", "_"))
 
-    document = await _extract(candidates, payload, _seed_meta(detected.media_type))
+    with _dependency("extract", errors=(ExtractorUnavailable,)):
+        document = await _extract(candidates, payload, _seed_meta(detected.media_type))
     if document.pages:
         check_text_layer(document)
     if document.is_empty():

@@ -27,6 +27,13 @@ from utinix.lens.internal.pipeline import (
     run_pending_job,
 )
 from utinix.lens.internal.registry import ExtractorRegistry
+from utinix.lens.internal.wire import (
+    WireError,
+    document_from_wire,
+    document_to_wire,
+    failure_from_wire,
+    failure_to_wire,
+)
 from utinix.lens.ports import (
     MAX_ATTEMPTS,
     AuditEntry,
@@ -35,6 +42,7 @@ from utinix.lens.ports import (
     Embedding,
     EmbedPort,
     ExtractorPort,
+    ExtractorUnavailable,
     IngestionJob,
     JobState,
     JobStorePort,
@@ -67,6 +75,7 @@ __all__ = [
     "Embedding",
     "ExtractorPort",
     "ExtractorRegistry",
+    "ExtractorUnavailable",
     "FailureReason",
     "FailureRecord",
     "IngestionDeps",
@@ -81,9 +90,14 @@ __all__ = [
     "ParsedDocument",
     "Span",
     "StoredChunk",
+    "WireError",
     "chunk_document",
     "default_registry",
     "document_family",
+    "document_from_wire",
+    "document_to_wire",
+    "failure_from_wire",
+    "failure_to_wire",
     "ingest_object",
     "run_pending_job",
 ]

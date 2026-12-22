@@ -33,9 +33,12 @@ _DENSE_DIMENSIONS = 8
 # masker is Shield's, which is far broader. Order matters - the grouped form is tried
 # before the bare 12-digit run so a spaced Aadhaar is redacted as one hit, not two.
 _IDENTIFIER_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"\b\d{4}[- ]\d{4}[- ]\d{4}\b"),
-    re.compile(r"\b\d{12}\b"),
-    re.compile(r"\b[6-9]\d{9}\b"),
+    # Digit lookarounds rather than \b: `Aadhaar123456789012` and `Mob9876543210` have no word
+    # boundary before the digits, and a masker that needs one is bypassed by a label.
+    re.compile(r"(?<!\d)\d{4}[ .\-]+\d{4}[ .\-]+\d{4}(?!\d)"),
+    re.compile(r"(?<!\d)\d{12}(?!\d)"),
+    re.compile(r"(?<!\d)\d{2}-\d{10}(?!\d)"),
+    re.compile(r"(?<!\d)(?:\+91[ \-]?|0)?[6-9]\d{4}[ \-]?\d{5}(?!\d)"),
 )
 REDACTION = "[REDACTED]"
 

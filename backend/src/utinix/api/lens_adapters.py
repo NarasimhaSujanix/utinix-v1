@@ -39,6 +39,7 @@ from utinix.lens.api import (
     FailureReason,
     FailureRecord,
     IngestionDeps,
+    IngestionError,
     IngestionJob,
     JobState,
     StoredChunk,
@@ -329,20 +330,25 @@ class VaultChunkStore:
             raise UnknownCollection(collection_id)
         title = (meta.title.strip() or UNTITLED)[:_TITLE_MAX]
         document_id = await self._intake.family_document(collection.id, doc_family_id, title)
-        version = await self._chunks.publish_version(
-            self._org,
-            document_id,
-            [
-                NewChunk(
-                    content=chunk.text,
-                    embedding=list(chunk.embedding.dense),
-                    audience=collection.audience,
-                )
-                for chunk in chunks
-            ],
-            self._start(meta.effective_from),
-            sha256=content_sha256,
-        )
+        try:
+            version = await self._chunks.publish_version(
+                self._org,
+                document_id,
+                [
+                    NewChunk(
+                        content=chunk.text,
+                        embedding=list(chunk.embedding.dense),
+                        audience=collection.audience,
+                    )
+                    for chunk in chunks
+                ],
+                self._start(meta.effective_from),
+                sha256=content_sha256,
+            )
+        except ValueError as error:
+            # Vault refuses an effective_from that is not after the current version's start.
+            # Retrying cannot change that, so it is a typed bad document, not an outage.
+            raise IngestionError(FailureReason.CORRUPT, "backdated_version") from error
         self._publications.record(collection_id, doc_family_id, document_id, version)
         if self._on_published is not None:
             self._on_published(version, document_id, title)

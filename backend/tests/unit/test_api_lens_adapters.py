@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta
@@ -16,6 +17,7 @@ from utinix.api.app import create_app
 from utinix.api.lens_adapters import (
     IST,
     Publications,
+    ShieldMask,
     UnknownCollection,
     VaultChunkStore,
     VaultJobStore,
@@ -27,9 +29,14 @@ from utinix.cortex.fakes import FakeEmbedder
 from utinix.cortex.ports import Vector
 from utinix.lens.api import (
     MAX_ATTEMPTS,
+    DocumentMeta,
+    Embedding,
     FailureReason,
+    IngestionError,
     IngestionJob,
     JobState,
+    Span,
+    StoredChunk,
     run_pending_job,
 )
 from utinix.vault.fakes import (
@@ -290,3 +297,63 @@ def test_effective_from_is_start_of_day_ist_not_utc(world: World) -> None:
     offset = start.utcoffset()
     assert offset is not None
     assert offset == timedelta(hours=5, minutes=30)
+
+
+SAMPLES_93 = [
+    "+91 98765 43210",
+    "98765 43210",
+    "98765-43210",
+    "09876543210",
+    "1234  5678  9012",
+    "1234.5678.9012",
+    "Aadhaar123456789012",
+    "Mob9876543210",
+    "phone_9876543210",
+    "51-0000012345",
+]
+
+_SHIELD_MISSES = {"1234  5678  9012", "1234.5678.9012", "Aadhaar123456789012"}
+_SHIELD_MISS = pytest.mark.xfail(
+    strict=True, reason="Shield misses this format; reported to Shield owner"
+)
+_SHIELD_SAMPLES = [
+    pytest.param(sample, marks=_SHIELD_MISS) if sample in _SHIELD_MISSES else sample
+    for sample in SAMPLES_93
+]
+
+
+@pytest.mark.parametrize("sample", _SHIELD_SAMPLES)
+async def test_shield_mask_covers_issue_93_formats(sample: str) -> None:
+    masked, count = await ShieldMask().mask(f"call {sample} now")
+    assert count >= 1
+    assert not re.search(r"\d{5,}", masked)
+
+
+class _BackdatedChunks(FakeChunkRepository):
+    async def publish_version(self, *args: object, **kwargs: object) -> uuid.UUID:
+        raise ValueError("effective_from must be after the current version starts")
+
+
+async def test_backdated_version_is_typed(tmp_path: Path) -> None:
+    world = World(tmp_path)
+    store = VaultChunkStore(
+        _BackdatedChunks(world.retrieval), world.intake, ORG, publications=Publications()
+    )
+    chunk = StoredChunk(
+        ordinal=0,
+        text="Rule 2.",
+        breadcrumb=(),
+        page=None,
+        span=Span(0, 7),
+        embedding=Embedding(dense=(0.1,) * 1024, sparse={}),
+    )
+    with pytest.raises(IngestionError) as caught:
+        await store.write(
+            collection_id=str(SAFETY.id),
+            doc_family_id="fam",
+            meta=DocumentMeta(title="t", media_type="text/plain"),
+            chunks=[chunk],
+            content_sha256="a" * 64,
+        )
+    assert caught.value.reason is FailureReason.CORRUPT
+    assert caught.value.detail_code == "backdated_version"

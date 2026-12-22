@@ -49,6 +49,7 @@ from utinix.lens.api import (
     document_from_wire,
     failure_from_wire,
 )
+from utinix.pulse import METRICS
 from utinix_server.parser_child import encode, read_frame, write_frame
 
 CHILD_MODULE: Final = "utinix_server.parser_child"
@@ -59,6 +60,13 @@ _ENV_ALLOWLIST: Final = frozenset(
         *("OPENBLAS_NUM_THREADS", "TORCH_NUM_THREADS"),
     }
 )
+# A sandbox failure that kills its child, and the restart cause it is counted under.
+_RESTART_CAUSES: Final = {
+    "parse_timeout": "timeout",
+    "parse_memory_cap": "memory_cap",
+    "parser_crashed": "crashed",
+    "parser_bad_reply": "bad_reply",
+}
 _READY: Final = encode({"type": "ready"})
 _GRACE_SECONDS: Final = 5.0
 _BAD_FRAME: Final = object()  # queued by the reader for a truncated or oversized frame
@@ -256,16 +264,20 @@ class SandboxedExtractor:
         child = self._idle.get()
         try:
             if child is not None and not child.alive():  # died while idle: not this document's
+                METRICS.lens_sandbox_restart("crashed")
                 child.stop(graceful=False)
                 child = None
             child = child if child is not None else self._start()
             outcome = self._exchange(child, payload, meta)
             child.parses += 1
             if child.parses >= self._limits.recycle_after:
+                METRICS.lens_sandbox_restart("recycle")
                 child.stop(graceful=True)
                 child = None
-        except BaseException:
+        except BaseException as error:
             if child is not None:
+                if isinstance(error, IngestionError) and error.detail_code in _RESTART_CAUSES:
+                    METRICS.lens_sandbox_restart(_RESTART_CAUSES[error.detail_code])
                 child.stop(graceful=False)
                 child = None
             raise

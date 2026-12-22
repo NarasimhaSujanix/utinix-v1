@@ -229,3 +229,15 @@ class PageCounter(Protocol):
     """
 
     def count_pages(self, payload: bytes, meta: DocumentMeta) -> int | None: ...
+
+
+@runtime_checkable
+class NamedExtractor(Protocol):
+    """An extractor that names its parser (``docling``, ``pypdf``, ...) for telemetry.
+
+    Optional: an `ExtractorPort` without it is reported as ``other``. The name is a closed
+    identifier, never derived from a document.
+    """
+
+    @property
+    def parser_name(self) -> str: ...

@@ -7,6 +7,7 @@ import pytest
 from utinix.lens.internal.failures import FailureReason, IngestionError
 from utinix.lens.internal.model import Block, BlockKind, DocumentMeta, PageFacts, ParsedDocument
 from utinix.lens.internal.quality import check_text_layer, pages_needing_ocr
+from utinix.pulse import METRICS
 
 TEXT = PageFacts(1, 500, 0.0)
 SCAN = PageFacts(2, 0, 0.9)
@@ -80,3 +81,12 @@ def test_page_facts_reject_bad_values() -> None:
     for args in ((0, 1, 0.0), (1, -1, 0.0), (1, 1, 1.5), (1, 1, -0.1)):
         with pytest.raises(ValueError, match="invalid page facts"):
             PageFacts(*args)
+
+
+def test_needs_ocr_counts_pages() -> None:
+    before = METRICS.registry.get_sample_value("utinix_lens_pages_needing_ocr_total") or 0.0
+    with pytest.raises(IngestionError):
+        check_text_layer(_doc(TEXT, PageFacts(2, 0, 0.9), PageFacts(3, 0, 0.9)))
+    check_text_layer(_doc(TEXT))  # a clean document counts nothing
+    after = METRICS.registry.get_sample_value("utinix_lens_pages_needing_ocr_total")
+    assert after == before + 2

@@ -66,6 +66,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import time
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
@@ -98,11 +99,21 @@ from utinix.lens.ports import (
     JobState,
     JobStorePort,
     MaskPort,
+    NamedExtractor,
     ObjectStorePort,
     StoredChunk,
 )
+from utinix.pulse import METRICS, span
 
 _log = logging.getLogger("utinix.lens.pipeline")
+
+# A sandbox failure's detail code, as the closed parse outcome it is counted under.
+_SANDBOX_OUTCOMES = {
+    "parse_timeout": "timeout",
+    "parse_memory_cap": "memory_cap",
+    "parser_crashed": "crashed",
+    "parser_bad_reply": "bad_reply",
+}
 
 # Errors that mean "a dependency is down", not "this document is bad". Deliberately narrow:
 # anything broader would classify a bug in our own code as a retryable outage and spin on it.
@@ -191,6 +202,21 @@ def _seed_meta(media_type: str) -> DocumentMeta:
     return DocumentMeta(title="", media_type=media_type)
 
 
+def _parser_of(extractor: ExtractorPort) -> str:
+    """The extractor's parser name, else its class name: a code identifier, never content."""
+    return (
+        extractor.parser_name if isinstance(extractor, NamedExtractor) else type(extractor).__name__
+    )
+
+
+def _parse_outcome(error: BaseException) -> str:
+    if isinstance(error, ExtractorUnavailable):
+        return "unavailable"
+    if isinstance(error, IngestionError):
+        return _SANDBOX_OUTCOMES.get(error.detail_code, "failed")
+    return "failed"
+
+
 async def _extract(
     candidates: tuple[ExtractorPort, ...], payload: bytes, meta: DocumentMeta
 ) -> ParsedDocument:
@@ -203,13 +229,33 @@ async def _extract(
     Handlers run in a worker thread: `ExtractorPort.parse` is synchronous, and OCR at the
     measured ~2 pages/s would otherwise block the event loop for ~25 s on a 50-page scan,
     stalling every other request this worker is serving.
+
+    Each attempt is counted by parser and outcome, and the whole stage is one `lens.extract`
+    span carrying only the parser name, the page count and the outcome (I-1).
     """
     first: IngestionError | None = None
-    for extractor in candidates:
-        try:
-            return await asyncio.to_thread(extractor.parse, payload, meta)
-        except IngestionError as error:
-            first = first if first is not None else error
+    with span("lens.extract") as stage:
+        for extractor in candidates:
+            parser, started = _parser_of(extractor), time.perf_counter()
+            try:
+                document = await asyncio.to_thread(extractor.parse, payload, meta)
+            except IngestionError as error:
+                METRICS.lens_parse(parser, _parse_outcome(error), time.perf_counter() - started)
+                if first is None:
+                    first = error
+                    stage.set_attribute("utinix.parser", parser)
+                    stage.set_attribute("utinix.outcome", _parse_outcome(error))
+            except Exception as error:
+                METRICS.lens_parse(parser, _parse_outcome(error), time.perf_counter() - started)
+                stage.set_attribute("utinix.parser", parser)
+                stage.set_attribute("utinix.outcome", _parse_outcome(error))
+                raise
+            else:
+                METRICS.lens_parse(parser, "ok", time.perf_counter() - started)
+                stage.set_attribute("utinix.parser", parser)
+                stage.set_attribute("utinix.pages", len(document.pages))
+                stage.set_attribute("utinix.outcome", "ok")
+                return document
     raise (
         first if first is not None else IngestionError(FailureReason.UNSUPPORTED_TYPE, "no_handler")
     )

@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import io
 import zipfile
-from collections.abc import Sequence
+from collections.abc import Generator, Sequence
 from dataclasses import replace
 
 import pytest
@@ -31,6 +32,7 @@ from utinix.lens.fakes import (
     FakeMask,
     FakeObjectStore,
 )
+from utinix.lens.internal import pipeline
 from utinix.lens.internal.detect import DOCX_MEDIA_TYPE
 from utinix.lens.internal.failures import FailureReason
 from utinix.lens.internal.registry import ExtractorRegistry
@@ -41,6 +43,7 @@ from utinix.lens.ports import (
     JobState,
     StoredChunk,
 )
+from utinix.pulse import METRICS
 
 OBJECT_REF = "o1"
 
@@ -564,3 +567,98 @@ async def test_plain_oserror_from_extractor_still_quarantines() -> None:
     assert result.failure is not None
     assert result.failure.reason is FailureReason.EXTRACTION_FAILED
     assert result.failure.retryable is False
+
+
+class _Parser:
+    """A paged PDF handler that either parses or fails with a given error."""
+
+    def __init__(self, name: str | None, error: Exception | None = None) -> None:
+        self._error = error
+        if name is not None:
+            self.parser_name = name
+
+    @property
+    def media_types(self) -> frozenset[str]:
+        return frozenset({"application/pdf"})
+
+    def parse(self, payload: bytes, meta: DocumentMeta) -> ParsedDocument:
+        del payload
+        if self._error is not None:
+            raise self._error
+        block = Block(BlockKind.PARAGRAPH, "A secret clause about tariffs " * 3, page=1)
+        return ParsedDocument(meta=meta, blocks=(block,), pages=(PageFacts(1, 90, 0.0),))
+
+
+def _parse_count(parser: str, outcome: str) -> float:
+    return (
+        METRICS.registry.get_sample_value(
+            "utinix_lens_parse_total", {"parser": parser, "outcome": outcome}
+        )
+        or 0.0
+    )
+
+
+class _RecordedSpan:
+    def __init__(self) -> None:
+        self.attributes: dict[str, object] = {}
+
+    def set_attribute(self, key: str, value: object) -> None:
+        self.attributes[key] = value
+
+
+@pytest.fixture
+def stage_spans(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, _RecordedSpan]]:
+    made: list[tuple[str, _RecordedSpan]] = []
+
+    @contextlib.contextmanager
+    def fake_span(name: str) -> Generator[_RecordedSpan]:
+        made.append((name, recorded := _RecordedSpan()))
+        yield recorded
+
+    monkeypatch.setattr(pipeline, "span", fake_span)
+    return made
+
+
+async def test_extract_span_has_no_content(stage_spans: list[tuple[str, _RecordedSpan]]) -> None:
+    deps = _deps(payload=b"%PDF-1.7 x", registry=ExtractorRegistry((_Parser("pypdf"),)))
+    before = _parse_count("pypdf", "ok")
+    result = await ingest_object(deps, _job(filename="ravi-kumar-bill.pdf"))
+    assert result.state is JobState.SUCCEEDED
+    ((name, recorded),) = stage_spans
+    assert name == "lens.extract"
+    assert recorded.attributes == {
+        "utinix.parser": "pypdf",
+        "utinix.pages": 1,
+        "utinix.outcome": "ok",
+    }
+    assert set(recorded.attributes) <= {
+        "utinix.parser",
+        "utinix.pages",
+        "utinix.outcome",
+        "error.type",
+    }
+    assert _parse_count("pypdf", "ok") == before + 1
+
+
+async def test_failed_and_unnamed_parsers_are_counted(
+    stage_spans: list[tuple[str, _RecordedSpan]],
+) -> None:
+    timeout = IngestionError(FailureReason.EXTRACTION_FAILED, "parse_timeout")
+    registry = ExtractorRegistry((_Parser("docling", timeout), _Parser(None)))
+    deps = _deps(payload=b"%PDF-1.7 x", registry=registry)
+    before = (_parse_count("docling", "timeout"), _parse_count("other", "ok"))
+    result = await ingest_object(deps, _job(filename="a.pdf"))
+    assert result.state is JobState.SUCCEEDED  # the fallback parsed it
+    assert (_parse_count("docling", "timeout"), _parse_count("other", "ok")) == (
+        before[0] + 1,
+        before[1] + 1,
+    )
+    assert stage_spans[0][1].attributes["utinix.parser"] == "_Parser"
+
+
+async def test_an_unavailable_parser_is_counted() -> None:
+    registry = ExtractorRegistry((_Parser("docling", ExtractorUnavailable("parser_unavailable")),))
+    before = _parse_count("docling", "unavailable")
+    result = await ingest_object(_deps(payload=b"%PDF-1.7 x", registry=registry), _job())
+    assert result.state is not JobState.SUCCEEDED
+    assert _parse_count("docling", "unavailable") == before + 1

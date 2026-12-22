@@ -13,6 +13,7 @@ from typing import Final
 
 from utinix.lens.internal.failures import FailureReason, IngestionError
 from utinix.lens.internal.model import ParsedDocument
+from utinix.pulse import METRICS
 
 MIN_TEXT_CHARS: Final = 30
 MIN_IMAGE_COVERAGE: Final = 0.5
@@ -68,6 +69,7 @@ def check_text_layer(document: ParsedDocument) -> None:
     needs, usable = _classify(document)
     if not needs:
         return
+    METRICS.lens_pages_needing_ocr(len(needs))
     if usable == 0:
         raise IngestionError(FailureReason.EMPTY_DOCUMENT, "no_text_layer")
     raise IngestionError(FailureReason.EXTRACTION_FAILED, "needs_ocr")

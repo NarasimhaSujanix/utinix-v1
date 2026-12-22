@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from utinix.lens.api import DocumentMeta, FailureReason, IngestionError
+from utinix.pulse import METRICS
 from utinix_server import parser_sandbox
 from utinix_server.parser_sandbox import (
     SandboxedExtractor,
@@ -127,3 +128,50 @@ def test_forked_grandchild_does_not_stall_the_timeout(
     assert time.monotonic() - started < 5
     reader.join(timeout=5)  # end of stream only once the grandchild holding the pipe is dead
     assert not reader.is_alive()
+
+
+def _restarts(cause: str) -> float:
+    return (
+        METRICS.registry.get_sample_value("utinix_lens_sandbox_restarts_total", {"cause": cause})
+        or 0.0
+    )
+
+
+def test_sandbox_timeout_counts_restart(boxes: Boxes) -> None:
+    box = boxes(base_seconds=0.3, per_page_seconds=0.0, cap_seconds=0.5, poll_seconds=0.05)
+    before = _restarts("timeout")
+    assert _failure(box, b"block") == (FailureReason.EXTRACTION_FAILED, "parse_timeout")
+    assert _restarts("timeout") == before + 1
+
+
+def test_memory_cap_counts_restart(boxes: Boxes, monkeypatch: pytest.MonkeyPatch) -> None:
+
+    def huge(_pid: int) -> int:
+        return 10**12
+
+    monkeypatch.setattr(parser_sandbox, "rss_bytes", huge)
+    box = boxes(memory_bytes=1, poll_seconds=0.05)
+    before = _restarts("memory_cap")
+    assert _failure(box, b"block") == (FailureReason.TOO_LARGE, "parse_memory_cap")
+    assert _restarts("memory_cap") == before + 1
+
+
+@pytest.mark.parametrize(("payload", "cause"), [(b"crash", "crashed"), (b"invalid", "bad_reply")])
+def test_crash_and_bad_reply_count_restarts(boxes: Boxes, payload: bytes, cause: str) -> None:
+    box = boxes()
+    before = _restarts(cause)
+    _failure(box, payload)
+    assert _restarts(cause) == before + 1
+
+
+def test_recycle_counts_restart_and_a_typed_failure_does_not(boxes: Boxes) -> None:
+    box = boxes(recycle_after=2)
+    before = {cause: _restarts(cause) for cause in ("recycle", "timeout", "crashed", "bad_reply")}
+    _failure(box, b"typed")  # the child answered: it stays, nothing is counted
+    _text(box, b"echo:a")
+    _text(box, b"echo:b")  # the second success of two (typed does not count) recycles
+    after = {cause: _restarts(cause) for cause in before}
+    assert after["recycle"] == before["recycle"] + 1
+    assert {k: v for k, v in after.items() if k != "recycle"} == {
+        k: v for k, v in before.items() if k != "recycle"
+    }

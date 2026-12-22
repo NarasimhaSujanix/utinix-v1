@@ -27,7 +27,9 @@ from utinix.vault.api import (
     create_object_store_from_env,
     create_s3_object_store,
     prepare_object_buckets,
+    scan_uploads,
 )
+from utinix.vault.fakes import EICAR, FakeVirusScanner
 from utinix.vault.internal.objects import LocalObjectStore, s3_client
 from utinix.vault.ports import ObjectOwner, ObjectUsage
 
@@ -420,3 +422,25 @@ async def test_retention_sweep_releases_only_expired_unheld_objects(
         await janitor.release_expired(now, limit=0)
     with pytest.raises(ValueError, match="aware"):
         await janitor.release_expired(datetime(2026, 12, 18))  # noqa: DTZ001 - the point
+
+
+async def test_the_scan_job_judges_only_its_own_orgs_uploads(
+    api_engine: AsyncEngine, worker_engine: AsyncEngine, seaweed: dict[str, str], client: S3Client
+) -> None:
+    org_id, other_org = uuid.uuid4(), uuid.uuid4()
+    api = create_s3_object_store(api_engine, org_id, **seaweed)
+    ok_data, bad_data = b"fine " + secrets.token_bytes(8), b"x" + EICAR + secrets.token_bytes(8)
+    ok = await api.put(ok_data, mime="text/plain", privacy_class="ORG")
+    bad = await api.put(bad_data, mime="text/plain", privacy_class="ORG")
+    theirs = await create_s3_object_store(api_engine, other_org, **seaweed).put(
+        b"theirs " + secrets.token_bytes(8), mime="text/plain", privacy_class="ORG"
+    )
+    scanner = create_s3_object_store(worker_engine, org_id, roles=("scanner",), **seaweed)
+    assert {p.id for p in await scanner.pending()} == {ok, bad}
+    assert await scan_uploads(scanner, FakeVirusScanner()) == (1, 1)
+    assert exists(client, "ut-documents", key_of(ok_data))
+    assert exists(client, "ut-quarantine", key_of(bad_data))
+    assert await api.download_link(bad) is None
+    assert await scanner.pending() == []
+    other = create_s3_object_store(worker_engine, other_org, roles=("scanner",), **seaweed)
+    assert [p.id for p in await other.pending()] == [theirs]

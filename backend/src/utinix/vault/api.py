@@ -29,6 +29,7 @@ from utinix.vault.internal.ingestion import (
 )
 from utinix.vault.internal.objects import LocalObjectStore, S3ObjectStore, ensure_buckets, s3_client
 from utinix.vault.internal.retrieval import PostgresRetrieval
+from utinix.vault.internal.scanning import ClamdScanner, scan_pending
 from utinix.vault.internal.tool_policy import PostgresToolPolicyStore
 from utinix.vault.internal.weave_events import PostgresMessageEventBuffer, PostgresWorkflowStepLog
 from utinix.vault.ports import (
@@ -46,6 +47,7 @@ from utinix.vault.ports import (
     RetrievalPort,
     SessionStore,
     ToolPolicyStore,
+    VirusScanner,
     WorkflowStepLog,
 )
 
@@ -203,3 +205,17 @@ def create_message_event_buffer(engine: AsyncEngine) -> MessageEventBuffer:
 def create_workflow_step_log(engine: AsyncEngine) -> WorkflowStepLog:
     """Weave's durable workflow log (#306), kept 180 days. The `utinix_api` engine."""
     return PostgresWorkflowStepLog(engine)
+
+
+def create_clamd_scanner(host: str, port: int = 3310) -> VirusScanner:
+    """ClamAV's `clamd` over TCP (INSTREAM). Set its StreamMaxLength to the upload limit."""
+    return ClamdScanner(host, port)
+
+
+async def scan_uploads(
+    store: ManagedObjectStore, scanner: VirusScanner, limit: int = 50
+) -> tuple[int, int]:
+    """The scan job: verdicts for up to `limit` pending uploads; (clean, blocked). Run with a
+    `utinix_worker` store built with `roles=("scanner",)`. A scanner outage raises
+    `ScannerUnavailableError` and leaves the rest pending."""
+    return await scan_pending(store, scanner, limit)

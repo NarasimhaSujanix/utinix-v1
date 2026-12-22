@@ -487,6 +487,15 @@ class ObjectOwner:
 
 
 @dataclass(frozen=True, slots=True)
+class PendingObject:
+    """An upload waiting in quarantine for its scan verdict."""
+
+    id: UUID
+    owner_kind: OwnerKind | None
+    size_bytes: int
+
+
+@dataclass(frozen=True, slots=True)
 class ObjectUsage:
     """Live objects one person uploaded: what "files 38/200" in the UI counts."""
 
@@ -528,6 +537,23 @@ CleanBucket = Literal["ut-documents", "ut-derived", "ut-user-files", "ut-artifac
 LINK_SECONDS_MAX = 300  # ADR 0014: a download link lives at most 5 minutes
 
 
+@dataclass(frozen=True, slots=True)
+class ScanResult:
+    clean: bool
+    engine: str  # scanner and signature version, e.g. clamav:1.4.1/27512
+    reason: BlockReason | None = None
+
+
+class ScannerUnavailableError(ConnectionError):
+    """The scanner did not answer; the object stays pending and is tried again later."""
+
+
+class VirusScanner(Protocol):
+    """Looks at an upload's bytes before anyone may download them (ADR 0014)."""
+
+    async def scan(self, data: bytes) -> ScanResult: ...
+
+
 class ObjectLifecycle(Protocol):
     """What happens to an object after upload (ADR 0014). Same store as `ObjectStore`; what a
     caller may do comes from its database role and request-context roles, not from this API:
@@ -565,6 +591,10 @@ class ObjectLifecycle(Protocol):
         """Release up to `limit` objects whose `retention_until` has passed and that are not
         under a legal hold, oldest first; returns how many rows were released. Run it until it
         returns less than `limit` (the retention job, `utinix_worker`)."""
+        ...
+
+    async def pending(self, limit: int = 50) -> list[PendingObject]:
+        """Uploads still waiting for a verdict, oldest first (the scan job, `scanner`)."""
         ...
 
     async def set_legal_hold(self, object_id: UUID, held: bool) -> None: ...

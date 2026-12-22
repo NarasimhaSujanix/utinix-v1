@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -201,7 +202,7 @@ async def test_telemetry_never_contains_text(catalogue: Catalogue, recorder: Rec
 
 # ------------------------------------------------------------------ embed
 async def test_embed_prefixes_queries_batches_and_orders(catalogue: Catalogue) -> None:
-    cat = with_alias(catalogue, "embed", query_instruction="Q: ")
+    cat = with_alias(catalogue, "embed", query_instruction="Q: ", dimensions=2)
     seen: list[dict[str, Any]] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -213,7 +214,7 @@ async def test_embed_prefixes_queries_batches_and_orders(catalogue: Catalogue) -
         return httpx.Response(200, json={"data": data})
 
     vectors = await make(cat, handler).embed(["a", "b"], kind="query")
-    assert vectors == [(0.0, 1.0), (1.0, 1.0)]
+    assert vectors == [(0.0, 1.0), pytest.approx((math.sqrt(0.5), math.sqrt(0.5)))]
     assert seen[0]["input"] == ["Q: a", "Q: b"]
 
     seen.clear()

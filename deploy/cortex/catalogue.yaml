@@ -155,6 +155,7 @@ aliases:
     total_timeout_s: 15
   embed:
     server: embed
+    dimensions: 1024   # knowledge.chunk.embedding is vector(1024)
     total_timeout_s: 10
   rerank:
     server: rerank

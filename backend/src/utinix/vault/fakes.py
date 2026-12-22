@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 import math
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Literal, cast
@@ -21,6 +21,7 @@ from utinix.vault.ports import (
     CONNECTOR_SLUG,
     LINK_SECONDS_MAX,
     MIME,
+    REPLAY_WINDOW,
     RRF_K,
     SCAN_ENGINE,
     SHA256,
@@ -28,6 +29,7 @@ from utinix.vault.ports import (
     AssistantReply,
     AuditEvent,
     BlockReason,
+    BufferedEvent,
     Caller,
     ChatSummary,
     CleanBucket,
@@ -56,7 +58,11 @@ from utinix.vault.ports import (
     StoredMessage,
     ToolCall,
     ToolPolicy,
+    WorkflowStep,
+    WorkflowStepType,
+    check_event,
     check_new_job,
+    check_step,
     require_aware,
     require_masked,
     validate_new_chunks,
@@ -880,3 +886,74 @@ def tool_effective(enabled: bool, org_block: bool, mine: str | None) -> ToolPoli
     if not enabled or org_block:
         return "blockedByAdmin"
     return cast("ToolPolicy | None", mine)
+
+
+@dataclass
+class FakeMessageEventBuffer:
+    """`MessageEventBuffer` in memory with migration 0019's rules: only the owner of a live chat
+    appends or replays, a retried `(message_id, seq)` is a no-op, events expire after
+    `REPLAY_WINDOW`. Shares chats with a `FakeConversations`; `now` can be moved in tests."""
+
+    conversations: FakeConversations
+    now: Callable[[], datetime] = lambda: datetime.now(UTC)
+    events: dict[tuple[UUID, int], tuple[UUID, UUID, BufferedEvent, datetime]] = field(
+        default_factory=dict[tuple[UUID, int], tuple[UUID, UUID, BufferedEvent, datetime]]
+    )  # (message_id, seq) -> (chat_id, owner user_id, event, buffered at)
+
+    async def append(
+        self, who: Requester, chat_id: UUID, message_id: UUID, event: BufferedEvent
+    ) -> bool:
+        check_event(event)
+        if not self._live(who, chat_id):
+            raise LookupError("chat not found for this user")
+        if (message_id, event.seq) in self.events:
+            return False
+        kept = BufferedEvent(event.seq, event.event_type, dict(event.payload))
+        self.events[(message_id, event.seq)] = (chat_id, who.user_id, kept, self.now())
+        return True
+
+    async def replay(
+        self, who: Requester, message_id: UUID, after_seq: int = -1
+    ) -> list[BufferedEvent]:
+        oldest = self.now() - REPLAY_WINDOW
+        found: list[BufferedEvent] = []
+        for (message, seq), (chat_id, owner, event, at) in sorted(self.events.items()):
+            if message != message_id or seq <= after_seq or at <= oldest or owner != who.user_id:
+                continue
+            if self._live(who, chat_id):
+                found.append(event)
+        return found
+
+    def _live(self, who: Requester, chat_id: UUID) -> bool:
+        chat = self.conversations.chats.get(chat_id)
+        return chat is not None and chat.owner == who and not chat.deleted
+
+
+@dataclass
+class FakeWorkflowStepLog:
+    """`WorkflowStepLog` in memory with migration 0019's rules: append-only, a retried
+    `(workflow_id, step_key)` is a no-op, each person sees only their own steps."""
+
+    now: Callable[[], datetime] = lambda: datetime.now(UTC)
+    steps_by_key: dict[tuple[UUID, str], tuple[Requester, WorkflowStep]] = field(
+        default_factory=dict[tuple[UUID, str], tuple[Requester, WorkflowStep]]
+    )
+
+    async def record(
+        self,
+        who: Requester,
+        workflow_id: UUID,
+        step_key: str,
+        step_type: WorkflowStepType,
+        payload: Mapping[str, object],
+    ) -> bool:
+        check_step(step_key, step_type, payload)
+        if (workflow_id, step_key) in self.steps_by_key:
+            return False
+        step = WorkflowStep(step_key, step_type, dict(payload), self.now())
+        self.steps_by_key[(workflow_id, step_key)] = (who, step)
+        return True
+
+    async def steps(self, who: Requester, workflow_id: UUID) -> list[WorkflowStep]:
+        return [s for (w, _), (owner, s) in self.steps_by_key.items()
+                if w == workflow_id and owner == who]  # fmt: skip  # insertion order

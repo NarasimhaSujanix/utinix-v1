@@ -5,11 +5,12 @@ Owner: Vault (Indra).
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
-from typing import Literal, Protocol
+from typing import Literal, Protocol, cast, get_args
 from uuid import UUID
 
 from utinix.contracts.text import MaskedText
@@ -825,4 +826,124 @@ class ToolPolicyStore(Protocol):
 
     async def unblock_for_org(self, caller: Caller, connector_id: UUID, tool: str) -> bool:
         """Platform and security admins: lift an org-wide block. False when there was none."""
+        ...
+
+
+# --- Weave's replay buffer and workflow log (#306) ---------------------------------------------
+
+SseEventType = Literal[
+    "message.started", "message.completed", "message.stopped", "error", "thinking.delta",
+    "text.delta", "block", "citation", "tool.started", "tool.finished", "research.step",
+    "heartbeat",
+]  # fmt: skip  # contracts/sse/events.schema.json; migration 0019 has the same list
+SSE_EVENT_TYPES: frozenset[str] = frozenset(get_args(SseEventType))
+REPLAY_WINDOW = timedelta(minutes=5)  # contracts/sse: a 5-minute server replay buffer
+EVENT_PAYLOAD_BYTES = 65536
+
+WorkflowStepType = Literal[
+    "classify", "rewrite", "route", "retrieve", "generate", "verify", "tool_call", "approval",
+    "feedback",
+]  # fmt: skip
+WORKFLOW_STEP_TYPES: frozenset[str] = frozenset(get_args(WorkflowStepType))
+STEP_KEY = re.compile(r"^[a-z0-9][a-z0-9_.:-]{0,127}$")
+STEP_PAYLOAD_BYTES = 262144
+
+
+@dataclass(frozen=True, slots=True)
+class BufferedEvent:
+    """One SSE event: its `seq` (the Last-Event-ID), type and the body Weave authored."""
+
+    seq: int
+    event_type: SseEventType
+    payload: Mapping[str, object]
+
+
+def _json_object(payload: Mapping[str, object], limit: int, what: str) -> str:
+    """The payload as JSON text, or ValueError: an object, serialisable, within `limit` bytes."""
+    value = cast("object", payload)  # untyped callers too
+    if not isinstance(value, Mapping):
+        raise ValueError(f"{what} payload must be a JSON object")
+    try:
+        encoded = json.dumps(payload, ensure_ascii=False, allow_nan=False)
+    except (TypeError, ValueError) as e:
+        raise ValueError(f"{what} payload is not JSON") from e
+    if len(encoded.encode()) > limit:
+        raise ValueError(f"{what} payload is over {limit} bytes")
+    return encoded
+
+
+def check_event(event: BufferedEvent) -> str:
+    """Validate one SSE event for the replay buffer; returns its payload as JSON text."""
+    seq = cast("object", event.seq)
+    if isinstance(seq, bool) or not isinstance(seq, int) or seq < 0:
+        raise ValueError("an event seq is a non-negative integer")
+    if event.event_type not in SSE_EVENT_TYPES:
+        raise ValueError("not one of the twelve SSE event types")
+    return _json_object(event.payload, EVENT_PAYLOAD_BYTES, "event")
+
+
+def check_step(step_key: str, step_type: str, payload: Mapping[str, object]) -> str:
+    """Validate one workflow step; returns its payload as JSON text."""
+    key = cast("object", step_key)
+    if not isinstance(key, str) or not STEP_KEY.fullmatch(key):
+        raise ValueError("bad step key: lowercase letters, digits and _.:- up to 128")
+    if step_type not in WORKFLOW_STEP_TYPES:
+        raise ValueError("not a known workflow step type")
+    return _json_object(payload, STEP_PAYLOAD_BYTES, "step")
+
+
+class MessageEventBuffer(Protocol):
+    """Weave's SSE replay buffer, `conversation.message_event` (migration 0019).
+
+    `message_id` is the id the SSE events carry. Events belong to the chat the answer streams
+    into: only that chat's owner appends or replays them, and only while the chat is not
+    deleted. An event can be replayed for `REPLAY_WINDOW` after it was buffered, no longer.
+    Payloads are the event bodies Weave authored, already masked at ingress (I-6).
+    """
+
+    async def append(
+        self, who: Requester, chat_id: UUID, message_id: UUID, event: BufferedEvent
+    ) -> bool:
+        """Buffer one event. False when `(message_id, seq)` is already buffered (a retry).
+        LookupError when the chat is not the caller's or is deleted; ValueError for a bad
+        seq, event type or payload."""
+        ...
+
+    async def replay(
+        self, who: Requester, message_id: UUID, after_seq: int = -1
+    ) -> list[BufferedEvent]:
+        """Events with `seq > after_seq` (Last-Event-ID), in seq order, from the last five
+        minutes. `[]` when there are none, they expired, or they are not the caller's."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class WorkflowStep:
+    step_key: str
+    step_type: WorkflowStepType
+    payload: dict[str, object]
+    created_at: datetime
+
+
+class WorkflowStepLog(Protocol):
+    """Weave's durable, append-only workflow log, `conversation.workflow_step` (migration 0019).
+
+    Each person reads and writes only their own steps. `(workflow_id, step_key)` is unique, so
+    recording a step again is a no-op (an idempotent retry). Kept 180 days (I-11).
+    """
+
+    async def record(
+        self,
+        who: Requester,
+        workflow_id: UUID,
+        step_key: str,
+        step_type: WorkflowStepType,
+        payload: Mapping[str, object],
+    ) -> bool:
+        """True when recorded; False when the step was already there. ValueError for a bad
+        step key, step type or payload."""
+        ...
+
+    async def steps(self, who: Requester, workflow_id: UUID) -> list[WorkflowStep]:
+        """The workflow's steps in the order they were recorded; `[]` if not the caller's."""
         ...

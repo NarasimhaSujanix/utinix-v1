@@ -62,26 +62,25 @@ class _Hashes:
         return i >= 0 and self.spans[i][1] >= end
 
 
-# --- Aadhaar and VID: a label decides, whatever the check digit says -------------------------
+# --- Aadhaar and VID: a label decides, whatever the check or first digit says -----------
 
 _AADHAAR_WORDS = (
     r"aadhaa?r|adhaar|\buidai\b|\buid\b|\bvid\b|virtual\s+id|\u0906\u0927\u093e\u0930"
     r"|\u0c06\u0c27\u0c3e\u0c30\u0c4d"
 )
 _AADHAAR_LABEL = re.compile(_AADHAAR_WORDS, re.IGNORECASE)
-_AADHAAR_GROUPS = _every_start(  # 4-4-4 (never starts 0 or 1) or a 16-digit VID; label near
-    _LD + r"(?:[2-9][0-9]{3}" + _GA + r"[0-9]{4}" + _GA + r"[0-9]{4}(?:" + _GA + r"[0-9]{4})?"
-    r"|[0-9]{4}" + _GA + r"[0-9]{4}" + _GA + r"[0-9]{4}" + _GA + r"[0-9]{4})" + _RD
+_AADHAAR_GROUPS = _every_start(  # 4-4-4 or a 16-digit VID, any first digit; a label is near
+    _LD + r"[0-9]{4}" + _GA + r"[0-9]{4}" + _GA + r"[0-9]{4}(?:" + _GA + r"[0-9]{4})?" + _RD
 )
 # A label, then 12 to 16 digits in ANY grouping ("Aadhaar 23 4567 8901 24").
 _AFTER_LABEL = re.compile(
     r"(?:aadhaa?r|adhaar|\buid\b|\bvid\b|\u0906\u0927\u093e\u0930|\u0c06\u0c27\u0c3e\u0c30\u0c4d)"
-    r"[^0-9\n]{0,16}?(?P<v>[2-9](?:[ \t./,:|-]{0,3}[0-9]){11,15})(?![0-9])",
+    r"[^0-9\n]{0,16}?(?P<v>[0-9](?:[ \t./,:|-]{0,3}[0-9]){11,15})(?![0-9])",
     re.IGNORECASE,
 )
 # A label glued to the number: "AadhaarNo234567890124", "UID:234567890124".
 _GLUED_LABEL = re.compile(
-    r"(?:aadhaa?r|adhaar|uid|vid)(?:no|number)?[.:#]?(?P<v>[2-9][0-9]{11}(?:[0-9]{4})?)(?![0-9])",
+    r"(?:aadhaa?r|adhaar|uid|vid)(?:no|number)?[.:#]?(?P<v>[0-9]{12}(?:[0-9]{4})?)(?![0-9])",
     re.IGNORECASE,
 )
 

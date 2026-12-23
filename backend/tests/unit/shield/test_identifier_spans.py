@@ -82,9 +82,9 @@ def test_rejected_candidate_never_hides_the_identifier_next_to_it(
     assert not re.search(r"6789|98765|43210", text), text
 
 
-def test_aadhaar_never_starts_with_0_or_1_even_with_a_label() -> None:
-    assert K.AADHAAR not in mask_with_report("Aadhaar 1234 5678 9012").counts
-    assert K.AADHAAR not in mask_with_report("Aadhaar 0234 5678 9012").counts
+def test_aadhaar_never_starts_with_0_or_1_unless_a_label_says_so() -> None:
+    assert K.AADHAAR not in mask_with_report("Reference 1234 5678 9012").counts
+    assert K.AADHAAR not in mask_with_report("Reference 0234 5678 9012").counts
     assert dict(mask_with_report(f"Aadhaar {AADHAAR}").counts) == {K.AADHAAR: 1}
 
 

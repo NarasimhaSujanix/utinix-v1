@@ -508,7 +508,7 @@ class VaultChunkStore:
                 embedding=list(chunk.embedding.dense),
                 audience=collection.audience,
                 page_start=chunk.page,
-                page_end=chunk.page,  # a Lens chunk never crosses a page
+                page_end=chunk.page,  # one page; a held heading can reach the next
                 breadcrumb=fit_breadcrumb(chunk.breadcrumb),
                 bboxes=tuple((b.page, b.x0, b.y0, b.x1, b.y1) for b in chunk.boxes),
             )

@@ -15,6 +15,7 @@ and nothing from the file's metadata reaches `DocumentMeta.title`.
 # pyright: reportUnknownVariableType=false, reportUnknownArgumentType=false
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import replace
 from typing import Final
 
@@ -36,6 +37,7 @@ _MAX_PAGE_CHARS: Final = 200_000
 _MAX_PAGES: Final = 10_000
 
 _Rect = tuple[float, float, float, float]  # left, bottom, right, top in page space
+_Line = tuple[str, _Rect | None]  # a line of text and its rect, None when no character has one
 
 
 def _union(boxes: list[_Rect]) -> _Rect | None:
@@ -49,8 +51,9 @@ def _union(boxes: list[_Rect]) -> _Rect | None:
     )
 
 
-def _lines(page: pdfium.PdfPage) -> list[tuple[str, _Rect]]:
-    """The page's text lines in reading order, each with the union of its character boxes.
+def _lines(page: pdfium.PdfPage) -> list[_Line]:
+    """The page's text lines in reading order, each with the union of its character boxes, or None
+    when none of its characters has a box (never a guess such as the page).
 
     One pass: the text is read once and split at PDFium's line breaks, and each character's box
     is read once, so the cost is linear in the page's characters (a hostile page cannot make it
@@ -62,7 +65,7 @@ def _lines(page: pdfium.PdfPage) -> list[tuple[str, _Rect]]:
         if count > _MAX_PAGE_CHARS:
             raise IngestionError(FailureReason.TOO_LARGE, "pdf_page_text_too_large")
         text = textpage.get_text_range()
-        lines: list[tuple[str, _Rect]] = []
+        lines: list[_Line] = []
         boxes: list[_Rect] = []
         current: list[str] = []
 
@@ -72,7 +75,7 @@ def _lines(page: pdfium.PdfPage) -> list[tuple[str, _Rect]]:
             union = _union(boxes)
             boxes.clear()
             if line.strip():
-                lines.append((line, union if union is not None else page.get_bbox()))
+                lines.append((line, union))
 
         # `get_text_range` yields one string character per PDFium character, with "\r\n" for a
         # line break; the box of a character is read by its index in that same stream.
@@ -92,7 +95,7 @@ def _lines(page: pdfium.PdfPage) -> list[tuple[str, _Rect]]:
         textpage.close()
 
 
-def reading_order(lines: list[tuple[str, _Rect]], rotation: int) -> list[tuple[str, _Rect]]:
+def reading_order(lines: Sequence[_Line], rotation: int) -> list[_Line]:
     """Put the lines of a turned page in reading order.
 
     PDFium orders a page's text by how it is displayed. On a /Rotate 90 page whose stream text is
@@ -103,11 +106,14 @@ def reading_order(lines: list[tuple[str, _Rect]], rotation: int) -> list[tuple[s
     comes in the right order.
     """
     if rotation % 360 not in (90, 270) or len(lines) < 2:
-        return lines
-    wide = sum(1 for _, r in lines if r[2] - r[0] >= r[3] - r[1])
-    if wide * 2 <= len(lines):
-        return lines
-    by_top = sorted(lines, key=lambda line: -line[1][3])
+        return list(lines)
+    placed = [(text, rect) for text, rect in lines if rect is not None]
+    if len(placed) != len(lines):
+        return list(lines)  # a line with no position cannot be placed: keep PDFium's order
+    wide = sum(1 for _, r in placed if r[2] - r[0] >= r[3] - r[1])
+    if wide * 2 <= len(placed):
+        return list(lines)
+    by_top = sorted(placed, key=lambda line: -line[1][3])
     ordered: list[tuple[str, _Rect]] = []
     band: list[tuple[str, _Rect]] = []
     for line in by_top:
@@ -118,15 +124,24 @@ def reading_order(lines: list[tuple[str, _Rect]], rotation: int) -> list[tuple[s
                 band = []
         band.append(line)
     ordered.extend(sorted(band, key=lambda item: item[1][0]))
-    return ordered
+    return [(text, rect) for text, rect in ordered]
 
 
-def _group(lines: list[tuple[str, _Rect]]) -> list[tuple[str, _Rect]]:
-    """Group lines into paragraphs: the text and the union of its lines' rects."""
+def _group(lines: Sequence[_Line]) -> list[_Line]:
+    """Group lines into paragraphs: the text and the union of the rects that are known.
+
+    A line with no rect cannot be placed, so it continues the paragraph above and adds nothing
+    to its box.
+    """
     groups: list[tuple[list[str], list[_Rect]]] = []
     for text, rect in lines:
         if groups:
             texts, rects = groups[-1]
+            if rect is None or not rects:
+                texts.append(text)
+                if rect is not None:
+                    rects.append(rect)
+                continue
             prev = rects[-1]
             height = max(prev[3] - prev[1], 1.0)
             if abs(rect[3] - prev[3]) < height * _SAME_LINE:
@@ -137,14 +152,11 @@ def _group(lines: list[tuple[str, _Rect]]) -> list[tuple[str, _Rect]]:
                 texts.append(text)
                 rects.append(rect)
                 continue
-        groups.append(([text], [rect]))
-    return [
-        ("\n".join(t.strip("\r\n") for t in texts), _union(rects) or rects[0])
-        for texts, rects in groups
-    ]
+        groups.append(([text], [] if rect is None else [rect]))
+    return [("\n".join(t.strip("\r\n") for t in texts), _union(rects)) for texts, rects in groups]
 
 
-def group_lines(lines: list[tuple[str, _Rect]]) -> list[str]:
+def group_lines(lines: Sequence[_Line]) -> list[str]:
     """Group lines into paragraphs. A wrapped line joins with a newline so that normalisation
     can repair hyphenation; a second run on the same line joins with a space."""
     return [text for text, _ in _group(lines)]
@@ -171,7 +183,7 @@ def _page_blocks(page: pdfium.PdfPage, number: int) -> list[Block]:
     rotation, page_box = page.get_rotation(), _visible_box(page)
     blocks: list[Block] = []
     for text, rect in _group(reading_order(_lines(page), rotation)):
-        box = pdf_box(number, rect, page_box, rotation)
+        box = None if rect is None else pdf_box(number, rect, page_box, rotation)
         boxes: tuple[Box, ...] = () if box is None else (box,)
         blocks.append(Block(BlockKind.PARAGRAPH, text, number, boxes=boxes))
     return blocks

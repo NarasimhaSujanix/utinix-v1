@@ -35,6 +35,7 @@ QUALITY_FINDINGS = frozenset(
         "short_chunk",
         "long_chunk",
         "dropped_element",
+        "dropped_box",
         "redaction",
     }
 )

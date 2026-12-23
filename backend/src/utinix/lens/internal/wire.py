@@ -27,6 +27,7 @@ from utinix.lens.internal.model import (
     PageFacts,
     ParsedDocument,
 )
+from utinix.pulse import METRICS
 
 WIRE_VERSION = 1
 INT4_MAX = 2**31 - 1
@@ -91,27 +92,36 @@ def _int(value: object, what: str, *, minimum: int, maximum: int = INT4_MAX) -> 
     return value
 
 
+def _box(item: object, page_max: int) -> Box | None:
+    """One box from the child, or None when it is malformed: shape, finite, inside, with area."""
+    row = cast("list[object]", item) if isinstance(item, list) else []
+    coords = row[1:]
+    if len(row) != 5 or not all(
+        isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in coords
+    ):
+        return None
+    page = row[0]
+    if isinstance(page, bool) or not isinstance(page, int) or not 1 <= page <= page_max:
+        return None
+    x0, y0, x1, y1 = (float(cast("float", v)) for v in coords)
+    if not (0 <= x0 < x1 <= 1 and 0 <= y0 < y1 <= 1):
+        return None
+    return Box(page, x0, y0, x1, y1)
+
+
 def _boxes(obj: object, page_max: int) -> tuple[Box, ...]:
-    """Boxes are untrusted numbers: exact shape, finite, inside the page, with area, capped."""
-    if not isinstance(obj, list) or len(cast("list[object]", obj)) > MAX_BOXES_PER_CHUNK:
-        msg = "wire block: bad boxes"
-        raise WireError(msg)
-    boxes: list[Box] = []
-    for item in cast("list[object]", obj):
-        row = cast("list[object]", item) if isinstance(item, list) else []
-        coords = row[1:]
-        if len(row) != 5 or not all(
-            isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
-            for v in coords
-        ):
-            msg = "wire block: bad box"
-            raise WireError(msg)
-        x0, y0, x1, y1 = (float(cast("float", v)) for v in coords)
-        if not (0 <= x0 < x1 <= 1 and 0 <= y0 < y1 <= 1):
-            msg = "wire block: box out of range"
-            raise WireError(msg)
-        boxes.append(Box(_int(row[0], "box page", minimum=1, maximum=page_max), x0, y0, x1, y1))
-    return tuple(boxes)
+    """Boxes are optional data from an untrusted child: a malformed one is dropped and counted,
+    never a reason to refuse the document. At most 256 are kept."""
+    rows = cast("list[object]", obj) if isinstance(obj, list) else None
+    if rows is None:
+        METRICS.lens_quality_finding("dropped_box")
+        return ()
+    found = [_box(item, page_max) for item in rows[:MAX_BOXES_PER_CHUNK]]
+    boxes = tuple(box for box in found if box is not None)
+    dropped = len(rows) - len(boxes)
+    if dropped:
+        METRICS.lens_quality_finding("dropped_box", dropped)
+    return boxes
 
 
 def _block(obj: object, page_max: int) -> Block:

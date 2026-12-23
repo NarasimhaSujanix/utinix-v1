@@ -19,7 +19,12 @@ from utinix.lens.internal.chunks import (
     _region_boxes,  # pyright: ignore[reportPrivateUsage] - same
     chunk_document,
 )
-from utinix.lens.internal.extractors.pdfium_text import PdfiumTextExtractor, reading_order
+from utinix.lens.internal.extractors import pdfium_text
+from utinix.lens.internal.extractors.pdfium_text import (
+    PdfiumTextExtractor,
+    group_lines,
+    reading_order,
+)
 from utinix.lens.internal.model import (
     Block,
     BlockKind,
@@ -28,7 +33,8 @@ from utinix.lens.internal.model import (
     ParsedDocument,
     as_masked,
 )
-from utinix.lens.internal.wire import WireError, document_from_wire, document_to_wire
+from utinix.lens.internal.wire import document_from_wire, document_to_wire
+from utinix.pulse.metrics import openmetrics_text
 
 _META = DocumentMeta(title="t.pdf", media_type="application/pdf")
 _LETTER = (0.0, 0.0, 612.0, 792.0)
@@ -63,6 +69,14 @@ def test_the_top_left_corner_moves_with_the_rotation(rotation: int, corner: str)
         "br": (False, False),
         "bl": (True, False),
     }[corner]
+    far = pdf_box(1, (550.8, 0, 612, 92), _LETTER, rotation)  # the bottom-right corner
+    assert far is not None
+    assert (far.x0 == 0, far.y0 == 0, far.x1 == 1, far.y1 == 1) == {
+        0: (False, False, True, True),
+        90: (True, False, False, True),
+        180: (True, True, False, False),
+        270: (False, True, True, False),
+    }[rotation]
 
 
 def test_the_crop_box_offset_is_removed() -> None:
@@ -253,6 +267,59 @@ def test_a_chunk_never_holds_more_than_the_cap() -> None:
     assert 0 < len(chunk.boxes) <= MAX_BOXES_PER_CHUNK
 
 
+def test_two_paragraphs_on_a_page_give_two_boxes_not_one_big_rectangle() -> None:
+    left, right = Box(1, 0.05, 0.1, 0.45, 0.9), Box(1, 0.55, 0.1, 0.95, 0.9)  # two columns
+    document = as_masked(
+        meta=_META,
+        blocks=(
+            Block(BlockKind.PARAGRAPH, "left column", 1, boxes=(left,)),
+            Block(BlockKind.PARAGRAPH, "right column", 1, boxes=(right,)),
+        ),
+        redaction_count=0,
+    )
+    (chunk,) = chunk_document(document)
+    assert chunk.boxes == (left, right)
+
+
+def test_three_hundred_paragraphs_are_unioned_per_page_to_at_most_the_cap() -> None:
+    blocks = tuple(
+        Block(
+            BlockKind.PARAGRAPH,
+            f"p{i}",
+            1 + i // 150,
+            boxes=(Box(1 + i // 150, 0.1, (i % 150) / 200, 0.9, (i % 150) / 200 + 0.004),),
+        )
+        for i in range(300)
+    )
+    (first, second) = chunk_document(
+        as_masked(meta=_META, blocks=blocks, redaction_count=0), target_chars=100_000
+    )
+    del second
+    assert len(first.boxes) <= MAX_BOXES_PER_CHUNK
+
+
+def test_over_the_cap_a_chunk_holds_one_union_box_per_page() -> None:
+    blocks = tuple(
+        Block(BlockKind.PARAGRAPH, f"p{i}", 1, boxes=(Box(1, 0.1, i / 400, 0.9, i / 400 + 0.002),))
+        for i in range(300)
+    )
+    document = as_masked(meta=_META, blocks=blocks, redaction_count=0)
+    (chunk,) = chunk_document(document, target_chars=100_000)
+    assert chunk.boxes == (Box(1, 0.1, 0.0, 0.9, 0.7495),)
+
+
+def test_a_line_without_a_box_adds_nothing_to_its_paragraph_box() -> None:
+    lines = [
+        ("first", (10.0, 150.0, 90.0, 160.0)),
+        ("no box", None),
+        ("third", (10.0, 140.0, 90.0, 150.0)),
+    ]
+    assert group_lines(lines) == ["first\nno box\nthird"]
+    ((_, rect),) = pdfium_text._group(lines)  # pyright: ignore[reportPrivateUsage] - the union under test
+    assert rect == (10.0, 140.0, 90.0, 160.0)  # the known lines, not the page
+    assert pdfium_text._group([("only", None)]) == [("only", None)]  # pyright: ignore[reportPrivateUsage] - same
+
+
 # ---------------------------------------------------------------- the wire
 
 
@@ -270,28 +337,48 @@ def test_boxes_round_trip_over_the_wire() -> None:
     assert document_from_wire(wire, _META) == document
 
 
+_GOOD = [1, 0.1, 0.1, 0.5, 0.5]
+
+
+def _dropped() -> float:
+    """The `dropped_box` count on the process-wide metrics, as the metrics text shows it."""
+    prefix = 'utinix_lens_quality_findings_total{finding="dropped_box"} '
+    line = next(t for t in openmetrics_text().splitlines() if t.startswith(prefix))
+    return float(line.removeprefix(prefix))
+
+
 @pytest.mark.parametrize(
     "bad",
     [
-        [[1, 0.1, 0.1, 0.5]],  # too short
-        [[1, 0.1, 0.1, 0.5, 0.5, 9]],  # too long
-        [[1, 0.5, 0.1, 0.1, 0.5]],  # inverted
-        [[1, 0.1, 0.1, 0.1, 0.5]],  # no width
-        [[1, 0.1, 0.1, 1.5, 0.5]],  # outside the page
-        [[1, -0.1, 0.1, 0.5, 0.5]],
-        [[1, math.nan, 0.1, 0.5, 0.5]],
-        [[1, 0.1, 0.1, math.inf, 0.5]],
-        [[True, 0.1, 0.1, 0.5, 0.5]],
-        [[0, 0.1, 0.1, 0.5, 0.5]],  # pages count from 1
-        [[3, 0.1, 0.1, 0.5, 0.5]],  # past the page count
-        [["1", 0.1, 0.1, 0.5, 0.5]],
-        [[1, "0.1", 0.1, 0.5, 0.5]],
-        "boxes",
-        [[1, 0.1, 0.1, 0.5, 0.5]] * (MAX_BOXES_PER_CHUNK + 1),
+        [1, 0.1, 0.1, 0.5],  # too short
+        [1, 0.1, 0.1, 0.5, 0.5, 9],  # too long
+        [1, 0.5, 0.1, 0.1, 0.5],  # inverted
+        [1, 0.1, 0.1, 0.1, 0.5],  # no width
+        [1, 0.1, 0.1, 1.5, 0.5],  # outside the page
+        [1, -0.1, 0.1, 0.5, 0.5],
+        [1, math.nan, 0.1, 0.5, 0.5],
+        [1, 0.1, 0.1, math.inf, 0.5],
+        [True, 0.1, 0.1, 0.5, 0.5],
+        [0, 0.1, 0.1, 0.5, 0.5],  # pages count from 1
+        [3, 0.1, 0.1, 0.5, 0.5],  # past the page count
+        ["1", 0.1, 0.1, 0.5, 0.5],
+        [1, "0.1", 0.1, 0.5, 0.5],
+        "not a box",
     ],
 )
-def test_a_bad_box_from_the_child_is_a_wire_error(bad: object) -> None:
+def test_a_bad_box_is_dropped_and_counted_and_the_document_still_loads(bad: object) -> None:
     wire = document_to_wire(_doc(Block(BlockKind.PARAGRAPH, "x", 1)))
-    wire["blocks"][0]["boxes"] = bad  # type: ignore[index]  # reason: the wire is a plain dict
-    with pytest.raises(WireError):
-        document_from_wire(wire, _META)
+    wire["blocks"][0]["boxes"] = [bad, _GOOD]  # type: ignore[index]  # reason: the wire is a plain dict
+    before = _dropped()
+    document = document_from_wire(wire, _META)
+    assert document.blocks[0].text == "x"
+    assert document.blocks[0].boxes == (Box(1, 0.1, 0.1, 0.5, 0.5),)
+    assert _dropped() - before == 1
+
+
+def test_boxes_that_are_not_a_list_are_dropped_and_boxes_over_the_cap_are_cut() -> None:
+    wire = document_to_wire(_doc(Block(BlockKind.PARAGRAPH, "x", 1)))
+    wire["blocks"][0]["boxes"] = "boxes"  # type: ignore[index]  # reason: the wire is a plain dict
+    assert document_from_wire(wire, _META).blocks[0].boxes == ()
+    wire["blocks"][0]["boxes"] = [_GOOD] * (MAX_BOXES_PER_CHUNK + 5)  # type: ignore[index]  # reason: the wire is a plain dict
+    assert len(document_from_wire(wire, _META).blocks[0].boxes) == MAX_BOXES_PER_CHUNK

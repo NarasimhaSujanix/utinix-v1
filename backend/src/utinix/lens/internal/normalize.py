@@ -94,7 +94,7 @@ def clean_text(text: str) -> str:
 
 _RUNNING_MAX_CHARS = 80  # a running line is short; a longer paragraph is content
 _RUNNING_PAGE_SHARE = 0.6  # a running line is on at least this share of the pages
-_MIN_PAGES_FOR_RUNNING = 3  # with fewer pages "repeats on most pages" means nothing
+_MIN_PAGES_FOR_RUNNING = 3  # a line must be on at least this many pages, whatever the share
 _DIGITS = re.compile(r"\d+")
 # A number after one of these words numbers a part of the document, not the page.
 _NUMBERED_PART = re.compile(
@@ -154,7 +154,9 @@ def _running_lines(blocks: Sequence[Block], page_count: int | None) -> set[int]:
     for members in groups.values():
         lines = [(blocks[i].page or 0, blocks[i].text) for i in members]
         pages = {page for page, _ in lines}
-        if len(pages) >= _RUNNING_PAGE_SHARE * page_count and _page_numbered(lines):
+        if len(pages) >= max(
+            _MIN_PAGES_FOR_RUNNING, _RUNNING_PAGE_SHARE * page_count
+        ) and _page_numbered(lines):
             out.update(members)
     return out
 

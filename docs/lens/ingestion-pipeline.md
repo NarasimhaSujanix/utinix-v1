@@ -58,7 +58,7 @@ The orchestrator is `internal/pipeline.py`. The whole flow is `_pipeline`, with 
 handler in `ingest_object`.
 
 ```
-fetch -> detect -> route -> extract -> reject-if-empty -> screen
+fetch -> detect -> route -> extract -> normalize -> reject-if-empty -> screen
       -> mask -> dedup -> chunk -> embed -> store -> audit
 ```
 
@@ -68,6 +68,7 @@ fetch -> detect -> route -> extract -> reject-if-empty -> screen
 | 2 | Detect | `detect_type(payload[:1024], job.filename)` | Magic bytes first (PDF signature searched in the first 1024 bytes), extension as tiebreak, a strict-decode textuality fallback last. A client-declared type is never trusted. |
 | 3 | Route | `deps.registry.resolve(media_type)` | Returns candidates in registration order. Empty means `UNSUPPORTED_TYPE`. |
 | 4 | Extract | `_extract(candidates, payload, _seed_meta(...))` | Tries each candidate; on `IngestionError` it falls through to the next. The **first** (most specific) typed failure is the one reported. Each `parse` runs in `asyncio.to_thread` so a slow handler does not block the event loop. |
+| 4a | Normalize | `normalize_document(document)` | Runs after `check_text_layer` (which reads the raw text) and before the empty check, masking and chunking. Cleans every block (`clean_text`), then drops running headers and footers: short edge-of-page paragraphs whose digit-folded text is on at least 3 pages and at least 60 % of them, with numbers that are constant or track the page. |
 | 5 | Reject if empty | `document.is_empty()` | A parse that yields only whitespace is a failure, not a success. |
 | 6 | Screen | `scan_for_injection(document)` | Runs on the **parsed** document, before masking and before any embedding spend. |
 | 7 | Mask | `_mask_document(deps.mask, document)` | Spans block boundaries (§2.1), and masks breadcrumbs and the title as well as block text. |

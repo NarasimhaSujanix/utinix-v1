@@ -11,15 +11,18 @@ session cookie.
 
 Built: sign-in with OIDC code + PKCE through Keycloak, server-side sessions (migration 0014),
 `authenticate()` for every route, CSRF on mutations, role checks on the ingestion routes, test
-users per group. Decision record: [ADR 0011](../../../../docs/adr/0011-keycloak-oidc-pkce-bff-session.md).
+users per group. Sign-in levels with step-up (AD-SH-01), one session per app with its own idle
+sign-out, and the role-permission table with admin roles withheld below a security key
+(AD-US-17): ADR 0011 decisions 10-13. Decision record: [ADR 0011](../../../../docs/adr/0011-keycloak-oidc-pkce-bff-session.md).
 
 | Piece | Where |
 |---|---|
 | `Principal`, `KeystoneConfig`, `OidcClient` port | `ports.py` |
 | sign-in, session, sign-out | `service.py` |
 | PKCE, login-state cookie, ID token checks | `internal/oidc.py` |
+| sign-in levels, apps, roles and permissions | `access.py` |
 | fakes (`FakeOidcProvider`) | `fakes.py`; `vault.fakes.FakeSessionStore` |
-| routes `/auth/*`, `/api/v1/me`, `authenticate()` | `utinix/api/auth.py` |
+| routes `/auth/*`, `/api/v1/me`, `authenticate()`, `require_permission()` | `utinix/api/auth.py` |
 | OIDC HTTP client | `utinix/relay/oidc.py` (only relay may import httpx) |
 | sessions in Postgres | `utinix/vault/internal/identity.py`, migration 0014 |
 | dev Keycloak, test users, CLI sign-in | `cli/keystone_dev.py` (`cli/utinix keystone up`) |
@@ -28,7 +31,8 @@ Test users (dev): `hr-staff`, `commercial-staff`, `hr-commercial` (both), `platf
 `knowledge-owner`. Passwords are random, in `~/.local/state/utinix-dev`.
 
 Still to do: JWKS signature check when the token endpoint is off-host; the web apps' 401 and
-CSRF handling; MFA/FIDO2 policy in the realm (AD-SH-01); Playwright storage check (I-3).
+CSRF handling, `app=console` and the step-up in the admin console; Directory & SSO settings
+API (AD-US-28); sign-in audit events; Playwright storage check (I-3).
 
 ## Where you work
 
@@ -41,8 +45,8 @@ CSRF handling; MFA/FIDO2 policy in the realm (AD-SH-01); Playwright storage chec
 | Port | Used by |
 |---|---|
 | `current_user() -> Principal{user_id, groups, department}` (FastAPI dependency) | every API route |
-| `require_role(...)` for admin routes | Weave (api), Joel's admin API |
-| `/auth/login`, `/auth/callback`, `/auth/logout` | Converse chat and admin |
+| `require_permission(request, Permission.X)` for admin routes | Weave (api), Joel's admin API |
+| `/auth/login?app=&level=`, `/auth/callback`, `/auth/logout` | Converse chat and admin |
 
 ## P0 scope
 

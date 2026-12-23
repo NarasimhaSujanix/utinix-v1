@@ -10,12 +10,22 @@ HTML tables, XML and DOCX. The unit tests of the stage itself, over ``FakeMask``
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Sequence
 from typing import Any, cast
 
 import pytest
 
-from tests.unit.lens.office_builder import minimal_docx
+from tests.unit.lens.mask_shapes import (
+    CON,
+    I6_SHAPES,
+    MOB,
+    PAN,
+    R1_KEYS,
+    R1_NESTED,
+    R1B,
+    SVC,
+)
 from utinix.api.lens_adapters import ShieldMask
 from utinix.lens.api import (
     Block,
@@ -67,9 +77,6 @@ def _gaps(
     return params
 
 
-CON, SVC, IVRS, MOB, PAN = "12345678", "KA1234567", "N345678901", "9876543210", "ABCPD1234E"
-
-
 class _RecordingEmbedder:
     def __init__(self) -> None:
         self.inputs: list[str] = []
@@ -109,7 +116,17 @@ async def _assert_masked(filename: str, payload: bytes, secrets: Sequence[str]) 
     fields = await _stored_fields(filename, payload)
     for secret in secrets:
         assert not any(secret in field for field in fields), (filename, secret, fields)
+        for head in _digit_heads(secret):
+            assert not any(head in field for field in fields), (filename, head, fields)
     return fields
+
+
+def _digit_heads(secret: str) -> list[str]:
+    """Runs of four or more digits of ``secret`` apart from the last four, which Shield keeps."""
+    runs = re.findall(r"\d+", secret)
+    if runs:
+        runs[-1] = runs[-1][:-4]
+    return [run for run in runs if len(run) >= 4]
 
 
 # --- test_identifiers_masked_everywhere
@@ -125,129 +142,11 @@ async def test_identifiers_masked_everywhere() -> None:
     fields = await _assert_masked("pii.md", md.encode(), secrets)
     assert fields[0].startswith("Consumer ")
     assert "XXXX" in fields[0]
+    # The table-row phone is present as a mask that keeps its last four digits, not dropped.
+    assert any("XXXX" in f and "3210" in f and MOB not in f for f in fields[2:])
 
 
 # --- test_i6_shapes_are_masked_in_every_stored_field
-
-_KV = [["Consumer No", CON], ["Name", "Ramesh"], ["Service No", SVC], ["IVRS No", IVRS]]
-_KV_NAME_FIRST = [["Name", "Ramesh"], ["Consumer No", CON], ["Service No", SVC]]
-_FOUR = [["Consumer No", CON, "Meter No", "M1234567"], ["Name", "Ramesh", "Category", "LT-1"]]
-
-
-def _docx(rows: Sequence[Sequence[str]], header: Sequence[str] = ()) -> bytes:
-    return minimal_docx([("", "Bill details")], table=[*([list(header)] if header else []), *rows])
-
-
-I6_SHAPES: list[tuple[str, str, bytes, list[str]]] = [
-    ("docx kv, label first", "a.docx", _docx(_KV), [CON, SVC, IVRS]),
-    ("docx kv, Name first", "a.docx", _docx(_KV_NAME_FIRST), [CON, SVC]),
-    (
-        "docx kv + mobile/pan",
-        "a.docx",
-        _docx([["Name", "Ramesh"], ["Mobile", MOB], ["PAN", PAN], ["Consumer No", CON]]),
-        [MOB, PAN, CON],
-    ),
-    ("docx 4-col pairs", "a.docx", _docx(_FOUR), [CON, "M1234567"]),
-    (
-        "docx Particulars|Details",
-        "a.docx",
-        _docx(_KV, header=["Particulars", "Details"]),
-        [CON, SVC, IVRS],
-    ),
-    (
-        "csv BOM ; header",
-        "a.csv",
-        f"\ufeffConsumer No;Name;Mobile\n{CON};Ramesh;{MOB}\n".encode(),
-        [CON, MOB],
-    ),
-    (
-        "csv BOM ; kv",
-        "a.csv",
-        f"\ufeffConsumer No;{CON}\nName;Ramesh\nService No;{SVC}\n".encode(),
-        [CON, SVC],
-    ),
-    ("csv UTF-16", "a.csv", f"Consumer No;Name\r\n{CON};Ramesh\r\n".encode("utf-16"), [CON]),
-    (
-        "csv Excel sep= line",
-        "a.csv",
-        f"\ufeffsep=;\nConsumer No;Name\n{CON};Ramesh\n".encode(),
-        [CON],
-    ),
-    (
-        "csv Particulars;Details",
-        "a.csv",
-        f"\ufeffParticulars;Details\nConsumer No;{CON}\nName;Ramesh\n".encode(),
-        [CON],
-    ),
-    (
-        "csv 4-col pairs",
-        "a.csv",
-        f"Consumer No;{CON};Meter No;M1234567\nName;Ramesh;Category;LT-1\n".encode(),
-        [CON],
-    ),
-    (
-        "html th scope=row",
-        "a.html",
-        (
-            f'<table><tr><th scope="row">Consumer No</th><td>{CON}</td></tr>'
-            '<tr><th scope="row">Name</th><td>Ramesh</td></tr>'
-            f'<tr><th scope="row">IVRS</th><td>{IVRS}</td></tr></table>'
-        ).encode(),
-        [CON, IVRS],
-    ),
-    (
-        "html Field|Value head",
-        "a.html",
-        (
-            "<table><tr><th>Field</th><th>Value</th></tr>"
-            f'<tr><th scope="row">Consumer No</th><td>{CON}</td></tr>'
-            '<tr><th scope="row">Name</th><td>Ramesh</td></tr></table>'
-        ).encode(),
-        [CON],
-    ),
-    (
-        "html label | : | value",
-        "a.html",
-        (
-            f"<table><tr><td>Consumer No</td><td>:</td><td>{CON}</td></tr>"
-            "<tr><td>Name</td><td>:</td><td>Ramesh</td></tr></table>"
-        ).encode(),
-        [CON],
-    ),
-    (
-        "html caption names the column",
-        "a.html",
-        (
-            "<table><caption>Consumer No</caption><tr><th>Sl</th><th>Details</th></tr>"
-            f"<tr><td>1</td><td>{CON}</td></tr></table>"
-        ).encode(),
-        [CON],
-    ),
-    (
-        "json array of arrays, pairs",
-        "a.json",
-        json.dumps([["Particulars", "Details"], ["Consumer No", CON]]).encode(),
-        [CON],
-    ),
-    (
-        "json keyed by consumer no",
-        "a.json",
-        json.dumps({"consumers": {CON: {"name": "Ramesh", "units": 120}}}).encode(),
-        [CON],
-    ),
-    (
-        "json keyed by service no",
-        "a.json",
-        json.dumps({"bills": {SVC: {"amount": 100}}, SVC: "x"}).encode(),
-        [SVC],
-    ),
-    (
-        "xml tag with an id",
-        "a.xml",
-        f"<bills><c{CON}><name>Ramesh</name><units>120</units></c{CON}></bills>".encode(),
-        [CON],
-    ),
-]
 
 
 @pytest.mark.parametrize(
@@ -262,36 +161,10 @@ async def test_i6_shapes_are_masked_in_every_stored_field(
     label: str, name: str, payload: bytes, ids: list[str]
 ) -> None:
     fields = await _assert_masked(name, payload, ids)
-    assert any("X" in field for field in fields), (label, fields)
+    assert any("XXXX" in field for field in fields), (label, fields)
 
 
 # --- test_r1_csv_and_json_keys_are_masked_end_to_end
-
-R1_KEYS = [
-    "Consumer No.", "Consumer No:", "Consumer No.:", "cons_no", "ConsumerNumber", "scno", "SCNO",
-    "SC No", "S.C. No.", "S C No", "USC No", "U.S.C.No", "Service Connection No",
-    "ServiceConnectionNumber", "service_connection_number", "Consumer Number (USC)",
-    "Consumer A/c No", "Account No", "CA No", "CA Number", "Consumer ID", "consumerId",
-    "Consumer Code", "IVRS", "IVRS No", "K No", "K Number", "BP No", "BP Number", "Consumer",
-    "Consumer Ref", "Consumer Reference No", "Cons. No.", "Conn No", "Connection ID",
-    "Service No", "Service Number", "Meter No", "Meter Serial No", "Meter Sl No", "Aadhaar",
-    "Aadhaar No", "aadhar_no", "UID", "PAN", "pan_no", "Mobile", "Mobile No", "Phone",
-    "Contact No",
-    "\u0909\u092a\u092d\u094b\u0915\u094d\u0924\u093e \u0938\u0902\u0916\u094d\u092f\u093e",
-    "\u0909\u092a\u092d\u094b\u0915\u094d\u0924\u093e \u0915\u094d\u0930\u092e\u093e\u0902\u0915",
-    "\u0909\u092a\u092d\u094b\u0915\u094d\u0924\u093e \u0928\u0902\u092c\u0930",
-    "\u0909\u092a\u092d\u094b\u0915\u094d\u0924\u093e \u0938\u0902.",
-    "\u0938\u0930\u094d\u0935\u093f\u0938 \u0928\u0902\u092c\u0930",
-    "\u0c38\u0c30\u0c4d\u0c35\u0c40\u0c38\u0c41 \u0c28\u0c02\u0c2c\u0c30\u0c4d",
-    "\u0c38\u0c30\u0c4d\u0c35\u0c40\u0c38\u0c4d \u0c28\u0c02\u0c2c\u0c30\u0c4d",
-    "\u0c35\u0c3f\u0c28\u0c3f\u0c2f\u0c4b\u0c17\u0c26\u0c3e\u0c30\u0c41 "
-    "\u0c28\u0c02\u0c2c\u0c30\u0c4d",
-    "\u0c35\u0c3f\u0c28\u0c3f\u0c2f\u0c4b\u0c17\u0c26\u0c3e\u0c30\u0c41 "
-    "\u0c38\u0c02\u0c16\u0c4d\u0c2f",
-    "\u0c15\u0c28\u0c4d\u0c38\u0c4d\u0c2f\u0c42\u0c2e\u0c30\u0c4d \u0c28\u0c02\u0c2c\u0c30\u0c4d",
-    "Consumer_No_", "consumer no (1)", "Consumer  No", "CONSUMER NO", "Consumer #",
-    "Consumer No/ID",
-]  # fmt: skip
 
 
 @pytest.mark.parametrize("key", _gaps(R1_KEYS, [*range(38, 50), 60, 65]))
@@ -305,47 +178,6 @@ async def test_r1_csv_and_json_keys_are_masked_end_to_end(key: str) -> None:
 
 # --- test_r1_nested_and_table_shapes_are_masked_end_to_end
 
-R1_NESTED: list[tuple[str, bytes]] = [
-    ("a.json", b'{"consumer": {"number": 12345678}}'),
-    ("a.json", b'{"service_connection": {"no": "12345678"}}'),
-    ("a.json", b'{"consumer": {"details": {"no": 12345678}}}'),
-    ("a.json", b'{"consumer": [{"no": 12345678}]}'),
-    ("a.json", b'{"consumers": {"12345678": {"name": "Ramesh", "units": 120}}}'),
-    ("a.json", b'{"consumer": {"ref": "12345678"}}'),
-    ("a.json", b'{"consumer": {"value": "12345678"}}'),
-    ("a.json", b'{"consumer": "12345678"}'),
-    ("a.json", b'[["consumer_no", "name"], ["12345678", "Ramesh"]]'),
-    ("a.json", b'{"rows": [{"key": "consumer_no", "value": "12345678"}]}'),
-    ("a.xml", b"<r><consumer><number>12345678</number></consumer></r>"),
-    ("a.xml", b"<r><consumer><id>KA1234567</id></consumer></r>"),
-    ("a.xml", b'<r><consumer no="12345678" name="X"/></r>'),
-    ("a.xml", b'<r><field name="consumer_no">12345678</field></r>'),
-    ("a.xml", b"<r><consumer>12345678</consumer></r>"),
-    ("a.xml", b"<r><consumer><ref>12345678</ref></consumer></r>"),
-    ("a.csv", b"Consumer,Units\n12345678,120\n"),
-    ("a.csv", b"consumer;name\n12345678;Ramesh\n"),
-    ("a.csv", b"consumer_no|name\n12345678|Ramesh\n"),
-    ("a.csv", b"Name,Units\nRamesh; consumer_no: 12345678,120\n"),
-    ("a.csv", b'Name,Consumer No\n"Rao; Sr",12345678\n'),
-    ("a.csv", b'Name,Consumer No\n"Rao: Sr",12345678\n'),
-    ("a.csv", b'Remarks,Consumer No\n"a; b: c",12345678\n'),
-    (
-        "a.html",
-        b"<table><tr><th>Consumer</th><th>Units</th></tr>"
-        b"<tr><td>12345678</td><td>120</td></tr></table>",
-    ),
-    (
-        "a.html",
-        b"<table><tr><th colspan=2>Consumer</th></tr><tr><th>No</th><th>Name</th></tr>"
-        b"<tr><td>12345678</td><td>X</td></tr></table>",
-    ),
-    (
-        "a.html",
-        b"<table><tr><td>Consumer No</td><td>12345678</td></tr>"
-        b"<tr><td>Name</td><td>X</td></tr></table>",
-    ),
-]
-
 
 @pytest.mark.parametrize(
     ("name", "payload"), _gaps(R1_NESTED, [2, 3, 4, 6, 8, 9, 10, 11, 12, 13, 14, 15, 25])
@@ -355,36 +187,6 @@ async def test_r1_nested_and_table_shapes_are_masked_end_to_end(name: str, paylo
 
 
 # --- test_r1b_*
-
-R1B: list[tuple[str, bytes]] = [
-    ("a.csv", b"Consumer No:,Name,Units\n12345678,Ramesh,120\n"),
-    ("a.csv", b"Service No :,Name\n1234567,Ramesh\n"),
-    ("a.csv", b"USC No.:,Name\n123456789,Ramesh\n"),
-    ("a.csv", b'Name,Consumer No\n"Rao; Sr",12345678\n'),
-    ("a.csv", b'Name,Consumer No\n"Rao: Sr",12345678\n'),
-    (
-        "a.html",
-        b"<table><tr><th>Consumer No:</th><th>Units</th></tr>"
-        b"<tr><td>12345678</td><td>120</td></tr></table>",
-    ),
-    (
-        "a.html",
-        b"<table><tr><th>Service Number :</th><th>Name</th></tr>"
-        b"<tr><td>KA1234567</td><td>X</td></tr></table>",
-    ),
-    (
-        "a.html",
-        b"<table><tr><td>Consumer No:</td><td>12345678</td></tr>"
-        b"<tr><td>Name:</td><td>X</td></tr></table>",
-    ),
-    (
-        "a.html",
-        b"<table><tr><td>Consumer No</td><td>12345678</td></tr>"
-        b"<tr><td>Name</td><td>X</td></tr></table>",
-    ),
-    ("a.json", b'{"Consumer No:": "12345678"}'),
-    ("a.xml", b'<bill><field label="Consumer No:">12345678</field></bill>'),
-]
 
 
 @pytest.mark.parametrize(("name", "payload"), _gaps(R1B, [5, 6, 7, 8, 9, 10]))
@@ -451,3 +253,19 @@ async def test_the_store_time_net_masks_breadcrumbs_over_shield() -> None:
     masked = await _mask_document(ShieldMask(), document)
     assert masked.blocks[0].path[0] == "consumers"
     assert SVC not in masked.blocks[0].path[1]
+
+
+async def test_a_title_split_with_the_next_block_is_masked_over_shield() -> None:
+    fields = await _stored_fields("a.md", b"# Consumer 1234 5678 9012\n\n9012 is on file.")
+    assert not any("1234" in field or "5678" in field for field in fields), fields
+    heading = (
+        await _mask_document(
+            ShieldMask(),
+            ParsedDocument(
+                meta=DocumentMeta(title="Consumer 1234 5678", media_type="text/plain"),
+                blocks=(Block(kind=BlockKind.PARAGRAPH, text="9012 is on file."),),
+            ),
+        )
+    ).meta.title
+    assert "1234" not in heading
+    assert "5678" not in heading

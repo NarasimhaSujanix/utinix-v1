@@ -6,6 +6,7 @@ Unit tests over ``FakeMask``. The same shapes over the real Shield are in
 
 from __future__ import annotations
 
+import time
 from collections.abc import Sequence
 
 import pytest
@@ -32,6 +33,7 @@ from utinix.lens.fakes import (
     FakeMask,
     FakeObjectStore,
 )
+from utinix.lens.internal.chunks import chunk_document
 from utinix.lens.internal.failures import FailureReason
 from utinix.lens.internal.pipeline import _mask_document  # pyright: ignore[reportPrivateUsage] - the stage under test
 from utinix.lens.ports import Embedding, IngestionJob
@@ -155,5 +157,99 @@ async def test_a_masker_that_reshapes_the_document_is_refused(masker: MaskPort) 
 
 async def test_hostile_input_masks_in_linear_time() -> None:
     blocks = tuple(Block(BlockKind.PARAGRAPH, "1 " * 400, 1, ("h",)) for _ in range(300))
+    started = time.perf_counter()
     masked = await _mask_document(FakeMask(), _document(*blocks))
+    elapsed = time.perf_counter() - started
     assert len(masked.blocks) == 300
+    assert elapsed < 5.0, elapsed  # 240k characters; a quadratic masker takes minutes
+
+
+async def test_chunk_spans_index_into_the_masked_text() -> None:
+    """Masking changes lengths ("9876543210" -> "[REDACTED]"); spans must follow the masked text."""
+    blocks = tuple(
+        Block(BlockKind.PARAGRAPH, f"Row {n}: call 9876543210 or 1234 5678 9012. " * 6, 1, ("A",))
+        for n in range(40)
+    )
+    masked = await _mask_document(FakeMask(), _document(*blocks))
+    text = masked.text()
+    chunks = chunk_document(masked)
+    assert len(chunks) > 1
+    assert all(text[c.span.start : c.span.end] == c.text for c in chunks)
+    assert "9876543210" not in text
+
+
+def _deps(masker: object, payload: bytes) -> tuple[IngestionDeps, FakeChunkStore]:
+    chunks = FakeChunkStore()
+    deps = IngestionDeps(
+        objects=FakeObjectStore({"o1": payload}),
+        mask=masker,  # pyright: ignore[reportArgumentType] - a test double
+        embedder=FakeEmbedder(),
+        chunks=chunks,
+        jobs=FakeJobStore(),
+        audit=FakeAudit(),
+        registry=default_registry(),
+    )
+    return deps, chunks
+
+
+_JOB = IngestionJob(
+    job_id="j1", collection_id="c1", object_ref="o1", doc_family_id="f1", filename="a.txt"
+)
+
+
+class _Raising(FakeMask):
+    def __init__(self, error: Exception) -> None:
+        self._error = error
+
+    async def mask_blocks(self, blocks: Sequence[MaskBlock]) -> tuple[tuple[MaskBlock, ...], int]:
+        raise self._error
+
+
+@pytest.mark.parametrize(
+    ("error", "state"),
+    [
+        (ConnectionError("shield down"), JobState.FAILED),
+        (RuntimeError("shield bug"), JobState.QUARANTINED),
+    ],
+)
+async def test_a_failing_masker_stores_nothing_and_fails_with_a_typed_record(
+    error: Exception, state: JobState
+) -> None:
+    deps, chunks = _deps(_Raising(error), b"Aadhaar 1234 5678 9012 is on file for the holder.")
+    result = await ingest_object(deps, _JOB)
+    assert result.state is state
+    assert result.failure is not None
+    assert chunks.writes == []
+
+
+async def test_a_heading_title_split_with_the_next_block_is_masked() -> None:
+    """An identifier that starts in the title heading and ends in the next block leaves no
+    fragment in the title or in any embedding header."""
+    embedder = _RecordingEmbedder()
+    chunks = FakeChunkStore()
+    deps = IngestionDeps(
+        objects=FakeObjectStore({"o1": b"# Consumer 1234 5678\n\n9012 is the last group."}),
+        mask=FakeMask(),
+        embedder=embedder,
+        chunks=chunks,
+        jobs=FakeJobStore(),
+        audit=FakeAudit(),
+        registry=default_registry(),
+    )
+    job = IngestionJob(
+        job_id="j1", collection_id="c1", object_ref="o1", doc_family_id="f1", filename="a.md"
+    )
+    result = await ingest_object(deps, job)
+    assert result.state is JobState.SUCCEEDED
+    stored = [chunks.writes[0].meta.title, *embedder.inputs]
+    for fragment in ("1234", "5678", "9012"):
+        assert not any(fragment in text for text in stored), fragment
+
+
+async def test_a_supplied_title_split_with_the_next_block_is_masked() -> None:
+    document = _document(
+        Block(BlockKind.PARAGRAPH, "9012 is the last group on file.", 1), title="Consumer 1234 5678"
+    )
+    masked = await _mask_document(FakeMask(), document)
+    assert "1234" not in masked.meta.title
+    assert "5678" not in masked.meta.title

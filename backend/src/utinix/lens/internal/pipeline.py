@@ -285,14 +285,6 @@ async def _extract(
     )
 
 
-def _first_heading(document: ParsedDocument) -> str:
-    """The document's own first heading, if it has one."""
-    for block in document.blocks:
-        if block.kind is BlockKind.HEADING and block.text.strip():
-            return block.text.strip()
-    return ""
-
-
 async def _mask_document(mask: MaskPort, document: ParsedDocument) -> MaskedDocument:
     """Mask every stored field of a document, keeping its structure.
 
@@ -302,17 +294,35 @@ async def _mask_document(mask: MaskPort, document: ParsedDocument) -> MaskedDocu
     (I-6): nothing that reaches storage or the embedder skips it.
     """
     blocks = document.blocks
-    masked_blocks, hits = await mask.mask_blocks(
-        [MaskBlock(collapse_block_separators(block.text), block.path) for block in blocks]
+    # One call for the whole document. A title the extractor supplied goes first as a block of
+    # its own, so it is read in context like everything else; a title taken from the first
+    # heading is that heading block's masked text. Either way no identifier fragment survives
+    # in `meta.title`, which is stored and prefixed to every embedding input (I-6).
+    heading = next(
+        (
+            index
+            for index, block in enumerate(blocks)
+            if block.kind is BlockKind.HEADING and block.text.strip()
+        ),
+        None,
     )
-    if len(masked_blocks) != len(blocks) or any(
+    lead = [MaskBlock(document.meta.title)] if document.meta.title else []
+    sent = [*lead, *(MaskBlock(collapse_block_separators(b.text), b.path) for b in blocks)]
+    masked_all, hits = await mask.mask_blocks(sent)
+    masked_title = tuple(masked_all[: len(lead)])
+    masked_blocks = masked_all[len(lead) :]
+    if len(masked_all) != len(sent) or any(
         len(masked.path) != len(block.path)
         for masked, block in zip(masked_blocks, blocks, strict=True)
     ):
         raise IngestionError(FailureReason.EXTRACTION_FAILED, "mask_reshaped_document")
 
-    raw_title = document.meta.title or _first_heading(document)
-    title = (await mask.mask(raw_title))[0] if raw_title else ""
+    if masked_title:
+        title = masked_title[0].text
+    elif heading is not None:
+        title = masked_blocks[heading].text.strip()
+    else:
+        title = ""
     return as_masked(
         meta=replace(document.meta, title=title),
         blocks=tuple(

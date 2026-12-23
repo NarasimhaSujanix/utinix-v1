@@ -131,7 +131,11 @@ class FakeMask:
             parts.append(text[cursor - start :])
             masked_texts.append("".join(parts))
             start = end + 1
-        segments: dict[str, str] = {}
+        # Shield's rule: a breadcrumb segment equal to a block's text that masking changed takes
+        # that block's masked text, so a heading split across blocks is masked in its crumbs too.
+        segments: dict[str, str] = {
+            text: masked for text, masked in zip(texts, masked_texts, strict=True) if masked != text
+        }
         masked = tuple(
             MaskBlock(
                 text,

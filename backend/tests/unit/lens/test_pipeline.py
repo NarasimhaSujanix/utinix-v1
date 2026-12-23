@@ -215,7 +215,7 @@ async def test_an_untyped_handler_exception_is_quarantined_and_audited() -> None
 async def test_the_same_bytes_under_a_second_family_are_actually_stored() -> None:
     """Dedup is keyed on content but writes are keyed on family: a cross-family hit stored
     nothing, reported succeeded, and recorded no failure anywhere."""
-    deps = _deps(payload=b"a body worth indexing")
+    deps = _deps(payload=b"a body worth indexing for the tariff")
     await ingest_object(deps, replace(_job("j1"), doc_family_id="fam-A"))
     second = await ingest_object(deps, replace(_job("j2"), doc_family_id="fam-B"))
     store = deps.chunks
@@ -225,7 +225,7 @@ async def test_the_same_bytes_under_a_second_family_are_actually_stored() -> Non
 
 
 async def test_a_repeat_ingest_reports_the_chunk_count_it_already_has() -> None:
-    deps = _deps(payload=b"a body worth indexing")
+    deps = _deps(payload=b"a body worth indexing for the tariff")
     first = await ingest_object(deps, replace(_job("j1"), doc_family_id="fam-A"))
     repeat = await ingest_object(deps, replace(_job("j2"), doc_family_id="fam-A"))
     assert repeat.chunk_count == first.chunk_count
@@ -233,7 +233,9 @@ async def test_a_repeat_ingest_reports_the_chunk_count_it_already_has() -> None:
 
 async def test_a_retryable_failure_is_reclaimed_and_bounded() -> None:
     """Otherwise the transient/terminal split has no operational effect whatsoever."""
-    deps = _deps(payload=b"a body worth indexing", embedder=_RaisingEmbedder(ConnectionError))
+    deps = _deps(
+        payload=b"a body worth indexing for the tariff", embedder=_RaisingEmbedder(ConnectionError)
+    )
     await deps.jobs.create(_job(), idempotency_key="k1")
     states: list[JobState] = []
     for _ in range(MAX_ATTEMPTS + 2):
@@ -282,7 +284,9 @@ async def test_identical_content_is_not_stored_twice() -> None:
 
 
 async def test_a_transient_dependency_fault_fails_retryably_not_quarantined() -> None:
-    deps = _deps(payload=b"a body worth indexing", embedder=_RaisingEmbedder(ConnectionError))
+    deps = _deps(
+        payload=b"a body worth indexing for the tariff", embedder=_RaisingEmbedder(ConnectionError)
+    )
     result = await ingest_object(deps, _job())
     assert result.state is JobState.FAILED
     assert result.failure is not None
@@ -344,7 +348,7 @@ async def test_a_csv_object_routes_to_the_tabular_handler() -> None:
 
 
 async def test_run_pending_job_claims_and_ingests() -> None:
-    deps = _deps(payload=b"a body worth indexing")
+    deps = _deps(payload=b"a body worth indexing for the tariff")
     await deps.jobs.create(_job(), idempotency_key="k1")
     result = await run_pending_job(deps)
     assert result is not None
@@ -375,9 +379,9 @@ async def test_a_missing_object_fails_retryably() -> None:
 @pytest.mark.parametrize("state", [JobState.SUCCEEDED, JobState.QUARANTINED, JobState.FAILED])
 async def test_every_outcome_is_persisted_to_the_job_store(state: JobState) -> None:
     payloads = {
-        JobState.SUCCEEDED: b"a body worth indexing",
+        JobState.SUCCEEDED: b"a body worth indexing for the tariff",
         JobState.QUARANTINED: b"  ",
-        JobState.FAILED: b"body",
+        JobState.FAILED: b"a body worth indexing for the tariff",
     }
     embedder = _RaisingEmbedder(ConnectionError) if state is JobState.FAILED else None
     deps = _deps(payload=payloads[state], embedder=embedder)
@@ -401,7 +405,9 @@ async def test_pipeline_routes_docx_by_content() -> None:
         def parse(self, payload: bytes, meta: DocumentMeta) -> ParsedDocument:
             del payload
             calls.append(meta.media_type)
-            return ParsedDocument(meta=meta, blocks=(Block(BlockKind.PARAGRAPH, "tariff text"),))
+            return ParsedDocument(
+                meta=meta, blocks=(Block(BlockKind.PARAGRAPH, "tariff text for the new year"),)
+            )
 
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
@@ -425,7 +431,7 @@ class _StuckEmbedder:
 
 async def test_lost_claim_writes_nothing() -> None:
     """Review Focus 3: a job whose claim was lost mid-run stores, updates and audits nothing."""
-    deps = _deps(payload=b"a body worth indexing")
+    deps = _deps(payload=b"a body worth indexing for the tariff")
     assert isinstance(deps.jobs, FakeJobStore)
     deps.jobs.lost.add("j1")
     job = replace(_job(), state=JobState.RUNNING)
@@ -438,7 +444,7 @@ async def test_lost_claim_writes_nothing() -> None:
 
 async def test_job_deadline_fails_retryably() -> None:
     deps = replace(
-        _deps(payload=b"a body worth indexing", embedder=_StuckEmbedder()),
+        _deps(payload=b"a body worth indexing for the tariff", embedder=_StuckEmbedder()),
         job_deadline_seconds=0.05,
     )
     result = await ingest_object(deps, _job())
@@ -451,7 +457,7 @@ async def test_job_deadline_fails_retryably() -> None:
 
 async def test_job_deadline_after_max_attempts_quarantines() -> None:
     deps = replace(
-        _deps(payload=b"a body worth indexing", embedder=_StuckEmbedder()),
+        _deps(payload=b"a body worth indexing for the tariff", embedder=_StuckEmbedder()),
         job_deadline_seconds=0.05,
     )
     result = await ingest_object(deps, replace(_job(), attempts=MAX_ATTEMPTS + 1))
@@ -468,7 +474,7 @@ class _FailingJobs(FakeJobStore):
 
 
 async def test_claim_check_outage_fails_retryably() -> None:
-    deps = replace(_deps(payload=b"a body worth indexing"), jobs=_FailingJobs())
+    deps = replace(_deps(payload=b"a body worth indexing for the tariff"), jobs=_FailingJobs())
     result = await ingest_object(deps, _job())
     assert result.state is JobState.FAILED
     assert result.failure is not None
@@ -806,7 +812,9 @@ class _LosingChunkStore(FakeChunkStore):
 
 
 async def test_claim_lost_during_store_writes_no_audit() -> None:
-    deps = replace(_deps(payload=b"a body worth indexing"), chunks=_LosingChunkStore())
+    deps = replace(
+        _deps(payload=b"a body worth indexing for the tariff"), chunks=_LosingChunkStore()
+    )
     job = replace(_job(), state=JobState.RUNNING)
     result = await ingest_object(deps, job)
     assert result == job

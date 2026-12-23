@@ -154,7 +154,18 @@ def check_text_layer(document: ParsedDocument) -> None:
         if usable == 0:
             raise IngestionError(FailureReason.EMPTY_DOCUMENT, "no_text_layer")
         raise IngestionError(FailureReason.EXTRACTION_FAILED, "needs_ocr")
-    if document.blocks and document.pages:
+    if document.pages:
+        check_token_floor(document)
+
+
+def check_token_floor(document: ParsedDocument) -> None:
+    """Raise `too_few_tokens_per_page` when the text is under the floor, for any document type.
+
+    An unpaged document counts as one page. Empty documents are not this check's business: the
+    empty-document check owns them. Run after normalisation too, so a document it empties of
+    running lines and boilerplate is refused instead of stored as a few stray chunks.
+    """
+    if document.blocks:
         tokens = sum(len(_TOKEN.findall(block.text)) for block in document.blocks)
-        if tokens < len(document.pages) * MIN_TOKENS_PER_PAGE:
+        if tokens < max(1, len(document.pages)) * MIN_TOKENS_PER_PAGE:
             raise IngestionError(FailureReason.EXTRACTION_FAILED, "too_few_tokens_per_page")

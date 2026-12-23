@@ -89,7 +89,7 @@ from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 from utinix.lens.internal.chunks import Chunk, chunk_document
-from utinix.lens.internal.detect import detect_type, refine_container
+from utinix.lens.internal.detect import check_office_container, detect_type, refine_container
 from utinix.lens.internal.effective import effective_dates, resolve_window
 from utinix.lens.internal.failures import FailureReason, FailureRecord, IngestionError
 from utinix.lens.internal.injection import scan_for_injection
@@ -104,7 +104,7 @@ from utinix.lens.internal.model import (
     collapse_block_separators,
 )
 from utinix.lens.internal.normalize import normalize_document
-from utinix.lens.internal.quality import check_text_layer
+from utinix.lens.internal.quality import check_text_layer, check_token_floor
 from utinix.lens.internal.registry import ExtractorRegistry
 from utinix.lens.ports import (
     MAX_ATTEMPTS,
@@ -136,6 +136,10 @@ _SANDBOX_OUTCOMES = {
     "parser_crashed": "crashed",
     "parser_bad_reply": "bad_reply",
 }
+
+# Failures that stop the extractor chain (see `_is_final`).
+_FINAL_REASONS = frozenset({FailureReason.ENCRYPTED, FailureReason.TOO_LARGE})
+_FINAL_DETAILS = frozenset({"xml_entity_declaration", "docx_bad_xml"})
 
 # Errors that mean "a dependency is down", not "this document is bad". Deliberately narrow:
 # anything broader would classify a bug in our own code as a retryable outage and spin on it.
@@ -243,6 +247,17 @@ def _parse_outcome(error: BaseException) -> str:
     return "failed"
 
 
+def _is_final(error: IngestionError) -> bool:
+    """Whether no other extractor should try this payload after `error`.
+
+    Final: a password the user must supply, a size cap (a different parser would only spend the
+    same resources again), and an entity declaration or unreadable XML inside the package
+    (hostile input). Anything else, such as pypdf failing on a broken xref or a sandbox timeout,
+    is one parser's limit and falls through.
+    """
+    return error.reason in _FINAL_REASONS or error.detail_code in _FINAL_DETAILS
+
+
 async def _extract(
     candidates: tuple[ExtractorPort, ...], payload: bytes, meta: DocumentMeta
 ) -> ParsedDocument:
@@ -271,6 +286,8 @@ async def _extract(
                     first = error
                     stage.set_attribute("utinix.parser", parser)
                     stage.set_attribute("utinix.outcome", _parse_outcome(error))
+                if _is_final(error):
+                    break  # a hostile or locked file does not get a second parser
             except Exception as error:
                 METRICS.lens_parse(parser, _parse_outcome(error), time.perf_counter() - started)
                 stage.set_attribute("utinix.parser", parser)
@@ -398,6 +415,7 @@ async def _pipeline(deps: IngestionDeps, job: IngestionJob) -> _Outcome:
     detected = await asyncio.to_thread(
         refine_container, payload, detect_type(payload[:_SNIFF_BYTES], job.filename)
     )
+    check_office_container(payload, detected.media_type)  # before any expansion of the package
     candidates = deps.registry.resolve(detected.media_type)
     if not candidates:
         raise IngestionError(FailureReason.UNSUPPORTED_TYPE, detected.media_type.replace("/", "_"))
@@ -411,6 +429,7 @@ async def _pipeline(deps: IngestionDeps, job: IngestionJob) -> _Outcome:
     document, _dropped = normalize_document(document)
     if document.is_empty():
         raise IngestionError(FailureReason.EMPTY_DOCUMENT, "no_extractable_text")
+    check_token_floor(document)  # every type, on what normalisation left
 
     found_from, found_to = effective_dates(document)
     document = replace(

@@ -7,10 +7,19 @@ composes into its own - and nothing about how any particular format is parsed.
 
 from __future__ import annotations
 
+import importlib
+from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 from utinix.lens.internal.chunks import Chunk, chunk_document
-from utinix.lens.internal.detect import DOCLING_MEDIA_TYPES
+from utinix.lens.internal.detect import (
+    DOCLING_MEDIA_TYPES,
+    DOCX_MEDIA_TYPE,
+    PDF_MEDIA_TYPE,
+    PPTX_MEDIA_TYPE,
+    XLSX_MEDIA_TYPE,
+)
 from utinix.lens.internal.extractors.docx import DocxExtractor
 from utinix.lens.internal.extractors.jsondoc import JsonExtractor
 from utinix.lens.internal.extractors.pdf import PdfExtractor
@@ -82,6 +91,73 @@ def default_registry() -> ExtractorRegistry:
     )
 
 
+def pdfium_extractor() -> ExtractorPort:
+    """The PDFium text extractor, for the parser child; pypdfium2 loads here, not at import."""
+    from utinix.lens.internal.extractors.pdfium_text import (  # noqa: PLC0415 - optional native library
+        PdfiumTextExtractor,
+    )
+
+    return PdfiumTextExtractor()
+
+
+def xlsx_extractor() -> ExtractorPort:
+    """The XLSX extractor. For the worker's parser child; openpyxl loads here, not at import."""
+    from utinix.lens.internal.extractors.xlsx import (  # noqa: PLC0415 - optional library
+        XlsxExtractor,
+    )
+
+    return XlsxExtractor()
+
+
+def pptx_extractor() -> ExtractorPort:
+    """The PPTX extractor. For the worker's parser child; python-pptx loads here, not at import."""
+    from utinix.lens.internal.extractors.pptx import (  # noqa: PLC0415 - optional library
+        PptxExtractor,
+    )
+
+    return PptxExtractor()
+
+
+@dataclass(frozen=True, slots=True)
+class RoutedParser:
+    """One slot of the routing table: who parses which media types, and where it runs."""
+
+    name: str
+    factory: str  # "module:callable" taking no arguments (Docling takes its weights folder)
+    media_types: frozenset[str]
+    sandboxed: bool  # untrusted zip or PDF input runs in a child process; light parsers do not
+
+    def build(self) -> ExtractorPort:
+        """Make the extractor in this process. Sandboxed slots are built by the worker instead."""
+        module, _, attribute = self.factory.partition(":")
+        make = cast("type[ExtractorPort]", getattr(importlib.import_module(module), attribute))
+        return make()
+
+
+_API = "utinix.lens.api:"
+
+# The routing table, in resolve order: the first slot that claims a media type is tried first,
+# and the pipeline falls through to the next claimant on a recoverable failure. The worker builds
+# its registry from this table and only inserts Docling (behind its flag) at the "docling" slot.
+#   PDF   docling (flag), pypdf, pdfium      DOCX  Word reader, docling (flag)
+#   PPTX  docling (flag), pptx               XLSX  xlsx
+#   XML   xml          JSON  json            text, CSV: unchanged
+ROUTED_PARSERS: tuple[RoutedParser, ...] = (
+    RoutedParser("docx", _API + "DocxExtractor", frozenset({DOCX_MEDIA_TYPE}), sandboxed=True),
+    RoutedParser("docling", _API + "docling_extractor", DOCLING_MEDIA_TYPES, sandboxed=True),
+    RoutedParser("pypdf", _API + "PdfExtractor", frozenset({PDF_MEDIA_TYPE}), sandboxed=True),
+    RoutedParser("pdfium", _API + "pdfium_extractor", frozenset({PDF_MEDIA_TYPE}), sandboxed=True),
+    RoutedParser("xlsx", _API + "xlsx_extractor", frozenset({XLSX_MEDIA_TYPE}), sandboxed=True),
+    RoutedParser("pptx", _API + "pptx_extractor", frozenset({PPTX_MEDIA_TYPE}), sandboxed=True),
+    RoutedParser("text", _API + "TextExtractor", TextExtractor().media_types, sandboxed=False),
+    RoutedParser(
+        "tabular", _API + "TabularExtractor", TabularExtractor().media_types, sandboxed=False
+    ),
+    RoutedParser("json", _API + "JsonExtractor", JsonExtractor().media_types, sandboxed=False),
+    RoutedParser("xml", _API + "XmlExtractor", XmlExtractor().media_types, sandboxed=False),
+)
+
+
 def docling_extractor(artifacts_path: str) -> ExtractorPort:
     """The Docling extractor for PDF, DOCX and PPTX, with its models already loaded.
 
@@ -100,6 +176,7 @@ def docling_extractor(artifacts_path: str) -> ExtractorPort:
 __all__ = [
     "DOCLING_MEDIA_TYPES",
     "MAX_ATTEMPTS",
+    "ROUTED_PARSERS",
     "SCAN_PENDING",
     "AuditEntry",
     "AuditPort",
@@ -128,6 +205,7 @@ __all__ = [
     "PageCounter",
     "PageFacts",
     "ParsedDocument",
+    "RoutedParser",
     "Span",
     "StoredChunk",
     "TabularExtractor",
@@ -143,5 +221,8 @@ __all__ = [
     "failure_from_wire",
     "failure_to_wire",
     "ingest_object",
+    "pdfium_extractor",
+    "pptx_extractor",
     "run_pending_job",
+    "xlsx_extractor",
 ]

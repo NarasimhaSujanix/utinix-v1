@@ -1,6 +1,6 @@
 # My work, end to end: Dasharatha
 
-**Utinix v1 · Work playbook · version 1.1 · 15 Dec 2026**
+**Utinix v1 · Work playbook · version 1.2 · 21 Dec 2026**
 
 Role: **Conduit** (owner), the in-process AI gateway: the single front door every chat-model call
 passes through. Team `@SujanixPvtLtd/conduit`.
@@ -15,9 +15,10 @@ open it.
 | **What** | A module inside the API process, not a service. It checks who is calling, applies quotas, routes to a model alias and logs the request. No LiteLLM ([ADR 0002](https://github.com/SujanixPvtLtd/utinix-v1/blob/main/docs/adr/0002-licence-policy.md)); the decision is [ADR 0012](https://github.com/SujanixPvtLtd/utinix-v1/blob/main/docs/adr/0012-conduit-in-process-gateway.md). |
 | **Where** | `backend/src/utinix/conduit/`, running on Spark A, 192.168.0.127, in front of the vLLM `reason` server (aliases `reason`, `draft`, `swift`). |
 | **Limits** | 32 generations at once (matches vLLM `max_num_seqs`), the rest get 429 at once · per-user and per-department token buckets · circuit breaker per model server (5 failures, 30 s) · policy cached 30 s with a 2 s deadline. |
-| **Code** | About 1,500 lines of Python, standard library only, with 244 Conduit tests. On main since 15 Dec: [PR #35](https://github.com/SujanixPvtLtd/utinix-v1/pull/35), squash commit `7556d73`. |
+| **Code** | About 1,500 lines of Python, standard library only, with 261 Conduit tests. On main since 15 Dec: [PR #35](https://github.com/SujanixPvtLtd/utinix-v1/pull/35), squash commit `7556d73`. Connector tool-call gate (allow/ask/deny, fail-closed) in review: [PR #292](https://github.com/SujanixPvtLtd/utinix-v1/pull/292). |
 | **Monitoring** | Grafana for the office: **http://192.168.0.127:13000** (view without login). Conduit logs `conduit.request` and a span per request; gateway metrics are Stage 8. |
-| **Status** | Stages 0-4 done: Conduit P0 is merged. Two decisions are open (Madhan in Stage 7, Kartick in Stage 9). Stages 5-9 are next. |
+| **Connectors (#170)** | Tool-call gate built ([PR #292](https://github.com/SujanixPvtLtd/utinix-v1/pull/292)); token-storage decision in [ADR 0025](https://github.com/SujanixPvtLtd/utinix-v1/blob/main/docs/adr/0025-connector-token-storage.md) (PR #304). Vault substrate [#268](https://github.com/SujanixPvtLtd/utinix-v1/issues/268) merged. Runtime wiring waits on Weave's tool-call path. |
+| **Status** | Stages 0-5 done: Conduit P0 merged and **live-verified on Spark A (22 Dec)** — the 48-concurrent load-shed gate passed (32 answered / 16 shed, MemAvailable 54.3 GiB). Two decisions open (Madhan in Stage 7, Kartick in Stage 9); Stages 6-9 next. |
 
 ## Who waits on me, and who I wait on
 
@@ -100,7 +101,17 @@ open it.
     - Policy's decision on callers without a department (Stage 9).
 - **Done when:** Conduit is on main and CI is green there. **Proof:** `7556d73` on main, 244 Conduit tests passing; my fork's main is in sync.
 
-## Stage 5 · Live smoke test on Spark A · NEXT (half a day)
+## Stage 5 · Live smoke test on Spark A · DONE (22 Dec)
+
+**Live chat path (21 Dec, signed in as the `hr-commercial` test user):** a real question returned a **grounded answer with a verified citation** (`model_alias=reason`, `outcome=answered`); three sequential questions all dispatched (permit released + tokens settled between them); edge checks fail-closed (over-long/empty → `400`, no session → `401`, missing CSRF → `403`).
+
+**Isolated + load run on Spark A (22 Dec, Lourdu Raju, real Cortex client):**
+
+- **A — Gateway→Cortex:** permit released on normal completion *and* on mid-stream cancel; tokens settled every time (e.g. reserved 221 → actual 22, refunded 199); a tight bucket refunds correctly; an over-budget request is denied (`RequestTooLarge`) with **no permit taken**.
+- **B — 48-concurrent (the P0 gate):** **32 answered, 16 × `429 overloaded`**, MemAvailable stayed **54.3 GiB** (floor 30), instant recovery. ✅
+- **C — `conduit.request` span:** content-free — alias / outcome / token-counts + hashed `user_hmac` + department, **no message text** (I-1), exporting via OTel → Tempo.
+
+**One loose end:** viewing the span waterfall in Grafana/Tempo needs a signed-in Grafana session (anonymous access is Viewer-only, can't open Explore). The span's content-freedom is already confirmed from its fields; the visual is nice-to-have.
 
 - **Who:** me, with Lourdu Raju's OK. Spark A is the serving box, so I send a few small requests, not load.
 - **What I do:**

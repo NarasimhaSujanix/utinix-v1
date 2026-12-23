@@ -105,24 +105,43 @@ def _split_long(placed: _Placed, target_chars: int, overlap_chars: int) -> list[
     return regions
 
 
+def _row_atoms(text: str, target_chars: int) -> list[tuple[int, int]]:
+    """The indivisible pieces of a row: each `header: value` pair, or, for a pair that alone
+    exceeds the target, its space-bounded cuts (hard cuts where there is no space)."""
+    atoms: list[tuple[int, int]] = []
+    pair_start = 0
+    while pair_start <= len(text):
+        found = text.find(ROW_PAIR_SEPARATOR, pair_start)
+        pair_end = len(text) if found == -1 else found
+        cursor = pair_start
+        while cursor < pair_end:
+            limit = min(cursor + target_chars, pair_end)
+            cut = limit
+            if limit < pair_end and (space := text.rfind(" ", cursor, limit)) > cursor:
+                cut = space + 1
+            atoms.append((cursor, cut))
+            cursor = cut
+        if found == -1:
+            break
+        pair_start = found + len(ROW_PAIR_SEPARATOR)
+    return atoms
+
+
 def _split_row(placed: _Placed, target_chars: int) -> list[_Region]:
     """Split one over-long table row between its `header: value` pairs, never inside one.
 
-    A single pair longer than the target stays whole: cutting inside it would separate a value
-    from its header, which is the thing that makes a retrieved row meaningful.
+    Only a single pair longer than the target is cut, at spaces and without overlap, so no
+    chunk exceeds the size bound (and the embedding input limit behind it).
     """
     text = placed.block.text
     regions: list[_Region] = []
-    piece_start = 0
-    pair_start = 0
-    while pair_start < len(text):
-        found = text.find(ROW_PAIR_SEPARATOR, pair_start)
-        pair_end = len(text) if found == -1 else found
-        if pair_end - piece_start > target_chars and pair_start > piece_start:
-            regions.append(_row_region(placed, piece_start, pair_start - len(ROW_PAIR_SEPARATOR)))
-            piece_start = pair_start
-        pair_start = len(text) if found == -1 else found + len(ROW_PAIR_SEPARATOR)
-    regions.append(_row_region(placed, piece_start, len(text)))
+    piece_start, piece_end = 0, 0
+    for start, end in _row_atoms(text, target_chars):
+        if end - piece_start > target_chars and piece_end > piece_start:
+            regions.append(_row_region(placed, piece_start, piece_end))
+            piece_start = start
+        piece_end = end
+    regions.append(_row_region(placed, piece_start, piece_end))
     return regions
 
 

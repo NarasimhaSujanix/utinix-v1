@@ -28,10 +28,9 @@ def test_short_blocks_pack_into_one_chunk() -> None:
     assert len(chunk_document(_masked(_para("alpha"), _para("beta")), target_chars=100)) == 1
 
 
-def test_a_table_block_is_never_split() -> None:
-    chunks = chunk_document(_masked(_table("x" * 5000)), target_chars=100)
+def test_a_short_table_row_is_never_split() -> None:
+    chunks = chunk_document(_masked(_table("a: " + "x" * 90)), target_chars=100)
     assert len(chunks) == 1
-    assert len(chunks[0].text) == 5000
 
 
 def test_a_table_block_is_not_packed_with_prose() -> None:
@@ -171,3 +170,13 @@ def test_50kb_paragraph_without_sentence_ends() -> None:
     assert all(chunk.text.endswith(" ") for chunk in chunks[:-1])
     solid = chunk_document(_masked(_para("x" * 50_000)), overlap_chars=0)
     assert "".join(chunk.text for chunk in solid) == "x" * 50_000
+
+
+def test_every_chunk_of_an_oversized_cell_fits_the_target() -> None:
+    for cell in ("y" * 1200, "word " * 300):
+        doc = _masked(_table(f"note: {cell}"))
+        chunks = chunk_document(doc, target_chars=500, overlap_chars=100)
+        assert len(chunks) > 1
+        assert all(len(chunk.text) <= 500 for chunk in chunks)
+        text = doc.text()
+        assert all(text[chunk.span.start : chunk.span.end] == chunk.text for chunk in chunks)

@@ -41,49 +41,11 @@ _LEGACY_FONT_WORD: Final = re.compile(
 _SUBSET_PREFIX: Final = re.compile(r"^[A-Z]{6}\+")
 _MAX_FONT_CHECKS: Final = 400  # text objects inspected per page
 
-# A legacy layer in a font not known by name (renamed by a print driver: "TTE1A2B3C0t00") is
-# found by its content. Kruti Dev-style fonts put Hindi glyphs on ASCII: their commonest words
-# (ka, ke, ki, hai, mein, aur, tatha, se, ko, par) come out as tokens English never uses.
-# Chanakya-style fonts put them on Latin-1 symbols and accented letters, far denser than in any
-# European language. Either way the glyphs sit inside words ("fu;e").
-_KRUTI_WORDS: Final = frozenset(
-    {
-        "dk", "ds", "dh", "gS", "gSa", "esa", "vkSj", "rFkk", "ls", "dks", "ij", "fd", ";g",
-        "bl", "fd;k", "x;k", "tks", "Hkh", "fy,", "vFkok", "gksxk", "fy;k", "dj", "ugha", "gks",
-    }
-)  # fmt: skip
-_MAPPED_INSIDE: Final = re.compile(r"[A-Za-z][;|~^{}\[\]\\]+[A-Za-z]")  # never in a European word
-_INDIC: Final = re.compile(r"[\u0900-\u0d7f]")
-_LEGACY_MIN_CHARS: Final = 60
-_LEGACY_LATIN1_SHARE: Final = 0.10  # French, the densest common case, is about 4 % accented
-_LEGACY_WORD_SHARE: Final = 0.06  # these words are 20-30 % of Hindi running text
-_LEGACY_INSIDE_SHARE: Final = 0.12
-_LEGACY_SCAN_CHARS: Final = 20_000  # characters of a page inspected
-
 
 def is_legacy_font(name: str) -> bool:
     """A PDF base font name of a non-Unicode Indic font (Kruti Dev, DevLys, Chanakya, ...)."""
     base = _SUBSET_PREFIX.sub("", name.strip())
     return bool(_LEGACY_FONT.search(base) or _LEGACY_FONT_WORD.match(base))
-
-
-def legacy_text(text: str) -> bool:
-    """True when a text layer reads like Indic text typed in a non-Unicode font."""
-    sample = text[:_LEGACY_SCAN_CHARS]
-    chars = "".join(sample.split())
-    if len(chars) < _LEGACY_MIN_CHARS or len(_INDIC.findall(chars)) > 0.2 * len(chars):
-        return False
-    if sum("\u00a1" <= ch <= "\u00ff" for ch in chars) / len(chars) >= _LEGACY_LATIN1_SHARE:
-        return True
-    tokens = [token.strip(',.:!?"()') for token in sample.split()]
-    tokens = [token for token in tokens if token]
-    if len(tokens) < 10:
-        return False
-    words = sum(token in _KRUTI_WORDS for token in tokens)
-    inside = sum(bool(_MAPPED_INSIDE.search(token)) for token in tokens)
-    return (words >= 4 and words / len(tokens) >= _LEGACY_WORD_SHARE) or (
-        inside / len(tokens) >= _LEGACY_INSIDE_SHARE
-    )
 
 
 def _open(payload: bytes) -> pdfium.PdfDocument:

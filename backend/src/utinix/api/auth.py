@@ -20,7 +20,7 @@ import html
 import json
 import logging
 from datetime import UTC, datetime
-from typing import Annotated, Final
+from typing import Annotated, Final, Literal
 
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
@@ -37,6 +37,7 @@ from utinix.keystone import (
     SignInError,
     level_from_name,
 )
+from utinix.vault.ports import AuditEvent
 
 _log = logging.getLogger("utinix.api.auth")
 
@@ -120,6 +121,40 @@ async def require_permission(request: Request, permission: Permission) -> Princi
     if permission not in who.permissions:
         return forbidden()
     return who
+
+
+async def _audit(
+    request: Request,
+    action: str,
+    outcome: Literal["success", "denied"],
+    who: Principal | None,
+    details: dict[str, str | None],
+) -> None:
+    """Sign-in, refusal and sign-out to `utinix_audit` (I-11), through the chat services'
+    audit repository and keyed user hash. Codes only, never a name or a token (I-1).
+
+    Without a repository (tests, dev identity) there is nothing to write; a failed write is
+    logged and the sign-in goes on, as for chat answers (P0 trade-off).
+    """
+    services = getattr(request.app.state, "chat", None)
+    repo = getattr(services, "audit", None)
+    keystone = _keystone(request)
+    if services is None or repo is None or keystone is None:
+        return
+    try:
+        await repo.record(
+            AuditEvent(
+                org_id=who.org_id if who else keystone.config.org_id,
+                action=action,
+                object_type="auth.session",
+                outcome=outcome,
+                actor_kind="user" if who else "system",
+                actor_hmac=services.actor_hmac(who) if who else None,
+                details=details,
+            )
+        )
+    except Exception:  # noqa: BLE001 - audit must never block a sign-in (I-11 P0 trade-off)
+        _log.exception("auth.audit.failed", extra={"utinix.audit.action": action})
 
 
 def _not_configured() -> JSONResponse:
@@ -210,6 +245,7 @@ async def complete_sign_in(
         )
     except SignInError as failure:
         _log.warning("auth.sign_in.refused", extra={"error.type": failure.code})
+        await _audit(request, "auth.sign_in.refused", "denied", None, {"code": failure.code})
         if failure.code == "stronger_sign_in_required":
             return problem_response(
                 status_code=401,
@@ -227,6 +263,13 @@ async def complete_sign_in(
             else "The sign-in could not be verified. Start again from the sign-in page.",
         )
     _log.info("auth.sign_in.completed")
+    signed_in = await keystone.session(new.session_token)
+    if signed_in is not None:
+        details: dict[str, str | None] = {
+            "app": signed_in.principal.app,
+            "level": signed_in.principal.level.acr,
+        }
+        await _audit(request, "auth.sign_in.completed", "success", signed_in.principal, details)
     # A page, not a 302: the browser then moves to `return_to` as a same-site navigation, so
     # the SameSite=Strict session cookie goes with it.
     url = html.escape(new.return_to, quote=True)
@@ -255,6 +298,7 @@ async def sign_out(request: Request) -> Response:
         return who
     logout_url = await keystone.sign_out(request.cookies.get(SESSION_COOKIE, ""))
     _log.info("auth.sign_out")
+    await _audit(request, "auth.sign_out", "success", who, {"app": who.app if who else None})
     response = JSONResponse({"logout_url": logout_url} if logout_url else {})
     for name, httponly in ((SESSION_COOKIE, True), (CSRF_COOKIE, False)):
         response.delete_cookie(name, path="/", secure=True, httponly=httponly, samesite="strict")

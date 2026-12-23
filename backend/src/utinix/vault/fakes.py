@@ -866,7 +866,7 @@ class FakeObjectStore:
         waiting = [i for i, st in self.status.items() if st == "pending" and i in self.objects]
         return [
             PendingObject(i, o.kind if isinstance(o := self.identity[i][0], ObjectOwner) else None,
-                          len(self.objects[i]))
+                          len(self.objects[i]), self.privacy[i])
             for i in waiting[:limit]
         ]  # fmt: skip
 

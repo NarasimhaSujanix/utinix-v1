@@ -13,6 +13,9 @@ const isMessagePost = (h: { method: string; path: string }): boolean =>
 const isStoredChat = (h: { method: string; path: string }): boolean =>
   ["GET", "POST", "DELETE"].includes(h.method) && typeof h.path === "string" && /\/v1\/chats(\/:\w+)?$/.test(h.path);
 
+const isUpload = (h: { method: string; path: string }): boolean =>
+  h.method === "POST" && typeof h.path === "string" && /\/uploads$/.test(h.path);
+
 afterEach(() => { vi.unstubAllEnvs(); });
 
 describe("mock handlers and VITE_REAL_CHAT", () => {
@@ -28,7 +31,11 @@ describe("mock handlers and VITE_REAL_CHAT", () => {
     // delete go to it as well; rename and the rest stay mocked.
     expect(on.some(isStoredChat)).toBe(false);
     expect(off.some(isStoredChat)).toBe(true);
-    const dropped = off.filter((h) => isMessagePost(h) || isStoredChat(h)).length;
+    // The composer's upload goes to the server too (Vault's object store); its sign/finish stay mocked.
+    expect(on.some(isUpload)).toBe(false);
+    expect(off.some(isUpload)).toBe(true);
+    expect(on.some((h) => h.method === "POST" && /\/uploads\/sign$/.test(h.path))).toBe(true);
+    const dropped = off.filter((h) => isMessagePost(h) || isStoredChat(h) || isUpload(h)).length;
     expect(on.length).toBe(off.length - dropped);
     expect(on.some((h) => h.method === "PATCH" && /\/chats\/:\w+$/.test(h.path))).toBe(true);
   });

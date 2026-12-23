@@ -24,6 +24,7 @@ from utinix.vault.ports import (
     CleanBucket,
     ManagedObjectStore,
     OwnerKind,
+    PendingObject,
     ScannerUnavailableError,
     ScanResult,
     VirusScanner,
@@ -35,7 +36,8 @@ CHUNK: Final = 64 * 1024
 _FOUND = re.compile(r"^stream: (.+) FOUND$")
 _VERSION = re.compile(r"^ClamAV ([0-9.]+)/([0-9]+)/")
 
-# Where a clean object goes, by what owns it; anything unlisted is a knowledge document.
+# Where a clean object goes, by what owns it. A personal upload not yet attached to anything
+# (POST /api/v1/uploads: no owner, PER) is a user's file; anything else is a knowledge document.
 BUCKET_FOR: Final[dict[OwnerKind | None, CleanBucket]] = {
     "message": "ut-user-files",
     "project": "ut-user-files",
@@ -87,6 +89,13 @@ class ClamdScanner:
         raise ScannerUnavailableError("virus scanner returned an error")
 
 
+def clean_bucket(waiting: PendingObject) -> CleanBucket:
+    """The bucket a clean object moves to."""
+    if waiting.owner_kind is None and waiting.privacy_class == "PER":
+        return "ut-user-files"
+    return BUCKET_FOR.get(waiting.owner_kind, "ut-documents")
+
+
 async def scan_pending(
     store: ManagedObjectStore, scanner: VirusScanner, limit: int = 50
 ) -> tuple[int, int]:
@@ -97,9 +106,8 @@ async def scan_pending(
         result = await scanner.scan(data)  # an outage propagates: nothing is judged unscanned
         if result.clean:
             await store.record_verdict(
-                waiting.id, "clean", move_to=BUCKET_FOR.get(waiting.owner_kind, "ut-documents"),
-                engine=result.engine,
-            )  # fmt: skip
+                waiting.id, "clean", move_to=clean_bucket(waiting), engine=result.engine
+            )
             clean += 1
         else:
             await store.record_verdict(

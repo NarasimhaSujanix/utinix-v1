@@ -35,6 +35,8 @@ const MESSAGE_POST_PATH = /\/chats\/:[A-Za-z_]\w*\/messages$/;
 // it too: the server picks a chat's id, and it answers messages only in a chat it created.
 const STORED_CHAT_PATH = /\/v1\/chats(\/:[A-Za-z_]\w*)?$/;
 const STORED_CHAT_METHODS = new Set(["GET", "POST", "DELETE"]);
+// The composer's single-step upload: the real backend stores it in Vault's object store.
+const UPLOAD_PATH = /\/uploads$/;
 const areaHandlers = [
   ...meHandlers,
   ...chatHandlers,
@@ -64,6 +66,9 @@ const areaHandlers = [
     STORED_CHAT_METHODS.has(info.method ?? "") &&
     STORED_CHAT_PATH.test(info.path)
   ) {
+    return false;
+  }
+  if (realChat && info.method === "POST" && typeof info.path === "string" && UPLOAD_PATH.test(info.path)) {
     return false;
   }
   if (info.method !== "GET" || typeof info.path !== "string") return true;

@@ -26,7 +26,7 @@ import logging
 import os
 import re
 from collections import Counter
-from collections.abc import AsyncIterator, Collection, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time
 from pathlib import Path
@@ -64,6 +64,7 @@ from utinix.vault.ports import (
     ChatRepository,
     MessageEventBuffer,
     MessageRepository,
+    ObjectStore,
     Requester,
     RetrievalPort,
     RetrievalScope,
@@ -857,6 +858,9 @@ class ChatServices:
     # Shield's wired engine (ADR 0020). ``None`` leaves the FSM without harm/abuse/hidden-text
     # rails; a real deployment wires a ``Shield`` here so ``ShieldSafetyGate`` can call it.
     shield_engine: shield.Shield | None = None
+    # Vault's object store for one organisation (POST /api/v1/uploads): SeaweedFS when
+    # UTINIX_S3_ENDPOINT is set, else the local folder. ``None``: uploads answer 503.
+    objects: Callable[[UUID], ObjectStore] | None = None
 
     def caller_for(self, principal: Principal) -> Caller:
         return principal

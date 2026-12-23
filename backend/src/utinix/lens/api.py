@@ -8,6 +8,7 @@ any particular format is parsed.
 from __future__ import annotations
 
 from utinix.lens.internal.chunks import Chunk, chunk_document
+from utinix.lens.internal.detect import DetectedType, detect_type, refine_container
 from utinix.lens.internal.extractors.docx import DocxExtractor
 from utinix.lens.internal.extractors.jsondoc import JsonExtractor
 from utinix.lens.internal.extractors.pdf import PdfExtractor
@@ -73,6 +74,7 @@ __all__ = [
     "BlockKind",
     "Chunk",
     "ChunkStorePort",
+    "DetectedType",
     "DocumentMeta",
     "EmbedPort",
     "Embedding",
@@ -94,7 +96,9 @@ __all__ = [
     "WorkerMustStop",
     "chunk_document",
     "default_registry",
+    "detect_type",
     "document_family",
     "ingest_object",
+    "refine_container",
     "run_pending_job",
 ]

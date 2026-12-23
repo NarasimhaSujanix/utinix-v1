@@ -21,6 +21,14 @@ from typing import Protocol, runtime_checkable
 from utinix.lens.internal.failures import FailureRecord
 from utinix.lens.internal.model import DocumentMeta, ParsedDocument, Span
 
+
+class WorkerMustStop(Exception):
+    """A dependency refused us for a reason no retry fixes (a rotated password, an unknown
+    database). The document is not at fault: the pipeline judges nothing and the worker stops,
+    so an operator sees one failed process instead of a queue of quarantined documents (#442).
+    The message is a kind only, never a server's text."""
+
+
 MAX_ATTEMPTS = 3
 """How many retryable failures a job may accumulate before it is quarantined as visible.
 

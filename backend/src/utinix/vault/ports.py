@@ -546,6 +546,16 @@ class ScanResult:
     reason: BlockReason | None = None
 
 
+class DatabaseConfigError(RuntimeError):
+    """The database answered and refused us, or a connection option is wrong. Retrying cannot
+    fix it, so it is deliberately not a `ConnectionError`. The message is the kind only: the
+    server's text names the user, the database and the host."""
+
+    def __init__(self, kind: str) -> None:
+        super().__init__(f"database connection refused ({kind})")
+        self.kind = kind
+
+
 class ScannerUnavailableError(ConnectionError):
     """The scanner did not answer; the object stays pending and is tried again later."""
 

@@ -139,14 +139,17 @@ _API = "utinix.lens.api:"
 # The routing table, in resolve order: the first slot that claims a media type is tried first,
 # and the pipeline falls through to the next claimant on a recoverable failure. The worker builds
 # its registry from this table and only inserts Docling (behind its flag) at the "docling" slot.
-#   PDF   docling (flag), pypdf, pdfium      DOCX  Word reader, docling (flag)
+# PDFium comes before pypdf: it keeps each line (running-line removal and clause structure
+# need them) and the character boxes citations highlight; pypdf returns a page as one joined
+# paragraph, so it is the fallback for files PDFium refuses.
+#   PDF   docling (flag), pdfium, pypdf      DOCX  Word reader, docling (flag)
 #   PPTX  docling (flag), pptx               XLSX  xlsx
 #   XML   xml          JSON  json            text, CSV: unchanged
 ROUTED_PARSERS: tuple[RoutedParser, ...] = (
     RoutedParser("docx", _API + "DocxExtractor", frozenset({DOCX_MEDIA_TYPE}), sandboxed=True),
     RoutedParser("docling", _API + "docling_extractor", DOCLING_MEDIA_TYPES, sandboxed=True),
-    RoutedParser("pypdf", _API + "PdfExtractor", frozenset({PDF_MEDIA_TYPE}), sandboxed=True),
     RoutedParser("pdfium", _API + "pdfium_extractor", frozenset({PDF_MEDIA_TYPE}), sandboxed=True),
+    RoutedParser("pypdf", _API + "PdfExtractor", frozenset({PDF_MEDIA_TYPE}), sandboxed=True),
     RoutedParser("xlsx", _API + "xlsx_extractor", frozenset({XLSX_MEDIA_TYPE}), sandboxed=True),
     RoutedParser("pptx", _API + "pptx_extractor", frozenset({PPTX_MEDIA_TYPE}), sandboxed=True),
     RoutedParser("text", _API + "TextExtractor", TextExtractor().media_types, sandboxed=False),

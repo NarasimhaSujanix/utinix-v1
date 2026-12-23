@@ -52,7 +52,7 @@ def test_flag_off_by_default() -> None:
     assert docling_enabled({}) is False
     assert docling_enabled({DOCLING_FLAG: "off"}) is False
     parsers = worker_parsers({})
-    assert [_name(e) for e in parsers.registry.resolve(PDF)] == ["pypdf", "pdfium"]
+    assert [_name(e) for e in parsers.registry.resolve(PDF)] == ["pdfium", "pypdf"]
     assert len(parsers.sandboxes) == 5  # every sandboxed slot but Docling
 
 
@@ -64,7 +64,7 @@ def test_flag_on_puts_docling_first_except_for_docx() -> None:
     for media_type in (PDF, pptx):
         assert _first_name(parsers, media_type) == "docling"
     assert [_name(e) for e in parsers.registry.resolve(docx)] == ["docx", "docling"]
-    assert [_name(e) for e in parsers.registry.resolve(PDF)] == ["docling", "pypdf", "pdfium"]
+    assert [_name(e) for e in parsers.registry.resolve(PDF)] == ["docling", "pdfium", "pypdf"]
     assert len(parsers.sandboxes) == 6
 
 
@@ -190,7 +190,7 @@ def test_the_default_parse_worst_case_ends_inside_the_job_deadline(tmp_path: Pat
 
 def test_the_default_longest_chain_fits_the_job_deadline() -> None:
     chain = len(worker_parsers(ON).registry.resolve(PDF))
-    assert chain == 3  # docling, pypdf, pdfium
+    assert chain == 3  # docling, pdfium, pypdf
     lens_worker.check_job_deadline(SandboxLimits(), 900.0, chain)  # does not raise
 
 

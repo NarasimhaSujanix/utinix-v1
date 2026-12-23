@@ -4,7 +4,7 @@ import { Ban, Check, CornerDownLeft, LoaderCircle, Minus, Route, Square, X } fro
 import { useEffect, useMemo, useState } from "react";
 import { AnswerPanel } from "@/features/trace/AnswerPanel";
 import { LayerStrip } from "@/features/trace/LayerStrip";
-import { MAX_QUESTION, traces, useTraces } from "@/features/trace/store";
+import { followUpTurns, MAX_QUESTION, traces, useTraces } from "@/features/trace/store";
 import { layerTimes, totals } from "@/features/trace/summary";
 import { Timeline } from "@/features/trace/Timeline";
 import type { Trace } from "@/features/trace/types";
@@ -96,6 +96,7 @@ export default function TracePage() {
   const trace = all.find((entry) => entry.key === selected) ?? all[0] ?? null;
   const running = all.some((entry) => entry.status === "running");
   const [question, setQuestion] = useState("");
+  const [followUp, setFollowUp] = useState(false);
   // Which steps are open, per trace: switching between traces keeps each one's view.
   const [opened, setOpened] = useState<ReadonlyMap<number, ReadonlySet<number>>>(new Map());
 
@@ -126,6 +127,9 @@ export default function TracePage() {
   }
 
   const trimmed = question.trim();
+  // A follow-up continues the selected trace's chat, so Weave may rewrite it (ADR 0022).
+  const earlier = trace ? followUpTurns(trace) : null;
+  const after = followUp && earlier !== null && trace !== null ? trace : undefined;
   return (
     <>
       <PageHeader
@@ -139,7 +143,7 @@ export default function TracePage() {
             className="flex items-center gap-2"
             onSubmit={(event) => {
               event.preventDefault();
-              if (trimmed !== "") traces.ask(trimmed);
+              if (trimmed !== "") traces.ask(trimmed, after);
             }}
           >
             <label htmlFor="trace-question" className="sr-only">
@@ -174,6 +178,25 @@ export default function TracePage() {
               </Button>
             )}
           </form>
+          <label
+            className={cn(
+              "flex w-fit items-center gap-2 pt-3 text-xs",
+              earlier === null ? "text-ink-4" : "cursor-pointer text-ink-2",
+            )}
+          >
+            <input
+              type="checkbox"
+              checked={after !== undefined}
+              disabled={earlier === null}
+              onChange={(event) => {
+                setFollowUp(event.target.checked);
+              }}
+              className="size-3.5 accent-current"
+            />
+            {earlier === null
+              ? "Follow up: pick an answered trace to continue its chat"
+              : `Follow up on the selected trace (${earlier.length} earlier turns)`}
+          </label>
           <div className="flex flex-wrap items-center gap-1.5 pt-3">
             <span className="eyebrow pr-1.5">Try</span>
             {EXAMPLES.map((example) => (

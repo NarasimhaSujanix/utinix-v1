@@ -2,10 +2,27 @@
 // storage. The stream runs outside React, so a trace keeps arriving while another page is open.
 import { useSyncExternalStore } from "react";
 import { streamJson } from "@/api/client";
-import type { Answer, SseEvent, Step, Trace, TraceFrame } from "./types";
+import type { Answer, SseEvent, Step, Trace, TraceFrame, Turn } from "./types";
 
 const KEEP = 5;
 export const MAX_QUESTION = 4000; // the console refuses longer questions
+const MAX_TURNS = 20; // the console's limit, and ChatServices.history_limit
+const MAX_TURN_TEXT = 16_000;
+
+/** The chat so far after `trace`, for a follow-up; null when it was not answered. The chat API
+ * keeps only answered exchanges, so a refused or failed trace cannot be followed up. */
+export function followUpTurns(trace: Trace): readonly Turn[] | null {
+  const answer = trace.answer.text.trim();
+  if (trace.status !== "done" || trace.answer.completed?.outcome !== "answered" || answer === "") {
+    return null;
+  }
+  const turns: Turn[] = [
+    ...trace.history,
+    { role: "user", text: trace.question },
+    { role: "assistant", text: answer.slice(0, MAX_TURN_TEXT) },
+  ];
+  return turns.slice(-MAX_TURNS);
+}
 
 interface Snapshot {
   traces: readonly Trace[]; // newest first
@@ -111,12 +128,17 @@ export function apply(trace: Trace, frame: TraceFrame, now: number): Trace {
   }
 }
 
-async function run(key: number, question: string, signal: AbortSignal): Promise<void> {
+async function run(
+  key: number,
+  question: string,
+  history: readonly Turn[],
+  signal: AbortSignal,
+): Promise<void> {
   const started = performance.now();
   try {
     await streamJson<TraceFrame>(
       "/api/trace",
-      { question },
+      { question, history },
       (frame) => {
         patch(key, (trace) => apply(trace, frame, Date.now()));
       },
@@ -153,10 +175,12 @@ async function run(key: number, question: string, signal: AbortSignal): Promise<
 }
 
 export const traces = {
-  /** Ask one question. A trace that is still running is cancelled first: one at a time. */
-  ask: (question: string): void => {
+  /** Ask one question; with `after`, as a follow-up to that trace's chat. A trace that is
+   * still running is cancelled first: one at a time. */
+  ask: (question: string, after?: Trace): void => {
     const text = question.trim();
     if (text === "" || text.length > MAX_QUESTION) return;
+    const history = (after && followUpTurns(after)) ?? [];
     controller?.abort();
     const next = new AbortController();
     controller = next;
@@ -164,6 +188,7 @@ export const traces = {
     const trace: Trace = {
       key,
       question: text,
+      history,
       startedAt: Date.now(),
       status: "running",
       error: null,
@@ -173,7 +198,7 @@ export const traces = {
       answer: EMPTY_ANSWER,
     };
     publish({ traces: [trace, ...snapshot.traces].slice(0, KEEP), selected: key });
-    void run(key, text, next.signal);
+    void run(key, text, history, next.signal);
   },
   cancel: (): void => {
     controller?.abort();

@@ -901,13 +901,31 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.flush()
 
     def _trace(self) -> None:
-        """Ask with documents: one grounded answer, each layer's step streamed as it happens."""
-        req = self._body(MAX_QUESTION * 4 + 200)
+        """Ask with documents: one grounded answer, each layer's step streamed as it happens.
+
+        ``history`` (optional) is the chat so far for a follow-up: user/assistant pairs, oldest
+        first, at most 20 turns of 16,000 characters each. The trace masks it (I-6)."""
+        req = self._body(MAX_QUESTION * 4 + 200 + 20 * 16_000 * 4)
         if req is None:
             return
         question = req.get("question")
         if not isinstance(question, str) or not 0 < len(question.strip()) <= MAX_QUESTION:
             self._json({"error": f"ask 1 to {MAX_QUESTION} characters"}, 400)
+            return
+        history = req.get("history", [])
+        if not (
+            isinstance(history, list)
+            and len(history) <= 20
+            and len(history) % 2 == 0
+            and all(
+                isinstance(turn, dict)
+                and turn.get("role") == ("user", "assistant")[i % 2]
+                and isinstance(turn.get("text"), str)
+                and 0 < len(turn["text"]) <= 16_000
+                for i, turn in enumerate(history)
+            )
+        ):
+            self._json({"error": "history: up to 20 user/assistant turns, in pairs"}, 400)
             return
         self.send_response(200)
         self.send_header("Content-Type", "application/x-ndjson")
@@ -921,7 +939,7 @@ class Handler(BaseHTTPRequestHandler):
         import chat_trace  # noqa: PLC0415 - needs the dev database; only loaded when asked
 
         try:
-            asyncio.run(chat_trace.trace(question.strip(), emit))
+            asyncio.run(chat_trace.trace(question.strip(), emit, history))
         except (OSError, RuntimeError, ValueError) as exc:
             message = f"{type(exc).__name__} (is `cli/utinix chat up` done?)"
             emit({"t": "error", "v": message, "message": message})

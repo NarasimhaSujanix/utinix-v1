@@ -5,8 +5,10 @@ adapters (``utinix.api.wiring``), Conduit's real gateway, Vault's real retrieval
 models. Each port is wrapped in a recorder, so the page can show what every layer did, in order:
 
     Keystone (dev stub) -> Shield mask (I-6)
+                        -> Weave rewrite a follow-up -> Conduit -> Cortex swift   (follow-ups)
                         -> Weave lane -> Conduit -> Cortex swift
                         -> Shield input rails -> Cortex guard        (when the guard is served)
+                        -> Weave general reply -> Conduit -> Cortex reason  (small talk, off topic)
                         -> Weave retrieve -> Cortex embed -> Vault search -> Cortex rerank
                         -> Weave generate -> Conduit -> Cortex reason
                         -> Weave verify quotes -> Shield output rails -> SSE events
@@ -20,6 +22,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import re
 import secrets
 import time
 import uuid
@@ -32,8 +35,10 @@ import dev_chat
 
 from utinix.api.dev_identity import Principal
 from utinix.api.wiring import (
+    GatewayGeneralResponder,
     GatewayGenerator,
     GatewayLaneClassifier,
+    GatewayQueryRewriter,
     ManifestSources,
     Source,
     UtcClock,
@@ -47,7 +52,7 @@ from utinix.cortex import ChatAlias, Message, OutputSchema
 from utinix.cortex.catalogue import load_catalogue
 from utinix.cortex.client import VLLMCortex
 from utinix.cortex.ports import ChatEvent, ChatResult, RerankHit, Vector
-from utinix.shield.api import Shield, mask_with_report
+from utinix.shield.api import Shield, mask, mask_with_report
 from utinix.shield.ports import InputRequest, OutputRequest, Verdict
 from utinix.vault.api import create_engine, create_gateway_request_repository, create_retrieval
 from utinix.vault.ports import RetrievalPort, RetrievalScope, RetrievedChunk
@@ -59,6 +64,8 @@ from utinix.weave import (
     Lane,
     LaneDecision,
     ModelOutput,
+    PriorTurn,
+    UsageTracker,
     VerificationResult,
     WeavePorts,
     run_chat_answer,
@@ -72,6 +79,8 @@ from utinix_server.main import DevLimits, _build_shield
 Emit = Callable[[dict[str, Any]], None]
 Layer = Literal["keystone", "shield", "weave", "conduit", "cortex", "vault"]
 SNIPPET = 160
+HISTORY_LIMIT = 20  # as ChatServices.history_limit: earlier turns given to the model, newest kept
+_CITE_MARK = re.compile(r"\s*\[\d+\]")  # as api.chat: an earlier answer's [N] markers go
 
 
 class Recorder:
@@ -400,12 +409,62 @@ class TracedClassifier:
         note = {
             Lane.POLICY: "answer only from documents, with verified quotes",
             Lane.DRAFT: "draft from documents",
-            Lane.CHIT_CHAT: "refused: not a work question",
-            Lane.OUT_OF_SCOPE: "refused: outside what Utinix answers",
+            Lane.CHIT_CHAT: "small talk: a plain reply, no documents",
+            Lane.OUT_OF_SCOPE: "not a utility question: a plain reply, no documents",
         }[decision.lane]
         as_of = f" · as of {decision.as_of}" if decision.as_of else ""
         self.rec.end(started, f"{decision.lane.value}{as_of}: {note}")
         return decision
+
+
+class TracedRewriter:
+    """ADR 0022: a follow-up made to stand on its own before routing and search."""
+
+    def __init__(self, inner: GatewayQueryRewriter, rec: Recorder) -> None:
+        self.inner, self.rec = inner, rec
+
+    async def standalone(self, *, query: str, history: Sequence[PriorTurn]) -> str:
+        started = self.rec.begin(
+            "weave",
+            "Rewrite the follow-up",
+            f"it may refer back, so make it stand alone from {len(history)} earlier turns",
+        )
+        rewritten = await self.inner.standalone(query=query, history=history)
+        same = " ".join(rewritten.split()) == " ".join(query.split())
+        self.rec.end(
+            started,
+            "kept as typed" if same else "rewritten, masked again (I-6)",
+            items=[] if same else [{"label": "Searches for", "value": _snip(rewritten)}],
+        )
+        return rewritten
+
+
+class TracedGeneral:
+    """ADR 0021: small talk and off-topic questions get a plain reply, with no documents."""
+
+    def __init__(self, inner: GatewayGeneralResponder, rec: Recorder) -> None:
+        self.inner, self.rec = inner, rec
+
+    def stream(self, *, query: str, history: Sequence[PriorTurn] = ()) -> AsyncIterator[GenToken]:
+        return self._recorded(self.inner.stream(query=query, history=history), len(history))
+
+    async def _recorded(
+        self, tokens: AsyncIterator[GenToken], turns: int
+    ) -> AsyncIterator[GenToken]:
+        earlier = f", with {turns} earlier turns" if turns else ""
+        started = self.rec.begin(
+            "weave",
+            "Reply without documents",
+            f"no sources and no citations, so nothing to verify{earlier}; "
+            "held until Shield checks it",
+        )
+        parts: list[str] = []
+        async for token in tokens:
+            if token.kind == "text":
+                parts.append(token.delta)
+            else:  # "done": Weave stops reading here, so close the step first
+                self.rec.end(started, f"{len(''.join(parts))} characters")
+            yield token
 
 
 class TracedRetriever:
@@ -507,15 +566,34 @@ class TracedVerifier:
 # ------------------------------------------------------------------------------------- run
 
 
-async def trace(question: str, emit: Emit) -> None:
-    """Answer one question as the dev user and emit every step."""
+def prior(history: Sequence[Mapping[str, str]]) -> tuple[PriorTurn, ...]:
+    """The chat so far as the API builds it: masked (I-6), answers without [N] markers, newest
+    ``HISTORY_LIMIT`` kept, in user/assistant pairs. The console checks the shape."""
+    turns = [
+        PriorTurn(
+            turn["role"],
+            mask(
+                _CITE_MARK.sub("", turn["text"]) if turn["role"] == "assistant" else turn["text"]
+            ).value,
+        )
+        for turn in history
+    ]
+    keep = HISTORY_LIMIT // 2 * 2
+    return tuple(turns[-keep:])
+
+
+async def trace(question: str, emit: Emit, history: Sequence[Mapping[str, str]] = ()) -> None:
+    """Answer one question as the dev user and emit every step. ``history`` is the chat so far,
+    oldest first, for a follow-up; empty for a new chat."""
     dev_chat.local_cortex()
     rec = Recorder(emit)
     principal = Principal(
         user_id=dev_chat.USER, org_id=dev_chat.ORG_ID, groups=frozenset(dev_chat.GROUPS.split(","))
     )
     started = rec.begin("keystone", "Who is asking", "dev stand-in for Keystone's verified session")
-    rec.end(started, f"{principal.user_id} · groups {', '.join(sorted(principal.groups))}")
+    turns = prior(history)
+    chat = f" · follow-up after {len(turns)} turns" if turns else " · new chat"
+    rec.end(started, f"{principal.user_id} · groups {', '.join(sorted(principal.groups))}{chat}")
 
     engine = create_engine(dev_chat.db_url(dev_chat.API_LOGIN, dev_chat.secret("db-api-password")))
     catalogue = load_catalogue(dev_chat.ROOT / "deploy/cortex/catalogue.yaml")
@@ -539,9 +617,11 @@ async def trace(question: str, emit: Emit) -> None:
         query=query,
         user_hash=hmac.new(key, principal.user_id.encode(), hashlib.sha256).digest(),
         groups=principal.groups,
+        history=turns,
     )
+    usage = UsageTracker()  # one tracker for the whole request, as ChatServices.ports_for
     ports = WeavePorts(
-        classifier=TracedClassifier(GatewayLaneClassifier(gateway, principal), rec),
+        classifier=TracedClassifier(GatewayLaneClassifier(gateway, principal, usage=usage), rec),
         retriever=TracedRetriever(
             VaultRetriever(
                 TracedRetrieval(create_retrieval(engine), rec),
@@ -553,12 +633,15 @@ async def trace(question: str, emit: Emit) -> None:
             rec,
             request.sufficiency_threshold,
         ),
-        generator=TracedGenerator(GatewayGenerator(gateway, principal), rec),
+        generator=TracedGenerator(GatewayGenerator(gateway, principal, usage=usage), rec),
         verifier=TracedVerifier(WeaveQuoteVerifier(), rec),
         clock=UtcClock(),
         # The trace is a dev panel with no audit database behind it: answers are not recorded.
         audit=NoopAuditSink(),
         safety=safety,
+        general=TracedGeneral(GatewayGeneralResponder(gateway, principal, usage=usage), rec),
+        rewriter=TracedRewriter(GatewayQueryRewriter(gateway, principal, usage=usage), rec),
+        usage=usage,
     )
     try:
         async for event in run_chat_answer(request=request, ports=ports):

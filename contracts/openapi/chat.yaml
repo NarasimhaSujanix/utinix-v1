@@ -353,6 +353,37 @@ paths:
       operationId: shareChat
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ShareRequest' } } } }
       responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/ShareResult' } } } } }
+    # P0 revoke: owner clears every live share-link for the chat (I-10, ADR 0025).
+    # Idempotent: a chat with no live shares answers 204 too.
+    delete:
+      tags: [chats]
+      operationId: revokeChatShares
+      responses:
+        "204": { description: every live share-link for this chat has been revoked }
+  # Public redemption endpoint for an I-10 share link (ADR 0025). Unauthenticated: the
+  # token *is* the authority. The caller sees the chat's masked messages and verified
+  # citation quotes; owner identity, other chats, and admin-only fields are never served.
+  # Unknown, revoked, and expired tokens all answer 404 so a scanner cannot distinguish
+  # a live chat id from a dead one.
+  /api/v1/s/{token}:
+    parameters:
+      - name: token
+        in: path
+        required: true
+        description: URL-safe base64 token returned by shareChat. Carries ≥128 bits of entropy (I-10).
+        schema: { type: string, minLength: 22, maxLength: 86, pattern: '^[A-Za-z0-9_-]+$' }
+    get:
+      tags: [chats]
+      operationId: redeemSharedChat
+      security: []  # unauthenticated; the token is the authority
+      responses:
+        "200":
+          description: masked chat view
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SharedChatView' }
+        "404": { description: "unknown, revoked or expired token" }
+        "429": { description: "too many redeems; rate-limited by token hash and source IP" }
   /api/v1/chats/{id}:export:
     parameters: [{ $ref: '#/components/parameters/IdPath' }]
     get:
@@ -1489,15 +1520,66 @@ components:
         submittedAt: { type: string, format: date-time }
     ShareRequest:
       type: object
+      description: |
+        P0 reality (I-10, ADR 0025): a share mints one hashed-token link for the chat;
+        `expiresAt` is the only field the backend consumes. The scaffold fields `scope`,
+        `invitees` and `permission` describe a later invited-share mode and are accepted
+        but ignored in P0; see #155 for the scaffold-marking plan.
       properties:
-        scope: { type: string, enum: [invited, workspace, org] }
-        invitees: { type: array, items: { $ref: '#/components/schemas/UserRef' } }
-        permission: { type: string, enum: [view, comment, edit] }
+        expiresAt:
+          type: string
+          format: date-time
+          description: optional ISO-8601 instant; after this, the link resolves as revoked.
+        scope: { type: string, enum: [invited, workspace, org], description: 'scaffold; ignored in P0' }
+        invitees: { type: array, items: { $ref: '#/components/schemas/UserRef' }, description: 'scaffold; ignored in P0' }
+        permission: { type: string, enum: [view, comment, edit], description: 'scaffold; ignored in P0' }
     ShareResult:
       type: object
+      required: [url]
+      description: |
+        The hashed-token URL (I-10, ADR 0025). Returned exactly once per create: the
+        server stores only `sha256(token)` and cannot regenerate it. `shareId` is a
+        scaffold field (the row's server-side key) and is omitted in P0.
       properties:
-        url: { type: string }
-        shareId: { type: string }
+        url: { type: string, format: uri, description: 'full share URL, token baked in' }
+        shareId: { type: string, description: 'scaffold; omitted in P0' }
+    SharedChatView:
+      type: object
+      description: |
+        Masked, read-only view of a chat served to the holder of a share token (I-10).
+        Owner identity, other chats, and admin-only fields are never served: `createdAt`
+        shows when the chat was shared, not who shared it. Messages carry only the
+        masked text and the verified citation quotes.
+      required: [createdAt, messages]
+      properties:
+        createdAt:
+          type: string
+          format: date-time
+          description: when the share link was minted (not when the chat was created).
+        expiresAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: when this link stops resolving; null for no expiry.
+        messages:
+          type: array
+          items: { $ref: '#/components/schemas/SharedMessage' }
+    SharedMessage:
+      type: object
+      required: [id, role, text]
+      properties:
+        id: { type: string }
+        role: { type: string, enum: [user, assistant] }
+        text: { type: string, description: 'masked at ingress (I-6); no unmask path exists' }
+        citations:
+          type: array
+          items: { $ref: '#/components/schemas/CitationQuote' }
+    CitationQuote:
+      type: object
+      required: [quote]
+      description: 'A verified document quote (I-4). The document itself is not linked here: the reader has no permission scope.'
+      properties:
+        quote: { type: string, description: 'document text, not user text' }
     ProjectSummary:
       type: object
       required: [id, name, color]

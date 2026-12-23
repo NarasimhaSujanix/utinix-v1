@@ -39,7 +39,7 @@ from utinix.lens.internal.failures import FailureReason
 from utinix.lens.ports import IngestionJob, JobState
 
 EXPECTED_ORDER = {
-    PDF_MEDIA_TYPE: ["docling", "pypdf", "pdfium"],
+    PDF_MEDIA_TYPE: ["docling", "pdfium", "pypdf"],
     DOCX_MEDIA_TYPE: ["docx", "docling"],
     PPTX_MEDIA_TYPE: ["docling", "pptx"],
     XLSX_MEDIA_TYPE: ["xlsx"],

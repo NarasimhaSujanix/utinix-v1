@@ -25,43 +25,15 @@ from docling_core.types.doc.labels import DocItemLabel
 
 from utinix.lens.internal.extractors.text import render_row
 from utinix.lens.internal.model import Block, BlockKind, DocumentMeta, ParsedDocument
-
-# One level below the deepest numbered clause on the stack; see `clause_level`.
-SUBCLAUSE = -1
+from utinix.lens.internal.structure import SUBCLAUSE, clause_level
 
 _WHITESPACE = re.compile(r"\s+")
-_NUMBERED = re.compile(r"^(\d{1,3}(?:\.\d{1,3})*)\.?(?:\s|$)")
-_ROMAN = r"(?=[ivxlc])c{0,3}(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})"
-_NAMED = re.compile(
-    rf"^(?:annexure|annex|appendix|schedule)[\s-]+(?:[a-z]|\d{{1,3}}|{_ROMAN})(?:$|[\s:.\-\u2013(])",
-    re.IGNORECASE,
-)
-_SUBCLAUSE = re.compile(r"^\((?:[a-z]{1,2}|[ivxlc]{1,6})\)(?:\s|$)", re.IGNORECASE)
-
 _PAGE_FURNITURE = frozenset({DocItemLabel.PAGE_HEADER, DocItemLabel.PAGE_FOOTER})
 _HEADING_LABELS = frozenset({DocItemLabel.TITLE, DocItemLabel.SECTION_HEADER})
 
 
 def _collapse(text: str) -> str:
     return _WHITESPACE.sub(" ", text).strip()
-
-
-def clause_level(text: str) -> int | None:
-    """Heading level implied by a clause number, or None when the text has none.
-
-    "3" is 1, "3.2" is 2, "3.2.1" is 3. Annexure, Annex, Appendix and Schedule are 1. A lettered
-    or roman sub-clause such as "(a)" returns `SUBCLAUSE`: its level depends on the clause above
-    it, which only the caller's stack knows.
-    """
-    stripped = text.strip()
-    numbered = _NUMBERED.match(stripped)
-    if numbered is not None:
-        return numbered.group(1).count(".") + 1
-    if _NAMED.match(stripped) is not None:
-        return 1
-    if _SUBCLAUSE.match(stripped) is not None:
-        return SUBCLAUSE
-    return None
 
 
 @dataclass(slots=True)

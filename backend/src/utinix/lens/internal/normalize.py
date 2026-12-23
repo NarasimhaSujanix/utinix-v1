@@ -6,9 +6,10 @@ identifier or an instruction from the masking and injection screens. ZWJ and ZWN
 between two Indic letters, where they shape a conjunct. Hyphenated line breaks are joined when
 they are word wraps and kept when they are compounds. Whitespace is collapsed.
 
-`normalize_document` applies that to every block and then drops running headers and footers: short
-paragraphs at the edge of a page whose digit-folded text repeats on most pages. It looks at the
-cleaned text, so a header that differs only in spacing or a ligature still repeats.
+`normalize_document` first gives flat text (PDFium, plain text) its clause and heading structure
+(see `structure`), then applies that to every block, then drops running headers and footers:
+short paragraphs at the edge of a page whose digit-folded text repeats on most pages. It looks
+at the cleaned text, so a header that differs only in spacing or a ligature still repeats.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from collections.abc import Sequence
 from dataclasses import replace
 
 from utinix.lens.internal.model import Block, BlockKind, ParsedDocument
+from utinix.lens.internal.structure import structure_plain
 
 _KEEP_FORMAT = frozenset({"\u200c", "\u200d"})  # ZWNJ/ZWJ shape Indic conjuncts (only there)
 # A hyphen at a line end. PDFium reports a word-wrap hyphen as U+0002 and U+00AD is a soft
@@ -162,17 +164,22 @@ def _running_lines(blocks: Sequence[Block], page_count: int | None) -> set[int]:
 
 
 def normalize_document(document: ParsedDocument) -> tuple[ParsedDocument, int]:
-    """Same shape out of every extractor: clean every block, drop running headers and footers.
+    """Same shape out of every extractor: clause structure for flat text, clean every block,
+    drop running headers and footers.
 
     Returns the document and how many blocks were dropped (empty after cleaning, or running).
     The count is a number only; no text leaves this function (I-1).
     """
+    # Structure first: it reads line breaks, which clean_text folds into spaces. A running
+    # header is left as it is here, so it is dropped below instead of becoming a heading.
+    flat = [replace(b, text=" ".join(b.text.split())) for b in document.blocks]
+    structured = structure_plain(document, _running_lines(flat, document.meta.page_count))
     cleaned: list[Block] = []
-    for block in document.blocks:
+    for block in structured.blocks:
         text = clean_text(block.text)
         if text:
             path = tuple(p for p in (clean_text(x) for x in block.path) if p)
             cleaned.append(replace(block, text=text, path=path))
     repeated = _running_lines(cleaned, document.meta.page_count)
     kept = tuple(b for i, b in enumerate(cleaned) if i not in repeated)
-    return replace(document, blocks=kept), len(document.blocks) - len(kept)
+    return replace(structured, blocks=kept), len(structured.blocks) - len(kept)

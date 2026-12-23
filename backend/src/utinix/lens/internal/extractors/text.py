@@ -287,11 +287,14 @@ def _markdown_items(text: str) -> list[_Item]:
 
 
 def _plain_items(text: str) -> list[_Item]:
-    return [
-        (BlockKind.PARAGRAPH, _collapse(chunk), 0)
-        for chunk in re.split(r"\n\s*\n", text)
-        if _collapse(chunk)
-    ]
+    """Paragraphs split at blank lines. Line breaks inside one are kept, because a numbered
+    clause that starts a line is what the structure stage reads."""
+    items: list[_Item] = []
+    for chunk in re.split(r"\n\s*\n", text):
+        lines = [collapsed for line in chunk.splitlines() if (collapsed := _collapse(line))]
+        if lines:
+            items.append((BlockKind.PARAGRAPH, "\n".join(lines), 0))
+    return items
 
 
 def _assemble(items: list[_Item], meta: DocumentMeta) -> ParsedDocument:

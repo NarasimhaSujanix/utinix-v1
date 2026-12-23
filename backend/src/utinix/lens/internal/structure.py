@@ -72,14 +72,22 @@ _MONTHS = (
 )
 _AMOUNT_WORDS = r"lakhs?|lacs?|crores?|rupees?|rs|per|paise"
 UNIT_AFTER = re.compile(
-    r"\s*(?:%|(?:" + ENERGY_UNITS + r"|" + _MONTHS + r"|" + _AMOUNT_WORDS + r"|hp|v|w|a|amps?|"
+    r"\s*(?:%|(?:" + ENERGY_UNITS + r"|" + _MONTHS + r"|" + _AMOUNT_WORDS + r"|hp|amps?|"
     r"percent|days?|months?|years?|hours?|hrs?|km|mm|cm|sq\.?|ph|phase|nos?\.?)\b)",
+    re.IGNORECASE,
+)
+# Single-letter units are also English words ("3 A licensee"), so they count only after a bare
+# integer: V and W always, A only before the end of the line, punctuation or an electrical noun.
+SINGLE_LETTER_UNIT = re.compile(
+    r"\s*(?:[vw](?![a-z])|a(?:(?![a-z\s])|\s*$|\s+(?:fuse|supply|meter|breaker|mcb|load|current"
+    r"|rating|connection|motor)\b))",
     re.IGNORECASE,
 )
 _MAX_NUMBER_PARTS = 3  # "10.2.3" is a clause; "192.168.0.127" is an address
 
 # Sources whose text has no structure of its own: plain text and the PDF text layer.
 FLAT_TEXT_MEDIA = frozenset({"text/plain", "application/pdf"})
+SUB_ITEM = re.compile(r"\s*\((?:[a-z]{1,2}|[ivxl]{1,5})\)", re.IGNORECASE)
 _WRAP_MARKS = "-\u2010\u00ad\x02"
 _SENTENCE_END = (".", ":", ";", ":-", "/-", "\u0964")
 _NOT_HEADING_END = (".", ":", ";", ",", "\u0964")
@@ -95,6 +103,8 @@ def clause_match(text: str) -> re.Match[str] | None:
             return None
         if UNIT_AFTER.match(text, found.end()):
             return None
+        if found.group(1).isdigit() and SINGLE_LETTER_UNIT.match(text, found.end()):
+            return None
     return found
 
 
@@ -107,11 +117,17 @@ def clause_number(text: str) -> str | None:
     return found.group(1).rstrip(".")
 
 
-def _nest(path: tuple[str, ...], title: str) -> tuple[str, ...]:
+def nest_path(path: tuple[str, ...], title: str) -> tuple[str, ...]:
     """`path` with the clause `title` added. Its parent is a numeric prefix of it: 3.2 sits under
     3, 3.2.1 under 3.2. Entries that are not a prefix are dropped, never kept as a parent, and no
     missing level is invented (3 then 3.2.1 gives 3, 3.2.1). A named part (Annexure B, a Hindi
     chapter) starts a top-level part, and a number nests under a named part."""
+    if SUB_ITEM.match(title):
+        # (a) nests under the current clause and replaces a sibling (b) before it.
+        kept = list(path)
+        if kept and SUB_ITEM.match(kept[-1]):
+            kept.pop()
+        return (*kept, title)
     number = clause_number(title)
     if number is None:
         return (title,)
@@ -209,12 +225,12 @@ def structure_plain(document: ParsedDocument, running: Collection[int] = ()) -> 
             if _is_text_heading(title) and (
                 not following or (len(title) <= _HEADING_LINE and not following.islower())
             ):
-                path = _nest(path, title)
+                path = nest_path(path, title)
                 out.append(Block(BlockKind.HEADING, title, block.page, path))
                 if rest.strip():
                     out.append(Block(BlockKind.PARAGRAPH, rest, block.page, path))
                 continue
             if token := _clause_token(title):
-                path = _nest(path, token)
+                path = nest_path(path, token)
             out.append(Block(BlockKind.PARAGRAPH, segment, block.page, path))
     return replace(document, blocks=tuple(out))

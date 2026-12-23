@@ -36,6 +36,7 @@ from utinix.lens.internal.structure import (
     clause_lines,
     clause_match,
     clause_number,
+    nest_path,
     structure_plain,
 )
 from utinix.lens.ports import IngestionJob, JobState
@@ -387,3 +388,26 @@ async def test_plain_text_keeps_line_breaks_and_joins_wrap_hyphens() -> None:
     for chunk in stored:
         assert chunk.text == joined[chunk.span.start : chunk.span.end]
     assert "consumption" in " ".join(c.text for c in stored)
+
+
+@pytest.mark.parametrize(
+    ("line", "number"),
+    [
+        ("3.3 A licensee shall pay", "3.3"),
+        ("3 A licensee shall", "3"),
+        ("3. A Licensee shall", "3"),
+        ("230 V supply", None),
+        ("5 A fuse", None),
+        ("5 A", None),
+        ("440 W Load", None),
+    ],
+)
+def test_single_letter_units_are_not_confused_with_words(line: str, number: str | None) -> None:
+    assert clause_number(line) == number
+
+
+def test_a_sub_item_title_nests_and_replaces_its_sibling() -> None:
+    path = ("3 Tariffs",)
+    for title in ("3.2 Rates", "(a) Domestic", "(b) Commercial"):
+        path = nest_path(path, title)
+    assert path == ("3 Tariffs", "3.2 Rates", "(b) Commercial")

@@ -22,6 +22,8 @@ DEFAULT_TARGET_CHARS = 1800
 DEFAULT_OVERLAP_CHARS = 200
 BLOCK_SEPARATOR_LENGTH = 2  # len("\n\n"), how blocks are joined in MaskedDocument.text()
 
+ROW_PAIR_SEPARATOR = "; "  # how a table row joins its `header: value` pairs
+
 # Checked longest-first so "? " is not mistaken for a bare newline boundary.
 _SENTENCE_ENDINGS = (". ", "! ", "? ", ".\n", "\n")
 
@@ -87,6 +89,9 @@ def _split_long(placed: _Placed, target_chars: int, overlap_chars: int) -> list[
             ]
             if found and max(found) > cursor:
                 cut = max(found)
+            elif (space := text.rfind(" ", cursor, limit)) > cursor:
+                # No sentence end: break after a space so words stay whole where one exists.
+                cut = space + 1
         start = cursor if not regions else max(0, cursor - overlap_chars)
         regions.append(
             _Region(
@@ -100,11 +105,62 @@ def _split_long(placed: _Placed, target_chars: int, overlap_chars: int) -> list[
     return regions
 
 
+def _row_atoms(text: str, target_chars: int) -> list[tuple[int, int]]:
+    """The indivisible pieces of a row: each `header: value` pair, or, for a pair that alone
+    exceeds the target, its space-bounded cuts (hard cuts where there is no space)."""
+    atoms: list[tuple[int, int]] = []
+    pair_start = 0
+    while pair_start <= len(text):
+        found = text.find(ROW_PAIR_SEPARATOR, pair_start)
+        pair_end = len(text) if found == -1 else found
+        cursor = pair_start
+        while cursor < pair_end:
+            limit = min(cursor + target_chars, pair_end)
+            cut = limit
+            if limit < pair_end and (space := text.rfind(" ", cursor, limit)) > cursor:
+                cut = space + 1
+            atoms.append((cursor, cut))
+            cursor = cut
+        if found == -1:
+            break
+        pair_start = found + len(ROW_PAIR_SEPARATOR)
+    return atoms
+
+
+def _split_row(placed: _Placed, target_chars: int) -> list[_Region]:
+    """Split one over-long table row between its `header: value` pairs, never inside one.
+
+    Only a single pair longer than the target is cut, at spaces and without overlap, so no
+    chunk exceeds the size bound (and the embedding input limit behind it).
+    """
+    text = placed.block.text
+    regions: list[_Region] = []
+    piece_start, piece_end = 0, 0
+    for start, end in _row_atoms(text, target_chars):
+        if end - piece_start > target_chars and piece_end > piece_start:
+            regions.append(_row_region(placed, piece_start, piece_end))
+            piece_start = start
+        piece_end = end
+    regions.append(_row_region(placed, piece_start, piece_end))
+    return regions
+
+
+def _row_region(placed: _Placed, start: int, end: int) -> _Region:
+    return _Region(
+        start=placed.start + start,
+        end=placed.start + end,
+        breadcrumb=placed.block.path,
+        page=placed.block.page,
+    )
+
+
 def _regions(placed: list[_Placed], target_chars: int, overlap_chars: int) -> list[_Region]:
     """Group placed blocks into chunk-sized regions.
 
-    A table is always its own region: splitting it loses the header that makes its rows
-    meaningful, and packing it with prose buries it.
+    Table rows pack with other table rows (same breadcrumb and page) up to the target, never
+    with prose, and are never overlapped: a repeated row would be retrieved and cited twice. A
+    row longer than the target is split between its pairs. Overlap only ever applies inside
+    `_split_long`, to prose.
     """
     regions: list[_Region] = []
     pending: list[_Placed] = []
@@ -123,25 +179,21 @@ def _regions(placed: list[_Placed], target_chars: int, overlap_chars: int) -> li
         pending.clear()
 
     for item in placed:
-        if item.block.kind is BlockKind.TABLE:
+        is_table = item.block.kind is BlockKind.TABLE
+        if is_table and len(item.block.text) > target_chars:
             flush()
-            regions.append(
-                _Region(
-                    start=item.start,
-                    end=item.end,
-                    breadcrumb=item.block.path,
-                    page=item.block.page,
-                )
-            )
+            regions.extend(_split_row(item, target_chars))
             continue
 
-        if len(item.block.text) > target_chars:
+        if not is_table and len(item.block.text) > target_chars:
             flush()
             regions.extend(_split_long(item, target_chars, overlap_chars))
             continue
 
         incompatible = pending and (
-            pending[0].block.path != item.block.path or pending[0].block.page != item.block.page
+            (pending[0].block.kind is BlockKind.TABLE) != is_table
+            or pending[0].block.path != item.block.path
+            or pending[0].block.page != item.block.page
         )
         too_long = pending and (item.end - pending[0].start) > target_chars
         if incompatible or too_long:

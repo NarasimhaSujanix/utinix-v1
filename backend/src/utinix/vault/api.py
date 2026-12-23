@@ -15,6 +15,7 @@ from typing import Final
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
+from utinix.vault.internal.attachments import PostgresAttachmentRepository
 from utinix.vault.internal.audit import PostgresAuditRepository
 from utinix.vault.internal.chunks import PostgresChunkRepository
 from utinix.vault.internal.connections import PostgresConnectionStore
@@ -35,6 +36,7 @@ from utinix.vault.internal.scanning import ClamdScanner, scan_pending
 from utinix.vault.internal.tool_policy import PostgresToolPolicyStore
 from utinix.vault.internal.weave_events import PostgresMessageEventBuffer, PostgresWorkflowStepLog
 from utinix.vault.ports import (
+    AttachmentRepository,
     AuditRepository,
     ChatRepository,
     ChunkRepository,
@@ -215,6 +217,13 @@ def create_kek_from_env(env: Mapping[str, str]) -> KeyEncryptionKey:
 def create_connection_store(engine: AsyncEngine, kek: KeyEncryptionKey) -> ConnectionStore:
     """Connector connections. The `utinix_api` engine for people, `utinix_worker` for Relay."""
     return PostgresConnectionStore(engine, kek)
+
+
+def create_attachment_repository(engine: AsyncEngine) -> AttachmentRepository:
+    """Chat-attached documents (ADR 0023). For the API, pass a `utinix_api` engine; for the
+    Lens worker, pass a `utinix_worker` engine. The adapter is one class; the role decides
+    which methods make sense to call."""
+    return PostgresAttachmentRepository(engine)
 
 
 def create_tool_policy_store(engine: AsyncEngine) -> ToolPolicyStore:

@@ -5,12 +5,20 @@ and format characters are removed because zero-width splitters and bidi override
 identifier or an instruction from the masking and injection screens. ZWJ and ZWNJ stay only
 between two Indic letters, where they shape a conjunct. Hyphenated line breaks are joined when
 they are word wraps and kept when they are compounds. Whitespace is collapsed.
+
+`normalize_document` applies that to every block and then drops running headers and footers: short
+paragraphs at the edge of a page whose digit-folded text repeats on most pages. It looks at the
+cleaned text, so a header that differs only in spacing or a ligature still repeats.
 """
 
 from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Sequence
+from dataclasses import replace
+
+from utinix.lens.internal.model import Block, BlockKind, ParsedDocument
 
 _KEEP_FORMAT = frozenset({"\u200c", "\u200d"})  # ZWNJ/ZWJ shape Indic conjuncts (only there)
 # A hyphen at a line end. PDFium reports a word-wrap hyphen as U+0002 and U+00AD is a soft
@@ -82,3 +90,87 @@ def clean_text(text: str) -> str:
         elif ch in "\n\t" or unicodedata.category(ch) not in ("Cc", "Cf"):
             out.append(ch)
     return " ".join("".join(out).split())
+
+
+_RUNNING_MAX_CHARS = 80  # a running line is short; a longer paragraph is content
+_RUNNING_PAGE_SHARE = 0.6  # a running line is on at least this share of the pages
+_MIN_PAGES_FOR_RUNNING = 3  # with fewer pages "repeats on most pages" means nothing
+_DIGITS = re.compile(r"\d+")
+# A number after one of these words numbers a part of the document, not the page.
+_NUMBERED_PART = re.compile(
+    r"\b(?:annex(?:ure)?|schedule|chapter|part|appendix|clause|section|"
+    r"table|form|item|feeder|sl|s\.\s?no)\b",
+    re.IGNORECASE,
+)
+
+
+def _running_key(text: str) -> str:
+    return _DIGITS.sub("#", text.lower())
+
+
+def _page_numbered(lines: Sequence[tuple[int, str]]) -> bool:
+    """True when lines that fold to one key are a real running line.
+
+    Identical lines qualify, as do lines differing only in numbers that move with the page
+    (`Page 3 of 10`, `- 3 -`). Numbers that do not track the page (`Rs. 1234.50 for feeder 1`)
+    or that number a part (`ANNEXURE - 3`) are content.
+    """
+    numbers = [(page, _DIGITS.findall(text)) for page, text in lines]
+    width = len(numbers[0][1])
+    if any(len(found) != width for _, found in numbers):
+        return False
+    for position in range(width):
+        if len({found[position] for _, found in numbers}) == 1:
+            continue  # the same number everywhere: a year, a total page count
+        if len({int(found[position]) - page for page, found in numbers}) != 1:
+            return False
+        if _NUMBERED_PART.search(lines[0][1]):
+            return False
+    return True
+
+
+def _running_lines(blocks: Sequence[Block], page_count: int | None) -> set[int]:
+    """Indexes of short edge-of-page blocks that repeat on at least 60 % of the pages.
+
+    Only the first or last two blocks of a page are candidates, and a block alone on its page
+    is that page's content, never a running line. Headings are never dropped.
+    """
+    if not page_count or page_count < _MIN_PAGES_FOR_RUNNING:
+        return set()
+    by_page: dict[int, list[int]] = {}
+    for i, block in enumerate(blocks):
+        if block.page is not None and block.kind is not BlockKind.HEADING:
+            by_page.setdefault(block.page, []).append(i)
+    edges = {i for idx in by_page.values() if len(idx) > 1 for i in (*idx[:2], *idx[-2:])}
+    groups: dict[str, list[int]] = {}
+    for i in sorted(edges):
+        block = blocks[i]
+        if len(block.text) < _RUNNING_MAX_CHARS and block.kind in (
+            BlockKind.PARAGRAPH,
+            BlockKind.CAPTION,
+        ):
+            groups.setdefault(_running_key(block.text), []).append(i)
+    out: set[int] = set()
+    for members in groups.values():
+        lines = [(blocks[i].page or 0, blocks[i].text) for i in members]
+        pages = {page for page, _ in lines}
+        if len(pages) >= _RUNNING_PAGE_SHARE * page_count and _page_numbered(lines):
+            out.update(members)
+    return out
+
+
+def normalize_document(document: ParsedDocument) -> tuple[ParsedDocument, int]:
+    """Same shape out of every extractor: clean every block, drop running headers and footers.
+
+    Returns the document and how many blocks were dropped (empty after cleaning, or running).
+    The count is a number only; no text leaves this function (I-1).
+    """
+    cleaned: list[Block] = []
+    for block in document.blocks:
+        text = clean_text(block.text)
+        if text:
+            path = tuple(p for p in (clean_text(x) for x in block.path) if p)
+            cleaned.append(replace(block, text=text, path=path))
+    repeated = _running_lines(cleaned, document.meta.page_count)
+    kept = tuple(b for i, b in enumerate(cleaned) if i not in repeated)
+    return replace(document, blocks=kept), len(document.blocks) - len(kept)

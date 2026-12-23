@@ -2457,7 +2457,10 @@ dependencies = [
 [package.optional-dependencies]
 parsers = [
     { name = "docling" },
+    { name = "openpyxl" },
     { name = "pypdfium2" },
+    { name = "python-docx" },
+    { name = "python-pptx" },
     { name = "torch", version = "2.16.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
     { name = "torch", version = "2.16.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform == 'linux'" },
     { name = "torchvision", version = "0.29.2", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
@@ -2489,6 +2492,7 @@ requires-dist = [
     { name = "docling", marker = "extra == 'parsers'", specifier = "==2.159.1" },
     { name = "fastapi", specifier = ">=0.115" },
     { name = "httpx", specifier = ">=0.28" },
+    { name = "openpyxl", marker = "extra == 'parsers'", specifier = "==3.1.5" },
     { name = "opentelemetry-api", specifier = ">=1.30" },
     { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1.30" },
     { name = "opentelemetry-sdk", specifier = ">=1.30" },
@@ -2497,6 +2501,8 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.9" },
     { name = "pypdf", specifier = ">=5.1" },
     { name = "pypdfium2", marker = "extra == 'parsers'", specifier = "==5.16.0" },
+    { name = "python-docx", marker = "extra == 'parsers'", specifier = "==1.2.0" },
+    { name = "python-pptx", marker = "extra == 'parsers'", specifier = "==1.0.2" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.36" },
     { name = "torch", marker = "sys_platform == 'linux' and extra == 'parsers'", index = "https://download.pytorch.org/whl/cpu" },

@@ -2,7 +2,7 @@
 
 Stage order:
 
-    fetch -> detect -> route -> extract -> text-layer check -> reject-if-empty
+    fetch -> detect -> route -> extract -> text-layer check -> normalize -> reject-if-empty
           -> dates -> screen -> mask -> chunk -> dedup -> embed -> claim check -> store -> audit
 
 Four orderings here are deliberate and differ from the design document.
@@ -103,6 +103,7 @@ from utinix.lens.internal.model import (
     as_masked,
     collapse_block_separators,
 )
+from utinix.lens.internal.normalize import normalize_document
 from utinix.lens.internal.quality import check_text_layer
 from utinix.lens.internal.registry import ExtractorRegistry
 from utinix.lens.ports import (
@@ -401,6 +402,9 @@ async def _pipeline(deps: IngestionDeps, job: IngestionJob) -> _Outcome:
         document = await _extract(candidates, payload, _seed_meta(detected.media_type))
     if document.pages:
         check_text_layer(document)
+    # After the quality check, which reads the raw text for garbling; before the empty check,
+    # so a document that is only controls or running lines is rejected as empty.
+    document, _dropped = normalize_document(document)
     if document.is_empty():
         raise IngestionError(FailureReason.EMPTY_DOCUMENT, "no_extractable_text")
 

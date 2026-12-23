@@ -160,6 +160,11 @@ def _sheet_rows(
     values: Any, formulas: Any, *, full: bool, budget: _CellBudget
 ) -> tuple[list[list[str]], list[int]]:
     """The sheet's non-blank rows as text, and each kept row's sheet row number."""
+    # A streamed sheet trusts its `<dimension>` tag and would silently drop rows past it. Reset it
+    # so every row is read; the running row and cell counts below bound the work, not the tag.
+    for streamed in (values, formulas):
+        if hasattr(streamed, "reset_dimensions"):
+            streamed.reset_dimensions()
     _check_extent(values, budget)
     merged = _merged_values(values) if full else {}
     rows: list[list[str]] = []
@@ -168,12 +173,15 @@ def _sheet_rows(
         values.iter_rows(values_only=True), formulas.iter_rows(values_only=True), strict=False
     )
     for number, (cached, written) in enumerate(pairs, start=1):
-        budget.take(len(cached))
+        width = max(len(cached), len(written))  # a streamed row ends at its last cell
+        budget.take(width)
+        cached_row = (*cached, *([None] * (width - len(cached))))
+        written_row = (*written, *([None] * (width - len(written))))
         if number > DEFAULT_MAX_ROWS:
             raise IngestionError(FailureReason.TOO_LARGE, "xlsx_sheet_too_large")
         row = [
             merged.get((number, col), "") if c is None and w is None else _text(c, w)
-            for col, (c, w) in enumerate(zip(cached, written, strict=False), start=1)
+            for col, (c, w) in enumerate(zip(cached_row, written_row, strict=True), start=1)
         ]
         if any(cell.strip() for cell in row):
             rows.append(row)

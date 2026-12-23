@@ -569,3 +569,31 @@ def test_pptx_member_that_under_declares_its_size_is_typed() -> None:
     with pytest.raises(IngestionError) as caught:
         _parse_pptx(package)
     assert caught.value.reason is FailureReason.CORRUPT
+
+
+def test_a_lying_dimension_tag_does_not_drop_rows() -> None:
+    rows = [["Item", "Qty"]] + [[f"pole{n}", n] for n in range(49)]
+    parts = _book_parts(*rows)
+    assert b'ref="A1:B50"' in parts["xl/worksheets/sheet1.xml"]
+    parts["xl/worksheets/sheet1.xml"] = parts["xl/worksheets/sheet1.xml"].replace(
+        b'ref="A1:B50"', b'ref="A1:A2"'
+    )
+    package = _zip(parts)
+    assert len(_texts(_parse_xlsx(package))) == 49  # full mode
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(xlsx_module, "_FULL_MODE_BYTES", 0)  # streamed (read-only) mode
+        assert len(_texts(_parse_xlsx(package))) == 49
+
+
+def test_a_streamed_sheet_larger_than_its_tag_still_hits_the_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    parts = _book_parts(*([["a", "b"]] * 50))
+    parts["xl/worksheets/sheet1.xml"] = parts["xl/worksheets/sheet1.xml"].replace(
+        b'ref="A1:B50"', b'ref="A1:A2"'
+    )
+    monkeypatch.setattr(xlsx_module, "_FULL_MODE_BYTES", 0)
+    monkeypatch.setattr(xlsx_module, "MAX_CELLS", 20)
+    with pytest.raises(IngestionError) as caught:
+        _parse_xlsx(_zip(parts))
+    assert caught.value.reason is FailureReason.TOO_LARGE

@@ -1,6 +1,6 @@
 # My work, end to end: Madhan
 
-**Utinix v1 · Work playbook · version 2.4.1 · 22 Dec 2026**
+**Utinix v1 · Work playbook · version 2.5 · 23 Dec 2026**
 
 Role: **Weave** (owner), the answer engine and HTTP/SSE surface: the layer that turns a chat
 message into a verified answer or a typed refusal, one event at a time. Team
@@ -19,7 +19,7 @@ open it.
 | **Shape** | One async generator, `run_chat_answer(request, ports) -> AsyncIterator[WeaveEvent]`. Ports: `LaneClassifier`, `Retriever`, `Generator`, `QuoteVerifier`, `Clock`. State machine: CLASSIFY → RETRIEVE → SUFFICIENCY (POL-KN-04, 0.45) → GENERATE → PARSE → VERIFY → one REGENERATE on verify fail → FINAL. |
 | **Events** | 12-event SSE union, authored in `contracts/sse/events.schema.json`: `message.started/completed/stopped`, `error`, `thinking.delta`, `text.delta`, `block`, `citation`, `tool.started/finished`, `research.step`, `heartbeat`. Citations are buffered until `verify.ok`; dropped on fail (I-4). |
 | **Code** | WK1 (#37), dev chat path (#55), G1 audit (#63), real chat-SPA body (#72), audit sink wired in the real server (#73/#145), SSE clean on mid-stream port failure (#74/#190), marker-vs-ref check (#78/#181), G2 chats stored and reopened (#200, CH-17/18/19/35), prior-turn context to the Generator (#197), general chat without refusal (#204, ADR 0021), follow-up memory (#227, ADR 0022) and its uncited-rewrite fix (#232). 1187 unit tests passing locally on Windows. |
-| **Status** | Weave CH-32 is live on Spark A end-to-end: the chat SPA writes to the real `POST /messages` behind `VITE_REAL_CHAT` (#189), each answer's citations open the quoted span (#210), chats persist and reopen (#200), each new turn carries the earlier turns as context (#197), greetings and general questions answer rather than refuse (#204, ADR 0021), and a follow-up like "what about X?" is rewritten into a standalone question using the chat's prior answers (#227, ADR 0022) without picking up the garbled-rewrite "no uncited rule" trap (#232). **Five Weave-hygiene PRs in flight** (21 Dec, all CI green): #286 real token usage, #287 as-of in IST, #288 pin answer to question's script, #289 broader verifier normalisation and dropping dangling invalid quotes, #290 export a transcript as markdown. Next after they land: G3 collections, then a Spark-A live-check of the G1 three-row audit write. |
+| **Status** | Weave CH-32 is live on Spark A end-to-end: the chat SPA writes to the real `POST /messages` behind `VITE_REAL_CHAT` (#189), each answer's citations open the quoted span (#210), chats persist and reopen (#200), each new turn carries the earlier turns as context (#197), greetings and general questions answer rather than refuse (#204, ADR 0021), and a follow-up like "what about X?" is rewritten into a standalone question using the chat's prior answers (#227, ADR 0022) without picking up the garbled-rewrite "no uncited rule" trap (#232). **Five Weave-hygiene PRs merged 21 Dec:** #286 real token usage, #287 as-of in IST, #288 pin answer to question's script, #289 broader verifier normalisation and dropping dangling invalid quotes, #290 export a transcript as markdown. **23 Dec merge wave (see Stage 5F):** attachment-ingestion stack #293–#297, four-eyes services #416, share-chat #417/#425, Shield helpline/redact fix #478. Two follow-ups open: #480 (lens UTF-8 cut), #481 (shield scan bypass). Next: G3 collections, Spark-A live-check of the G1 three-row audit write, Stage 5E Phase 3 admin writes (now unblocked by #416). |
 
 ## Who waits on me, and who I wait on
 
@@ -184,6 +184,43 @@ lines (`detect_language` vs `fold_char, normalize_for_verify`); whichever lands 
 needs a one-line rebase that keeps both imports. The other two shared files
 (`api/wiring.py`, `tests/unit/test_api_chat.py`) auto-merge cleanly.
 
+## Stage 5F · 23 Dec merge wave · 11 PRs on main in one day
+
+A big push landed the Weave half of three parallel tracks in one morning, plus the first
+real Shield↔Weave bug fix end to end.
+
+| PR | What | Area |
+|---|---|---|
+| [#293](https://github.com/SujanixPvtLtd/utinix-v1/pull/293) | `AttachmentRepository` port + in-memory fake (ADR 0023 step 1) | vault |
+| [#294](https://github.com/SujanixPvtLtd/utinix-v1/pull/294) | Postgres `AttachmentRepository` with RLS and worker functions (step 2) | vault |
+| [#295](https://github.com/SujanixPvtLtd/utinix-v1/pull/295) | Lens PDF extractor + MIME signature sniffer (step 3) | lens |
+| [#296](https://github.com/SujanixPvtLtd/utinix-v1/pull/296) | Lens DOCX + JSON extractors (step 4) | lens |
+| [#297](https://github.com/SujanixPvtLtd/utinix-v1/pull/297) | Shield `scan_upload` gate for chat attachments (step 5) | shield |
+| [#416](https://github.com/SujanixPvtLtd/utinix-v1/pull/416) | Four-eyes `ActionRequest` / `ChangeRequest` services (I-8 / I-9, #326) — unblocks Stage 5E Phase 3 | weave |
+| [#417](https://github.com/SujanixPvtLtd/utinix-v1/pull/417) | `ShareRepository` port + in-memory fake for chat-share tokens (#163 step 1, I-10) | vault |
+| [#425](https://github.com/SujanixPvtLtd/utinix-v1/pull/425) | `shareChat` / `revokeChatShares` / `redeemSharedChat` endpoints (#163 step 4) | weave |
+| [#421](https://github.com/SujanixPvtLtd/utinix-v1/pull/421) | Share-link endpoints in `chat.yaml` + ADR [0025](https://github.com/SujanixPvtLtd/utinix-v1/blob/main/docs/adr/0025-share-chat-via-hashed-token.md) | contracts |
+| [#478](https://github.com/SujanixPvtLtd/utinix-v1/pull/478) | Shield's masked answer + CH-33 cues — closes [#419](https://github.com/SujanixPvtLtd/utinix-v1/issues/419) HANDOVER/REDACT regression | weave |
+| [#312](https://github.com/SujanixPvtLtd/utinix-v1/pull/312) | Playbook v2.4 Stage 5E admin plan | docs |
+
+Five follow-ups filed by @lourdu-raju in the same review sweep land as single-fix PRs:
+
+| PR | Issue | What |
+|---|---|---|
+| [#480](https://github.com/SujanixPvtLtd/utinix-v1/pull/480) | [#458](https://github.com/SujanixPvtLtd/utinix-v1/issues/458) | Lens MIME sniff: incremental UTF-8 decode on the 1 MiB peek (Odia/Devanagari over 1 MiB), drop C1 fallthrough |
+| [#481](https://github.com/SujanixPvtLtd/utinix-v1/pull/481) | [#459](https://github.com/SujanixPvtLtd/utinix-v1/issues/459) | Shield `scan_upload`: decode PDF `#xx` name escapes, check DOCX `[Content_Types].xml` for the vbaProject content type |
+
+Queued behind the [#455](https://github.com/SujanixPvtLtd/utinix-v1/issues/455) lead ruling (chat-attached documents are P1 work shipped unflagged in P0):
+
+- [#460](https://github.com/SujanixPvtLtd/utinix-v1/issues/460), [#463](https://github.com/SujanixPvtLtd/utinix-v1/issues/463), [#464](https://github.com/SujanixPvtLtd/utinix-v1/issues/464), [#465](https://github.com/SujanixPvtLtd/utinix-v1/issues/465), [#466](https://github.com/SujanixPvtLtd/utinix-v1/issues/466) — attachment-stack correctness; fixes change shape depending on option A (re-phase) vs B (capability flag off).
+- [#461](https://github.com/SujanixPvtLtd/utinix-v1/issues/461), [#467](https://github.com/SujanixPvtLtd/utinix-v1/issues/467) — attachment upload contract + UI refusal handling; both live inside the UI/contract stack #455 is debating.
+- [#462](https://github.com/SujanixPvtLtd/utinix-v1/issues/462) — chore list: the live-PR portion shipped in [#297 bb5f1c2](https://github.com/SujanixPvtLtd/utinix-v1/commit/bb5f1c2); rest is on closed PRs and so moot.
+
+Still pending outside this wave:
+
+- **#163 step 3** (Postgres migration + adapter for `ShareRepository`): Indra.
+- **#468** `Problem.request_id` drift and **#469** `AuditRow.actor` I-2 regression on #355: Lourdu Raju — block the admin-contracts stack #351–#355.
+
 ## Stage 5E · Admin Weave backend (#229, 92 endpoints) · PLANNED (22 Dec)
 
 The admin console catalogues **92 Weave-owned `/admin/v1/*` endpoints** that no backend
@@ -201,12 +238,12 @@ Scope split from `web/admin/src/api/endpoints/*.ts` and confirmed in [#229](http
 
 ### Phase 0 · Prerequisites (must land before any child starts)
 
-| Prereq | Issue | Owner | Status (22 Dec) |
+| Prereq | Issue | Owner | Status (23 Dec) |
 |---|---|---|---|
 | Admin API contracts foundation — reads only | **#135** | me | **Read-only arc complete, hygiene in flight.** Five stacked PRs awaiting review: [#351](https://github.com/SujanixPvtLtd/utinix-v1/pull/351) conventions + Collections, [#352](https://github.com/SujanixPvtLtd/utinix-v1/pull/352) ACL groups, [#353](https://github.com/SujanixPvtLtd/utinix-v1/pull/353) documents, [#354](https://github.com/SujanixPvtLtd/utinix-v1/pull/354) gateway request log, [#355](https://github.com/SujanixPvtLtd/utinix-v1/pull/355) audit + decision logs. CI on the `backend` job fails on all five — the `Problem.request_id` drift raised in [#468](https://github.com/SujanixPvtLtd/utinix-v1/issues/468), plus the `AuditRow.actor` I-2 regression on #355 raised in [#469](https://github.com/SujanixPvtLtd/utinix-v1/issues/469). Both block merge until the contracts/backend shape is reconciled. |
-| Admin API contracts — writes | **#135** (same issue, later steps) | me, after #326 | **Blocked on #326.** Per-resource write endpoints (`actions/*`, PATCH) are each one stacked PR after the four-eyes service lands. |
+| Admin API contracts — writes | **#135** (same issue, later steps) | me | **Unblocked by #416 (23 Dec).** Per-resource write endpoints (`actions/*`, PATCH) can each land as one stacked PR now that the four-eyes service is on main. Starts once #351–#355 clear #468 / #469. |
 | Vault write primitives (`weave_message_event`, `weave_workflow_step`) | **#306** | Indra | In flight |
-| Shared ActionRequest / ChangeRequest services (I-8 / I-9) | **#326** | **no owner** — default proposal: Lourdu Raju after #309 merges | Filed 22 Dec; needs an ADR. |
+| Shared ActionRequest / ChangeRequest services (I-8 / I-9) | **#326** | me | **Done (23 Dec)** — [#416](https://github.com/SujanixPvtLtd/utinix-v1/pull/416) merged `a3d10b8`. Service + port + fake + 12 unit tests. ADR [0024](https://github.com/SujanixPvtLtd/utinix-v1/blob/main/docs/adr/0024-four-eyes-action-and-change-requests.md). Wire into #230 / #231 / #233 writes when the write contracts land. |
 
 Phase 0 is the gate. The read half of #135 is now unblocked by this PR's five stacked
 contracts — a child can start drafting its reads against the same conventions

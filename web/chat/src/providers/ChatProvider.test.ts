@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Message } from "components/blocks/types";
 import type { Source } from "services/api/types";
-import { chatReducer, initialChatState } from "./ChatProvider";
+import { chatReducer, ignoredAfterStop, initialChatState, stopThenAbort } from "./ChatProvider";
 
 const src = (id: string, excerpt: string): Source => ({
   id,
@@ -40,5 +40,38 @@ describe("chatReducer", () => {
     s = chatReducer(s, { type: "complete", id: "m1", outcome: "answered" });
     expect(s.streamingMessageId).toBeNull();
     expect(s.messages[0]?.outcome).toBe("answered");
+  });
+});
+
+describe("stopping a message (#261)", () => {
+  it("asks the server to stop before it closes the stream", async () => {
+    const calls: string[] = [];
+    await stopThenAbort(
+      () => {
+        calls.push("stop");
+        return Promise.resolve();
+      },
+      () => calls.push("abort"),
+      () => calls.push("error"),
+    );
+    expect(calls).toEqual(["stop", "abort"]);
+  });
+
+  it("still closes the stream when the stop request fails", async () => {
+    const calls: string[] = [];
+    await stopThenAbort(
+      () => Promise.reject(new Error("404")),
+      () => calls.push("abort"),
+      () => calls.push("error"),
+    );
+    expect(calls).toEqual(["error", "abort"]);
+  });
+
+  it("ignores late events for the stopped message except message.stopped", () => {
+    expect(ignoredAfterStop("m1", "m1", "text.delta")).toBe(true);
+    expect(ignoredAfterStop("m1", "m1", "message.completed")).toBe(true);
+    expect(ignoredAfterStop("m1", "m1", "message.stopped")).toBe(false);
+    expect(ignoredAfterStop("m2", "m1", "text.delta")).toBe(false);
+    expect(ignoredAfterStop("m1", null, "text.delta")).toBe(false);
   });
 });

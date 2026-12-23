@@ -8,7 +8,7 @@ import base64
 import pytest
 
 from utinix.contracts.text import MaskedText
-from utinix.shield.api import Shield, ShieldPorts, mask
+from utinix.shield.api import LanguageIdentifierAdapter, Shield, ShieldPorts, mask
 from utinix.shield.fakes import FakeClock, FakeDecisionSink, FakeLanguageIdentifier
 from utinix.shield.internal.prepare import guess_language, prepare
 from utinix.shield.ports import CheckContext, InputRequest, LanguageGuess, Outcome, RailMode
@@ -62,6 +62,89 @@ async def test_identifier_port_is_used_when_wired() -> None:
     shield = Shield(ShieldPorts(FakeDecisionSink(), FakeClock(), identifier))
     verdict = await shield.check_input(request("leave rules"))
     assert (verdict.language, identifier.calls) == ("ta", 1)
+
+
+INDIAN_CODES = (
+    "as",
+    "bn",
+    "brx",
+    "doi",
+    "gu",
+    "hi",
+    "kn",
+    "ks",
+    "kok",
+    "mai",
+    "ml",
+    "mni",
+    "mr",
+    "ne",
+    "or",
+    "pa",
+    "sa",
+    "sat",
+    "sd",
+    "ta",
+    "te",
+    "ur",
+)
+
+
+@pytest.mark.parametrize("code", INDIAN_CODES)
+async def test_language_adapter_maps_native_indian_codes(code: str) -> None:
+    async def lookup(_: str) -> str:
+        return code
+
+    guess = await LanguageIdentifierAdapter(lookup).identify("leave rules")
+    assert guess == LanguageGuess(code, 1.0, "indiclid")
+
+
+@pytest.mark.parametrize("code", INDIAN_CODES)
+async def test_language_adapter_maps_romanized_indian_codes(code: str) -> None:
+    async def lookup(_: str) -> str:
+        return f"{code}-roman"
+
+    guess = await LanguageIdentifierAdapter(lookup).identify("leave rules")
+    assert guess == LanguageGuess(f"{code}-Latn", 1.0, "indiclid")
+
+
+@pytest.mark.parametrize(
+    ("raw", "code"),
+    [
+        ("Bengali Roman", "bn-Latn"),
+        ("hinglish", "hi-Latn"),
+        ("roman_hindi", "hi-Latn"),
+        ("ta_latn", "ta-Latn"),
+        ("unknown", "und"),
+    ],
+)
+async def test_language_adapter_normalises_aliases(raw: str, code: str) -> None:
+    async def lookup(_: str) -> str:
+        return raw
+
+    guess = await LanguageIdentifierAdapter(lookup).identify("leave rules")
+    assert guess == LanguageGuess(code, 1.0, "indiclid")
+
+
+async def test_language_adapter_preserves_identifier_metadata() -> None:
+    async def lookup(_: str) -> LanguageGuess:
+        return LanguageGuess("ta_roman", 0.91, "indiclid")
+
+    guess = await LanguageIdentifierAdapter(lookup).identify("leave rules")
+    assert guess == LanguageGuess("ta-Latn", 0.91, "indiclid")
+
+
+async def test_language_adapter_is_used_by_shield() -> None:
+    seen: list[str] = []
+
+    async def lookup(text: str) -> str:
+        seen.append(text)
+        return "bn-Latn"
+
+    ports = ShieldPorts(FakeDecisionSink(), FakeClock(), LanguageIdentifierAdapter(lookup))
+    verdict = await Shield(ports).check_input(request("amader bill kyun"))
+    assert verdict.language == "bn-Latn"
+    assert seen == [mask("amader bill kyun").value]
 
 
 @pytest.mark.parametrize(

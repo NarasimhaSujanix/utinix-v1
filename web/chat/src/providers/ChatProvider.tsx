@@ -131,6 +131,24 @@ const mapMsg = (state: ChatState, id: string, fn: (m: Message) => Message): Chat
   messages: state.messages.map((m) => (m.id === id ? fn(m) : m)),
 });
 
+/** After the user stops a message, only its message.stopped may still change it. */
+export const ignoredAfterStop = (mid: string, stopped: string | null, type: string): boolean =>
+  mid !== "" && mid === stopped && type !== "message.stopped";
+
+/**
+ * Ask the server to stop, then close the stream. Aborting first closes the stream, the
+ * server drops the run, and the stop POST answers 404 with no message.stopped (#261).
+ */
+export const stopThenAbort = (
+  stop: () => Promise<unknown>,
+  abort: () => void,
+  onError: (e: unknown) => void,
+): Promise<void> =>
+  stop()
+    .then(() => undefined)
+    .catch(onError)
+    .finally(abort);
+
 const reducer = (state: ChatState, a: Action): ChatState => {
   switch (a.type) {
     case "openChat":
@@ -332,6 +350,9 @@ const ChatProvider = ({ children }: { children: ReactNode }): JSX.Element => {
   // Set the moment a terminal event arrives. stateRef lags until React renders, so a stream that
   // closes right after message.completed would otherwise read as incomplete.
   const endedRef = useRef(false);
+  // The message the user stopped: its stream stays open until the stop POST answers, and
+  // anything else it sends in that window must not undo the stop.
+  const stoppedRef = useRef<string | null>(null);
   const tmpCounter = useRef(0);
 
   useEffect(() => {
@@ -343,6 +364,7 @@ const ChatProvider = ({ children }: { children: ReactNode }): JSX.Element => {
     const seq = typeof d.seq === "number" ? d.seq : undefined;
     if (seq !== undefined) dispatch({ type: "setSeq", seq });
     const mid = typeof d.message_id === "string" ? d.message_id : "";
+    if (ignoredAfterStop(mid, stoppedRef.current, evt.type)) return;
     if (evt.type === "message.completed" || evt.type === "message.stopped" || evt.type === "error") {
       endedRef.current = true;
     }
@@ -509,13 +531,20 @@ const ChatProvider = ({ children }: { children: ReactNode }): JSX.Element => {
 
   const stopMessage = useCallback(() => {
     const id = stateRef.current.streamingMessageId;
-    handleRef.current?.abort();
-    if (id) {
-      dispatch({ type: "stop", id });
-      void apiStopMessage(id).catch((e: unknown) => {
-        log.warn("stop failed", e);
-      });
+    const handle = handleRef.current;
+    if (!id) {
+      handle?.abort();
+      return;
     }
+    stoppedRef.current = id;
+    dispatch({ type: "stop", id });
+    void stopThenAbort(
+      () => apiStopMessage(id),
+      () => handle?.abort(),
+      (e) => {
+        log.warn("stop failed", e);
+      },
+    );
   }, []);
 
   const resendFrom = useCallback(

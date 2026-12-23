@@ -148,11 +148,18 @@ export function FilterSelect({ label, options }: { label: string; options: strin
   );
 }
 
+// As .seg: a grey track with the chosen option raised on white.
+const segment = {
+  bgcolor: "action.hover", borderRadius: "10px", p: 0.375, gap: 0.25,
+  "& .MuiToggleButton-root": { border: 0, borderRadius: "8px !important", textTransform: "none", px: 1.5, py: 0.5, fontSize: 13, color: "text.secondary" },
+  "& .MuiToggleButton-root.Mui-selected": { bgcolor: "background.paper", color: "text.primary", fontWeight: 500, boxShadow: 1 },
+} as const;
+
 export function SegmentFilter({ options, label = "Filter" }: { options: string[]; label?: string }) {
   const [value, setValue] = useState(options[0] ?? "");
   return (
-    <ToggleButtonGroup size="small" exclusive value={value} aria-label={label} onChange={(_, v: string | null) => { if (v) setValue(v); }}>
-      {options.map((o) => <ToggleButton key={o} value={o} sx={{ textTransform: "none", px: 1.5 }}>{o}</ToggleButton>)}
+    <ToggleButtonGroup size="small" exclusive value={value} aria-label={label} onChange={(_, v: string | null) => { if (v) setValue(v); }} sx={segment}>
+      {options.map((o) => <ToggleButton key={o} value={o}>{o}</ToggleButton>)}
     </ToggleButtonGroup>
   );
 }
@@ -172,5 +179,5 @@ export function PageTabs({ tabs }: { tabs: { label: string; to: string; badge?: 
 /** Search box that filters this view only (no request). */
 export function SearchBox({ placeholder }: { placeholder: string }) {
   const [value, setValue] = useState("");
-  return <TextField size="small" value={value} placeholder={placeholder} onChange={(e) => { setValue(e.target.value); }} slotProps={{ htmlInput: { "aria-label": placeholder } }} sx={{ flex: "1 1 260px" }} />;
+  return <TextField size="small" value={value} placeholder={placeholder} onChange={(e) => { setValue(e.target.value); }} slotProps={{ htmlInput: { "aria-label": placeholder } }} sx={{ flex: "1 1 260px", "& .MuiOutlinedInput-root": { borderRadius: "20px", bgcolor: "action.selected" }, "& .MuiOutlinedInput-notchedOutline": { border: 0 } }} />;
 }

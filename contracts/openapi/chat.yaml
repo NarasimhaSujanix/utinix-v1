@@ -1205,12 +1205,44 @@ components:
         usage: { $ref: '#/components/schemas/Usage' }
         flags:
           type: object
-          additionalProperties: true
+          required: [groups, roles, app, level, permissions, withheld_roles]
+          additionalProperties: false
           description: |
-            From the session: groups and roles; app (workspace or console) and level (pwd, mfa
-            or phr), what the sign-in proved; permissions, what the roles allow (AD-US-17); and
-            withheld_roles, roles held but not in force until a stronger sign-in (admins need
-            level phr). Admin routes answer 403 console_sign_in_required to a workspace session.
+            From the session (I-2). All six fields are always present: a flag the backend
+            cannot answer for is an empty array, not a missing key. Admin routes answer
+            403 `console_sign_in_required` to a workspace session; closes #127 and #155.
+          properties:
+            groups:
+              type: array
+              items: { type: string }
+              description: Access groups this person's session asserts.
+            roles:
+              type: array
+              items: { type: string }
+              description: Roles in force for this session (withheld ones are not here).
+            app:
+              type: string
+              enum: [workspace, console]
+              description: |
+                Which app this session signed in to (ADR 0011). A workspace session cannot
+                reach the admin console; see `withheld_roles` for roles that need a stronger
+                sign-in to come into force.
+            level:
+              type: string
+              enum: [pwd, mfa, phr]
+              description: |
+                What the sign-in proved (AD-SH-01): pwd (password only), mfa (a second
+                factor), phr (phishing-resistant: passkey or security key).
+            permissions:
+              type: array
+              items: { type: string }
+              description: Permissions the roles above allow (AD-US-17).
+            withheld_roles:
+              type: array
+              items: { type: string }
+              description: |
+                Roles held but not in force until a stronger sign-in — admin roles need
+                `level: phr`. Empty for most people.
     Profile:
       type: object
       properties:
@@ -1325,6 +1357,10 @@ components:
         updatedAt: { type: string, format: date-time }
         idleDays: { type: integer }
         assistantId: { type: string }
+        messageCount:
+          type: integer
+          minimum: 0
+          description: Number of turns in the chat; the list screens use it for the "N messages" badge (#240 chat-group parity).
         archived:
           type: object
           properties:
@@ -1371,6 +1407,23 @@ components:
         assistantId: { type: string }
         modelId: { type: string }
         styleId: { type: string }
+        styleName:
+          type: string
+          description: Human-readable name for `styleId`, so the SPA can render the style chip without a second lookup (#240 chat-group parity).
+        thinkingSecs:
+          type: integer
+          minimum: 0
+          description: |
+            Wall-clock seconds the model spent in thinking before the first text delta. Used by
+            the SPA to render the "thought for N seconds" affordance under the assistant reply.
+            Absent when the model does not emit thinking (`showThinking: false`, #240).
+        citations:
+          type: object
+          additionalProperties: { type: string }
+          description: |
+            Per-message citation map: inline `[N]` reference number to source id. Mirrors the
+            chat-level `Chat.citations` but scoped to this one reply, so a reopened chat can
+            renumber refs per-answer (fix #369 landed the server-side renumbering, #240).
         blocks: { type: array, items: { $ref: '#/components/schemas/Block' } }
         followups: { type: array, items: { type: string } }
         feedback: { type: string, enum: [up, down] }
@@ -1865,6 +1918,12 @@ components:
         id: { type: string }
         title: { type: string }
         kind: { type: string, enum: [db-table, pdf-project, pdf-attached, sharepoint-doc, knowledge-article] }
+        kindLabel:
+          type: string
+          description: |
+            Human-readable label for `kind`: "Database table", "Project PDF", "Attached PDF",
+            "SharePoint document", "Knowledge article". The SPA uses it for the source
+            chip without mapping the enum itself (#240 chat-group parity).
         via: { type: string }
         excerpt: { type: string }
         accessOk: { type: boolean }

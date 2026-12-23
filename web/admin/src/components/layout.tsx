@@ -17,14 +17,15 @@ import { ApiError } from "../api/client";
 import { Icon } from "./Icon";
 
 export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: string | undefined; actions?: ReactNode }) {
+  // As .phead: a long subtitle takes the row and the actions wrap below it.
   return (
-    <Stack direction={{ xs: "column", md: "row" }} spacing={2} sx={{ alignItems: { md: "flex-end" }, justifyContent: "space-between" }}>
-      <Box>
+    <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "flex-end", justifyContent: "space-between", gap: 2 }}>
+      <Box sx={{ minWidth: 0 }}>
         <Typography variant="h1" component="h1">{title}</Typography>
-        {subtitle ? <Typography color="text.secondary" sx={{ mt: 0.5, maxWidth: 760 }}>{subtitle}</Typography> : null}
+        {subtitle ? <Typography color="text.secondary" sx={{ mt: 0.75 }}>{subtitle}</Typography> : null}
       </Box>
       {actions ? <Inline>{actions}</Inline> : null}
-    </Stack>
+    </Box>
   );
 }
 
@@ -50,9 +51,10 @@ export function Split({ children }: { children: ReactNode }) {
   );
 }
 
-export function Panel({ title, aside, to, children }: { title?: string; aside?: ReactNode; to?: string; children?: ReactNode }) {
+/** A filled card; `outlined` gives the white, bordered card the mockup uses for live figures. */
+export function Panel({ title, aside, to, outlined = false, children }: { title?: string; aside?: ReactNode; to?: string; outlined?: boolean; children?: ReactNode }) {
   const body = (
-    <CardContent sx={{ display: "flex", flexDirection: "column", gap: 1.25, height: "100%", "&:last-child": { pb: 2 } }}>
+    <CardContent sx={{ display: "flex", flexDirection: "column", gap: 1.25, height: "100%" }}>
       {title !== undefined || aside ? (
         <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
           <Typography variant="h3" component="h3" sx={{ flex: 1 }}>{title}</Typography>
@@ -62,7 +64,7 @@ export function Panel({ title, aside, to, children }: { title?: string; aside?: 
       {children}
     </CardContent>
   );
-  return <Card sx={{ height: "100%" }}>{to ? <CardActionArea component={RouterLink} to={to} sx={{ height: "100%" }}>{body}</CardActionArea> : body}</Card>;
+  return <Card variant={outlined ? "outlined" : undefined} sx={{ height: "100%" }}>{to ? <CardActionArea component={RouterLink} to={to} sx={{ height: "100%" }}>{body}</CardActionArea> : body}</Card>;
 }
 
 export function Heading({ children, aside, level = 2 }: { children: ReactNode; aside?: ReactNode; level?: 2 | 3 }) {

@@ -16,7 +16,7 @@ import os
 import secrets
 import stat
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import timedelta
 from pathlib import Path
 
@@ -24,10 +24,10 @@ from utinix import __version__
 from utinix.api.app import create_app
 from utinix.api.dev_identity import dev_principal_from_env
 from utinix.api.lens_adapters import VaultJobStore, build_api_deps
-from utinix.api.wiring import ChatServices, ManifestSources
+from utinix.api.wiring import ChatServices, CortexSafetyClassifier, ManifestSources, UtcClock
 from utinix.conduit.api import Gateway
 from utinix.conduit.config import GatewayConfig
-from utinix.cortex.catalogue import load_catalogue
+from utinix.cortex.catalogue import Catalogue, load_catalogue
 from utinix.cortex.client import VLLMCortex
 from utinix.keystone import (
     ADMIN_ROLES,
@@ -42,6 +42,8 @@ from utinix.keystone import (
 from utinix.lens.api import IngestionDeps, JobStorePort
 from utinix.pulse import PulseSettings, configure
 from utinix.relay.oidc import HttpOidcClient
+from utinix.shield import api as shield
+from utinix.shield.ports import DecisionRecord, RailMode
 from utinix.vault import api as vault
 from utinix.vault.ports import AuditRepository
 
@@ -228,6 +230,33 @@ def _org_id(env: Mapping[str, str], principal: Principal | None) -> uuid.UUID | 
     return principal.org_id if principal is not None else None
 
 
+class _NullDecisionSink:
+    """Drops Shield decision records. Content-free by construction (I-1); persisting them to
+    Vault's ``shield_decision`` log (AD-SF-11, I-11) is a follow-up."""
+
+    async def record(self, records: Sequence[DecisionRecord]) -> None:
+        return None
+
+
+def _build_shield(cortex: VLLMCortex, catalogue: Catalogue) -> shield.Shield | None:
+    """A Shield whose only wired model is the Qwen3Guard-Gen safety classifier, served through
+    Cortex's ``guard`` alias. Returns ``None`` when the catalogue has no ``guard`` alias, so the
+    chat FSM's gate stays a no-op until the guard model is served (the #358 seam).
+
+    The input harm rail enforces — a genuinely unsafe question is refused before any model call.
+    The output harm rail keeps its shadow default (log-only in P0, plan 03 s.10.4); Weave's own
+    grounding and quote verification already constrain answers (I-4). Injection (Prompt Guard 2)
+    and abuse (MuRIL) stay unwired until those models are served."""
+    if "guard" not in catalogue.aliases:
+        return None
+    ports = shield.ShieldPorts(
+        sink=_NullDecisionSink(),
+        clock=UtcClock(),
+        safety=CortexSafetyClassifier(cortex),
+    )
+    return shield.Shield(ports, modes={"harm": RailMode.ENFORCE})
+
+
 def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
     """Real adapters for the chat path, or ``None`` when ``UTINIX_DATABASE_URL`` is not set.
 
@@ -249,7 +278,8 @@ def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
     sources = Path(env.get("UTINIX_DEV_SOURCES", str(runtime / "sources.json")))
 
     engine = vault.create_engine(database_url)
-    cortex = VLLMCortex(load_catalogue(catalogue))
+    cat = load_catalogue(catalogue)
+    cortex = VLLMCortex(cat)
     hmac_key = load_hmac_key(env)
     audit_repo = audit_repository_from_env(env)
     sink = vault.create_gateway_request_repository(engine, org_id) if org_id is not None else None
@@ -270,6 +300,7 @@ def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
         audit=audit_repo,
         chats=vault.create_chat_repository(engine),
         messages=vault.create_message_repository(engine),
+        shield_engine=_build_shield(cortex, cat),
     )
 
 

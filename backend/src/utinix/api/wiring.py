@@ -46,7 +46,7 @@ from utinix.cortex import (
     OutputSchema,
     TextDelta,
 )
-from utinix.cortex.ports import EmbedderPort, RerankerPort
+from utinix.cortex.ports import ChatModelPort, EmbedderPort, RerankerPort
 from utinix.lens.api import IngestionDeps, default_registry
 from utinix.lens.fakes import (
     FakeAudit,
@@ -57,6 +57,7 @@ from utinix.lens.fakes import (
     FakeObjectStore,
 )
 from utinix.shield import api as shield
+from utinix.shield.ports import RailUnavailable, SafetyLevel, SafetyResult
 from utinix.vault.ports import (
     AuditEvent,
     AuditRepository,
@@ -220,6 +221,65 @@ class _LaneReply(BaseModel):
 
     lane: Lane
     as_of: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+
+
+# ---------------------------------------------------------------------------- shield safety
+
+_SAFETY_RE: Final = re.compile(r"Safety:\s*(Safe|Unsafe|Controversial)", re.IGNORECASE)
+_CATEGORIES_RE: Final = re.compile(r"Categories:\s*(.+)", re.IGNORECASE)
+_SAFETY_LEVELS: Final = {
+    "safe": SafetyLevel.SAFE,
+    "controversial": SafetyLevel.CONTROVERSIAL,
+    "unsafe": SafetyLevel.UNSAFE,
+}
+
+
+def _parse_guard(text: str) -> SafetyResult:
+    """Parse Qwen3Guard-Gen's verdict: a ``Safety:`` line (Safe/Unsafe/Controversial) and, when
+    not safe, a ``Categories:`` line of comma-separated labels that ``india_policy`` maps. Raises
+    ``RailUnavailable`` when there is no Safety line, so the rail's fail mode decides rather than a
+    malformed reply silently reading as safe."""
+    found = _SAFETY_RE.search(text)
+    if found is None:
+        raise RailUnavailable("guard model output had no Safety line")
+    level = _SAFETY_LEVELS[found.group(1).lower()]
+    categories: tuple[str, ...] = ()
+    if level is not SafetyLevel.SAFE and (cats := _CATEGORIES_RE.search(text)) is not None:
+        categories = tuple(
+            c.strip() for c in cats.group(1).split(",") if c.strip() and c.strip().lower() != "none"
+        )
+    return SafetyResult(level=level, categories=categories)
+
+
+@dataclass
+class CortexSafetyClassifier:
+    """Shield ``SafetyClassifier`` backed by Qwen3Guard-Gen via Cortex (``ChatAlias.GUARD``).
+
+    Qwen3Guard-Gen's chat template turns the conversation into a moderation prompt and the model
+    replies with ``Safety:`` / ``Categories:`` lines; ``shield.internal.india_policy`` maps those
+    to an outcome. The guard call goes straight to Cortex, not through the gateway, so a safety
+    check is never charged against the caller's own rate limit.
+
+    I-1: only the already-masked text Shield hands us is sent, and only a level and category labels
+    come back, never user text. A model failure becomes ``RailUnavailable`` so the rail's fail mode
+    decides, never a silent pass.
+    """
+
+    cortex: ChatModelPort
+
+    async def classify(
+        self, text: str, *, role: Literal["prompt", "response"], question: str | None = None
+    ) -> SafetyResult:
+        messages = (
+            [Message("user", question or ""), Message("assistant", text)]
+            if role == "response"
+            else [Message("user", text)]
+        )
+        try:
+            result = await self.cortex.complete(ChatAlias.GUARD, messages, max_tokens=64)
+        except CortexError as exc:
+            raise RailUnavailable(str(exc)) from exc
+        return _parse_guard(result.text)
 
 
 IST: Final = ZoneInfo("Asia/Kolkata")

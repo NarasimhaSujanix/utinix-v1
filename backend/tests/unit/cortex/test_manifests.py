@@ -109,7 +109,7 @@ def test_cli_renders(capsys: pytest.CaptureFixture[str]) -> None:
     assert main([str(CATALOGUE)]) == 0
     out = capsys.readouterr().out
     assert out.startswith("# Generated from")
-    assert out.count("kind: Deployment") == 3
+    assert out.count("kind: Deployment") == 4  # reason, embed, rerank, guard
 
 
 def test_kv_cache_is_pinned_in_bytes(catalogue: Catalogue) -> None:

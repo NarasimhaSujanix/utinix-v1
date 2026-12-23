@@ -292,6 +292,7 @@ async def test_ready_reports_each_server(catalogue: Catalogue) -> None:
         "reason": True,
         "embed": False,
         "rerank": True,
+        "guard": True,
     }
 
 

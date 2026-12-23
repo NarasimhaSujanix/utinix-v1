@@ -32,9 +32,14 @@ CATALOGUE_SERVER: Mapping[ChatAlias, str] = {  # aliases.*.server
 }
 CATALOGUE_CONTEXT_TOKENS = 32_768  # servers.reason.max_model_len
 
+# The gateway routes the user-facing generation aliases (all on the reason server). The guard
+# alias is Shield's safety model, called straight through Cortex and never the gateway, so it is
+# deliberately not routable here and has no entry in the catalogue-mirror maps above.
+GATEWAY_ALIASES: frozenset[ChatAlias] = frozenset(CATALOGUE_MAX_TOKENS)
+
 
 def _general_route() -> Route:
-    return Route(GENERAL_ROUTE, frozenset(ChatAlias))
+    return Route(GENERAL_ROUTE, GATEWAY_ALIASES)
 
 
 @dataclass(frozen=True, slots=True)

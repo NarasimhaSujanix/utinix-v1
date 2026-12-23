@@ -17,11 +17,13 @@ type Vector = tuple[float, ...]
 
 
 class ChatAlias(StrEnum):
-    """Generation aliases. All three run on the same model server with different settings."""
+    """Generation aliases. reason, draft and swift share one model server with different
+    settings; guard is a separate, smaller safety model (Qwen3Guard-Gen)."""
 
     REASON = "reason"  # grounded answers: thinking off, short output, first word fast
     DRAFT = "draft"  # letters, tables, files: thinking capped, long output
     SWIFT = "swift"  # small classification and rewrite tasks: tiny output
+    GUARD = "guard"  # safety moderation (Qwen3Guard-Gen): a verdict Shield reads, never shown
 
 
 Role = Literal["system", "user", "assistant"]

@@ -3,7 +3,13 @@
 Only a date attached to a trigger phrase counts ("with effect from ...", "valid till ..."): an
 order's issue date or a date inside a tariff table says nothing about when the document is in
 force. Numeric dates are read day-first, the Indian convention, so "01.04.2026" is 1 April.
-Two different trigger-attached dates on the same side are ambiguous, so that side is unset.
+Two different trigger-attached dates on the same side are ambiguous, so that side is unset,
+whatever phrase they come from: "Effective date: 01.04.2024 ... Item 7 w.e.f. 01.07.2024" is
+unset, not ranked. "valid from" and "applicable on" are not start triggers: they scope a rate
+to a category as often as they start a document. A trigger that follows a supersession word
+("superseding the order effective from ...") names the earlier instrument's date, so it never
+sets the start, even when it is the only one. Numeric dates may have
+a two-digit year (20yy, or 19yy from 70) and months may be written in Devanagari.
 
 An end date is read more narrowly than a start date, because a wrong one takes a document out
 of retrieval (or quarantines it, when already past). Three rules keep it to the document's own
@@ -54,23 +60,55 @@ _MONTHS = {
     )
     for name in names
 }
+_MONTHS.update(
+    {
+        name: number
+        for number, names in enumerate(
+            (
+                ("जनवरी",),
+                ("फरवरी", "फ़रवरी", "फ़रवरी"),
+                ("मार्च",),
+                ("अप्रैल", "अप्रेल"),
+                ("मई",),
+                ("जून",),
+                ("जुलाई",),
+                ("अगस्त",),
+                ("सितंबर", "सितम्बर"),
+                ("अक्टूबर", "अक्तूबर"),
+                ("नवंबर", "नवम्बर"),
+                ("दिसंबर", "दिसम्बर"),
+            ),
+            start=1,
+        )
+        for name in names
+    }
+)
 _MONTH = "(?P<{}>" + "|".join(sorted(_MONTHS, key=len, reverse=True)) + r")\.?"
 _ORD = r"(?:st|nd|rd|th)?"
 
-_DATE = re.compile(
-    rf"(?P<d1>\d{{1,2}}){_ORD}\s+(?:of\s+)?{_MONTH.format('m1')}\s*,?\s+(?P<y1>\d{{4}})\b"
+_DATE_SOURCE = (
+    rf"(?P<d1>\d{{1,2}}){_ORD}(?:\s+(?:day\s+)?(?:of\s+)?|-){_MONTH.format('m1')}(?:\s*,?\s+|-)(?P<y1>\d{{4}})\b"
     rf"|{_MONTH.format('m2')}\s+(?P<d2>\d{{1,2}}){_ORD}\s*,?\s+(?P<y2>\d{{4}})\b"
-    r"|\b(?P<d3>\d{1,2})[./-](?P<m3>\d{1,2})[./-](?P<y3>\d{4})\b"
-    r"|\b(?P<y4>\d{4})-(?P<m4>\d{2})-(?P<d4>\d{2})\b",
-    re.IGNORECASE,
+    r"|\b(?P<d3>\d{1,2})[./-](?P<m3>\d{1,2})[./-](?P<y3>\d{4}|\d{2})(?!\d)"
+    r"|\b(?P<y4>\d{4})-(?P<m4>\d{2})-(?P<d4>\d{2})\b"
 )
+_DATE = re.compile(_DATE_SOURCE, re.IGNORECASE)
 
 _FROM = re.compile(
-    r"with\s+effect\s+from|w\.\s?e\.\s?f\.?|\bwef\b|effective\s+from|effective\s+date\s*:"
-    r"|come(?:s)?\s+into\s+force\s+(?:on|from|with\s+effect\s+from)|in\s+force\s+from"
-    r"|takes\s+effect\s+(?:on|from)",
+    r"with\s+effect\s+from|w\.\s?e\.\s?f\.?|\bwef\b|effective\s+(?:from|on)"
+    r"|come(?:s)?\s+into\s+(?:force|effect|operation)\s+(?:on|from|with\s+effect\s+from)"
+    r"|in\s+force\s+from|takes\s+effect\s+(?:on|from)"
+    r"|effective\s+date\s*:|date\s+of\s+effect\s*:?",
     re.IGNORECASE,
 )
+# Hindi puts the date first: "01.04.2026 से प्रभावी" (effective from) or "से लागू" (in force from).
+_FROM_HINDI = re.compile(rf"(?:{_DATE_SOURCE})\s*(?:तारीख\s+)?से\s+(?:प्रभावी|लागू)", re.IGNORECASE)
+# Words that make a start trigger belong to an earlier instrument.
+_SUPERSEDING = re.compile(
+    r"supersed|replac|in\s+lieu|in\s+place\s+of|earlier|previous|prior|preceding|\bold\b",
+    re.IGNORECASE,
+)
+_SUPERSEDE_LOOKBACK = 60
 _TO = re.compile(
     r"valid\s+(?:till|until|up\s+to|upto)"
     r"|(?:shall\s+remain\s+)?in\s+force\s+(?:till|until|up\s+to)"
@@ -103,17 +141,27 @@ def _parse(match: re.Match[str]) -> date | None:
         if groups["m2"]:
             return date(int(groups["y2"]), _MONTHS[groups["m2"].lower()], int(groups["d2"]))
         if groups["d3"]:
-            return date(int(groups["y3"]), int(groups["m3"]), int(groups["d3"]))
+            year = int(groups["y3"])
+            if len(groups["y3"]) == 2:
+                year += 1900 if year >= 70 else 2000
+            return date(year, int(groups["m3"]), int(groups["d3"]))
         return date(int(groups["y4"]), int(groups["m4"]), int(groups["d4"]))
     except ValueError:
         return None
 
 
-def _dates_after(trigger: re.Pattern[str], text: str) -> set[date]:
+def _start_dates(text: str) -> set[date]:
+    """Every start date a trigger gives, except those in a clause about an earlier instrument."""
     found: set[date] = set()
-    for hit in trigger.finditer(text):
-        window = text[hit.end() : hit.end() + _WINDOW]
-        match = _DATE.search(window)
+    for match in _FROM_HINDI.finditer(text):
+        parsed = _parse(match)
+        if parsed is not None:
+            found.add(parsed)
+    for hit in _FROM.finditer(text):
+        before = text[max(0, hit.start() - _SUPERSEDE_LOOKBACK) : hit.start()]
+        if _SUPERSEDING.search(before) is not None:
+            continue
+        match = _DATE.search(text[hit.end() : hit.end() + _WINDOW])
         parsed = _parse(match) if match else None
         if parsed is not None:
             found.add(parsed)
@@ -149,7 +197,7 @@ def _single(dates: set[date]) -> date | None:
 def effective_dates(document: ParsedDocument) -> tuple[date | None, date | None]:
     """The (from, to) dates the document's text states, each None when absent or ambiguous."""
     text = " ".join(block.text for block in document.blocks)
-    start = _single(_dates_after(_FROM, text))
+    start = _single(_start_dates(text))
     end = _single(
         {
             found

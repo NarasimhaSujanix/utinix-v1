@@ -11,7 +11,6 @@ import re
 from collections import Counter
 from collections.abc import Iterable, Sequence
 
-from utinix.lens.internal.extractors.text import render_row
 from utinix.lens.internal.failures import FailureReason, IngestionError
 
 # The breadcrumb separator: a single right-pointing angle quote. Stacked headers join with it so a
@@ -21,13 +20,33 @@ CRUMB_SEP = " \u203a "
 _MIB = 1024 * 1024
 _OUTPUT_RATIO = 16  # rendered characters per input character (plus one MiB) ...
 _OUTPUT_MAX = 256 * _MIB  # ... and never more than this: the header repeats on every row
-_MAX_HEADER_ROWS = 3
+MAX_HEADER_ROWS = 3
 _LABEL_MAX = 60
 
 # A trailing colon, with the Indian ":-" form, on a header or key cell: "Consumer No:" must
 # render as `Consumer No: v`, never `Consumer No:: v`.
 _KEY_TAIL = re.compile(r"(?:\s*[:\uff1a]+\s*-?)+\s*$")
 _NUMBER = re.compile(r"[-+(]?[\d,]*\.?\d+%?\)?")
+
+
+def render_row(headers: Sequence[str], row: Sequence[str]) -> str:
+    """Render one table row as `header: value` pairs, skipping blanks.
+
+    Shared with the tabular extractor so an HTML table and a CSV of the same data produce
+    comparable chunks: "4.5" means nothing without "rate", whichever format it arrived in.
+
+    A blank cell is omitted rather than rendered as `header: `, so an empty column does not
+    become noise in every chunk derived from the table. Blank cells still occupy their index,
+    so a value is never published under a neighbour's column name.
+    """
+    pairs: list[str] = []
+    for index, cell in enumerate(row):
+        value = cell.strip()
+        if not value:
+            continue
+        header = headers[index].strip() if index < len(headers) else f"column_{index + 1}"
+        pairs.append(f"{header or f'column_{index + 1}'}: {value}")
+    return " | ".join(pairs)
 
 
 def clean_key(cell: object) -> str:
@@ -68,7 +87,7 @@ def subheader_rows(rows: Sequence[Sequence[str]], merged_across: bool) -> int:
     count = 1
     while (
         merged_across
-        and count < min(len(rows) - 1, _MAX_HEADER_ROWS)
+        and count < min(len(rows) - 1, MAX_HEADER_ROWS)
         and any(str(c).strip() for c in rows[count])
         and not any(_numeric(str(c)) for c in rows[count] if str(c).strip())
     ):

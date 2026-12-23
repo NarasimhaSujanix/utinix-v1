@@ -23,7 +23,7 @@ from docling_core.types.doc.items.table.table import TableItem
 from docling_core.types.doc.items.text import TextItem
 from docling_core.types.doc.labels import DocItemLabel
 
-from utinix.lens.internal.extractors.text import render_row
+from utinix.lens.internal.extractors.rows import render_row
 from utinix.lens.internal.model import Block, BlockKind, DocumentMeta, ParsedDocument
 
 # One level below the deepest numbered clause on the stack; see `clause_level`.

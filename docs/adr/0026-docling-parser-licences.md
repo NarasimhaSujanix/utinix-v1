@@ -26,6 +26,9 @@ ones that matter.
 | docling-parse | 7.29.1 | MIT | Pass |
 | pypdfium2 | 5.16.0 | Apache-2.0 or BSD-3-Clause (some docs CC-BY-4.0) | Pass |
 | PDFium (inside pypdfium2) | as bundled | BSD-3-Clause; FreeType under the FTL option; ICU, libjpeg-turbo, libpng, zlib, lcms2, OpenJPEG, abseil: permissive. ICU's GPL text covers build macros only | Pass |
+| openpyxl (light XLSX parser, imported directly) | 3.1.5 | MIT | Pass |
+| python-docx (light DOCX parser, runs before Docling) | 1.2.0 | MIT | Pass |
+| python-pptx (light PPTX parser, imported directly) | 1.0.2 | MIT | Pass |
 | torch (CPU) | 2.16.0 (+cpu on Linux) | BSD-3-Clause core; Apache-2.0, MIT, ISC, Zlib, BSD-2-Clause and BSL-1.0 parts (BSL-1.0 is Boost, not Business Source) | Pass |
 | torchvision | 0.29.2 | BSD-3-Clause | Pass |
 | transformers, accelerate, huggingface-hub, safetensors, tokenizers, kernels | 5.27.1, 1.16.0, 2.8.0, 0.8.0, 0.23.3, 0.19.3 | Apache-2.0 | Pass |

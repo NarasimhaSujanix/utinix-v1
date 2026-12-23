@@ -42,6 +42,7 @@ from utinix.lens.internal.wire import (
 )
 from utinix.lens.ports import (
     MAX_ATTEMPTS,
+    SCAN_PENDING,
     AuditEntry,
     AuditPort,
     ChunkStorePort,
@@ -54,6 +55,7 @@ from utinix.lens.ports import (
     JobState,
     JobStorePort,
     MaskPort,
+    ObjectNotReady,
     ObjectStorePort,
     PageCounter,
     StoredChunk,
@@ -96,6 +98,7 @@ def docling_extractor(artifacts_path: str) -> ExtractorPort:
 __all__ = [
     "DOCLING_MEDIA_TYPES",
     "MAX_ATTEMPTS",
+    "SCAN_PENDING",
     "AuditEntry",
     "AuditPort",
     "Block",
@@ -118,6 +121,7 @@ __all__ = [
     "JobStorePort",
     "MaskPort",
     "MaskedDocument",
+    "ObjectNotReady",
     "ObjectStorePort",
     "PageCounter",
     "PageFacts",

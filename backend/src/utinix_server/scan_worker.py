@@ -31,7 +31,7 @@ from uuid import UUID
 from utinix import __version__
 from utinix.pulse import PulseSettings, configure
 from utinix.vault import api as vault
-from utinix.vault.ports import ManagedObjectStore, ScannerUnavailableError, VirusScanner
+from utinix.vault.ports import ScannerStore, ScannerUnavailableError, VirusScanner
 from utinix_server.lens_worker import default_object_root
 
 _log = logging.getLogger("utinix.vault.scan_worker")
@@ -45,7 +45,7 @@ async def _pause(stop: asyncio.Event, seconds: float) -> None:
         await asyncio.wait_for(stop.wait(), timeout=seconds)
 
 
-async def work(store: ManagedObjectStore, scanner: VirusScanner, stop: asyncio.Event) -> None:
+async def work(store: ScannerStore, scanner: VirusScanner, stop: asyncio.Event) -> None:
     while not stop.is_set():
         try:
             clean, blocked = await vault.scan_uploads(store, scanner)
@@ -70,7 +70,7 @@ async def run(env: Mapping[str, str]) -> None:
     org_id = UUID(org)
     engine = vault.create_engine(database_url)
     root = default_object_root(env)
-    store = vault.create_object_store_from_env(engine, org_id, env, root, roles=("scanner",))
+    store = vault.create_scanner_store_from_env(engine, org_id, env, root)
     scanner = vault.create_clamd_scanner(
         env.get("UTINIX_CLAMD_HOST", "127.0.0.1"), int(env.get("UTINIX_CLAMD_PORT", "3310"))
     )

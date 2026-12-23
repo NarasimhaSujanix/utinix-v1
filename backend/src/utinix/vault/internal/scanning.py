@@ -22,8 +22,8 @@ from typing import Final
 
 from utinix.vault.ports import (
     CleanBucket,
-    ManagedObjectStore,
     OwnerKind,
+    ScannerStore,
     ScannerUnavailableError,
     ScanResult,
     VirusScanner,
@@ -88,12 +88,12 @@ class ClamdScanner:
 
 
 async def scan_pending(
-    store: ManagedObjectStore, scanner: VirusScanner, limit: int = 50
+    store: ScannerStore, scanner: VirusScanner, limit: int = 50
 ) -> tuple[int, int]:
     """Scan up to `limit` pending objects. Returns (clean, blocked)."""
     clean = blocked = 0
     for waiting in await store.pending(limit):
-        data = await store.get(waiting.id)
+        data = await store.get_for_scan(waiting.id)
         result = await scanner.scan(data)  # an outage propagates: nothing is judged unscanned
         if result.clean:
             await store.record_verdict(

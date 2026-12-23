@@ -46,6 +46,7 @@ from utinix.vault.ports import (
     ObjectUsage,
     PendingObject,
     PrivacyClass,
+    ScanPending,
     ScanVerdict,
     require_aware,
     require_masked,
@@ -197,6 +198,14 @@ class _RecordedObjectStore:
         return None if found is None else cast("uuid.UUID", found.id)
 
     async def get(self, object_id: uuid.UUID) -> bytes:
+        return await self._read(object_id, scanning=False)
+
+    async def get_for_scan(self, object_id: uuid.UUID) -> bytes:
+        if "scanner" not in self._roles:  # only the scan job reads what has no verdict yet
+            raise PermissionError("reading an unscanned object needs the scanner role")
+        return await self._read(object_id, scanning=True)
+
+    async def _read(self, object_id: uuid.UUID, *, scanning: bool) -> bytes:
         async with _scoped(self._engine, self._org, self._roles) as conn:
             row = (
                 await conn.execute(
@@ -211,6 +220,8 @@ class _RecordedObjectStore:
             raise LookupError("no such object")
         if row.scan_status == "blocked":  # never ingest or serve what the scanner refused
             raise PermissionError("the scanner blocked this object")
+        if row.scan_status != "clean" and not scanning:  # no verdict yet: wait, never read early
+            raise ScanPending("the scan has not finished")
         data = await self._bytes.read(str(row.bucket), str(row.object_key), int(row.size_bytes))
         if hashlib.sha256(data).hexdigest() != row.sha256:
             raise ValueError("stored bytes do not match their recorded sha256")

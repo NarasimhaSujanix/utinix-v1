@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from utinix.vault.internal.outages import outages_as_connection_error
 from utinix.vault.ports import (
+    SCAN_TIMEOUT,
     CollectionRef,
     IdempotencyKeyReusedError,
     IngestionJobRow,
@@ -228,6 +229,44 @@ class PostgresIngestionQueue:
                 {"d": detail, "r": status == "queued", "j": job_id},
             )
         return cast("IngestionStatus", str(status))
+
+    async def defer(  # noqa: PLR0913 - one job, who holds it, when and for how long
+        self,
+        job_id: uuid.UUID,
+        worker: str,
+        *,
+        delay: timedelta,
+        wait_limit: timedelta,
+        error_code: str,
+        detail: str,
+    ) -> IngestionStatus | None:
+        async with self._session() as conn:
+            row = (
+                await conn.execute(
+                    sql(
+                        "UPDATE knowledge.ingestion_job SET status = 'queued', "
+                        "attempts = greatest(attempts - 1, 0), "
+                        "run_after = clock_timestamp() + make_interval(secs => :d), "
+                        "error_code = :e, failure_detail = :t, failure_retryable = true, "
+                        "locked_by = NULL, locked_at = NULL "
+                        "WHERE id = :j AND status = 'running' AND locked_by = :w "
+                        "AND created_at > clock_timestamp() - make_interval(secs => :l) "
+                        "RETURNING status"
+                    ),
+                    {
+                        "d": delay.total_seconds(),
+                        "l": wait_limit.total_seconds(),
+                        "e": error_code,
+                        "t": detail,
+                        "j": job_id,
+                        "w": worker,
+                    },
+                )
+            ).first()
+        if row is not None:
+            return "queued"
+        # Too old (or not ours): the ordinary failure path counts it and decides.
+        return await self.fail(job_id, worker, error_code=error_code, detail=SCAN_TIMEOUT)
 
     async def quarantine(
         self, job_id: uuid.UUID, worker: str, *, error_code: str, detail: str | None

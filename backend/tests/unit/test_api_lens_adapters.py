@@ -18,6 +18,7 @@ import pytest
 from utinix.api.app import create_app
 from utinix.api.lens_adapters import (
     IST,
+    SCAN_WAIT_LIMIT,
     CortexDocumentEmbedder,
     Publications,
     ShieldMask,
@@ -42,6 +43,7 @@ from utinix.cortex.fakes import FakeEmbedder
 from utinix.cortex.ports import Vector
 from utinix.lens.api import (
     MAX_ATTEMPTS,
+    SCAN_PENDING,
     ClaimLost,
     DocumentMeta,
     Embedding,
@@ -49,6 +51,7 @@ from utinix.lens.api import (
     IngestionError,
     IngestionJob,
     JobState,
+    ObjectNotReady,
     Span,
     StoredChunk,
     document_family,
@@ -64,12 +67,17 @@ from utinix.vault.fakes import (
 from utinix.vault.ports import (
     MAX_BREADCRUMB_CHARS,
     MAX_BREADCRUMB_DEPTH,
+    SCAN_TIMEOUT,
     ClaimLostError,
     CollectionRef,
     IngestionJobRow,
     JobCompletion,
+    ManagedObjectStore,
     NewChunk,
+    ObjectStore,
     RetrievalScope,
+    ScannerStore,
+    ScanPending,
 )
 
 ORG = uuid.uuid4()
@@ -153,6 +161,10 @@ class World:
 
     async def submit(self, data: bytes = DOC, **job: object) -> IngestionJob:
         object_id = await self.objects.put(data, mime="text/markdown", privacy_class="ORG")
+        if self.objects.status[object_id] == "pending":  # same bytes again: already judged
+            await self.objects.record_verdict(
+                object_id, "clean", move_to="ut-documents", engine="clamav:test"
+            )
         self.intake.objects.add(object_id)
         fields: dict[str, object] = {
             "job_id": str(uuid.uuid4()),
@@ -240,6 +252,7 @@ async def test_the_same_content_again_is_not_published_twice(world: World) -> No
     await world.submit(doc_family_id="pole-rules")
     await run_pending_job(world.deps)
     await world.submit(doc_family_id="pole-rules")
+    world.queue.not_before.clear()  # skip the backoff
     second = await run_pending_job(world.deps)
     assert second is not None
     assert second.state is JobState.SUCCEEDED
@@ -895,6 +908,7 @@ async def test_dedup_success_still_completes(world: World) -> None:
     await world.submit(doc_family_id="pole-rules")
     await run_pending_job(world.deps)
     await world.submit(doc_family_id="pole-rules")
+    world.queue.not_before.clear()  # skip the backoff
     second = await run_pending_job(world.deps)  # same content: nothing is written
     assert second is not None
     assert second.state is JobState.SUCCEEDED
@@ -998,3 +1012,61 @@ async def test_a_lost_claim_leaves_no_publication_claim_behind(
     assert store._publications.claimed(*key) is not None  # pyright: ignore[reportPrivateUsage] - held until the loss is seen
     assert await store.still_held(job) is False
     assert store._publications.claimed(*key) is None  # pyright: ignore[reportPrivateUsage] - released
+
+
+async def test_a_pending_scan_is_a_wait_not_corrupt() -> None:
+    with pytest.raises(ObjectNotReady) as caught:
+        await _objects(ScanPending("scan not finished")).fetch(str(uuid.uuid4()))
+    assert isinstance(caught.value.__cause__, ScanPending)
+
+
+async def test_a_pending_object_waits_without_using_up_attempts(world: World) -> None:
+    queued = await world.submit()
+    object_id = uuid.UUID(queued.object_ref)
+    job_id = uuid.UUID(queued.job_id)
+    world.objects.status[object_id] = "pending"
+    for _ in range(MAX_ATTEMPTS * 3):  # far more waits than the attempt cap allows failures
+        finished = await run_pending_job(world.deps)
+        assert finished is not None
+        assert finished.state is JobState.FAILED
+        assert finished.failure is not None
+        assert finished.failure.detail_code == SCAN_PENDING
+        assert world.queue.jobs[job_id].status == "queued"
+        assert world.queue.jobs[job_id].attempts == 0  # the claim was handed back
+        assert await run_pending_job(world.deps) is None  # not before the recheck delay
+        world.queue.not_before.clear()
+    await world.objects.record_verdict(
+        object_id, "clean", move_to="ut-documents", engine="clamav:test"
+    )
+    done = await run_pending_job(world.deps)
+    assert done is not None
+    assert done.state is JobState.SUCCEEDED
+    assert done.chunk_count > 0
+
+
+async def test_a_scan_that_never_finishes_ends_as_a_typed_timeout(world: World) -> None:
+    now = datetime(2026, 12, 22, tzinfo=UTC)
+    world.queue.clock = lambda: now
+    queued = await world.submit()
+    job_id = uuid.UUID(queued.job_id)
+    world.objects.status[uuid.UUID(queued.object_ref)] = "pending"
+    assert (await run_pending_job(world.deps)) is not None  # inside the limit: a wait
+    assert world.queue.jobs[job_id].failure_detail == SCAN_PENDING
+    states: list[JobState] = []
+    for _ in range(MAX_ATTEMPTS + 1):
+        now += SCAN_WAIT_LIMIT + timedelta(seconds=1)  # past the limit: counted as failures
+        world.queue.not_before.clear()
+        finished = await run_pending_job(world.deps)
+        assert finished is not None
+        states.append(finished.state)
+    row = world.queue.jobs[job_id]
+    assert row.failure_detail == SCAN_TIMEOUT
+    assert row.status in {"failed", "quarantined"}  # it ends; it never loops forever
+    assert JobState.FAILED in states
+
+
+async def test_lens_facing_stores_cannot_reach_unscanned_bytes() -> None:
+    for protocol in (ObjectStore, ManagedObjectStore):
+        assert not hasattr(protocol, "get_for_scan")  # only `ScannerStore` has it
+    assert hasattr(ScannerStore, "get_for_scan")
+    assert not hasattr(VaultObjects, "get_for_scan")

@@ -24,6 +24,7 @@ from utinix.vault.ports import (
     REPLAY_WINDOW,
     RRF_K,
     SCAN_ENGINE,
+    SCAN_TIMEOUT,
     SHA256,
     TOOL_KEY,
     AssistantReply,
@@ -58,6 +59,7 @@ from utinix.vault.ports import (
     RetrievalScope,
     RetrievedChunk,
     ScannerUnavailableError,
+    ScanPending,
     ScanResult,
     ScanVerdict,
     SessionRecord,
@@ -602,6 +604,8 @@ class FakeIngestionQueue:
     not_before: dict[UUID, datetime] = field(default_factory=lambda: {})
     finished: dict[UUID, datetime] = field(default_factory=lambda: {})
     max_attempts: dict[UUID, int] = field(default_factory=lambda: {})
+    created: dict[UUID, datetime] = field(default_factory=lambda: {})
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC)  # a test moves time
 
     async def create(self, job: NewIngestionJob) -> IngestionJobRow:
         check_new_job(job)
@@ -625,6 +629,7 @@ class FakeIngestionQueue:
         )
         self.jobs[row.id] = row
         self.max_attempts[row.id] = job.max_attempts
+        self.created[row.id] = self.clock()
         return row
 
     async def get(self, job_id: UUID) -> IngestionJobRow | None:
@@ -637,7 +642,7 @@ class FakeIngestionQueue:
         return next((j for j in self.jobs.values() if j.idempotency_key == idempotency_key), None)
 
     async def claim(self, worker: str) -> IngestionJobRow | None:
-        now = datetime.now(UTC)
+        now = self.clock()
         for job in self.jobs.values():
             if job.status == "queued" and self.not_before.get(job.id, now) <= now:
                 claimed = replace(job, status="running", attempts=job.attempts + 1, error_code=None)
@@ -691,7 +696,7 @@ class FakeIngestionQueue:
         )
         if status == "queued":
             backoff = min(900, 30 * 2 ** (max(job.attempts, 1) - 1))
-            self.not_before[job_id] = datetime.now(UTC) + timedelta(seconds=backoff)
+            self.not_before[job_id] = self.clock() + timedelta(seconds=backoff)
         failed = replace(
             job,
             status=status,
@@ -701,6 +706,34 @@ class FakeIngestionQueue:
         )
         self._release(failed, terminal=status == "failed")
         return status
+
+    async def defer(  # noqa: PLR0913 - one job, who holds it, when and for how long
+        self,
+        job_id: UUID,
+        worker: str,
+        *,
+        delay: timedelta,
+        wait_limit: timedelta,
+        error_code: str,
+        detail: str,
+    ) -> IngestionStatus | None:
+        job = self._held(job_id, worker)
+        if job is None:
+            return None
+        now = self.clock()
+        if now - self.created[job_id] > wait_limit:
+            return await self.fail(job_id, worker, error_code=error_code, detail=SCAN_TIMEOUT)
+        waiting = replace(
+            job,
+            status="queued",
+            attempts=max(job.attempts - 1, 0),
+            error_code=error_code,
+            failure_detail=detail,
+            failure_retryable=True,
+        )
+        self.not_before[job_id] = now + delay
+        self._release(waiting, terminal=False)
+        return "queued"
 
     async def quarantine(
         self, job_id: UUID, worker: str, *, error_code: str, detail: str | None
@@ -780,9 +813,17 @@ class FakeObjectStore:
             raise LookupError("no such object") from None
 
     async def get(self, object_id: UUID) -> bytes:
+        return self._read(object_id, scanning=False)
+
+    async def get_for_scan(self, object_id: UUID) -> bytes:
+        return self._read(object_id, scanning=True)
+
+    def _read(self, object_id: UUID, *, scanning: bool) -> bytes:
         data = self._live(object_id)
         if self.status[object_id] == "blocked":
             raise PermissionError("the scanner blocked this object")
+        if self.status[object_id] != "clean" and not scanning:
+            raise ScanPending("the scan has not finished")
         return data
 
     async def record_verdict(

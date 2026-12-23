@@ -21,7 +21,12 @@ def _paths_content(count: int) -> bytes:
 
 
 def minimal_pdf(
-    pages: Sequence[str | int | None], *, form_cms: Sequence[str] = (), font: str = "Helvetica"
+    pages: Sequence[str | int | None],
+    *,
+    form_cms: Sequence[str] = (),
+    font: str = "Helvetica",
+    rotate: int = 0,
+    mediabox: tuple[int, int, int, int] = (0, 0, _PAGE_SIZE, _PAGE_SIZE),
 ) -> bytes:
     """A `str` page draws that text in `font` (a base-14 name, so nothing is embedded; a legacy
     Hindi font name works too); an `int` page draws that many filled squares (outlined text);
@@ -58,7 +63,8 @@ def minimal_pdf(
             stream = _text_content(page)
         bodies[content_id] = b"<< /Length %d >>\nstream\n%s\nendstream" % (len(stream), stream)
         bodies[page_id] = (
-            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {_PAGE_SIZE} {_PAGE_SIZE}]"
+            f"<< /Type /Page /Parent 2 0 R /MediaBox [{' '.join(map(str, mediabox))}]"
+            f" /Rotate {rotate}"
             f" /Resources << /Font << /F1 3 0 R >> /XObject << {xobjects} >> >>"
             f" /Contents {content_id} 0 R >>"
         ).encode("latin-1")

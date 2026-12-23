@@ -43,6 +43,7 @@ _CELL_TAGS = frozenset({"td", "th"})
 
 _MAX_TABLE_CELLS = 200_000  # expanded cells in one HTML table, spans included
 _MAX_ROW_CELLS = 512
+_MAX_TABLE_DEPTH = 32  # nested tables; each level re-renders its inner text
 _MAX_SPAN = 50  # colspan cap; a rowspan may run 20x as far
 
 # Shared with the tabular extractor, which imports it from here: text is the lower module.
@@ -247,10 +248,13 @@ class _HtmlCollector(HTMLParser):
     def _table_start(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         table = self._tables[-1]
         if tag == "table":
+            if len(self._tables) >= _MAX_TABLE_DEPTH:
+                raise IngestionError(FailureReason.TOO_LARGE, "html_tables_too_deep")
             self._tables.append(_HtmlTable(self._left))
         elif tag in ("thead", "tbody", "tfoot"):
             table.end_cell()
             table.end_row()
+            table.carry.clear()  # a rowspan never crosses a table section
             table.section = tag
         elif tag == "caption":
             table.caption = []
@@ -283,6 +287,7 @@ class _HtmlCollector(HTMLParser):
                 table.end_cell()
                 table.end_row()
                 if tag != "tr":
+                    table.carry.clear()
                     table.section = ""
             elif tag == "caption" and table.caption is not None:
                 table.captions.append(_collapse("".join(table.caption)))

@@ -124,3 +124,27 @@ def test_html_script_style_nested_tables_entities() -> None:
     assert "Item: Spans both | Detail: Spans both" in text
     assert text.endswith("After the table.")
     assert any(block.path == ("Supply Code", "Schedule") for block in doc.blocks)
+
+
+@pytest.mark.parametrize(
+    "markup",
+    ["<table>" * 20_000, "<table><tr><td>" * 5_000],
+    ids=["unclosed_tables", "nested_cells"],
+)
+def test_html_deeply_nested_tables_are_a_typed_too_large_and_fast(markup: str) -> None:
+    started = time.monotonic()
+    with pytest.raises(IngestionError) as caught:
+        _parse(markup)
+    assert caught.value.reason is FailureReason.TOO_LARGE
+    assert caught.value.detail_code == "html_tables_too_deep"
+    assert time.monotonic() - started < 2
+
+
+def test_html_rowspan_zero_stops_at_the_end_of_its_section() -> None:
+    assert _rows("""<table><thead><tr><th>A</th><th>B</th></tr></thead>
+        <tbody><tr><td rowspan="0">x</td><td>1</td></tr><tr><td>2</td></tr></tbody>
+        <tbody><tr><td>y</td><td>3</td></tr></tbody></table>""") == [
+        "A: x | B: 1",
+        "A: x | B: 2",
+        "A: y | B: 3",
+    ]

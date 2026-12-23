@@ -33,6 +33,15 @@ _SEED = DocumentMeta(
 )
 
 
+_PAGE: dict[str, object] = {
+    "page": 1,
+    "text_chars": 1,
+    "image_coverage": 0.0,
+    "path_segments": 0,
+    "legacy_font": False,
+}
+
+
 def _valid() -> dict[str, object]:
     return {
         "v": 1,
@@ -93,6 +102,14 @@ def _block(**changes: object) -> dict[str, object]:
         _block(text=5),
         _block(path=[1]),
         _block(extra="x"),
+        _with(pages=[{**_PAGE, "legacy_font": 1}]),
+        _with(pages=[{**_PAGE, "legacy_font": "yes"}]),
+        _with(pages=[{**_PAGE, "path_segments": -1}]),
+        _with(pages=[{**_PAGE, "path_segments": 10**400}]),
+        _with(pages=[{**_PAGE, "path_segments": True}]),
+        _with(pages=[{**_PAGE, "path_segments": 1.5}]),
+        _with(pages=[{k: v for k, v in _PAGE.items() if k != "legacy_font"}]),
+        _with(pages=[{k: v for k, v in _PAGE.items() if k != "path_segments"}]),
         _with(
             pages=[
                 {

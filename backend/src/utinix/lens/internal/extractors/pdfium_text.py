@@ -30,25 +30,62 @@ _SAME_LINE: Final = 0.5
 # A line starting this far below the previous one (in line heights) continues its paragraph.
 _MAX_GAP: Final = 0.9
 _MAX_OVERLAP: Final = 0.2
+# Hard bounds on hostile input: characters on one page, and pages in one document.
+_MAX_PAGE_CHARS: Final = 200_000
+_MAX_PAGES: Final = 10_000
 
 _Rect = tuple[float, float, float, float]  # left, bottom, right, top in page space
 
 
+def _union(boxes: list[_Rect]) -> _Rect | None:
+    if not boxes:
+        return None
+    return (
+        min(b[0] for b in boxes),
+        min(b[1] for b in boxes),
+        max(b[2] for b in boxes),
+        max(b[3] for b in boxes),
+    )
+
+
 def _lines(page: pdfium.PdfPage) -> list[tuple[str, _Rect]]:
-    """The page's text lines in reading order, each with its rect."""
+    """The page's text lines in reading order, each with the union of its character boxes.
+
+    One pass: the text is read once and split at PDFium's line breaks, and each character's box
+    is read once, so the cost is linear in the page's characters (a hostile page cannot make it
+    super-linear).
+    """
     textpage = page.get_textpage()
     try:
+        count = textpage.count_chars()
+        if count > _MAX_PAGE_CHARS:
+            raise IngestionError(FailureReason.TOO_LARGE, "pdf_page_text_too_large")
+        text = textpage.get_text_range()
         lines: list[tuple[str, _Rect]] = []
-        for index in range(textpage.count_rects()):
-            rect = textpage.get_rect(index)
-            text = textpage.get_text_bounded(*rect)
-            if text.strip():
-                lines.append((text, rect))
-        if not lines:
-            # No rects but text anyway (a degenerate page box): keep it as one line.
-            text = textpage.get_text_range()
-            if text.strip():
-                lines.append((text, page.get_bbox()))
+        boxes: list[_Rect] = []
+        current: list[str] = []
+
+        def flush() -> None:
+            line = "".join(current)
+            current.clear()
+            union = _union(boxes)
+            boxes.clear()
+            if line.strip():
+                lines.append((line, union if union is not None else page.get_bbox()))
+
+        # `get_text_range` yields one string character per PDFium character, with "\r\n" for a
+        # line break; the box of a character is read by its index in that same stream.
+        for index, char in enumerate(text):
+            if char in "\r\n":
+                if char == "\n" or not text.startswith("\n", index + 1):
+                    flush()
+                continue
+            current.append(char)
+            if not char.isspace():
+                left, bottom, right, top = textpage.get_charbox(index)
+                if right > left or top > bottom:
+                    boxes.append((left, bottom, right, top))
+        flush()
         return lines
     finally:
         textpage.close()
@@ -83,6 +120,8 @@ class PdfiumTextExtractor:
 
     def parse(self, payload: bytes, meta: DocumentMeta) -> ParsedDocument:
         facts = pdf_page_facts(payload)  # opens, so a locked or damaged file fails here, typed
+        if len(facts) > _MAX_PAGES:
+            raise IngestionError(FailureReason.TOO_LARGE, "pdf_too_many_pages")
         blocks: list[Block] = []
         try:
             document = pdfium.PdfDocument(payload)

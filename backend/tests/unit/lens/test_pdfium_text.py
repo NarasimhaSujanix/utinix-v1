@@ -6,12 +6,14 @@ user and owner passwords, corrupt and truncated files, a zero-area media box, a 
 
 from __future__ import annotations
 
+import time
 from io import BytesIO
 
 import pypdf
 import pytest
 
 from tests.unit.lens.pdf_builder import minimal_pdf
+from utinix.lens.internal.extractors import pdfium_text
 from utinix.lens.internal.extractors.pdfium_text import PdfiumTextExtractor, group_lines
 from utinix.lens.internal.failures import FailureReason, IngestionError
 from utinix.lens.internal.model import BlockKind, DocumentMeta, ParsedDocument
@@ -37,7 +39,7 @@ def test_claims_pdf_only() -> None:
     assert PdfiumTextExtractor().media_types == frozenset({"application/pdf"})
 
 
-def test_each_page_becomesgroup_lines_with_page_numbers_and_facts() -> None:
+def test_each_page_becomes_paragraphs_with_page_numbers_and_facts() -> None:
     doc = _parse(minimal_pdf([_ONE, _TWO]))
     assert doc.meta.page_count == 2
     assert [(b.kind, b.page) for b in doc.blocks] == [
@@ -117,3 +119,33 @@ def test_wrapped_lines_join_into_one_paragraph_and_far_lines_split() -> None:
     assert group_lines(far) == ["first line\nsecond line", "new paragraph"]
     same = [("left", (0.0, 90.0, 30.0, 100.0)), ("right", (40.0, 90.0, 80.0, 100.0))]
     assert group_lines(same) == ["left right"]
+
+
+def _many_objects_pdf(count: int, *, per_object: str = "a") -> bytes:
+    """One page with `count` separate tiny text objects."""
+    body = " ".join(
+        f"BT /F1 1 Tf {1 + i % 190} {1 + i // 190} Td ({per_object}) Tj ET" for i in range(count)
+    )
+    return minimal_pdf([body])
+
+
+def test_many_tiny_text_objects_finish_fast() -> None:
+    started = time.monotonic()
+    doc = _parse(_many_objects_pdf(20_000))
+    assert doc.blocks
+    assert time.monotonic() - started < 5.0
+
+
+def test_a_page_over_the_character_cap_is_too_large(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(pdfium_text, "_MAX_PAGE_CHARS", 20)
+    with pytest.raises(IngestionError) as info:
+        _parse(minimal_pdf([_ONE]))
+    assert info.value.reason is FailureReason.TOO_LARGE
+    assert info.value.detail_code == "pdf_page_text_too_large"
+
+
+def test_a_document_over_the_page_cap_is_too_large(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(pdfium_text, "_MAX_PAGES", 2)
+    with pytest.raises(IngestionError) as info:
+        _parse(minimal_pdf([_ONE, _ONE, _ONE]))
+    assert info.value.detail_code == "pdf_too_many_pages"

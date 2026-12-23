@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import openpyxl
-from defusedxml import ElementTree
+from defusedxml import DefusedXmlException, ElementTree
 from openpyxl.utils import range_boundaries
 from openpyxl.utils.exceptions import InvalidFileException
 
@@ -222,6 +222,8 @@ def _open_workbooks(payload: bytes, names: list[str], *, full: bool) -> tuple[An
             _check_merges(payload, names)
         values = openpyxl.load_workbook(io.BytesIO(payload), read_only=not full, data_only=True)
         formulas = openpyxl.load_workbook(io.BytesIO(payload), read_only=True, data_only=False)
+    except DefusedXmlException:  # an entity or DTD in a part: final, no other parser tries it
+        raise IngestionError(FailureReason.CORRUPT, "xlsx_entity_declaration") from None
     except _OPEN_ERRORS:  # SyntaxError: a malformed XML part
         raise IngestionError(FailureReason.CORRUPT, "xlsx_invalid") from None
     except ZIP_READ_ERRORS as error:
@@ -259,6 +261,8 @@ class XlsxExtractor:
                     if sheet.sheet_state == "veryHidden":  # unreachable from Excel's UI: skip
                         continue
                     blocks.extend(_sheet_blocks(sheet, raw, full=full, budget=budget))
+            except DefusedXmlException:
+                raise IngestionError(FailureReason.CORRUPT, "xlsx_entity_declaration") from None
             except _SHEET_ERRORS:
                 raise IngestionError(FailureReason.CORRUPT, "xlsx_invalid") from None
             except ZIP_READ_ERRORS as error:

@@ -88,7 +88,7 @@ def _refuse_entity_declarations(payload: bytes, names: list[str]) -> None:
     with zipfile.ZipFile(io.BytesIO(payload)) as archive:
         for name in names:
             if _XML_PART.search(name) and b"<!ENTITY" in archive.read(name):
-                raise IngestionError(FailureReason.CORRUPT, "pptx_invalid")
+                raise IngestionError(FailureReason.CORRUPT, "pptx_entity_declaration")
 
 
 class PptxExtractor:

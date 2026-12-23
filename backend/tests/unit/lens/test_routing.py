@@ -237,6 +237,9 @@ async def test_a_recoverable_failure_falls_through_to_the_next_extractor(
         IngestionError(FailureReason.TOO_LARGE, "pdf_too_many_pages"),
         IngestionError(FailureReason.UNSUPPORTED_TYPE, "xml_entity_declaration"),
         IngestionError(FailureReason.CORRUPT, "docx_bad_xml"),
+        IngestionError(FailureReason.CORRUPT, "xlsx_entity_declaration"),
+        IngestionError(FailureReason.CORRUPT, "pptx_entity_declaration"),
+        IngestionError(FailureReason.TOO_LARGE, "parse_memory_cap"),  # a bomb: not retried
     ],
 )
 async def test_a_final_failure_stops_the_chain_and_is_the_one_reported(

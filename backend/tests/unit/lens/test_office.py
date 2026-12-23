@@ -333,7 +333,7 @@ def test_entity_declarations_in_a_sheet_are_refused() -> None:
         _parse_xlsx(_zip(hostile))
     assert (caught.value.reason, caught.value.detail_code) == (
         FailureReason.CORRUPT,
-        "xlsx_invalid",
+        "xlsx_entity_declaration",
     )
 
 
@@ -546,7 +546,7 @@ def test_pptx_entity_declaration_referenced_in_a_slide_is_refused() -> None:
     end = slide.index(b"?>") + 2 if slide.startswith(b"<?xml") else 0
     hostile = slide.replace(b"Slide 1", b"&xxe;")
     parts["ppt/slides/slide1.xml"] = hostile[:end] + declaration + hostile[end:]
-    _assert_typed(_zip(parts), FailureReason.CORRUPT, "pptx_invalid")
+    _assert_typed(_zip(parts), FailureReason.CORRUPT, "pptx_entity_declaration")
 
 
 def test_pptx_zipcrypto_member_is_encrypted() -> None:

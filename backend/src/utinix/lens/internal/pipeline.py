@@ -138,8 +138,15 @@ _SANDBOX_OUTCOMES = {
 }
 
 # Failures that stop the extractor chain (see `_is_final`).
+#
+# Asymmetry: hitting the sandbox memory cap is TOO_LARGE (final): a payload that exhausts memory
+# in one parser is a bomb, and the next parser would only be bombed too. A sandbox timeout is
+# EXTRACTION_FAILED (falls through): pypdf can time out on a large valid PDF that PDFium, which
+# is linear, reads fine.
 _FINAL_REASONS = frozenset({FailureReason.ENCRYPTED, FailureReason.TOO_LARGE})
-_FINAL_DETAILS = frozenset({"xml_entity_declaration", "docx_bad_xml"})
+_FINAL_DETAILS = frozenset(
+    {"xml_entity_declaration", "xlsx_entity_declaration", "pptx_entity_declaration", "docx_bad_xml"}
+)
 
 # Errors that mean "a dependency is down", not "this document is bad". Deliberately narrow:
 # anything broader would classify a bug in our own code as a retryable outage and spin on it.

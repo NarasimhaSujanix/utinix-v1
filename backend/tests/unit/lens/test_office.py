@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import io
 import zipfile
+import zlib
 from typing import Any
 
 import openpyxl
@@ -23,6 +24,8 @@ from utinix.lens.internal.detect import (
     check_office_container,
     detect_type,
     refine_container,
+    zip_part_names,
+    zip_read_failure,
 )
 from utinix.lens.internal.extractors import xlsx as xlsx_module
 from utinix.lens.internal.extractors.pptx import PptxExtractor
@@ -272,3 +275,26 @@ def test_a_sheet_claiming_a_million_rows_is_refused() -> None:
     with pytest.raises(IngestionError) as caught:
         _xlsx(book)
     assert caught.value.reason is FailureReason.TOO_LARGE
+
+
+def test_zip_part_names_lists_the_directory_without_inflating() -> None:
+    package = _zip({"a.xml": b"x" * 10, "b/c.xml": b"y"})
+    assert zip_part_names(package) == ["a.xml", "b/c.xml"]
+    assert zip_part_names(b"not a zip") is None
+
+
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (RuntimeError("File 'a' is encrypted, password required for extraction"), "encrypted"),
+        (RuntimeError("File 'a' is encrypted"), "encrypted"),
+        (RuntimeError("something else"), "corrupt"),
+        (NotImplementedError("compression type 99 (aes)"), "corrupt"),
+        (zlib.error("Error -3 while decompressing data: invalid block type"), "corrupt"),
+    ],
+)
+def test_zip_read_failures_map_to_typed_reasons(error: Exception, reason: str) -> None:
+    failure = zip_read_failure(error, "x_invalid")
+    assert failure.reason.value == reason
+    assert failure.detail_code in {"x_invalid", "office_encrypted"}
+    assert str(error) not in str(failure)  # I-1: nothing from the library message is carried

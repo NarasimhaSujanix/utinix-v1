@@ -15,6 +15,7 @@ import io
 import re
 import struct
 import zipfile
+import zlib
 from dataclasses import dataclass
 from typing import Literal
 
@@ -256,11 +257,40 @@ def refine_container(payload: bytes, detected: DetectedType) -> DetectedType:
 def declared_unpacked_size(payload: bytes) -> int | None:
     """Total uncompressed size the ZIP directory declares, or None if it is not a bounded ZIP.
 
-    `zipfile` stops reading a member at its declared size, so this sum bounds what an Office
-    library can expand; callers refuse a package over their cap before handing it to a parser.
+    The cap built on this sum holds even when the directory lies, but only while every read goes
+    through stdlib `zipfile`: `ZipExtFile` stops at the declared `file_size` and checks the
+    CRC-32 at the end of the stream, so a member that under-declares its size raises
+    `BadZipFile` rather than expanding without bound, and one that over-declares is simply
+    refused by the cap. Do not read members with another ZIP library or a raw inflater.
     """
     infos = _read_names(payload)
     return None if infos is None else sum(info.file_size for info in infos)
+
+
+def zip_part_names(payload: bytes) -> list[str] | None:
+    """Part names from the central directory (nothing decompressed), or None if not a bounded ZIP.
+
+    Lets an extractor count slides or sheets before a library loads the whole package.
+    """
+    infos = _read_names(payload)
+    return None if infos is None else [info.filename for info in infos]
+
+
+# Raised by `zipfile` when reading a member, outside `BadZipFile`: a ZipCrypto-encrypted member
+# (RuntimeError), a method it cannot inflate (NotImplementedError) and a corrupt deflate stream
+# (zlib.error). Caught only around the open/read sites, never as a blanket handler.
+ZIP_READ_ERRORS = (RuntimeError, NotImplementedError, zlib.error)
+
+
+def zip_read_failure(error: Exception, detail_code: str) -> IngestionError:
+    """The typed failure for an error in `ZIP_READ_ERRORS`; carries no message text (I-1).
+
+    A ZipCrypto "password-protected" member is ENCRYPTED. A corrupt stream or an unknown
+    compression method (Office writes only stored and deflate) is CORRUPT.
+    """
+    if isinstance(error, RuntimeError) and re.search(r"encrypted|password", str(error), re.I):
+        return IngestionError(FailureReason.ENCRYPTED, "office_encrypted")
+    return IngestionError(FailureReason.CORRUPT, detail_code)
 
 
 def is_encrypted_office(payload: bytes) -> bool:

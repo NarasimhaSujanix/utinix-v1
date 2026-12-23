@@ -119,7 +119,7 @@ class TabularExtractor:
                 if len(rows) > self._max_rows:
                     raise IngestionError(FailureReason.TOO_LARGE, "row_cap_exceeded")
                 rows.append(row)
-        except csv.Error as error:
+        except (csv.Error, ValueError) as error:  # ValueError: `sep="` or `sep=\r` is no delimiter
             if "field larger than field limit" in str(error):
                 raise IngestionError(FailureReason.TOO_LARGE, "csv_field_too_large") from error
             raise IngestionError(FailureReason.CORRUPT, "csv_invalid") from error

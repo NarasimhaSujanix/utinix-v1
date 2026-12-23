@@ -193,3 +193,13 @@ def test_an_ordinary_header_sheet_is_not_mistaken_for_key_value() -> None:
 def test_repeated_headers_are_disambiguated() -> None:
     doc = TabularExtractor().parse(b"Rate,Rate\n1,2\n", _meta())
     assert doc.blocks[0].text == "Rate: 1 | Rate (2): 2"
+
+
+@pytest.mark.parametrize("first_line", [b'sep="\n', b"sep=\r\n"])
+def test_a_sep_line_naming_an_unusable_delimiter_is_a_typed_corrupt_failure(
+    first_line: bytes,
+) -> None:
+    with pytest.raises(IngestionError) as caught:
+        TabularExtractor().parse(first_line + b"a,b\n1,2\n", _meta())
+    assert caught.value.reason is FailureReason.CORRUPT
+    assert caught.value.detail_code == "csv_invalid"

@@ -15,12 +15,11 @@ from utinix.lens.internal.extractors import pdf_facts
 from utinix.lens.internal.extractors.pdf_facts import (
     count_pdf_pages,
     is_legacy_font,
-    legacy_text,
     pdf_page_facts,
 )
 from utinix.lens.internal.failures import FailureReason, IngestionError
 from utinix.lens.internal.model import DocumentMeta, PageFacts, ParsedDocument
-from utinix.lens.internal.quality import check_text_layer
+from utinix.lens.internal.quality import check_text_layer, legacy_text
 
 pytestmark = pytest.mark.parsers
 

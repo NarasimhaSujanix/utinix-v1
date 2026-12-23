@@ -7,6 +7,11 @@ and Cortex objects are built in `utinix_server` (the module walls keep drivers o
 Two processes use this module. The API creates and reads jobs (`build_api_deps`): it never
 ingests, so its other ports refuse. The Lens worker (`build_worker_deps`) claims and runs them.
 
+Failures are typed for Lens (#86, Lens part closed). A model outage (unavailable, timeout,
+overloaded) becomes a `ConnectionError`, so the pipeline retries it and does not quarantine a
+good document. A missing object is terminal, not an outage: the queue row points at an object
+that is gone, and waiting will not bring it back (design 7.1).
+
 P0 gaps, on purpose:
 - Masking is Shield's document view (`ShieldMask`): identifiers masked, names kept.
 - The audit record goes to the log, as ids and counts only, until the audit database is wired.
@@ -30,6 +35,7 @@ from typing import Final
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
+from utinix.cortex.errors import ModelOverloaded, ModelTimeout, ModelUnavailable
 from utinix.cortex.ports import EmbedderPort
 from utinix.lens.api import (
     MAX_ATTEMPTS,
@@ -39,6 +45,7 @@ from utinix.lens.api import (
     FailureReason,
     FailureRecord,
     IngestionDeps,
+    IngestionError,
     IngestionJob,
     JobState,
     StoredChunk,
@@ -360,7 +367,11 @@ class CortexDocumentEmbedder:
     embedder: EmbedderPort
 
     async def embed(self, texts: Sequence[str]) -> tuple[Embedding, ...]:
-        vectors = await self.embedder.embed(list(texts), kind="document")
+        try:
+            vectors = await self.embedder.embed(list(texts), kind="document")
+        except (ModelUnavailable, ModelTimeout, ModelOverloaded) as error:
+            # An outage is retried by the pipeline; the message never carries document text (I-1).
+            raise ConnectionError("embedding model unavailable") from error
         return tuple(Embedding(dense=tuple(v), sparse={}) for v in vectors)
 
 
@@ -378,12 +389,24 @@ class ShieldMask:
 
 @dataclass(frozen=True, slots=True)
 class VaultObjects:
-    """`ObjectStorePort` over Vault's object store. An unknown ref is a bad document."""
+    """`ObjectStorePort` over Vault's object store.
+
+    Faults are typed so the pipeline can tell a bad object from an outage: missing, blocked by
+    the scanner (a `PermissionError`, which is an `OSError`: caught first so it never retries)
+    and checksum mismatch are terminal `CORRUPT`. A `ConnectionError` passes through to retry.
+    """
 
     store: ObjectStore
 
     async def fetch(self, object_ref: str) -> bytes:
-        return await self.store.get(UUID(object_ref))
+        try:
+            return await self.store.get(UUID(object_ref))
+        except PermissionError as error:
+            raise IngestionError(FailureReason.CORRUPT, "object_blocked") from error
+        except LookupError as error:
+            raise IngestionError(FailureReason.CORRUPT, "object_missing") from error
+        except ValueError as error:
+            raise IngestionError(FailureReason.CORRUPT, "object_checksum") from error
 
 
 class LoggedAudit:

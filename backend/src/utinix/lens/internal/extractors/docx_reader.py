@@ -143,16 +143,13 @@ def _text_boxes(paragraph: Element) -> Iterator[Element]:
     )
 
 
-def _deleted(paragraph: Element, ppr: Element | None, text: str) -> bool:
-    """A paragraph Word's final view removes: its mark is a tracked deletion or move-away, or
-    nothing visible is left and something was deleted from it."""
+def _deleted(ppr: Element | None) -> bool:
+    """A paragraph Word's final view removes: its paragraph mark is a tracked deletion or
+    move-away (it merges into the next one). Deleted runs under a kept mark leave an empty
+    paragraph that still holds its number."""
     mark = ppr.find(W + "rPr") if ppr is not None else None
-    if mark is not None and (
+    return mark is not None and (
         mark.find(W + "del") is not None or mark.find(W + "moveFrom") is not None
-    ):
-        return True
-    return not text and any(
-        n.tag in (W + "del", W + "moveFrom") for n in _preorder(paragraph, frozenset({W + "pPr"}))
     )
 
 
@@ -217,13 +214,13 @@ class DocxReader:
 
     def _text(self, paragraph: Element) -> tuple[str, bool]:
         """The paragraph's text with its list label, and whether it is a list item. A paragraph
-        whose mark or whole content is a tracked deletion is gone in Word's final view: it takes
-        no number and gives no text. An empty numbered paragraph still counts a number but gives
-        no block (a bare label is not content)."""
+        whose mark is a tracked deletion is gone in Word's final view: it takes no number and gives
+        no text. A numbered paragraph left empty (its runs deleted, mark kept) still counts a
+        number but gives no block (a bare label is not content)."""
         ppr = paragraph.find(W + "pPr")
         style_id = _val(ppr.find(W + "pStyle")) if ppr is not None else None
         text = paragraph_text(paragraph)
-        if _deleted(paragraph, ppr, text):
+        if _deleted(ppr):
             return "", False
         chain = [ppr, *(s.ppr for s in self._chain(style_id))]
         numbered = resolve(chain, self._numbering, style_id)

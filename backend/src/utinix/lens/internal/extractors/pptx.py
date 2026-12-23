@@ -6,8 +6,10 @@ and document properties are not read: the author's own properties carry names an
 Bounds, all checked before python-pptx loads the package (it parses every part eagerly, and
 lxml trees run about ten times the XML size): the declared unpacked size is capped well below
 the XLSX cap, the slide count is counted from the zip directory, and a part holding an entity
-declaration is refused (python-pptx's parser would not resolve it, but nothing legitimate
-declares one). Every failure is a typed `IngestionError`; none carries slide text.
+declaration is refused. That byte scan is defence in depth only: it matches UTF-8 and misses
+UTF-16 parts. The real protection is python-pptx's lxml parser, built with
+`resolve_entities=False`, which never expands an entity whatever the encoding.
+Every failure is a typed `IngestionError`; none carries slide text.
 """
 
 from __future__ import annotations
@@ -82,7 +84,7 @@ def _slide_blocks(slide: Any, number: int) -> list[Block]:
 
 
 def _refuse_entity_declarations(payload: bytes, names: list[str]) -> None:
-    """Refuse a package whose XML parts declare an entity (`<!ENTITY`, case-sensitive in XML)."""
+    """Refuse a UTF-8 part that declares an entity (`<!ENTITY`; defence in depth)."""
     with zipfile.ZipFile(io.BytesIO(payload)) as archive:
         for name in names:
             if _XML_PART.search(name) and b"<!ENTITY" in archive.read(name):

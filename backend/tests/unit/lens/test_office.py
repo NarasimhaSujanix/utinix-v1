@@ -406,7 +406,7 @@ def test_the_cell_cap_covers_the_whole_workbook(monkeypatch: pytest.MonkeyPatch)
     for sheet in (first, book.create_sheet("B"), book.create_sheet("C")):
         for row in range(4):
             sheet.append([f"k{row}", "v"])  # 8 cells a sheet: under 20, but 24 in all
-    monkeypatch.setattr(xlsx_module, "MAX_CELLS", 20)
+    monkeypatch.setattr(xlsx_module, "MAX_WORKBOOK_CELLS", 20)
     with pytest.raises(IngestionError) as caught:
         _xlsx(book)
     assert caught.value.reason is FailureReason.TOO_LARGE
@@ -593,7 +593,28 @@ def test_a_streamed_sheet_larger_than_its_tag_still_hits_the_cap(
         b'ref="A1:B50"', b'ref="A1:A2"'
     )
     monkeypatch.setattr(xlsx_module, "_FULL_MODE_BYTES", 0)
-    monkeypatch.setattr(xlsx_module, "MAX_CELLS", 20)
+    monkeypatch.setattr(xlsx_module, "MAX_WORKBOOK_CELLS", 20)
     with pytest.raises(IngestionError) as caught:
         _parse_xlsx(_zip(parts))
     assert caught.value.reason is FailureReason.TOO_LARGE
+
+
+def test_many_tiny_merges_are_refused_quickly() -> None:
+    parts = _book_parts(["x"])
+    merges = b"".join(b'<mergeCell ref="A%d:B%d"/>' % (n, n) for n in range(1, 50_001))
+    parts["xl/worksheets/sheet1.xml"] = parts["xl/worksheets/sheet1.xml"].replace(
+        b"</sheetData>", b'</sheetData><mergeCells count="50000">' + merges + b"</mergeCells>"
+    )
+    started = time.monotonic()
+    with pytest.raises(IngestionError) as caught:
+        _parse_xlsx(_zip(parts))
+    assert time.monotonic() - started < 2
+    assert (caught.value.reason, caught.value.detail_code) == (
+        FailureReason.TOO_LARGE,
+        "xlsx_too_many_merges",
+    )
+
+
+def test_cell_caps_are_one_million_a_sheet_and_two_million_a_workbook() -> None:
+    assert xlsx_module.MAX_CELLS == 1_000_000
+    assert xlsx_module.MAX_WORKBOOK_CELLS == 2_000_000

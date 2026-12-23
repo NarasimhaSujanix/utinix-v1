@@ -54,8 +54,11 @@ MAX_UNPACKED_BYTES = 256 * _MIB
 # Up to this much unpacked XML a workbook is opened in full mode, which knows merged ranges.
 # Larger ones stream (read-only) and keep only a merged cell's top-left value.
 _FULL_MODE_BYTES = 16 * _MIB
-# Cells read across the whole workbook, and (separately) cells a merged range may cover.
-MAX_CELLS = 5_000_000
+# Cells in one sheet (and the cells its merged ranges may cover), and across the whole workbook.
+# A 4M-cell sheet measured 44 s and 1.3 GB RSS in one worker, hence 1M a sheet.
+MAX_CELLS = 1_000_000
+MAX_WORKBOOK_CELLS = 2_000_000
+MAX_MERGES_PER_SHEET = 10_000
 _MAX_SHEETS = 256
 _SHEET_PART = re.compile(r"^xl/worksheets/[^/]+\.xml$")
 HIDDEN_SUFFIX = " (hidden)"
@@ -105,10 +108,14 @@ def _check_merges(payload: bytes, names: list[str]) -> None:
         for name in names:
             if not _SHEET_PART.match(name):
                 continue
+            merges = 0
             with archive.open(name) as part:
                 for _, element in ElementTree.iterparse(part):
                     if not element.tag.endswith("}mergeCell") and element.tag != "mergeCell":
                         continue
+                    merges += 1
+                    if merges > MAX_MERGES_PER_SHEET:
+                        raise IngestionError(FailureReason.TOO_LARGE, "xlsx_too_many_merges")
                     bounds = range_boundaries(element.get("ref", ""))
                     if None in bounds:
                         raise ValueError("merge ref is not a cell range")
@@ -152,7 +159,7 @@ def _grouped_header(sheet: Any, first_row: int) -> bool:
 
 def _check_extent(sheet: Any, budget: _CellBudget) -> None:
     rows, cols = sheet.max_row or 0, sheet.max_column or 0
-    if rows > DEFAULT_MAX_ROWS or rows * cols > budget.left:
+    if rows > DEFAULT_MAX_ROWS or rows * cols > min(MAX_CELLS, budget.left):
         raise IngestionError(FailureReason.TOO_LARGE, "xlsx_sheet_too_large")
 
 
@@ -246,7 +253,7 @@ class XlsxExtractor:
             if len(values.worksheets) > _MAX_SHEETS:
                 raise IngestionError(FailureReason.TOO_LARGE, "xlsx_sheet_cap_exceeded")
             blocks: list[Block] = []
-            budget = _CellBudget(MAX_CELLS)
+            budget = _CellBudget(MAX_WORKBOOK_CELLS)
             try:
                 for sheet, raw in zip(values.worksheets, formulas.worksheets, strict=True):
                     if sheet.sheet_state == "veryHidden":  # unreachable from Excel's UI: skip

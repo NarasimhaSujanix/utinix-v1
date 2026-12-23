@@ -7,12 +7,14 @@ outage, not a bad document, but it surfaces as SQLAlchemy's `OperationalError` o
 transport failures; every other database or S3 error (constraint, permission, missing key)
 passes through unchanged, so a bug is never retried as an outage.
 
-Database errors are typed by SQLSTATE (#88): class 08 and the transient states below are
-outages; every other state (54000 program limit, 53100 disk full, 22xxx, 23xxx, 42xxx, 0A000)
-is deterministic and passes through. A failed connect has no SQLSTATE, so it is typed by
-libpq's text: down, unreachable, starting or out of slots is an outage; a server that answered
-and refused us (wrong password, unknown database, SSL, a bad option) is `DatabaseConfigError`,
-which no retry fixes.
+Database errors are typed by SQLSTATE (#88): class 08, class 53 (insufficient resources: disk
+full, out of memory, too many connections), class 58 (system error: I/O) and the transient
+states below are outages, because they are the server's condition, not the document's (#442).
+53400 configuration_limit_exceeded is a setting, and every other state (54000 program limit,
+22xxx, 23xxx, 42xxx, 0A000) is deterministic: both pass through. A failed connect has no
+SQLSTATE, so it is typed by libpq's text: down, unreachable, starting or out of slots is an
+outage; a server that answered and refused us (wrong password, unknown database, SSL, a bad
+option) is `DatabaseConfigError`, which no retry fixes.
 
 The message names the dependency only; the original stays chained for operators (I-1: the
 chained text is a driver message, never request content).
@@ -36,8 +38,10 @@ _TRANSIENT_SQLSTATES = frozenset({
     "55P03",  # lock_not_available: lock_timeout passed
     "57014",  # query_canceled: statement_timeout passed
     "57P01", "57P02", "57P03",  # admin or crash shutdown, cannot connect now
-    "53300",  # too_many_connections
 })  # fmt: skip
+# Classes whose every state is the server's condition (#442), less the ones that are settings.
+_TRANSIENT_CLASSES = ("08", "53", "58")
+_NOT_TRANSIENT = frozenset({"53400"})  # configuration_limit_exceeded: a setting, not an outage
 
 # psycopg's prefixes for a failed connect. SQLAlchemy names no statement for a failed COMMIT
 # either, so only these make a failure a connect failure.
@@ -83,7 +87,9 @@ def _database_failure(error: DBAPIError) -> Exception | None:
     code = getattr(orig, "sqlstate", None)
     message = str(orig).lower()
     if isinstance(code, str) and code:
-        transient = code.startswith("08") or code in _TRANSIENT_SQLSTATES
+        transient = code not in _NOT_TRANSIENT and (
+            code.startswith(_TRANSIENT_CLASSES) or code in _TRANSIENT_SQLSTATES
+        )
     elif isinstance(orig, psycopg.errors.ConnectionTimeout):
         transient = True
     elif isinstance(orig, psycopg.OperationalError) and message.startswith(_CONNECT_PREFIXES):

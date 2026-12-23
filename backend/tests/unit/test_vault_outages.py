@@ -84,7 +84,8 @@ def _connect_error(message: str) -> DBAPIError:
 @pytest.mark.parametrize(
     ("sqlstate", "retried"),
     [("08006", True), ("40001", True), ("40P01", True), ("55P03", True), ("57014", True),
-     ("57P01", True), ("53300", True), ("54000", False), ("53100", False), ("0A000", False),
+     ("57P01", True), ("53300", True), ("53100", True), ("53200", True), ("58030", True),
+     ("53400", False), ("54000", False), ("0A000", False),
      ("22P02", False), ("42501", False), ("42P01", False), ("23505", False)],
 )  # fmt: skip
 def test_database_errors_are_typed_by_sqlstate(sqlstate: str, retried: bool) -> None:

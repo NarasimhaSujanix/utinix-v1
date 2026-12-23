@@ -40,6 +40,7 @@ from utinix.lens.ports import (
     MaskPort,
     ObjectStorePort,
     StoredChunk,
+    WorkerMustStop,
 )
 
 
@@ -79,6 +80,7 @@ __all__ = [
     "ParsedDocument",
     "Span",
     "StoredChunk",
+    "WorkerMustStop",
     "chunk_document",
     "default_registry",
     "document_family",

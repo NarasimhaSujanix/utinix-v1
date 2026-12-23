@@ -12,7 +12,12 @@ import pypdfium2.raw as pdfium_raw
 
 from tests.unit.lens.pdf_builder import minimal_pdf
 from utinix.lens.internal.extractors import pdf_facts
-from utinix.lens.internal.extractors.pdf_facts import count_pdf_pages, pdf_page_facts
+from utinix.lens.internal.extractors.pdf_facts import (
+    count_pdf_pages,
+    is_legacy_font,
+    legacy_text,
+    pdf_page_facts,
+)
 from utinix.lens.internal.failures import FailureReason, IngestionError
 from utinix.lens.internal.model import DocumentMeta, PageFacts, ParsedDocument
 from utinix.lens.internal.quality import check_text_layer
@@ -141,3 +146,95 @@ def test_scanned_page_drawn_through_a_scaled_form_still_needs_ocr() -> None:
     with pytest.raises(IngestionError) as info:
         check_text_layer(_document(facts))
     assert info.value.detail_code == "needs_ocr"
+
+
+LEGACY_NAMES = [
+    "KrutiDev010", "ABCDEF+KrutiDev010", "Kruti Dev 010", "DevLys010", "Chanakya",
+    "Walkman-Chanakya905", "Shree-Lipi", "ShreeLipiDev", "SHREE_DEV_0714", "Shree-Tel-0900",
+    "AkrutiDevPriya", "APS-DV-Prakash", "APS-C-DV-Prakash", "Agra", "AgraBold",
+    "XYZABC+Agra-Bold", "Krishna", "Krishna-Normal", "Shusha", "GHIJKL+Shusha02", "Aman",
+    "AmanBold", "Anu", "AnuTelugu", "ABCDEF+Anu", "Akshar", "Shivaji01", "ISFOC-TTBorder",
+    "Eenadu",
+]  # fmt: skip
+UNICODE_NAMES = [
+    "Helvetica", "Arial", "ABCDEF+Calibri", "TimesNewRomanPSMT", "Mangal", "Nirmala UI",
+    "NotoSansDevanagari-Regular", "Kokila", "Gautami", "Anuphan", "Amandine", "Krishnaraj",
+    "Agrandir", "Apsara", "",
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("name", LEGACY_NAMES)
+def test_legacy_indic_font_names_are_recognised(name: str) -> None:
+    assert is_legacy_font(name)
+
+
+@pytest.mark.parametrize("name", UNICODE_NAMES)
+def test_unicode_font_names_are_not_legacy(name: str) -> None:
+    assert not is_legacy_font(name)
+
+
+KRUTI = (
+    "fo|qr fofu;ked vk;ksx ds vkns'k ds vuqlkj lHkh mi;ksDrkvksa dks fcy dk Hkqxrku le; "
+    "ij djuk gksxk rFkk foyac ij C;kt ns; gksxkA ;g fu;e jkT; esa ykxw gS vkSj blds fy, "
+    "vf/klwpuk tkjh dh xbZ gSA"
+)
+CHANAKYA = (
+    "\u00e7\u00ce\u00f0\u00e0\u00e6 \u00d5U\u00e6\u00d8\u00f0 \u00b7\u00a4\u00e6 "
+    "\u00d6\u00e9x\u00cc\u00e6\u00d9 \u00d7\u00e3U\u00e8\u00d9\u00f0 \u00b7\u00d4\u00a4 "
+    "\u00a5\u00a2\u00cc \u00cc\u00b7\u00a4 \u00b7\u00a4\u00daU\u00d9\u00e6 "
+    "\u00e3U\u00e6\u00f0\u00bb\u00e6 \u00cc\u00cd\u00e6 \u00e7\u00df\u00dc\u00a2\u00d5 "
+    "\u00c2\u00daU \u00d8\u00e6\u00c1 \u00ce\u00f0\u00d8 "
+    "\u00e3U\u00e6\u00f0\u00bb\u00e6\u00d0 "
+) * 2
+ENGLISH = (
+    "The Commission directs the licensee to bill every consumer monthly; the late payment "
+    "surcharge is 1.25 percent per month (see clause 4.2). Consumers with arrears of "
+    "Rs. 10,000 or more shall be served notice under Section 56 of the Act."
+)
+FRENCH = (
+    "Le pr\u00e9sent r\u00e8glement s'applique \u00e0 tous les consommateurs "
+    "d'\u00e9lectricit\u00e9 \u00e0 compter de la date de publication; les tarifs "
+    "r\u00e9vis\u00e9s entrent en vigueur d\u00e8s le premier jour du mois suivant."
+)
+HINDI = (
+    "\u0935\u093f\u0926\u094d\u092f\u0941\u0924 \u0928\u093f\u092f\u093e\u092e\u0915 "
+    "\u0906\u092f\u094b\u0917 \u0915\u0947 \u0906\u0926\u0947\u0936 \u0915\u0947 "
+    "\u0905\u0928\u0941\u0938\u093e\u0930 \u0938\u092d\u0940 \u0909\u092a\u092d\u094b"
+    "\u0915\u094d\u0924\u093e\u0913\u0902 \u0915\u094b \u092c\u093f\u0932 \u0915\u093e "
+    "\u092d\u0941\u0917\u0924\u093e\u0928 \u0938\u092e\u092f \u092a\u0930 \u0915\u0930"
+    "\u0928\u093e \u0939\u094b\u0917\u093e "
+) * 2
+
+
+@pytest.mark.parametrize(
+    ("text", "legacy"),
+    [
+        (KRUTI, True),
+        (CHANAKYA, True),
+        (ENGLISH * 2, False),
+        (FRENCH * 2, False),
+        (HINDI, False),
+        ("ds dk gS", False),
+        (ENGLISH + " " + KRUTI[:40], False),
+    ],
+)
+def test_legacy_text_is_recognised_by_its_content(text: str, legacy: bool) -> None:
+    assert legacy_text(text) is legacy
+
+
+def test_page_facts_count_paths_and_legacy_fonts() -> None:
+    facts = pdf_page_facts(minimal_pdf([150, _TEXT]))
+    assert facts[0].path_segments >= 150
+    assert facts[1].path_segments == 0
+    legacy = pdf_page_facts(minimal_pdf(["fo|qr forj.k dEiuh"], font="KrutiDev010"))
+    assert legacy[0].legacy_font
+    assert not facts[1].legacy_font
+
+
+@pytest.mark.parametrize("font", ["ABCDEF+KrutiDev010", "Shusha02", "AnuTelugu", "Agra"])
+def test_named_legacy_fonts_are_flagged_by_pdfium_and_pypdf(font: str) -> None:
+    # The PDFium half: the pypdf extractor does not exist in this stack yet.
+    (facts,) = pdf_page_facts(minimal_pdf(["fo|qr forj.k dEiuh"], font=font))
+    assert facts.legacy_font
+    (plain,) = pdf_page_facts(minimal_pdf([_TEXT]))
+    assert not plain.legacy_font

@@ -38,7 +38,15 @@ def _valid() -> dict[str, object]:
         "v": 1,
         "page_count": 2,
         "blocks": [{"kind": "paragraph", "text": "hello", "page": 1, "path": ["A"]}],
-        "pages": [{"page": 1, "text_chars": 5, "image_coverage": 0.0}],
+        "pages": [
+            {
+                "page": 1,
+                "text_chars": 5,
+                "image_coverage": 0.0,
+                "path_segments": 0,
+                "legacy_font": False,
+            }
+        ],
     }
 
 
@@ -53,7 +61,7 @@ def test_document_round_trips() -> None:
     document = ParsedDocument(
         meta=replace(_SEED, page_count=7),
         blocks=blocks,
-        pages=(PageFacts(1, 10, 0.25), PageFacts(2, 0, 1.0)),
+        pages=(PageFacts(1, 10, 0.25), PageFacts(2, 0, 1.0, 1200, True)),
     )
     wire = json.loads(json.dumps(document_to_wire(document)))
     assert document_from_wire(wire, _SEED) == document
@@ -85,25 +93,125 @@ def _block(**changes: object) -> dict[str, object]:
         _block(text=5),
         _block(path=[1]),
         _block(extra="x"),
-        _with(pages=[{"page": 1, "text_chars": 1, "image_coverage": math.nan}]),
-        _with(pages=[{"page": 1, "text_chars": 1, "image_coverage": math.inf}]),
-        _with(pages=[{"page": 0, "text_chars": 1, "image_coverage": 0.0}]),
-        _with(pages=[{"page": 1, "text_chars": True, "image_coverage": 0.0}]),
+        _with(
+            pages=[
+                {
+                    "page": 1,
+                    "text_chars": 1,
+                    "image_coverage": math.nan,
+                    "path_segments": 0,
+                    "legacy_font": False,
+                }
+            ]
+        ),
+        _with(
+            pages=[
+                {
+                    "page": 1,
+                    "text_chars": 1,
+                    "image_coverage": math.inf,
+                    "path_segments": 0,
+                    "legacy_font": False,
+                }
+            ]
+        ),
+        _with(
+            pages=[
+                {
+                    "page": 0,
+                    "text_chars": 1,
+                    "image_coverage": 0.0,
+                    "path_segments": 0,
+                    "legacy_font": False,
+                }
+            ]
+        ),
+        _with(
+            pages=[
+                {
+                    "page": 1,
+                    "text_chars": True,
+                    "image_coverage": 0.0,
+                    "path_segments": 0,
+                    "legacy_font": False,
+                }
+            ]
+        ),
         _with(v=2),
         _with(page_count="2"),
         _with(page_count=True),
         _with(blocks="x"),
         "not a dict",
-        _with(pages=[{"page": 1, "text_chars": 1, "image_coverage": 10**400}]),
-        _with(pages=[{"page": 1, "text_chars": 1, "image_coverage": 2}]),
-        _with(pages=[{"page": 1, "text_chars": 1, "image_coverage": -1}]),
-        _with(pages=[{"page": 10**400, "text_chars": 1, "image_coverage": 0.0}]),
-        _with(pages=[{"page": 1, "text_chars": 10**400, "image_coverage": 0.0}]),
+        _with(
+            pages=[
+                {
+                    "page": 1,
+                    "text_chars": 1,
+                    "image_coverage": 10**400,
+                    "path_segments": 0,
+                    "legacy_font": False,
+                }
+            ]
+        ),
+        _with(
+            pages=[
+                {
+                    "page": 1,
+                    "text_chars": 1,
+                    "image_coverage": 2,
+                    "path_segments": 0,
+                    "legacy_font": False,
+                }
+            ]
+        ),
+        _with(
+            pages=[
+                {
+                    "page": 1,
+                    "text_chars": 1,
+                    "image_coverage": -1,
+                    "path_segments": 0,
+                    "legacy_font": False,
+                }
+            ]
+        ),
+        _with(
+            pages=[
+                {
+                    "page": 10**400,
+                    "text_chars": 1,
+                    "image_coverage": 0.0,
+                    "path_segments": 0,
+                    "legacy_font": False,
+                }
+            ]
+        ),
+        _with(
+            pages=[
+                {
+                    "page": 1,
+                    "text_chars": 10**400,
+                    "image_coverage": 0.0,
+                    "path_segments": 0,
+                    "legacy_font": False,
+                }
+            ]
+        ),
         _with(page_count=10**400),
         _with(page_count=2**31),
         _block(page=10**400),
         _block(page=3),
-        _with(pages=[{"page": 3, "text_chars": 1, "image_coverage": 0.0}]),
+        _with(
+            pages=[
+                {
+                    "page": 3,
+                    "text_chars": 1,
+                    "image_coverage": 0.0,
+                    "path_segments": 0,
+                    "legacy_font": False,
+                }
+            ]
+        ),
         _with(v=True),
         _with(v=1.0),
     ],

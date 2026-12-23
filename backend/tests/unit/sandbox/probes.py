@@ -15,6 +15,7 @@ import os
 import shutil
 import socket
 import sys
+import warnings
 from dataclasses import replace
 from pathlib import Path
 
@@ -46,7 +47,7 @@ class ProbeExtractor:
             raise IngestionError(FailureReason.CORRUPT, "pdf_open_failed")
         return 3 if payload.startswith(b"slow:") else None
 
-    def parse(self, payload: bytes, meta: DocumentMeta) -> ParsedDocument:  # noqa: PLR0912 - one branch per probe behaviour
+    def parse(self, payload: bytes, meta: DocumentMeta) -> ParsedDocument:  # noqa: PLR0912, PLR0915 - one branch per probe behaviour
         page: int | None = None
         match payload:
             case b"typed":
@@ -63,6 +64,15 @@ class ProbeExtractor:
                 if sys.platform != "win32" and os.fork() == 0:
                     _block()
                 text = _block()
+            case b"burst":  # 600 MiB reserved, never touched: resident size stays flat
+                burst = bytearray(600 * 1024**2)
+                text = _block() + str(len(burst))
+            case b"chatter":  # a library's warning, log line and print must all go nowhere
+                with warnings.catch_warnings(record=True) as seen:
+                    warnings.warn("CHATTERMARKER", stacklevel=1)
+                    logging.getLogger("lib").critical("CHATTERMARKER")
+                    print("CHATTERMARKER", flush=True)  # noqa: T201 - the noise is the probe
+                text = f"{len(seen)} {logging.root.manager.disable}"
             case b"crash":
                 os._exit(3)
             case b"invalid":

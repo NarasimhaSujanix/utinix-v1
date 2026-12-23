@@ -9,7 +9,9 @@ outcome is typed:
 
 - the extractor's `IngestionError` comes back as itself; any other error is ``parser_error``;
 - no reply by the deadline: the child is killed, ``parse_timeout`` (not terminal for routing);
-- above the memory cap (Linux, VmRSS polled each slice): killed, ``TOO_LARGE parse_memory_cap``;
+- above the memory cap: ``TOO_LARGE parse_memory_cap`` and the child is killed. On Linux the
+  child also holds a hard RLIMIT_DATA (an allocation past it fails in the child, which reports
+  the cap) and the parent polls VmRSS each slice; Windows has only the poll;
 - the child died: ``parser_crashed``; a malformed or oversized reply: ``parser_bad_reply``;
 - the child cannot start or load its extractor: `ExtractorUnavailable` (retried as an outage).
 
@@ -275,7 +277,12 @@ class SandboxedExtractor:
         environ: Mapping[str, str] | None = None,
     ) -> None:
         self._hello = encode(
-            {"factory": factory, "kwargs": dict(factory_kwargs or {}), "sys_path": [*sys_path]}
+            {
+                "factory": factory,
+                "kwargs": dict(factory_kwargs or {}),
+                "sys_path": [*sys_path],
+                "memory_bytes": limits.memory_bytes,  # the child's own hard RLIMIT_DATA (Linux)
+            }
         )
         self._media_types = media_types
         self._name = name
@@ -305,6 +312,8 @@ class SandboxedExtractor:
                 child = None
             child = child if child is not None else self._start()
             outcome = self._exchange(child, payload, meta)
+            if isinstance(outcome, IngestionError) and outcome.detail_code == "parse_memory_cap":
+                raise outcome  # an allocator that failed once is not trusted with another file
             child.parses += 1
             if child.parses >= self._limits.recycle_after:
                 METRICS.lens_sandbox_restart("recycle")

@@ -12,13 +12,18 @@ the parent sets the parse's deadline.
 from __future__ import annotations
 
 import ctypes
+import errno
 import importlib
 import json
 import logging
 import os
 import signal
 import sys
+import warnings
 from typing import IO, Final, cast
+
+if sys.platform == "linux":
+    import resource  # POSIX only: Windows never imports it, and has no RLIMIT_DATA
 
 from utinix.lens.api import (
     DocumentMeta,
@@ -36,6 +41,14 @@ _PR_SET_PDEATHSIG: Final = 1
 # here. Logging is off in the child as a whole; these levels hold should that ever change.
 _QUIET_LOGGERS: Final = ("docling", "docling_core", "docling_parse", "docling_ibm_models")
 _PARSER_ERROR = IngestionError(FailureReason.EXTRACTION_FAILED, "parser_error")
+_MEMORY_CAP = IngestionError(FailureReason.TOO_LARGE, "parse_memory_cap")
+# What a native allocator says when it fails: glibc's ENOMEM text, torch's CPU allocator, C++.
+_ALLOCATOR_MESSAGES: Final = (
+    "can't allocate memory",
+    "cannot allocate memory",
+    "out of memory",
+    "bad_alloc",
+)
 
 
 def encode(obj: object) -> bytes:
@@ -80,18 +93,47 @@ def _die_with_parent() -> None:
         raise OSError(ctypes.get_errno(), "prctl")
 
 
+def limit_data_segment(cap: int) -> None:
+    """Linux: a hard RLIMIT_DATA of `cap` bytes, set in this child before any parser loads.
+
+    RLIMIT_AS is unusable (torch and glibc arenas reserve address space they never touch, so
+    imports fail first). RLIMIT_DATA (Linux 4.7 and later) counts private writable memory, brk
+    and anonymous mmap alike, which is what a parser allocates, including memory it commits
+    but has not touched yet, so the parent's resident-size poll cannot miss a burst. The
+    allocation fails inside the child (`MemoryError`, ENOMEM). Windows has no RLIMIT_DATA: there
+    only the parent's poll applies and the cap is absent; ``cap <= 0`` also leaves it off.
+    """
+    if sys.platform != "linux" or cap <= 0:
+        return
+    resource.setrlimit(resource.RLIMIT_DATA, (cap, cap))
+
+
+def is_allocator_failure(error: BaseException) -> bool:
+    """Only an allocator's own failure is "memory": `MemoryError`, ENOMEM, or its native text.
+
+    Any other message that merely mentions allocating ("cannot allocate a table") is a parse
+    error, so a plain bug is not reported to the user as a too-large file.
+    """
+    if isinstance(error, MemoryError) or (
+        isinstance(error, OSError) and error.errno == errno.ENOMEM
+    ):
+        return True
+    message = str(error).lower()
+    return any(marker in message for marker in _ALLOCATOR_MESSAGES)
+
+
 def _quiet_logging() -> None:
+    warnings.simplefilter("ignore")  # a library's warning is text on stderr, and may hold content
     logging.disable(logging.CRITICAL)
     for name in _QUIET_LOGGERS:
         logging.getLogger(name).setLevel(logging.WARNING)
 
 
-def _load(hello: bytes) -> ExtractorPort:
-    spec = json.loads(hello)
-    sys.path[:0] = spec["sys_path"]
+def _load(spec: dict[str, object]) -> ExtractorPort:
+    sys.path[:0] = cast("list[str]", spec["sys_path"])
     module, _, name = str(spec["factory"]).partition(":")
     factory = getattr(importlib.import_module(module), name)
-    return cast("ExtractorPort", factory(**spec["kwargs"]))
+    return cast("ExtractorPort", factory(**cast("dict[str, str]", spec["kwargs"])))
 
 
 def _serve(extractor: ExtractorPort, requests: IO[bytes], replies: IO[bytes]) -> None:
@@ -108,8 +150,9 @@ def _serve(extractor: ExtractorPort, requests: IO[bytes], replies: IO[bytes]) ->
             reply = encode({"type": "document", "document": document})
         except IngestionError as error:
             reply = encode({"type": "failure", "failure": failure_to_wire(error)})
-        except Exception:  # noqa: BLE001 - converted to a typed failure; its message may hold text
-            reply = encode({"type": "failure", "failure": failure_to_wire(_PARSER_ERROR)})
+        except Exception as error:  # noqa: BLE001 - converted to a typed failure; its message may hold text
+            failure = _MEMORY_CAP if is_allocator_failure(error) else _PARSER_ERROR
+            reply = encode({"type": "failure", "failure": failure_to_wire(failure)})
         write_frame(replies, reply)
 
 
@@ -120,7 +163,9 @@ def main() -> None:
     requests = sys.stdin.buffer
     try:
         _die_with_parent()
-        extractor = _load(read_frame(requests, MAX_FRAME) or b"{}")
+        spec = json.loads(read_frame(requests, MAX_FRAME) or b"{}")
+        limit_data_segment(int(spec.get("memory_bytes", 0)))
+        extractor = _load(spec)
     except Exception:  # noqa: BLE001 - reported to the parent as init_failed, which it raises
         write_frame(replies, encode({"type": "init_failed"}))
         return

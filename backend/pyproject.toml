@@ -32,8 +32,9 @@ dependencies = [
 # Docling and its CPU torch stack (ADR 0026). Only utinix.lens imports them (docling-only-lens);
 # the API process never does. Weights are fetched by `make docling-weights`, never at runtime.
 # pypdfium2 is imported directly (PDF page facts) and pinned to the version Docling locked.
-# openpyxl, python-docx and python-pptx are the light parsers (XLSX, DOCX, PPTX), imported directly;
-# Docling already pulled the last two, so pinning them adds no new packages.
+# openpyxl, python-docx and python-pptx are the light parsers; XLSX and PPTX import them directly.
+# DOCX is read from its XML by utinix.lens (python-docx only builds the test fixtures now); Docling
+# already pulls python-docx and python-pptx, so pinning them adds no new packages.
 # torch and torchvision are listed only so that [tool.uv.sources] can route them to the CPU index.
 parsers = [
     "docling==2.159.1",

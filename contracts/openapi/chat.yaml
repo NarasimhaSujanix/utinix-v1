@@ -1247,11 +1247,20 @@ components:
       type: object
       properties:
         nickname: { type: string }
-        dept: { type: string }
+        dept:
+          type: string
+          readOnly: true
+          description: From the organisation's directory through the session (I-2); never set by the user.
         lang: { type: string }
         context: { type: string }
     ProfilePatch:
-      $ref: '#/components/schemas/Profile'
+      type: object
+      additionalProperties: false
+      description: What the user may change. Department is identity and is not here (I-2).
+      properties:
+        nickname: { type: string }
+        lang: { type: string }
+        context: { type: string }
     Appearance:
       type: object
       properties:

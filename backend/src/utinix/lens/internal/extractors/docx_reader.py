@@ -1,21 +1,24 @@
 """The body of a DOCX as Lens blocks, read the way Word shows it (KN-06).
 
 Built on the stdlib ElementTree trees that `DocxExtractor` parses with defusedxml, so this module
-never parses untrusted XML itself and every walk is iterative or depth-capped (a crafted nesting
-cannot exhaust the stack). Beyond plain paragraphs it keeps what Word shows and a naive reader
-drops: content controls, tracked insertions (deleted text and field codes are left out), text
-boxes (read after their anchor paragraph), nested tables (flattened into their cell), merged
-table cells and two-row headers, and Word's automatic numbering ("3.2.1", "(a)", "Annexure A"),
-which is the clause citation. The numbers reach both the block text and the breadcrumbs.
+never parses untrusted XML itself. Every walk is iterative except table and text-box nesting,
+which share one depth cap (a crafted nesting is a typed CORRUPT, never a RecursionError). Beyond
+plain paragraphs it keeps what Word shows and a naive reader drops: content controls, tracked
+insertions (deleted text, deleted paragraphs and field codes are left out), text boxes (read after
+their anchor paragraph), nested tables (flattened into their cell), merged table cells and two-row
+headers, and Word's automatic numbering ("3.2.1", "(a)", "Annexure A"), which is the clause
+citation. The numbers reach both the block text and the breadcrumbs.
 
 Header and footer parts are not in the body and are never read: running page furniture would
-repeat in every chunk. Nothing here logs: text is document content (I-1).
+repeat in every chunk. Known gap: a number or date that lives only there is not indexed. Nothing
+here logs: text is document content (I-1).
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from xml.etree.ElementTree import Element
 
@@ -39,7 +42,8 @@ _NOT_TEXT = frozenset(
 _WRAPPERS = frozenset(W + name for name in ("sdt", "sdtContent", "customXml", "smartTag"))
 _P, _TBL, _TR, _TC = W + "p", W + "tbl", W + "tr", W + "tc"
 _MAX_SPAN = 64  # a crafted gridSpan cannot make a row millions of cells wide
-_MAX_TABLE_DEPTH = 16
+_MAX_SPAN_DIGITS = 4
+_MAX_NESTING = 16  # tables and text boxes together
 _STYLE_CHAIN_MAX = 32
 
 _NUMBERED = re.compile(r"^\s*((?:\d{1,3}\.)*\d{1,3})\.?(?=[\s:)\-]|$)")
@@ -139,14 +143,31 @@ def _text_boxes(paragraph: Element) -> Iterator[Element]:
     )
 
 
+def _deleted(paragraph: Element, ppr: Element | None, text: str) -> bool:
+    """A paragraph Word's final view removes: its mark is a tracked deletion or move-away, or
+    nothing visible is left and something was deleted from it."""
+    mark = ppr.find(W + "rPr") if ppr is not None else None
+    if mark is not None and (
+        mark.find(W + "del") is not None or mark.find(W + "moveFrom") is not None
+    ):
+        return True
+    return not text and any(
+        n.tag in (W + "del", W + "moveFrom") for n in _preorder(paragraph, frozenset({W + "pPr"}))
+    )
+
+
 def _span(props: Element | None, name: str, default: int) -> int:
     raw = _val(props.find(W + name)) if props is not None else None
-    return int(raw) if raw is not None and raw.isdigit() else default
+    if raw is None or not (raw.isascii() and raw.isdigit()) or len(raw) > _MAX_SPAN_DIGITS:
+        return default  # not a plain small number: int() on a huge digit run would raise
+    return int(raw)
 
 
 def _starts_clause(text: str) -> re.Match[str] | None:
     found = _NUMBERED.match(text)
-    return None if found and _QUANTITY.match(text, found.end()) else found  # "11 kV" is no clause
+    if found and "." not in found.group(1) and _QUANTITY.match(text, found.end()):
+        return None  # a bare integer before a unit ("11 kV") is no clause; "3.3 A licensee" is
+    return found
 
 
 def clause_level(text: str, fallback: int, path: tuple[str, ...]) -> int:
@@ -165,10 +186,11 @@ class DocxReader:
     """One pass over a document body; ask for `blocks` once."""
 
     def __init__(self, styles: dict[str, _Style], numbering: DocxNumbering, *, limit: int) -> None:
-        self._styles, self._numbering, self._limit = styles, numbering, limit
+        self._styles, self._numbering = styles, numbering
         self._path: tuple[str, ...] = ()
         self._root = 0  # 1 once a Title is the breadcrumb root
-        self._depth = 0
+        self._depth = 0  # table and text-box nesting
+        self._remaining = limit  # output characters left for the whole document
         self.blocks: list[Block] = []
 
     def read(self, body: Element) -> list[Block]:
@@ -194,20 +216,35 @@ class DocxReader:
         return 0 if style_id == "Title" else int(found.group(1)) if found else None
 
     def _text(self, paragraph: Element) -> tuple[str, bool]:
-        """The paragraph's text with its list label, and whether it is a list item. The label
-        is taken before the empty check because Word counts an empty numbered paragraph."""
+        """The paragraph's text with its list label, and whether it is a list item. A paragraph
+        whose mark or whole content is a tracked deletion is gone in Word's final view: it takes
+        no number and gives no text. An empty numbered paragraph still counts a number but gives
+        no block (a bare label is not content)."""
         ppr = paragraph.find(W + "pPr")
         style_id = _val(ppr.find(W + "pStyle")) if ppr is not None else None
+        text = paragraph_text(paragraph)
+        if _deleted(paragraph, ppr, text):
+            return "", False
         chain = [ppr, *(s.ppr for s in self._chain(style_id))]
         numbered = resolve(chain, self._numbering, style_id)
         label = self._numbering.label(*numbered) if numbered else ""
-        text = paragraph_text(paragraph)
-        if label and not text.startswith(label):
-            text = f"{label} {text}".strip()
+        if label and text and not (text == label or text.startswith(label + " ")):
+            text = f"{label} {text}"
         listed = numbered is not None or any(
             s.name.startswith("List") for s in self._chain(style_id)
         )
         return text, listed
+
+    @contextmanager
+    def _nested(self) -> Generator[None]:
+        """One level deeper into a table or text box; too deep is a typed CORRUPT."""
+        self._depth += 1
+        try:
+            if self._depth > _MAX_NESTING:
+                raise IngestionError(FailureReason.CORRUPT, "docx_too_deep")
+            yield
+        finally:
+            self._depth -= 1
 
     def _add(self, kind: BlockKind, text: str) -> None:
         self.blocks.append(Block(kind=kind, text=text, path=self._path))
@@ -225,7 +262,8 @@ class DocxReader:
             elif text:
                 self._add(BlockKind.LIST_ITEM if listed else BlockKind.PARAGRAPH, text)
             for box in _text_boxes(element):
-                self._body(box)
+                with self._nested():
+                    self._body(box)
 
     def _heading(self, text: str, level: int) -> None:
         if level == 0 and not self._root:
@@ -237,9 +275,10 @@ class DocxReader:
 
     def _table_lines(self, table: Element) -> list[str]:
         headers, rows = self._table(table)
-        lines = render_rows(headers, rows, limit=self._limit)
+        lines = render_rows(headers, rows, limit=self._remaining)
         if not lines and any(headers):
             lines = [" | ".join(h for h in headers if h)]  # a header-only table is one row
+        self._remaining -= sum(len(line) for line in lines)  # one budget for the whole document
         return lines
 
     def _table_blocks(self, table: Element) -> None:
@@ -251,7 +290,9 @@ class DocxReader:
         for element in _items(cell, frozenset({_P, _TBL})):
             if element.tag == _P:
                 parts.append(self._text(element)[0])
-                parts.extend(self._cell_text(box) for box in _text_boxes(element))
+                for box in _text_boxes(element):
+                    with self._nested():
+                        parts.append(self._cell_text(box))
             else:  # a nested table: its rows become text inside this cell
                 parts.append(" / ".join(self._table_lines(element)))
         return " ".join(p for p in parts if p)
@@ -260,9 +301,10 @@ class DocxReader:
         """(header, body rows). A gridSpan repeats a cell across its columns and a vMerge
         continuation repeats the cell above. Header rows are rows marked tblHeader, or a merged
         group header and the sub-header row under it."""
-        self._depth += 1
-        if self._depth > _MAX_TABLE_DEPTH:
-            raise IngestionError(FailureReason.CORRUPT, "docx_too_deep")
+        with self._nested():
+            return self._grid(table)
+
+    def _grid(self, table: Element) -> tuple[list[str], list[list[str]]]:
         rows: list[list[str]] = []
         marked: list[bool] = []
         above: dict[int, str] = {}
@@ -286,7 +328,6 @@ class DocxReader:
             if any(c.strip() for c in row):
                 rows.append(row)
                 marked.append(props is not None and props.find(W + "tblHeader") is not None)
-        self._depth -= 1
         if not rows:
             return [], []
         head = max(subheader_rows(rows, merged), 1)

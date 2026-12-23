@@ -21,6 +21,7 @@ Load-bearing details:
 from __future__ import annotations
 
 import zipfile
+import zlib
 from io import BytesIO
 from xml.etree.ElementTree import Element, ParseError
 
@@ -47,13 +48,17 @@ def _read_part(zf: zipfile.ZipFile, name: str, cap: int, *, required: bool) -> E
     """One XML part, inflated at most `cap` bytes (the declared size is not trusted) and parsed
     with defusedxml. An absent optional part is None."""
     try:
-        member = zf.open(name)
+        with zf.open(name) as member:
+            data = member.read(cap + 1)
     except KeyError as error:
         if required:
             raise IngestionError(FailureReason.CORRUPT, "docx_missing_body") from error
         return None
-    with member:
-        data = member.read(cap + 1)
+    except RuntimeError as error:  # zipfile raises it for an encrypted member (password needed)
+        raise IngestionError(FailureReason.ENCRYPTED, "docx_encrypted") from error
+    except (zlib.error, NotImplementedError, OverflowError) as error:
+        # a damaged deflate stream, an unsupported compression method or an absurd size field
+        raise IngestionError(FailureReason.CORRUPT, "docx_bad_member") from error
     if len(data) > cap:
         raise IngestionError(FailureReason.TOO_LARGE, "docx_xml_cap_exceeded")
     try:

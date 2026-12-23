@@ -278,6 +278,22 @@ class PageCounter(Protocol):
 
 
 @runtime_checkable
+class StageObserver(Protocol):
+    """Watches the pipeline's stages. For dev tooling only: the worker never sets it.
+
+    ``on_stage`` is called after each stage that completed, in pipeline order (``detect``,
+    ``extract``, ``quality``, ``normalize``, ``injection``, ``mask``, ``chunk``, ``embed``,
+    ``store``), with the stage's real output. The artefacts of the early stages are PRE-MASK:
+    they hold the document's raw text and identifiers (I-6), so an observer must never log,
+    export or keep them beyond a local developer's own output folder.
+    ``extract`` carries ``(ParsedDocument, parser_name)``; a stage that fails raises and is not
+    reported. An exception from the observer fails that job.
+    """
+
+    def on_stage(self, name: str, seconds: float, artefact: object) -> None: ...
+
+
+@runtime_checkable
 class NamedExtractor(Protocol):
     """An extractor that names its parser (``docling``, ``pypdf``, ...) for telemetry.
 

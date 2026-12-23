@@ -76,6 +76,21 @@ async def authenticate(request: Request) -> Principal | JSONResponse:
     session = await keystone.session(request.cookies.get(SESSION_COOKIE))
     if session is None:
         return _unauthenticated()
+    origin = request.headers.get("origin")
+    if (
+        request.method in MUTATING
+        and origin is not None
+        and origin.lower() not in keystone.config.allowed_origins
+    ):
+        # A browser always sends Origin on a cross-origin mutation; one that is not ours is
+        # refused even if a CSRF token came with it (threat model O2). No Origin: a non-browser
+        # client, still bound by the CSRF token below.
+        return problem_response(
+            status_code=403,
+            title="Request from another site",
+            code="origin_not_allowed",
+            detail="Changes are accepted only from this site's own pages.",
+        )
     if request.method in MUTATING and not session.csrf_ok(request.headers.get(CSRF_HEADER)):
         return problem_response(
             status_code=403,

@@ -1103,7 +1103,9 @@ components:
       name: X-CSRF-Token
       description: |
         Required on every POST, PUT, PATCH and DELETE made with a session: the value of the
-        __Host-utinix_csrf cookie. A mismatch is 403 with code csrf_failed.
+        __Host-utinix_csrf cookie. A mismatch is 403 with code csrf_failed. A browser Origin that
+        is not one of this API's own origins (the configured callbacks) is 403 with code
+        origin_not_allowed, whatever the token.
   parameters:
     IdPath:
       name: id

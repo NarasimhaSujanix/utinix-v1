@@ -7,6 +7,7 @@ Owner: Vault (Indra).
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager
@@ -125,16 +126,17 @@ class PostgresChunkRepository:
                     text(
                         "INSERT INTO knowledge.chunk (id, org_id, document_version_id, "
                         "clause_id, ordinal, audience, status, valid, content, embedding, "
-                        "page_start, page_end, breadcrumb) "
+                        "page_start, page_end, breadcrumb, bboxes) "
                         "VALUES (:id, :o, :v, :c, :n, :a, 'effective', tstzrange(:t, :u), "
-                        ":content, CAST(:e AS vector), :ps, :pe, :bc)"
+                        ":content, CAST(:e AS vector), :ps, :pe, :bc, CAST(:bb AS jsonb))"
                     ),
                     {"id": uuid.uuid4(), "o": org_id, "v": version_id,
                      "c": clauses.get(chunk.clause_key or ""), "n": ordinal,
                      "a": sorted(chunk.audience), "t": effective_from, "u": effective_to,
                      "content": chunk.content,
                      "e": "[" + ",".join(repr(float(x)) for x in chunk.embedding) + "]",
-                     "ps": chunk.page_start, "pe": chunk.page_end, "bc": list(chunk.breadcrumb)},
+                     "ps": chunk.page_start, "pe": chunk.page_end, "bc": list(chunk.breadcrumb),
+                     "bb": json.dumps([[int(b[0]), *b[1:]] for b in chunk.bboxes])},
                 )  # fmt: skip
             if complete is not None:
                 await _complete(conn, complete, document_id, version_id)

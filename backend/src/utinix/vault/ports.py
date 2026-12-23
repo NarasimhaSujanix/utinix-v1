@@ -78,6 +78,9 @@ class NewChunk:
     page_start: int | None = None  # 1-based source pages the chunk spans; None without pages
     page_end: int | None = None
     breadcrumb: tuple[str, ...] = ()  # heading path from the document root, already masked
+    # Quote regions for highlighting: (page, x0, y0, x1, y1), 0..1 from the top left of the page
+    # as displayed (MR-14). Empty when the source has no geometry.
+    bboxes: tuple[tuple[float, float, float, float, float], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,6 +139,21 @@ def _validate_pages(chunk: NewChunk) -> None:
         raise ValueError("page_end must not be before page_start")
 
 
+MAX_BBOXES = 256
+
+
+def _validate_bboxes(chunk: NewChunk) -> None:
+    if len(chunk.bboxes) > MAX_BBOXES:
+        raise ValueError("too many boxes on one chunk")
+    for page, x0, y0, x1, y1 in chunk.bboxes:
+        if page < 1 or page != int(page):
+            raise ValueError("box page must be a whole number, 1 or more")
+        if not all(0.0 <= v <= 1.0 for v in (x0, y0, x1, y1)):
+            raise ValueError("box coordinates must be within 0..1")
+        if x1 < x0 or y1 < y0:
+            raise ValueError("box must not be inverted")
+
+
 def _validate_breadcrumb(breadcrumb: tuple[str, ...]) -> None:
     if len(breadcrumb) > MAX_BREADCRUMB_DEPTH:
         raise ValueError("breadcrumb is too deep")
@@ -163,6 +181,7 @@ def validate_new_chunks(chunks: Sequence[NewChunk], effective_from: datetime) ->
         if not chunk.audience or any(not g or "," in g for g in chunk.audience):
             raise ValueError("audience must be non-empty group names without commas")
         _validate_pages(chunk)
+        _validate_bboxes(chunk)
         _validate_breadcrumb(chunk.breadcrumb)
 
 

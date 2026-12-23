@@ -17,18 +17,21 @@ import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { useTheme } from "@mui/material/styles";
-import { Fragment, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link as RouterLink, useLocation, useNavigate } from "react-router";
 import { Icon } from "../components/Icon";
 import { isLive, mocksOn } from "../config/capabilities";
 import { detailSection, navSections as allSections, type NavSection } from "../config/navigation";
+import { swatches } from "../theme";
 import { useColorMode } from "./colorMode";
 
 // Signed-in person, shown on mocks only. Replaced by the session endpoint once Keystone serves it.
 const me = { name: "Arjun Kumar", short: "AK", role: "Platform admin", color: ["#4FBAB1", "#17403E"] as const };
 
 const RAIL = 72;
-const PANEL = 248;
+const railButton = { borderRadius: "12px", width: 44, height: 44 } as const;
+const circle = { width: 40, height: 40, bgcolor: "action.selected", color: "text.secondary", "&:hover": { color: "text.primary", bgcolor: "action.selected" } } as const;
+const PANEL = 272;
 
 export const pageHref = (section: string, page: string) =>
   section === "overview" ? "/" : section === "assistants" && page === "library" ? "/assistants" : `/${section}/${page}`;
@@ -59,12 +62,14 @@ function SectionPanel({ section, page, onNavigate }: { section: NavSection; page
     ? navSections.filter((s) => s.key !== "overview" && s.key !== "settings").map((s) => ({ key: s.key, icon: s.icon, label: s.label, to: pageHref(s.key, s.pages[0]?.key ?? ""), group: "" }))
     : section.pages.map((p) => ({ key: p.key, icon: p.icon, label: p.label, to: pageHref(section.key, p.key), group: p.group ?? "" }));
   return (
-    <Box sx={{ p: 1.5 }}>
-      <Typography variant="h2" sx={{ px: 1, pt: 1 }}>{section.key === "overview" ? "Utinix Admin" : section.label}</Typography>
-      {section.layer ? <Typography variant="caption" color="text.secondary" sx={{ px: 1, display: "block", mb: 1 }}>{section.layer}</Typography> : <Box sx={{ mb: 1 }} />}
+    <Box sx={{ px: 1.75, py: 2.25, display: "flex", flexDirection: "column", gap: 1.5, minHeight: "100%" }}>
+      <Box>
+        <Typography variant="h2" sx={{ px: 0.5 }}>{section.key === "overview" ? "Utinix Admin" : section.label}</Typography>
+        {section.layer ? <Typography variant="caption" sx={{ px: 0.5, display: "block", color: "text.secondary" }}>{section.layer}</Typography> : null}
+      </Box>
       <List dense disablePadding>
         {items.map((it, i) => {
-          const header = it.group && it.group !== items[i - 1]?.group ? <ListSubheader disableSticky sx={{ bgcolor: "transparent", lineHeight: "32px", mt: 1 }}>{it.group}</ListSubheader> : null;
+          const header = it.group && it.group !== items[i - 1]?.group ? <ListSubheader disableSticky sx={{ bgcolor: "transparent", lineHeight: "28px", mt: 1, px: 1.5, fontSize: 11.5, fontWeight: 600, textTransform: "uppercase", letterSpacing: ".06em" }}>{it.group}</ListSubheader> : null;
           const selected = section.key !== "overview" && it.key === page;
           return (
             // A <ul> may hold only <li>: the subheader is one, and each link sits in a ListItem.
@@ -77,17 +82,17 @@ function SectionPanel({ section, page, onNavigate }: { section: NavSection; page
                   selected={selected}
                   onClick={onNavigate}
                   aria-current={selected ? "page" : undefined}
-                  sx={{ borderRadius: 2, mb: 0.25, "&.Mui-selected": { bgcolor: "action.selected", fontWeight: 700 } }}
+                  sx={{ mb: "1px" }}
                 >
-                  <ListItemIcon sx={{ minWidth: 32 }}><Icon name={it.icon} fontSize="small" /></ListItemIcon>
-                  <ListItemText primary={it.label} slotProps={{ primary: { sx: { fontSize: 14, fontWeight: selected ? 700 : 500 } } }} />
+                  <ListItemIcon sx={{ minWidth: 26, color: "inherit" }}><Icon name={it.icon} sx={{ fontSize: 16 }} /></ListItemIcon>
+                  <ListItemText sx={{ my: 0 }} primary={it.label} slotProps={{ primary: { noWrap: true, sx: { fontSize: 14, fontWeight: selected ? 500 : 400 } } }} />
                 </ListItemButton>
               </ListItem>
             </Fragment>
           );
         })}
       </List>
-      {mocksOn ? <Box sx={{ mt: 2, p: 1.5, border: 1, borderColor: "divider", borderRadius: 2 }}>
+      {mocksOn ? <Box sx={{ mt: "auto", p: 1.5, bgcolor: "action.hover", borderRadius: "14px" }}>
         <Typography variant="body2" sx={{ fontWeight: 700, display: "flex", alignItems: "center", gap: 1 }}>
           <Box component="span" sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: "success.main" }} />All systems normal
         </Typography>
@@ -107,6 +112,17 @@ export function AppShell({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
   const { section: secKey, page } = locate(pathname);
   const section = navSections.find((s) => s.key === secKey) ?? navSections[0];
+  const c = swatches(mode);
+  const pageLabel = section?.pages.find((p) => p.key === page)?.label;
+  const crumb: [string, string] | null = section && section.key !== "overview" && pageLabel ? [section.label, pageLabel] : null;
+  const searchRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); searchRef.current?.focus(); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => { window.removeEventListener("keydown", onKey); };
+  }, []);
   const rail = navSections.filter((s) => s.key !== "settings");
   const settings = navSections.find((s) => s.key === "settings");
 
@@ -120,7 +136,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           aria-label={s.label}
           aria-current={on ? "page" : undefined}
           onClick={() => { setOpen(false); }}
-          sx={{ borderRadius: 3, width: 44, height: 44, color: on ? "primary.main" : "text.secondary", bgcolor: on ? "background.paper" : "transparent", boxShadow: on ? 1 : 0 }}
+          sx={{ ...railButton, color: on ? c.priT : "text.secondary", bgcolor: on ? c.priL : "transparent", "&:hover": { bgcolor: on ? c.priL : c.bg3, color: on ? c.priT : "text.primary" } }}
         >
           <Icon name={s.icon} />
         </IconButton>
@@ -135,15 +151,15 @@ export function AppShell({ children }: { children: ReactNode }) {
       <Box
         component="nav"
         aria-label="Primary"
-        sx={{ width: RAIL, flex: "none", bgcolor: mode === "dark" ? "#211E1E" : "#F3F1F1", display: { xs: "none", md: "flex" }, flexDirection: "column", alignItems: "center", gap: 0.75, py: 2, position: "sticky", top: 0, height: "100vh" }}
+        sx={{ width: RAIL, flex: "none", bgcolor: c.bg2, display: { xs: "none", md: "flex" }, flexDirection: "column", alignItems: "center", gap: 0.75, py: 2, position: "sticky", top: 0, height: "100vh" }}
       >
-        <Box component={RouterLink} to="/" aria-label="Utinix Admin home" sx={{ width: 40, height: 40, borderRadius: 3, bgcolor: "primary.main", color: "primary.contrastText", display: "grid", placeItems: "center", mb: 1.5 }}>
+        <Box component={RouterLink} to="/" aria-label="Utinix Admin home" sx={{ width: 40, height: 40, borderRadius: "12px", bgcolor: "primary.main", color: "primary.contrastText", display: "grid", placeItems: "center", mb: 1.75 }}>
           <Icon name="u" />
         </Box>
         {rail.map(railLink)}
         <Box sx={{ flex: 1 }} />
         {mocksOn ? <Tooltip title="API catalogue" placement="right">
-          <IconButton component={RouterLink} to="/api-catalogue" aria-label="API catalogue" sx={{ borderRadius: 3, width: 44, height: 44, color: pathname === "/api-catalogue" ? "primary.main" : "text.secondary" }}>
+          <IconButton component={RouterLink} to="/api-catalogue" aria-label="API catalogue" sx={{ ...railButton, color: pathname === "/api-catalogue" ? c.priT : "text.secondary", bgcolor: pathname === "/api-catalogue" ? c.priL : "transparent" }}>
             <Icon name="code" />
           </IconButton>
         </Tooltip> : null}
@@ -152,7 +168,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       {mobile ? (
         <Drawer open={open} onClose={() => { setOpen(false); }} slotProps={{ paper: { sx: { width: PANEL + RAIL, display: "flex", flexDirection: "row" } } }}>
-          <Box sx={{ width: RAIL, display: "flex", flexDirection: "column", alignItems: "center", gap: 0.75, py: 2, bgcolor: mode === "dark" ? "#211E1E" : "#F3F1F1", overflowY: "auto" }}>
+          <Box sx={{ width: RAIL, display: "flex", flexDirection: "column", alignItems: "center", gap: 0.75, py: 2, bgcolor: c.bg2, overflowY: "auto" }}>
             {navSections.map(railLink)}
           </Box>
           <Box sx={{ flex: 1, overflowY: "auto" }}>{panel}</Box>
@@ -164,39 +180,54 @@ export function AppShell({ children }: { children: ReactNode }) {
       )}
 
       <Box sx={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
-        <Box component="header" sx={{ position: "sticky", top: 0, zIndex: 10, display: "flex", alignItems: "center", gap: 1.5, px: { xs: 1.5, md: 3 }, py: 1.25, bgcolor: "background.default", borderBottom: 1, borderColor: "divider" }}>
+        <Box component="header" sx={{ position: "sticky", top: 0, zIndex: 10, display: "flex", alignItems: "center", gap: 1.5, px: { xs: 1.75, md: 3 }, height: 72, flex: "none", bgcolor: "background.default", borderBottom: 1, borderColor: "divider" }}>
           {mobile ? <IconButton aria-label="Open menu" onClick={() => { setOpen(true); }}><Icon name="menu" /></IconButton> : null}
+          <Typography component="div" sx={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center", gap: 1, fontSize: 15 }}>
+            {crumb ? <><Box component="span" sx={{ color: "text.secondary", whiteSpace: "nowrap" }}>{crumb[0]}</Box><Box component="span" aria-hidden sx={{ color: "text.disabled" }}>/</Box></> : null}
+            <Box component="span" sx={{ fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{crumb ? crumb[1] : section?.label ?? ""}</Box>
+          </Typography>
           <Autocomplete
             size="small"
             options={searchItems}
             groupBy={(o) => o.group}
             getOptionLabel={(o) => o.label}
             onChange={(_, v) => { if (v) void navigate(v.to); }}
-            sx={{ flex: 1, maxWidth: 420 }}
-            renderInput={(params) => <TextField {...params} placeholder="Search the console…" slotProps={{ ...params.slotProps, htmlInput: { ...params.slotProps.htmlInput, "aria-label": "Search the console" } }} />}
+            popupIcon={null}
+            sx={{ width: { xs: 160, md: 300 }, flex: "none", "& .MuiOutlinedInput-root": { borderRadius: "20px", bgcolor: c.bg3, height: 40, px: 1.5 }, "& .MuiOutlinedInput-notchedOutline": { border: 0 } }}
+            renderInput={(params) => (
+              <TextField
+                {...params}
+                inputRef={searchRef}
+                placeholder="Search the console…"
+                slotProps={{
+                  ...params.slotProps,
+                  input: { ...params.slotProps.input, startAdornment: <Icon name="search" sx={{ fontSize: 16, color: "text.secondary", mr: 0.5 }} />, endAdornment: <Box component="kbd" sx={{ display: { xs: "none", md: "block" }, fontSize: 11, color: "text.secondary", fontFamily: "inherit", border: 1, borderColor: "divider", borderRadius: 1, px: 0.75 }}>Ctrl K</Box> },
+                  htmlInput: { ...params.slotProps.htmlInput, "aria-label": "Search the console", "aria-keyshortcuts": "Control+K" },
+                }}
+              />
+            )}
           />
-          <Box sx={{ flex: 1 }} />
           {/* Environment, sovereign mode, alerts and the signed-in person are mock values until
               Keystone and Pulse serve them, so they are hidden on the real API (#54). */}
           {mocksOn ? <>
-          <TextField select size="small" value={env} onChange={(e) => { setEnv(e.target.value); }} sx={{ display: { xs: "none", sm: "block" }, minWidth: 140 }} slotProps={{ htmlInput: { "aria-label": "Environment" } }}>
+          <TextField select size="small" value={env} onChange={(e) => { setEnv(e.target.value); }} sx={{ display: { xs: "none", sm: "block" }, "& .MuiOutlinedInput-root": { borderRadius: "16px", height: 32, bgcolor: c.okL, color: c.okT, fontSize: 13, fontWeight: 600 }, "& .MuiOutlinedInput-notchedOutline": { border: 0 } }} slotProps={{ htmlInput: { "aria-label": "Environment" } }}>
             {["Production", "Staging", "Development"].map((x) => <MenuItem key={x} value={x}>{x}</MenuItem>)}
           </TextField>
-          <Chip icon={<Icon name="lock" fontSize="small" />} label="Sovereign mode" variant="outlined" size="small" sx={{ display: { xs: "none", lg: "flex" } }} />
+          <Chip icon={<Icon name="lock" sx={{ fontSize: 14, color: "inherit !important" }} />} label="Sovereign mode" size="small" sx={{ display: { xs: "none", lg: "flex" }, height: 32, borderRadius: "16px", bgcolor: c.secL, color: c.secT, fontSize: 13, fontWeight: 600 }} />
           </> : null}
           <Tooltip title={mode === "dark" ? "Light mode" : "Dark mode"}>
-            <IconButton aria-label="Toggle dark mode" onClick={toggle}><Icon name={mode === "dark" ? "sun" : "moon"} fontSize="small" /></IconButton>
+            <IconButton aria-label="Toggle dark mode" onClick={toggle} sx={circle}><Icon name={mode === "dark" ? "sun" : "moon"} sx={{ fontSize: 16 }} /></IconButton>
           </Tooltip>
           {mocksOn ? <>
-          <IconButton aria-label="Open alerts" component={RouterLink} to="/monitoring/alerts">
-            <Badge color="primary" variant="dot"><Icon name="bell" fontSize="small" /></Badge>
+          <IconButton aria-label="Open alerts" component={RouterLink} to="/monitoring/alerts" sx={circle}>
+            <Badge color="primary" variant="dot"><Icon name="bell" sx={{ fontSize: 16 }} /></Badge>
           </IconButton>
           <Tooltip title={`${me.name} · ${me.role}`}>
-            <Avatar sx={{ width: 34, height: 34, fontSize: 13, fontWeight: 700, bgcolor: me.color[0], color: me.color[1] }}>{me.short}</Avatar>
+            <Avatar sx={{ width: 40, height: 40, fontSize: 13, fontWeight: 700, bgcolor: me.color[0], color: me.color[1] }}>{me.short}</Avatar>
           </Tooltip>
           </> : null}
         </Box>
-        <Box component="main" id="content" tabIndex={-1} sx={{ flex: 1, p: { xs: 2, md: 3.5 }, maxWidth: 1440, width: "100%", mx: "auto", outline: "none" }}>
+        <Box component="main" id="content" tabIndex={-1} sx={{ flex: 1, px: { xs: 2.25, md: 5 }, pt: { xs: 3, md: 4 }, pb: 7, maxWidth: 1280, width: "100%", mx: "auto", outline: "none" }}>
           {children}
         </Box>
       </Box>

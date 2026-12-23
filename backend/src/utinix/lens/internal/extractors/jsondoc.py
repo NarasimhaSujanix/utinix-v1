@@ -33,8 +33,7 @@ import json
 from collections.abc import Iterator
 from typing import cast
 
-from utinix.lens.internal.extractors.rows import output_limit
-from utinix.lens.internal.extractors.text import render_row
+from utinix.lens.internal.extractors.rows import output_limit, render_row
 from utinix.lens.internal.failures import FailureReason, IngestionError
 from utinix.lens.internal.model import Block, BlockKind, DocumentMeta, ParsedDocument
 

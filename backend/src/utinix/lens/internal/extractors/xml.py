@@ -34,8 +34,8 @@ from defusedxml import DefusedXmlException
 from defusedxml.ElementTree import ParseError
 from defusedxml.ElementTree import fromstring as _parse_xml  # safe against entity bombs
 
-from utinix.lens.internal.extractors.rows import output_limit
-from utinix.lens.internal.extractors.text import DEFAULT_MAX_BYTES, TextExtractor, render_row
+from utinix.lens.internal.extractors.rows import output_limit, render_row
+from utinix.lens.internal.extractors.text import DEFAULT_MAX_BYTES, TextExtractor
 from utinix.lens.internal.failures import FailureReason, IngestionError
 from utinix.lens.internal.model import Block, BlockKind, DocumentMeta, ParsedDocument
 

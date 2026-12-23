@@ -46,11 +46,11 @@ def test_quality_and_injection_counts_accumulate() -> None:
     m = Metrics()
     m.lens_quality_finding("short_chunk", 5)
     m.lens_quality_finding("redaction")
-    m.lens_injection_flag("exfiltration", 2)
+    m.lens_injection_flag("instruction_exfiltration", 2)
     text = generate_latest(m.registry).decode()
     assert 'utinix_lens_quality_findings_total{finding="short_chunk"} 5.0' in text
     assert 'utinix_lens_quality_findings_total{finding="redaction"} 1.0' in text
-    assert 'utinix_lens_injection_flags_total{flag="exfiltration"} 2.0' in text
+    assert 'utinix_lens_injection_flags_total{flag="instruction_exfiltration"} 2.0' in text
 
 
 def test_labels_are_closed_so_no_content_leaks() -> None:

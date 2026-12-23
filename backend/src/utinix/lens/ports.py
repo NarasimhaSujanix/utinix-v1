@@ -72,6 +72,12 @@ class StoredChunk:
     page: int | None
     span: Span
     embedding: Embedding
+    flags: tuple[str, ...] = ()
+    """Injection flag slugs (members of `utinix.pulse.INJECTION_FLAGS`), never text."""
+
+    @property
+    def summarizable(self) -> bool:
+        return not self.flags
 
 
 class JobState(StrEnum):

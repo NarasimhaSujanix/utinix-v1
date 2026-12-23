@@ -91,7 +91,7 @@ from utinix.lens.internal.chunks import Chunk, chunk_document
 from utinix.lens.internal.detect import detect_type, refine_container
 from utinix.lens.internal.effective import effective_dates, resolve_window
 from utinix.lens.internal.failures import FailureReason, FailureRecord, IngestionError
-from utinix.lens.internal.injection import scan_for_injection
+from utinix.lens.internal.injection import scan_for_injection, screen_chunks
 from utinix.lens.internal.model import (
     BlockKind,
     DocumentMeta,
@@ -358,6 +358,7 @@ async def _embed_and_store(
             page=chunk.page,
             span=chunk.span,
             embedding=embedding,
+            flags=chunk.flags,
         )
         for chunk, embedding in zip(chunks, embeddings, strict=True)
     )
@@ -422,6 +423,10 @@ async def _pipeline(deps: IngestionDeps, job: IngestionJob) -> _Outcome:
     chunks = chunk_document(masked)
     if not chunks:
         raise IngestionError(FailureReason.EMPTY_DOCUMENT, "no_chunks")
+    chunks = screen_chunks(chunks)
+    for chunk in chunks:
+        for flag in chunk.flags:
+            METRICS.lens_injection_flag(flag)
 
     with _dependency("dedup_lookup"):
         already_known = await deps.chunks.has_content(

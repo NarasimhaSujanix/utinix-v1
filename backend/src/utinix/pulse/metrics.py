@@ -38,15 +38,14 @@ QUALITY_FINDINGS = frozenset(
         "redaction",
     }
 )
+# The one list of injection flag slugs. Lens screens with these and stores only these; a test
+# in tests/unit/lens asserts every slug the screener can emit is a member.
 INJECTION_FLAGS = frozenset(
     {
         "instruction_override",
         "superseded_instructions",
-        "ignore_instructions",
-        "system_prompt",
-        "role_override",
-        "exfiltration",
-        "tool_instruction",
+        "role_reassignment",
+        "instruction_exfiltration",
     }
 )
 

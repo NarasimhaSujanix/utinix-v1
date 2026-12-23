@@ -76,9 +76,20 @@ class PageFacts:
     page: int
     text_chars: int
     image_coverage: float
+    # Segments over every vector path on the page: text converted to outlines is drawn as paths,
+    # often one compound path, so segments (not path objects) show a page with no text layer.
+    path_segments: int = 0
+    # Indic text set in a non-Unicode font (Kruti Dev, DevLys, Chanakya): the text layer is
+    # Latin gibberish, so the page must be read by OCR.
+    legacy_font: bool = False
 
     def __post_init__(self) -> None:
-        if self.page < 1 or self.text_chars < 0 or not 0.0 <= self.image_coverage <= 1.0:
+        if (
+            self.page < 1
+            or self.text_chars < 0
+            or self.path_segments < 0
+            or not 0.0 <= self.image_coverage <= 1.0
+        ):
             msg = "invalid page facts"
             raise ValueError(msg)
 

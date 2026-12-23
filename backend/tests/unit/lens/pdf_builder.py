@@ -13,8 +13,19 @@ def _text_content(text: str) -> bytes:
     return f"BT /F1 12 Tf 20 100 Td ({escaped}) Tj ET".encode("latin-1")
 
 
-def minimal_pdf(pages: Sequence[str | None], *, form_cms: Sequence[str] = ()) -> bytes:
-    """A `str` page draws that text in Helvetica; `None` draws a full-page grey image.
+def _paths_content(count: int) -> bytes:
+    """`count` small filled squares: text converted to outlines is drawn like this."""
+    return " ".join(
+        f"{10 + i % 15 * 10} {10 + i // 15 * 10} 6 6 re f" for i in range(count)
+    ).encode("latin-1")
+
+
+def minimal_pdf(
+    pages: Sequence[str | int | None], *, form_cms: Sequence[str] = (), font: str = "Helvetica"
+) -> bytes:
+    """A `str` page draws that text in `font` (a base-14 name, so nothing is embedded; a legacy
+    Hindi font name works too); an `int` page draws that many filled squares (outlined text);
+    `None` draws a full-page grey image.
 
     With `form_cms`, a `None` page instead draws the 1x1 image through a chain of Form XObjects:
     the page places form 1 with `form_cms[0]` as its `cm`, form k places form k+1 with
@@ -27,7 +38,7 @@ def minimal_pdf(pages: Sequence[str | None], *, form_cms: Sequence[str] = ()) ->
     # Objects: 1 catalog, 2 page tree, 3 font, 4 image, a page and a content per page, forms.
     bodies: dict[int, bytes] = {
         1: b"<< /Type /Catalog /Pages 2 0 R >>",
-        3: b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        3: f"<< /Type /Font /Subtype /Type1 /BaseFont /{font} >>".encode("latin-1"),
         4: (
             b"<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray"
             b" /BitsPerComponent 8 /Length %d >>\nstream\n%s\nendstream"
@@ -39,7 +50,12 @@ def minimal_pdf(pages: Sequence[str | None], *, form_cms: Sequence[str] = ()) ->
     for index, page in enumerate(pages):
         page_id, content_id = 5 + 2 * index, 6 + 2 * index
         kids.append(f"{page_id} 0 R")
-        stream = (form_draw or image_draw) if page is None else _text_content(page)
+        if page is None:
+            stream = form_draw or image_draw
+        elif isinstance(page, int):
+            stream = _paths_content(page)
+        else:
+            stream = _text_content(page)
         bodies[content_id] = b"<< /Length %d >>\nstream\n%s\nendstream" % (len(stream), stream)
         bodies[page_id] = (
             f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {_PAGE_SIZE} {_PAGE_SIZE}]"

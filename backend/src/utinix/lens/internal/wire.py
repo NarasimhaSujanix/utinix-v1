@@ -24,7 +24,7 @@ INT4_MAX = 2**31 - 1
 _DETAIL_CODE = re.compile(r"[a-z0-9_.:-]{0,64}")
 _DOCUMENT_KEYS = frozenset({"v", "page_count", "blocks", "pages"})
 _BLOCK_KEYS = frozenset({"kind", "text", "page", "path"})
-_PAGE_KEYS = frozenset({"page", "text_chars", "image_coverage"})
+_PAGE_KEYS = frozenset({"page", "text_chars", "image_coverage", "path_segments", "legacy_font"})
 _FAILURE_KEYS = frozenset({"reason", "detail_code"})
 
 
@@ -42,7 +42,13 @@ def document_to_wire(document: ParsedDocument) -> dict[str, object]:
             for b in document.blocks
         ],
         "pages": [
-            {"page": p.page, "text_chars": p.text_chars, "image_coverage": p.image_coverage}
+            {
+                "page": p.page,
+                "text_chars": p.text_chars,
+                "image_coverage": p.image_coverage,
+                "path_segments": p.path_segments,
+                "legacy_font": p.legacy_font,
+            }
             for p in document.pages
         ],
     }
@@ -99,11 +105,17 @@ def _page(obj: object, page_max: int) -> PageFacts:
     if not 0 <= coverage <= 1:
         msg = "wire page: coverage out of range"
         raise WireError(msg)
+    legacy = raw["legacy_font"]
+    if not isinstance(legacy, bool):
+        msg = "wire page: bad legacy_font"
+        raise WireError(msg)
     try:
         return PageFacts(
             _int(raw["page"], "page", minimum=1, maximum=page_max),
             _int(raw["text_chars"], "text_chars", minimum=0),
             float(coverage),
+            _int(raw["path_segments"], "path_segments", minimum=0),
+            legacy,
         )
     except ValueError as error:
         msg = "wire page: out of range"

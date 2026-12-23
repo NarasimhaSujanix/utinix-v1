@@ -11,10 +11,18 @@ and no model server.
 ```
 cd backend
 uv sync --locked --extra parsers
-uv run python scripts/lens_smoke.py <folder> --out narasimha/lens_smoke_out
+uv run python scripts/lens_smoke.py <folder> [--out DIR]
 ```
 
-Options: `--raw` (also write unmasked stage dumps), `--limit N`, `--only GLOB` (e.g. `'*.pdf'`).
+The folder is searched recursively (hidden files and symlinks are skipped). The default output is
+`<repo root>/narasimha/lens_smoke_out`, an absolute path that git ignores. An `--out` inside the
+repo but outside `<repo root>/narasimha/` is refused (exit code 2); a path outside the repo is fine.
+
+Each file is one `ingest_object` call watched by Lens's optional `StageObserver`, so the output
+files and the outcome always agree. A file that crashes the harness is recorded as
+`harness_error` (exception class only) and the run goes on.
+
+Options: `--raw` (also write unmasked stage dumps), `--limit N` (N >= 1), `--only GLOB` (e.g. `'*.pdf'`).
 `summary.csv` is written after every file, so a crash keeps partial results.
 
 Per file, under `--out/<index>_<name>/`: `03_masked.txt`, `04_chunks.txt`, `outcome.txt`, and
@@ -23,7 +31,7 @@ with `--raw` `01_extracted.txt` and `02_normalized.txt`. At the top level: `summ
 warm, and an estimate for 10,000 documents).
 
 **Privacy.** Inputs are real data. Output must never be committed, pushed or shared (the
-default `narasimha/` folder is git-ignored). Logs hold counts and codes only.
+default folder is git-ignored). Logs hold counts and codes only.
 
 **Known gap (I-6).** Shield's key-based masking (S4) is not built. Keyed CSV/JSON column values
 (for example an `Aadhaar` or `Mobile` column) may appear unmasked in `03_masked.txt` and

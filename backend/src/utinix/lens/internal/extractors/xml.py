@@ -16,9 +16,11 @@ Load-bearing details:
   external references: no billion-laughs or XXE expansion ever happens. A plain DOCTYPE with
   no declarations (XHTML) is accepted. defusedxml does the refusing; the typed failure is the
   only thing that leaves this module.
-- XML that is not well-formed, and XHTML, is read by the HTML parser in ``text``. This module
-  owns ``application/xml`` outright (``TextExtractor`` does not claim it), so a refusal here is
-  final and cannot fall through to an extractor that would index the same bytes.
+- XML that is not well-formed, and XHTML, is read by the HTML parser in ``text``. That parser
+  expands no entity, so a document that is malformed before its entity declaration is indexed
+  as text with nothing expanded; the refusal above applies only to documents that parse as XML.
+  This module owns ``application/xml`` outright (``TextExtractor`` does not claim it).
+- A declared encoding Python does not know is a typed ``CORRUPT`` (``xml_unknown_encoding``).
 - Depth and rendered size are bounded (``MAX_XML_DEPTH``; ``rows.output_limit``), each a
   typed ``TOO_LARGE``.
 - Identifier masking is not done here: shield masks the ``label: value`` text afterwards.
@@ -155,6 +157,8 @@ class XmlExtractor:
             raise IngestionError(
                 FailureReason.UNSUPPORTED_TYPE, "xml_entity_declaration"
             ) from error
+        except LookupError as error:  # an unknown encoding in the XML declaration
+            raise IngestionError(FailureReason.CORRUPT, "xml_unknown_encoding") from error
         except ParseError:
             return TextExtractor(self._max_bytes).parse(payload, meta)
         if _local(root.tag).lower() == "html":

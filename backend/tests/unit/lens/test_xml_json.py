@@ -13,7 +13,9 @@ import json
 import pytest
 
 from utinix.lens.api import default_registry
+from utinix.lens.fakes import FakeMask
 from utinix.lens.internal.chunks import chunk_document
+from utinix.lens.internal.extractors import jsondoc
 from utinix.lens.internal.extractors.jsondoc import JsonExtractor
 from utinix.lens.internal.extractors.xml import MAX_XML_DEPTH, XmlExtractor
 from utinix.lens.internal.failures import FailureReason, IngestionError
@@ -132,3 +134,50 @@ def test_json_deep_invalid_and_huge() -> None:
     assert len(huge.blocks) == 20_000
     masked = as_masked(meta=huge.meta, blocks=huge.blocks, redaction_count=0)
     assert len(chunk_document(masked)) > 50
+
+
+def test_xml_unknown_encoding_is_typed() -> None:
+    with pytest.raises(IngestionError) as info:
+        _xml(b'<?xml version="1.0" encoding="foo-bar"?><a>x</a>')
+    assert info.value.reason is FailureReason.CORRUPT
+    assert info.value.detail_code == "xml_unknown_encoding"
+
+
+def test_json_integer_past_python_digit_limit_is_typed() -> None:
+    payload = b'[{"a": ' + b"9" * 5000 + b"}]"
+    with pytest.raises(IngestionError) as info:
+        JsonExtractor().parse(payload, _meta("application/json"))
+    assert info.value.reason is FailureReason.TOO_LARGE
+    assert info.value.detail_code == "json_number_too_large"
+
+
+def test_json_keys_and_values_cannot_forge_label_pairs() -> None:
+    payload = json.dumps([{"a | role: admin\nx": "v | tier: gold\nz", "n": "1"}]).encode()
+    doc = JsonExtractor().parse(payload, _meta("application/json"))
+    (block,) = doc.blocks
+    assert "\n" not in block.text
+    assert block.text.count(" | ") == 1  # two fields, one separator
+    assert block.text.count(": ") == 2  # two labels, none forged
+
+
+def _small_limit(_size: int) -> int:
+    return 100
+
+
+def test_json_output_is_capped(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(jsondoc, "output_limit", _small_limit)
+    payload = json.dumps([{"key": "value"}] * 50).encode()
+    with pytest.raises(IngestionError) as info:
+        JsonExtractor().parse(payload, _meta("application/json"))
+    assert info.value.reason is FailureReason.TOO_LARGE
+    assert info.value.detail_code == "json_output_too_large"
+
+
+async def test_a_rendered_json_row_with_identifiers_is_masked_by_the_mask_port() -> None:
+    payload = json.dumps([{"name": "Asha", "aadhaar": "1234 5678 9012", "phone": "9876543210"}])
+    doc = JsonExtractor().parse(payload.encode(), _meta("application/json"))
+    masked, hits = await FakeMask().mask(doc.blocks[0].text)
+    assert hits == 2
+    assert "1234" not in masked
+    assert "9876543210" not in masked
+    assert "name: Asha" in masked

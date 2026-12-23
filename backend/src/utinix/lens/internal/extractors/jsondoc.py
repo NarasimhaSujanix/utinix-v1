@@ -19,6 +19,10 @@ Load-bearing details:
   export). Each record's scalar fields become one ``TABLE`` block, ``label: value | label:
   value``, so a value never loses the record it belongs to; nested values inside a record
   still render as their own ``path: value`` leaves. Every other shape keeps the leaf form.
+- Keys and values are cleaned before they join a row: ``|``, ``:`` (``: `` in values) and line
+  breaks become spaces, so a crafted key or value cannot forge a second ``label: value`` pair.
+- Rendered text is capped at ``rows.output_limit`` of the input size (``json_output_too_large``),
+  and an integer past Python's digit limit is a typed ``TOO_LARGE`` (``json_number_too_large``).
 - Nesting deep enough to exhaust the JSON parser's own stack is the same typed ``TOO_LARGE``
   (``json_too_deep``) as the walker's cap.
 """
@@ -29,6 +33,7 @@ import json
 from collections.abc import Iterator
 from typing import cast
 
+from utinix.lens.internal.extractors.rows import output_limit
 from utinix.lens.internal.extractors.text import render_row
 from utinix.lens.internal.failures import FailureReason, IngestionError
 from utinix.lens.internal.model import Block, BlockKind, DocumentMeta, ParsedDocument
@@ -51,6 +56,15 @@ def _render_scalar(value: object) -> str:
     return str(value).strip()
 
 
+def _clean_key(key: str) -> str:
+    """A key as a row label: no separator or line break that could start another pair."""
+    return " ".join(key.replace("|", " ").replace(":", " ").split())
+
+
+def _clean_value(value: str) -> str:
+    return " ".join(value.replace("|", " ").split()).replace(": ", " ")
+
+
 def _is_leaf(value: object) -> bool:
     return not isinstance(value, (dict, list))
 
@@ -59,8 +73,8 @@ def _record_blocks(index: int, record: dict[object, object]) -> Iterator[Block]:
     """One record of a root array: its scalar fields as a single row, then its nested values
     as leaves under the record's index. Null and empty fields are left out of the row."""
     fields = [(str(k), v) for k, v in record.items() if _is_leaf(v) and v is not None]
-    headers = [k for k, _ in fields]
-    line = render_row(headers, [_render_scalar(v) for _, v in fields])
+    headers = [_clean_key(k) for k, _ in fields]
+    line = render_row(headers, [_clean_value(_render_scalar(v)) for _, v in fields])
     if line:
         yield Block(kind=BlockKind.TABLE, text=line, path=())
     for key, child in record.items():
@@ -107,7 +121,16 @@ def _is_record_array(data: object) -> bool:
     return bool(items) and all(isinstance(item, dict) for item in items)
 
 
-def _blocks(data: object) -> Iterator[Block]:
+def _blocks(data: object, limit: int) -> Iterator[Block]:
+    rendered = 0
+    for block in _unbounded_blocks(data):
+        rendered += len(block.text)
+        if rendered > limit:
+            raise IngestionError(FailureReason.TOO_LARGE, "json_output_too_large")
+        yield block
+
+
+def _unbounded_blocks(data: object) -> Iterator[Block]:
     if _is_record_array(data):
         for index, item in enumerate(cast("list[object]", data)):
             yield from _record_blocks(index, cast("dict[object, object]", item))
@@ -136,8 +159,10 @@ class JsonExtractor:
             raise IngestionError(FailureReason.CORRUPT, "json_parse_error") from error
         except RecursionError as error:
             raise IngestionError(FailureReason.TOO_LARGE, "json_too_deep") from error
+        except ValueError as error:  # an integer longer than Python's digit limit
+            raise IngestionError(FailureReason.TOO_LARGE, "json_number_too_large") from error
 
-        blocks = list(_blocks(data))
+        blocks = list(_blocks(data, output_limit(len(payload))))
         if not blocks:
             # An empty object/array/list of nulls. The user needs to be told; silent empty
             # ingestion would make later answers look like the document is not there.

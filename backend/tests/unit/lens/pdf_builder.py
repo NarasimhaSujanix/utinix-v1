@@ -9,8 +9,12 @@ _IMAGE_STREAM = b"\x80"
 
 
 def _text_content(text: str) -> bytes:
-    escaped = text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
-    return f"BT /F1 12 Tf 20 100 Td ({escaped}) Tj ET".encode("latin-1")
+    """One `Tj` per line of `text`, 14 points apart, starting 100 points up the page."""
+    shows = " 0 -14 Td ".join(
+        "(" + line.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)") + ") Tj"
+        for line in text.split("\n")
+    )
+    return f"BT /F1 12 Tf 20 100 Td {shows} ET".encode("latin-1")
 
 
 def _paths_content(count: int) -> bytes:
@@ -20,13 +24,14 @@ def _paths_content(count: int) -> bytes:
     ).encode("latin-1")
 
 
-def minimal_pdf(
+def minimal_pdf(  # noqa: PLR0913 - one switch per page property a test varies
     pages: Sequence[str | int | None],
     *,
     form_cms: Sequence[str] = (),
     font: str = "Helvetica",
     rotate: int = 0,
     mediabox: tuple[int, int, int, int] = (0, 0, _PAGE_SIZE, _PAGE_SIZE),
+    cropbox: tuple[int, int, int, int] | None = None,
 ) -> bytes:
     """A `str` page draws that text in `font` (a base-14 name, so nothing is embedded; a legacy
     Hindi font name works too); an `int` page draws that many filled squares (outlined text);
@@ -65,7 +70,8 @@ def minimal_pdf(
         bodies[page_id] = (
             f"<< /Type /Page /Parent 2 0 R /MediaBox [{' '.join(map(str, mediabox))}]"
             f" /Rotate {rotate}"
-            f" /Resources << /Font << /F1 3 0 R >> /XObject << {xobjects} >> >>"
+            + (f" /CropBox [{' '.join(map(str, cropbox))}]" if cropbox else "")
+            + f" /Resources << /Font << /F1 3 0 R >> /XObject << {xobjects} >> >>"
             f" /Contents {content_id} 0 R >>"
         ).encode("latin-1")
     for depth in range(len(form_cms)):

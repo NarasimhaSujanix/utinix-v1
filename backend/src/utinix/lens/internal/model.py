@@ -45,6 +45,21 @@ class Span:
 
 
 @dataclass(frozen=True, slots=True)
+class Box:
+    """A region of one page, in 0-1 of the displayed page with the origin at the top left.
+
+    Built only by `utinix.lens.internal.boxes`, which clamps and drops degenerate ones; it is
+    what lets a citation highlight the quote on the page. Never text, so it is safe to log.
+    """
+
+    page: int
+    x0: float
+    y0: float
+    x1: float
+    y1: float
+
+
+@dataclass(frozen=True, slots=True)
 class Block:
     """One structural unit of a document.
 
@@ -56,6 +71,8 @@ class Block:
     text: str
     page: int | None = None
     path: tuple[str, ...] = ()
+    boxes: tuple[Box, ...] = ()
+    """Where the block sits on its page; empty for any extractor that cannot tell (optional)."""
 
 
 @dataclass(frozen=True, slots=True)

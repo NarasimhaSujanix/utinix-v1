@@ -226,11 +226,11 @@ def structure_plain(document: ParsedDocument, running: Collection[int] = ()) -> 
                 not following or (len(title) <= _HEADING_LINE and not following.islower())
             ):
                 path = nest_path(path, title)
-                out.append(Block(BlockKind.HEADING, title, block.page, path))
+                out.append(Block(BlockKind.HEADING, title, block.page, path, block.boxes))
                 if rest.strip():
-                    out.append(Block(BlockKind.PARAGRAPH, rest, block.page, path))
+                    out.append(Block(BlockKind.PARAGRAPH, rest, block.page, path, block.boxes))
                 continue
             if token := _clause_token(title):
                 path = nest_path(path, token)
-            out.append(Block(BlockKind.PARAGRAPH, segment, block.page, path))
+            out.append(Block(BlockKind.PARAGRAPH, segment, block.page, path, block.boxes))
     return replace(document, blocks=tuple(out))

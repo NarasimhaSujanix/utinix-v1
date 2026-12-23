@@ -15,6 +15,7 @@ from typing import Literal
 import httpx
 import pytest
 
+from tests.unit.lens.pdf_builder import minimal_pdf
 from utinix.api.app import create_app
 from utinix.api.lens_adapters import (
     IST,
@@ -55,8 +56,10 @@ from utinix.lens.api import (
     Span,
     StoredChunk,
     document_family,
+    pdfium_extractor,
     run_pending_job,
 )
+from utinix.lens.internal.registry import ExtractorRegistry
 from utinix.vault.fakes import (
     FakeChunkRepository,
     FakeIngestionQueue,
@@ -569,6 +572,24 @@ async def test_an_empty_audience_is_not_mislabelled_as_backdated(tmp_path: Path)
             content_sha256="a" * 64,
         )
     assert not isinstance(caught.value, IngestionError)
+
+
+async def test_a_pdfs_chunk_boxes_reach_the_vault_bboxes_column(world: World) -> None:
+    pdf = minimal_pdf(["The distribution company bills a contracted load charge.\nMeter reading."])
+    await world.submit(data=pdf, filename="tariff.pdf")
+    deps = replace(world.deps, registry=ExtractorRegistry((pdfium_extractor(),)))
+    done = await run_pending_job(deps)
+
+    assert done is not None
+    assert done.state is JobState.SUCCEEDED, done
+    stored = world.retrieval.chunks
+    assert stored
+    for chunk in stored:
+        assert chunk.bboxes
+        for page, x0, y0, x1, y1 in chunk.bboxes:
+            assert page == 1
+            assert 0 <= x0 < x1 <= 1
+            assert 0 <= y0 < y1 <= 1
 
 
 async def test_create_rejects_unknown_object(world: World) -> None:

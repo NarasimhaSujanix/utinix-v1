@@ -20,9 +20,10 @@ from typing import Final
 
 import pypdfium2 as pdfium
 
+from utinix.lens.internal.boxes import pdf_box
 from utinix.lens.internal.extractors.pdf_facts import pdf_page_facts
 from utinix.lens.internal.failures import FailureReason, IngestionError
-from utinix.lens.internal.model import Block, BlockKind, DocumentMeta, ParsedDocument
+from utinix.lens.internal.model import Block, BlockKind, Box, DocumentMeta, ParsedDocument
 
 _CLAIMED: Final = frozenset({"application/pdf"})
 # A line whose top is within this share of the previous line's height is on the same line.
@@ -91,24 +92,89 @@ def _lines(page: pdfium.PdfPage) -> list[tuple[str, _Rect]]:
         textpage.close()
 
 
-def group_lines(lines: list[tuple[str, _Rect]]) -> list[str]:
-    """Group lines into paragraphs. A wrapped line joins with a newline so that normalisation
-    can repair hyphenation; a second run on the same line joins with a space."""
-    groups: list[tuple[list[str], _Rect]] = []
+def reading_order(lines: list[tuple[str, _Rect]], rotation: int) -> list[tuple[str, _Rect]]:
+    """Put the lines of a turned page in reading order.
+
+    PDFium orders a page's text by how it is displayed. On a /Rotate 90 page whose stream text is
+    not itself turned, the lines run down the displayed page and PDFium returns them last first,
+    so no line is close enough to the next to join. The text is read in page space instead:
+    top to bottom, and left to right within a line. Only a turned page whose lines are mostly
+    wider than tall is reordered: text drawn turned in the stream, or an upright page, already
+    comes in the right order.
+    """
+    if rotation % 360 not in (90, 270) or len(lines) < 2:
+        return lines
+    wide = sum(1 for _, r in lines if r[2] - r[0] >= r[3] - r[1])
+    if wide * 2 <= len(lines):
+        return lines
+    by_top = sorted(lines, key=lambda line: -line[1][3])
+    ordered: list[tuple[str, _Rect]] = []
+    band: list[tuple[str, _Rect]] = []
+    for line in by_top:
+        if band:
+            head = band[0][1]
+            if abs(line[1][3] - head[3]) >= max(head[3] - head[1], 1.0) * _SAME_LINE:
+                ordered.extend(sorted(band, key=lambda item: item[1][0]))
+                band = []
+        band.append(line)
+    ordered.extend(sorted(band, key=lambda item: item[1][0]))
+    return ordered
+
+
+def _group(lines: list[tuple[str, _Rect]]) -> list[tuple[str, _Rect]]:
+    """Group lines into paragraphs: the text and the union of its lines' rects."""
+    groups: list[tuple[list[str], list[_Rect]]] = []
     for text, rect in lines:
         if groups:
-            texts, prev = groups[-1]
+            texts, rects = groups[-1]
+            prev = rects[-1]
             height = max(prev[3] - prev[1], 1.0)
             if abs(rect[3] - prev[3]) < height * _SAME_LINE:
                 texts[-1] = f"{texts[-1]} {text}"
-                groups[-1] = (texts, rect)
+                rects.append(rect)
                 continue
             if -height * _MAX_OVERLAP <= prev[1] - rect[3] <= height * _MAX_GAP:
                 texts.append(text)
-                groups[-1] = (texts, rect)
+                rects.append(rect)
                 continue
-        groups.append(([text], rect))
-    return ["\n".join(t.strip("\r\n") for t in texts) for texts, _ in groups]
+        groups.append(([text], [rect]))
+    return [
+        ("\n".join(t.strip("\r\n") for t in texts), _union(rects) or rects[0])
+        for texts, rects in groups
+    ]
+
+
+def group_lines(lines: list[tuple[str, _Rect]]) -> list[str]:
+    """Group lines into paragraphs. A wrapped line joins with a newline so that normalisation
+    can repair hyphenation; a second run on the same line joins with a space."""
+    return [text for text, _ in _group(lines)]
+
+
+def _visible_box(page: pdfium.PdfPage) -> _Rect:
+    """The crop box inside the media box, as the file declares them.
+
+    Not `get_bbox`: PDFium swaps a zero-area media box for a letter page there, which would
+    place boxes on a page the file never described.
+    """
+    crop = page.get_cropbox() or (0.0, 0.0, 0.0, 0.0)
+    media = page.get_mediabox() or (0.0, 0.0, 0.0, 0.0)
+    return (
+        max(crop[0], media[0]),
+        max(crop[1], media[1]),
+        min(crop[2], media[2]),
+        min(crop[3], media[3]),
+    )
+
+
+def _page_blocks(page: pdfium.PdfPage, number: int) -> list[Block]:
+    """One page's paragraphs, each with its 0-1 box in the orientation the page is shown in."""
+    rotation, page_box = page.get_rotation(), _visible_box(page)
+    blocks: list[Block] = []
+    for text, rect in _group(reading_order(_lines(page), rotation)):
+        box = pdf_box(number, rect, page_box, rotation)
+        boxes: tuple[Box, ...] = () if box is None else (box,)
+        blocks.append(Block(BlockKind.PARAGRAPH, text, number, boxes=boxes))
+    return blocks
 
 
 class PdfiumTextExtractor:
@@ -131,10 +197,7 @@ class PdfiumTextExtractor:
             for index in range(len(document)):
                 page = document[index]
                 try:
-                    blocks.extend(
-                        Block(BlockKind.PARAGRAPH, text, index + 1)
-                        for text in group_lines(_lines(page))
-                    )
+                    blocks.extend(_page_blocks(page, index + 1))
                 finally:
                     page.close()
         except pdfium.PdfiumError:

@@ -19,7 +19,7 @@ from enum import StrEnum
 from typing import Protocol, runtime_checkable
 
 from utinix.lens.internal.failures import FailureRecord
-from utinix.lens.internal.model import DocumentMeta, ParsedDocument, Span
+from utinix.lens.internal.model import Box, DocumentMeta, ParsedDocument, Span
 
 MAX_ATTEMPTS = 3
 """How many retryable failures a job may accumulate before it is quarantined as visible.
@@ -72,6 +72,8 @@ class StoredChunk:
     page: int | None
     span: Span
     embedding: Embedding
+    boxes: tuple[Box, ...] = ()
+    """Where the chunk sits on its pages (0-1, top-left origin), at most 256; empty when unknown."""
     flags: tuple[str, ...] | None = None
     """Injection flag slugs (members of `utinix.pulse.INJECTION_FLAGS`), never text.
 

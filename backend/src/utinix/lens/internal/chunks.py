@@ -18,7 +18,8 @@ import re
 from bisect import bisect_right
 from dataclasses import dataclass, replace
 
-from utinix.lens.internal.model import Block, BlockKind, MaskedDocument, Span
+from utinix.lens.internal.boxes import merge_boxes
+from utinix.lens.internal.model import Block, BlockKind, Box, MaskedDocument, Span
 
 DEFAULT_TARGET_CHARS = 1800
 DEFAULT_OVERLAP_CHARS = 200
@@ -53,6 +54,8 @@ class Chunk:
     breadcrumb: tuple[str, ...]
     page: int | None
     span: Span
+    boxes: tuple[Box, ...] = ()
+    """Where the chunk sits on its pages, per page and in reading order; empty when unknown."""
     flags: tuple[str, ...] | None = None
     """Injection flag slugs from `screen_chunks`; None until screened. Never matched text (I-1)."""
 
@@ -344,6 +347,17 @@ def _settle_trailing(
     )
 
 
+def _region_boxes(placed: list[_Placed], ends: list[int], region: _Region) -> tuple[Box, ...]:
+    """The boxes of every block the region's span covers, in reading order, capped."""
+    first = bisect_right(ends, region.start)  # the first block that ends after the region starts
+    covered: list[Box] = []
+    for item in placed[first:]:
+        if item.start >= region.end:
+            break
+        covered.extend(item.block.boxes)
+    return merge_boxes(covered)
+
+
 def chunk_document(
     document: MaskedDocument,
     *,
@@ -361,7 +375,9 @@ def chunk_document(
     # any oversized block; guard the input rather than the loop so the fault is a clear error
     # at the call site, not a hang in a worker.
     text = document.text()
-    regions = _regions(_place(document), target_chars, overlap_chars)
+    placed = _place(document)
+    regions = _regions(placed, target_chars, overlap_chars)
+    ends = [item.end for item in placed]
     chunks = [
         Chunk(
             ordinal=ordinal,
@@ -369,6 +385,7 @@ def chunk_document(
             breadcrumb=region.breadcrumb,
             page=region.page,
             span=Span(start=region.start, end=region.end),
+            boxes=_region_boxes(placed, ends, region),
         )
         for ordinal, region in enumerate(regions)
     ]

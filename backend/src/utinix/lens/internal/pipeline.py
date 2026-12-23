@@ -395,6 +395,7 @@ async def _embed_and_store(
             page=chunk.page,
             span=chunk.span,
             embedding=embedding,
+            boxes=chunk.boxes,
             flags=chunk.flags,
         )
         for chunk, embedding in zip(chunks, embeddings, strict=True)

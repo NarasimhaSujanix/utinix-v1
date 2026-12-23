@@ -12,18 +12,28 @@ Validation is by hand (`isinstance` plus closed key sets): no schema library at 
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import replace
 from typing import cast
 
+from utinix.lens.internal.boxes import MAX_BOXES_PER_CHUNK
 from utinix.lens.internal.failures import FailureReason, IngestionError
-from utinix.lens.internal.model import Block, BlockKind, DocumentMeta, PageFacts, ParsedDocument
+from utinix.lens.internal.model import (
+    Block,
+    BlockKind,
+    Box,
+    DocumentMeta,
+    PageFacts,
+    ParsedDocument,
+)
 
 WIRE_VERSION = 1
 INT4_MAX = 2**31 - 1
 _DETAIL_CODE = re.compile(r"[a-z0-9_.:-]{0,64}")
 _DOCUMENT_KEYS = frozenset({"v", "page_count", "blocks", "pages"})
 _BLOCK_KEYS = frozenset({"kind", "text", "page", "path"})
+_BOX_KEY = "boxes"  # optional: only a block that has boxes carries it
 _PAGE_KEYS = frozenset({"page", "text_chars", "image_coverage", "path_segments", "legacy_font"})
 _FAILURE_KEYS = frozenset({"reason", "detail_code"})
 
@@ -37,10 +47,7 @@ def document_to_wire(document: ParsedDocument) -> dict[str, object]:
     return {
         "v": WIRE_VERSION,
         "page_count": document.meta.page_count,
-        "blocks": [
-            {"kind": b.kind.value, "text": b.text, "page": b.page, "path": list(b.path)}
-            for b in document.blocks
-        ],
+        "blocks": [_block_to_wire(b) for b in document.blocks],
         "pages": [
             {
                 "page": p.page,
@@ -52,6 +59,18 @@ def document_to_wire(document: ParsedDocument) -> dict[str, object]:
             for p in document.pages
         ],
     }
+
+
+def _block_to_wire(block: Block) -> dict[str, object]:
+    wire: dict[str, object] = {
+        "kind": block.kind.value,
+        "text": block.text,
+        "page": block.page,
+        "path": list(block.path),
+    }
+    if block.boxes:
+        wire[_BOX_KEY] = [[b.page, b.x0, b.y0, b.x1, b.y1] for b in block.boxes]
+    return wire
 
 
 def _mapping(obj: object, keys: frozenset[str], what: str) -> dict[str, object]:
@@ -72,8 +91,33 @@ def _int(value: object, what: str, *, minimum: int, maximum: int = INT4_MAX) -> 
     return value
 
 
+def _boxes(obj: object, page_max: int) -> tuple[Box, ...]:
+    """Boxes are untrusted numbers: exact shape, finite, inside the page, with area, capped."""
+    if not isinstance(obj, list) or len(cast("list[object]", obj)) > MAX_BOXES_PER_CHUNK:
+        msg = "wire block: bad boxes"
+        raise WireError(msg)
+    boxes: list[Box] = []
+    for item in cast("list[object]", obj):
+        row = cast("list[object]", item) if isinstance(item, list) else []
+        coords = row[1:]
+        if len(row) != 5 or not all(
+            isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+            for v in coords
+        ):
+            msg = "wire block: bad box"
+            raise WireError(msg)
+        x0, y0, x1, y1 = (float(cast("float", v)) for v in coords)
+        if not (0 <= x0 < x1 <= 1 and 0 <= y0 < y1 <= 1):
+            msg = "wire block: box out of range"
+            raise WireError(msg)
+        boxes.append(Box(_int(row[0], "box page", minimum=1, maximum=page_max), x0, y0, x1, y1))
+    return tuple(boxes)
+
+
 def _block(obj: object, page_max: int) -> Block:
-    raw = _mapping(obj, _BLOCK_KEYS, "block")
+    has_boxes = isinstance(obj, dict) and _BOX_KEY in cast("dict[str, object]", obj)
+    keys = frozenset({*_BLOCK_KEYS, _BOX_KEY}) if has_boxes else _BLOCK_KEYS
+    raw = _mapping(cast("object", obj), keys, "block")
     kind, text, page, path = raw["kind"], raw["text"], raw["page"], raw["path"]
     try:
         block_kind = BlockKind(kind) if isinstance(kind, str) else None
@@ -91,6 +135,7 @@ def _block(obj: object, page_max: int) -> Block:
         text,
         page=None if page is None else _int(page, "block page", minimum=1, maximum=page_max),
         path=tuple(str(part) for part in parts),
+        boxes=_boxes(raw[_BOX_KEY], page_max) if has_boxes else (),
     )
 
 

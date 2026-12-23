@@ -510,6 +510,7 @@ class VaultChunkStore:
                 page_start=chunk.page,
                 page_end=chunk.page,  # a Lens chunk never crosses a page
                 breadcrumb=fit_breadcrumb(chunk.breadcrumb),
+                bboxes=tuple((b.page, b.x0, b.y0, b.x1, b.y1) for b in chunk.boxes),
             )
             for chunk in chunks
         ]

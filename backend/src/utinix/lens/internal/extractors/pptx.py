@@ -3,14 +3,17 @@
 A slide table renders as `header: value` rows like every other table. Speaker notes, comments
 and document properties are not read: the author's own properties carry names and paths (I-1).
 
-Bounds: the declared unpacked size is capped before python-pptx sees the package (a zip bomb),
-its lxml parser does not resolve entities, and the slide count is capped. Every failure is a
-typed `IngestionError`; none carries slide text.
+Bounds, all checked before python-pptx loads the package (it parses every part eagerly, and
+lxml trees run about ten times the XML size): the declared unpacked size is capped well below
+the XLSX cap, the slide count is counted from the zip directory, and a part holding an entity
+declaration is refused (python-pptx's parser would not resolve it, but nothing legitimate
+declares one). Every failure is a typed `IngestionError`; none carries slide text.
 """
 
 from __future__ import annotations
 
 import io
+import re
 import zipfile
 from collections.abc import Iterable, Iterator
 from dataclasses import replace
@@ -21,16 +24,23 @@ from pptx.exc import PackageNotFoundError
 
 from utinix.lens.internal.detect import (
     PPTX_MEDIA_TYPE,
+    ZIP_READ_ERRORS,
     declared_unpacked_size,
     is_encrypted_office,
+    zip_part_names,
+    zip_read_failure,
 )
 from utinix.lens.internal.extractors.rows import output_limit, render_rows
 from utinix.lens.internal.failures import FailureReason, IngestionError
 from utinix.lens.internal.model import Block, BlockKind, DocumentMeta, ParsedDocument
 
 _CLAIMED = frozenset({PPTX_MEDIA_TYPE})
-MAX_UNPACKED_BYTES = 256 * 1024 * 1024
+# 64 MiB: a real deck with embedded images is far smaller once the media (which python-pptx keeps
+# as blobs, not trees) is counted, and XML parts are what lxml inflates.
+MAX_UNPACKED_BYTES = 64 * 1024 * 1024
 MAX_SLIDES = 2_000
+_SLIDE_PART = re.compile(r"^ppt/slides/slide\d+\.xml$")
+_XML_PART = re.compile(r"\.(xml|rels)$")
 # AttributeError: a [Content_Types].xml that parses but is not a content-type map.
 _OPEN_ERRORS = (
     PackageNotFoundError,
@@ -71,6 +81,14 @@ def _slide_blocks(slide: Any, number: int) -> list[Block]:
     return blocks
 
 
+def _refuse_entity_declarations(payload: bytes, names: list[str]) -> None:
+    """Refuse a package whose XML parts declare an entity (`<!ENTITY`, case-sensitive in XML)."""
+    with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+        for name in names:
+            if _XML_PART.search(name) and b"<!ENTITY" in archive.read(name):
+                raise IngestionError(FailureReason.CORRUPT, "pptx_invalid")
+
+
 class PptxExtractor:
     """Handles `.pptx`."""
 
@@ -86,11 +104,17 @@ class PptxExtractor:
             raise IngestionError(FailureReason.CORRUPT, "pptx_invalid")
         if size > MAX_UNPACKED_BYTES:
             raise IngestionError(FailureReason.TOO_LARGE, "pptx_unpacked_cap_exceeded")
+        names = zip_part_names(payload) or []
+        if sum(1 for name in names if _SLIDE_PART.match(name)) > MAX_SLIDES:
+            raise IngestionError(FailureReason.TOO_LARGE, "pptx_slide_cap_exceeded")
         try:
+            _refuse_entity_declarations(payload, names)
             slides = list(Presentation(io.BytesIO(payload)).slides)
             if len(slides) > MAX_SLIDES:
                 raise IngestionError(FailureReason.TOO_LARGE, "pptx_slide_cap_exceeded")
             blocks = [b for n, slide in enumerate(slides, start=1) for b in _slide_blocks(slide, n)]
         except _OPEN_ERRORS:
             raise IngestionError(FailureReason.CORRUPT, "pptx_invalid") from None
+        except ZIP_READ_ERRORS as error:
+            raise zip_read_failure(error, "pptx_invalid") from None
         return ParsedDocument(meta=replace(meta, page_count=len(slides)), blocks=tuple(blocks))

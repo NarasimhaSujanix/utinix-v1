@@ -28,6 +28,7 @@ from utinix.lens.internal.detect import (
     zip_part_names,
     zip_read_failure,
 )
+from utinix.lens.internal.extractors import pptx as pptx_module
 from utinix.lens.internal.extractors import xlsx as xlsx_module
 from utinix.lens.internal.extractors.pptx import PptxExtractor
 from utinix.lens.internal.extractors.xlsx import XlsxExtractor
@@ -485,3 +486,86 @@ def test_zip_read_failures_map_to_typed_reasons(error: Exception, reason: str) -
     assert failure.reason.value == reason
     assert failure.detail_code in {"x_invalid", "office_encrypted"}
     assert str(error) not in str(failure)  # I-1: nothing from the library message is carried
+
+
+def _deck_parts(slides: int = 1) -> dict[str, bytes]:
+    deck = Presentation()
+    for number in range(slides):
+        slide = deck.slides.add_slide(deck.slide_layouts[5])
+        title = slide.shapes.title
+        assert title is not None
+        title.text = f"Slide {number + 1}"
+    out = io.BytesIO()
+    deck.save(out)
+    with zipfile.ZipFile(io.BytesIO(out.getvalue())) as archive:
+        return {name: archive.read(name) for name in archive.namelist()}
+
+
+def _parse_pptx(package: bytes) -> ParsedDocument:
+    return PptxExtractor().parse(package, DocumentMeta(title="t", media_type=PPTX_MEDIA_TYPE))
+
+
+def _assert_typed(package: bytes, reason: FailureReason, detail: str) -> None:
+    with pytest.raises(IngestionError) as caught:
+        _parse_pptx(package)
+    assert (caught.value.reason, caught.value.detail_code) == (reason, detail)
+
+
+def test_pptx_unpacked_cap_is_well_below_the_xlsx_cap() -> None:
+    assert pptx_module.MAX_UNPACKED_BYTES <= 64 * 1024 * 1024
+    assert pptx_module.MAX_UNPACKED_BYTES < xlsx_module.MAX_UNPACKED_BYTES
+
+
+def test_pptx_zip_bomb_is_refused_before_python_pptx_loads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise AssertionError("package was loaded")
+
+    monkeypatch.setattr(pptx_module, "MAX_UNPACKED_BYTES", 100)
+    monkeypatch.setattr(pptx_module, "Presentation", refuse)
+    _assert_typed(_zip(_deck_parts()), FailureReason.TOO_LARGE, "pptx_unpacked_cap_exceeded")
+
+
+def test_pptx_slide_cap_is_checked_from_the_directory_before_loading(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise AssertionError("package was loaded")
+
+    monkeypatch.setattr(pptx_module, "MAX_SLIDES", 2)
+    monkeypatch.setattr(pptx_module, "Presentation", refuse)
+    _assert_typed(_zip(_deck_parts(3)), FailureReason.TOO_LARGE, "pptx_slide_cap_exceeded")
+
+
+def test_pptx_entity_declaration_referenced_in_a_slide_is_refused() -> None:
+    parts = _deck_parts()
+    slide = parts["ppt/slides/slide1.xml"]
+    assert b"Slide 1" in slide
+    declaration = b'<!DOCTYPE s [<!ENTITY xxe SYSTEM "file:///etc/hostname">]>'
+    end = slide.index(b"?>") + 2 if slide.startswith(b"<?xml") else 0
+    hostile = slide.replace(b"Slide 1", b"&xxe;")
+    parts["ppt/slides/slide1.xml"] = hostile[:end] + declaration + hostile[end:]
+    _assert_typed(_zip(parts), FailureReason.CORRUPT, "pptx_invalid")
+
+
+def test_pptx_zipcrypto_member_is_encrypted() -> None:
+    package = _encrypt_member(_zip(_deck_parts()), "[Content_Types].xml")
+    _assert_typed(package, FailureReason.ENCRYPTED, "office_encrypted")
+
+
+def test_pptx_corrupt_deflate_stream_is_corrupt() -> None:
+    package = _corrupt_stream(_zip(_deck_parts()), "[Content_Types].xml")
+    _assert_typed(package, FailureReason.CORRUPT, "pptx_invalid")
+
+
+def test_pptx_unknown_compression_method_is_corrupt() -> None:
+    package = _unknown_method(_zip(_deck_parts()), "[Content_Types].xml")
+    _assert_typed(package, FailureReason.CORRUPT, "pptx_invalid")
+
+
+def test_pptx_member_that_under_declares_its_size_is_typed() -> None:
+    package = _under_declared(_zip(_deck_parts()), "ppt/slides/slide1.xml")
+    with pytest.raises(IngestionError) as caught:
+        _parse_pptx(package)
+    assert caught.value.reason is FailureReason.CORRUPT

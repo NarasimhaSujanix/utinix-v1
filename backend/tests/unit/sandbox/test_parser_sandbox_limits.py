@@ -6,6 +6,7 @@ the test writes to; the write is driven by the parent's own poll loop, never by 
 
 from __future__ import annotations
 
+import logging
 import socket
 import subprocess
 import sys
@@ -37,6 +38,7 @@ from utinix.lens.fakes import (
 )
 from utinix.pulse import METRICS
 from utinix_server import parser_sandbox
+from utinix_server.parser_child import is_allocator_failure
 from utinix_server.parser_sandbox import (
     SandboxedExtractor,
     SandboxLimits,
@@ -224,3 +226,53 @@ def test_recycle_counts_restart_and_a_typed_failure_does_not(boxes: Boxes) -> No
     assert {k: v for k, v in after.items() if k != "recycle"} == {
         k: v for k, v in before.items() if k != "recycle"
     }
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="RLIMIT_DATA is Linux only")
+def test_sandbox_hard_memory_cap_stops_a_burst(boxes: Boxes) -> None:
+    """600 MiB reserved but never touched: only a hard limit refuses it; the VmRSS poll cannot."""
+    box = boxes(memory_bytes=200 * 1024**2, cap_seconds=30.0, base_seconds=30.0)
+    assert _failure(box, b"burst") == (FailureReason.TOO_LARGE, "parse_memory_cap")
+    assert _text(box, b"echo:ok") == "ok"  # a fresh child serves the next file
+
+
+@pytest.mark.parametrize(
+    ("error", "is_memory"),
+    [
+        (MemoryError(), True),
+        (OSError(12, "Cannot allocate memory"), True),
+        (RuntimeError("DefaultCPUAllocator: can't allocate memory"), True),
+        (RuntimeError("std::bad_alloc"), True),
+        (ValueError("cannot allocate a table without a header"), False),
+        (OSError(2, "No such file"), False),
+    ],
+)
+def test_only_allocator_failures_count_as_memory(error: BaseException, is_memory: bool) -> None:
+    assert is_allocator_failure(error) is is_memory
+
+
+def test_parent_failure_mid_request_kills_the_child(
+    boxes: Boxes, popens: list[subprocess.Popen[bytes]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    box = boxes(poll_seconds=0.05, base_seconds=10.0, cap_seconds=10.0)
+    assert _text(box, b"echo:warm") == "warm"
+
+    def broken(_pid: int) -> int | None:
+        raise MemoryError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(parser_sandbox, "rss_bytes", broken)
+        with pytest.raises(MemoryError):
+            box.parse(b"block", META)  # the child is mid-request when the poll fails
+    assert popens[0].poll() is not None  # never reused with a reply still owed
+    assert _text(box, b"echo:next") == "next"
+    assert len(popens) == 2  # a fresh child, no stale reply
+
+
+def test_child_output_logging_and_warnings_are_silenced(
+    boxes: Boxes, capfd: pytest.CaptureFixture[str]
+) -> None:
+    box = boxes()
+    assert _text(box, b"chatter") == f"0 {logging.CRITICAL}"  # no warning was shown or logged
+    out, err = capfd.readouterr()
+    assert "CHATTERMARKER" not in out + err

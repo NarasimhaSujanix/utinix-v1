@@ -85,6 +85,8 @@ Built in 0001–0002: `collection`, `document`, `document_version`, `clause`, `c
 
 `search_chunks()` (ADR 0006). No tables, ever.
 
+Lexical leg (0021): Postgres tokenizes the question with the chunks' own `'simple'` config; stopwords and single letters drop (digits stay), at most 32 lexemes and 2000 characters. Each lexeme is its own quoted tsquery, so nothing in the question reaches tsquery syntax. The lexemes are ORed and ranked with `ts_rank`; each lexeme brings at most 2000 filtered matches through the GIN index, so a common word cannot crowd out a rare one (a clause number). No lexeme means no lexical leg, never an error. The dense leg runs with `hnsw.ef_search = 200`. Both legs fuse by the sum of `1 / (60 + rank)`.
+
 ### `storage` (P0): metadata for every object in SeaweedFS (ADR 0014)
 
 | Table | Key columns | Notes |

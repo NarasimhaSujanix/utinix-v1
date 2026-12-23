@@ -6,6 +6,7 @@ import Box from "@mui/material/Box";
 import Tab from "@mui/material/Tab";
 import Tabs from "@mui/material/Tabs";
 import SettingsProfile from "components/sections/settings/SettingsProfile";
+import { profilePatch } from "lib/profile";
 import SettingsUsage from "components/sections/settings/SettingsUsage";
 import SettingsPrompts from "components/sections/settings/SettingsPrompts";
 import SettingsAppearance, { type AppearanceValues } from "components/sections/settings/SettingsAppearance";
@@ -104,7 +105,7 @@ const SettingsPage = (): JSX.Element => {
           key={JSON.stringify(profile)}
           initial={{ nickname: profile.nickname ?? "", dept: profile.dept ?? "", lang: profile.lang ?? "en-IN", context: profile.context ?? "" }}
           onSave={async (v) => {
-            await meApi.patchProfile(v);
+            await meApi.patchProfile(profilePatch(v));
             await mutateProfile();
             notify("Profile saved");
           }}

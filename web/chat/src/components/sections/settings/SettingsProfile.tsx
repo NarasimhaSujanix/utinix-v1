@@ -8,13 +8,9 @@ import Select from "@mui/material/Select";
 import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
+import { type ProfileForm } from "lib/profile";
 
-export interface ProfileValues {
-  nickname: string;
-  dept: string;
-  lang: string;
-  context: string;
-}
+export type ProfileValues = ProfileForm;
 
 const SettingsProfile = ({
   initial,
@@ -30,7 +26,12 @@ const SettingsProfile = ({
       <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 2 }}>Profile</Typography>
       <Stack spacing={2}>
         <TextField label="Nickname" value={v.nickname} onChange={(e) => { setV((s) => ({ ...s, nickname: e.target.value })); }} />
-        <TextField label="Department" value={v.dept} onChange={(e) => { setV((s) => ({ ...s, dept: e.target.value })); }} />
+        <TextField
+          label="Department"
+          value={v.dept}
+          slotProps={{ input: { readOnly: true } }}
+          helperText="From your organisation's directory. Ask your administrator if it is wrong."
+        />
         <FormControl>
           <InputLabel>Language</InputLabel>
           <Select

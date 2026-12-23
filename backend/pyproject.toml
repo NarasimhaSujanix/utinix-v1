@@ -94,7 +94,7 @@ explicit = true
 [tool.ruff]
 line-length = 100
 target-version = "py313"
-src = ["src", "tests"]
+src = ["src", "tests", "scripts"]
 # The OCR lab is throwaway experiment code; it does not ship and does not gate CI.
 extend-exclude = ["src/utinix/lens/ocr_lab"]
 
@@ -126,7 +126,7 @@ ignore = ["PLR2004"]
 
 # ------------------------------------------------------------------ pyright (the type gate)
 [tool.pyright]
-include = ["src", "tests"]
+include = ["src", "tests", "scripts"]
 # Same reason as the ruff exclusion: vendored model code and bake-off scripts are not typed.
 exclude = ["src/utinix/lens/ocr_lab", "**/__pycache__", "**/.venv"]
 typeCheckingMode = "strict"

@@ -372,10 +372,13 @@ class MessageRepository(Protocol):
 @dataclass(frozen=True, slots=True)
 class ShareView:
     """A redeemed share. `chat_id` lets the caller load messages via the chat read path;
-    `created_by` is the owner's `user_id`, never their name or email (I-1)."""
+    `created_by` is the owner's `user_id`, never their name or email (I-1). `owner_org_id`
+    is kept so the redeem path can build a `Requester` that matches the chat's RLS row
+    without naming the owner — the token *is* the authority (ADR 0025)."""
 
     chat_id: UUID
     created_by: UUID
+    owner_org_id: UUID
     created_at: datetime
 
 

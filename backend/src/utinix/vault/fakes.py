@@ -388,6 +388,7 @@ class _ShareRow:
     chat_id: UUID
     token_hash: bytes
     created_by: UUID
+    owner_org_id: UUID
     created_at: datetime
     expires_at: datetime | None
     revoked_at: datetime | None = None
@@ -425,6 +426,7 @@ class FakeShareRepository:
             chat_id=chat_id,
             token_hash=token_hash,
             created_by=who.user_id,
+            owner_org_id=who.org_id,
             created_at=self.clock(),
             expires_at=expires_at,
         )
@@ -440,6 +442,7 @@ class FakeShareRepository:
         return ShareView(
             chat_id=row.chat_id,
             created_by=row.created_by,
+            owner_org_id=row.owner_org_id,
             created_at=row.created_at,
         )
 

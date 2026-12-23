@@ -67,6 +67,7 @@ from utinix.vault.ports import (
     Requester,
     RetrievalPort,
     RetrievalScope,
+    ShareRepository,
 )
 from utinix.weave import (
     LANGUAGE_NAMES,
@@ -847,6 +848,10 @@ class ChatServices:
     # the whole answer. Unset in the retrieval-only CLI path; chat.py skips buffering and resume
     # answers 404 when None.
     events: MessageEventBuffer | None = None
+    # Share-chat tokens (I-10, ADR 0025, #163). Only ``POST`` and ``DELETE`` on
+    # ``/chats/{id}:share`` and ``GET /s/{token}`` consult it; the CLI path leaves it ``None``,
+    # and those routes answer 503 then.
+    shares: ShareRepository | None = None
     history_limit: int = 20  # earlier turns given to the model, newest kept
     clock: Clock = field(default_factory=UtcClock)
     # Shield's wired engine (ADR 0020). ``None`` leaves the FSM without harm/abuse/hidden-text

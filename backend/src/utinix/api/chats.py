@@ -31,7 +31,15 @@ from utinix.api.dev_identity import Principal
 from utinix.api.wiring import ChatServices
 from utinix.contracts.text import MaskedText
 from utinix.shield import api as shield
-from utinix.vault.ports import ChatRepository, ChatSummary, MessageRepository, StoredMessage
+from utinix.vault.ports import (
+    ChatRepository,
+    ChatSummary,
+    MessageRepository,
+    Requester,
+    ShareRepository,
+    ShareView,
+    StoredMessage,
+)
 
 router = APIRouter()
 
@@ -318,6 +326,123 @@ async def get_chat(chat_id: str, request: Request) -> Response:
         described = await bound.services.sources.describe(versions)
         titles = {version: source.title for version, source in described.items()}
     return JSONResponse(chat_json(chat, history, titles, bound.services.clock.now()))
+
+
+# ---- share-chat tokens (I-10, ADR 0025, #163) ---------------------------------
+# Declared BEFORE ``delete_chat`` on purpose: ``DELETE /chats/{id}`` and
+# ``DELETE /chats/{id}:share`` both match ``/chats/abc:share`` in Starlette
+# (``{chat_id}`` would capture ``abc:share``), so the more specific route must
+# win by registration order. One mint, one revoke-all, one public redeem.
+# Identity comes from the verified session (I-2); the public redeem is
+# unauthenticated because the token *is* the authority. All three answer 503
+# if the server was built without a ``ShareRepository`` (the retrieval-only CLI path).
+
+
+class ShareBody(BaseModel):
+    """shareChat's body. ``expiresAt`` is the only field the P0 backend consumes;
+    the scaffold fields ``scope``/``invitees``/``permission`` are accepted and
+    ignored until #155's wider ruling lands."""
+
+    model_config = ConfigDict(extra="ignore", strict=False)
+
+    expiresAt: datetime | None = Field(default=None)
+
+
+def _shares(request: Request) -> ShareRepository | None:
+    services: ChatServices | None = getattr(request.app.state, "chat", None)
+    return services.shares if services is not None else None
+
+
+def _share_url(request: Request, token: str) -> str:
+    """Reader-facing redemption URL. Uses the request's own origin so a proxy that
+    serves the chat SPA under a sub-path sees a URL that still works when pasted."""
+    base = str(request.base_url).rstrip("/")
+    return f"{base}/api/v1/s/{token}"
+
+
+@router.post("/api/v1/chats/{chat_id}:share", operation_id="shareChat")
+async def share_chat(chat_id: str, request: Request) -> Response:
+    """Mint one share-link for a chat the caller owns (I-10, ADR 0025).
+
+    Returns the plain token exactly once, inside a URL; the server keeps only its
+    sha256 hash. A non-owner's chat answers 404 — the same shape RLS gives to any
+    other unknown chat.
+    """
+    bound = await _bind(request)
+    if isinstance(bound, JSONResponse):
+        return bound
+    shares = _shares(request)
+    if shares is None:
+        return problem(503, "share_unavailable", "Share-link storage is not wired on this server")
+    wanted = _chat_id(chat_id)
+    if wanted is None:
+        return problem(404, "chat_not_found", "No such chat")
+    try:
+        raw = await request.body()
+        body = ShareBody.model_validate_json(raw) if raw else ShareBody()
+    except ValidationError as err:
+        return problem(422, "invalid_body", str(err))
+    who = bound.services.requester_for(bound.principal)
+    try:
+        token = await shares.create(who, wanted, expires_at=body.expiresAt)
+    except LookupError:
+        return problem(404, "chat_not_found", "No such chat")
+    return JSONResponse({"url": _share_url(request, token)})
+
+
+@router.delete("/api/v1/chats/{chat_id}:share", operation_id="revokeChatShares")
+async def revoke_chat_shares(chat_id: str, request: Request) -> Response:
+    """Revoke every live share-link on a chat the caller owns (idempotent)."""
+    bound = await _bind(request)
+    if isinstance(bound, JSONResponse):
+        return bound
+    shares = _shares(request)
+    if shares is None:
+        return problem(503, "share_unavailable", "Share-link storage is not wired on this server")
+    wanted = _chat_id(chat_id)
+    if wanted is None:
+        return Response(status_code=204)  # unknown id: same shape as "no live shares"
+    who = bound.services.requester_for(bound.principal)
+    await shares.revoke(who, wanted)
+    return Response(status_code=204)
+
+
+def _shared_message_json(message: StoredMessage) -> dict[str, Any]:
+    """Masked, admin-field-free view served to a share-token holder. No ``status``,
+    no ``refusal_reason``, no owner identifiers (ADR 0025)."""
+    return {
+        "id": str(message.ref.id),
+        "role": message.role,
+        "text": str(message.text) if message.text is not None else "",
+        "citations": [{"quote": c.quote} for c in message.citations],
+    }
+
+
+@router.get("/api/v1/s/{token}", operation_id="redeemSharedChat")
+async def redeem_shared_chat(token: str, request: Request) -> Response:
+    """Unauthenticated read of a chat via a share token (I-10, ADR 0025).
+
+    Unknown, revoked, and expired tokens all answer 404 so a scanner cannot tell a
+    live chat id from a dead one.
+    """
+    services: ChatServices | None = getattr(request.app.state, "chat", None)
+    if services is None or services.shares is None or services.messages is None:
+        return problem(503, "share_unavailable", "Share-link storage is not wired on this server")
+    view: ShareView | None = await services.shares.resolve(token)
+    if view is None:
+        return problem(404, "share_not_found", "No such share")
+    # The redeemer inherits the owner's retrieval scope for history read: Vault's RLS
+    # scopes the rows for the owner's org, and the admin-field-free projection ensures
+    # the reader sees only masked text and verified quotes (I-1, I-6).
+    owner = Requester(org_id=view.owner_org_id, user_id=view.created_by)
+    history = await services.messages.history(owner, view.chat_id)
+    return JSONResponse(
+        {
+            "createdAt": view.created_at.isoformat(),
+            "expiresAt": None,  # resolve() filters expired already
+            "messages": [_shared_message_json(m) for m in history],
+        }
+    )
 
 
 @router.delete("/api/v1/chats/{chat_id}", operation_id="deleteChat")

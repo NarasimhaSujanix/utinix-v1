@@ -43,24 +43,29 @@ def _first_name(parsers: WorkerParsers, media_type: str) -> str:
     return first.parser_name
 
 
+def _name(extractor: object) -> str:
+    assert isinstance(extractor, NamedExtractor)
+    return extractor.parser_name
+
+
 def test_flag_off_by_default() -> None:
     assert docling_enabled({}) is False
     assert docling_enabled({DOCLING_FLAG: "off"}) is False
     parsers = worker_parsers({})
-    assert parsers.registry.resolve(PDF) == ()
-    assert parsers.sandboxes == ()
+    assert [_name(e) for e in parsers.registry.resolve(PDF)] == ["pypdf", "pdfium"]
+    assert len(parsers.sandboxes) == 5  # every sandboxed slot but Docling
 
 
-def test_flag_on_puts_docling_first() -> None:
+def test_flag_on_puts_docling_first_except_for_docx() -> None:
     parsers = worker_parsers(ON)
     assert docling_enabled(ON) is True
-    for media_type in (
-        PDF,
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-    ):
+    docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    pptx = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+    for media_type in (PDF, pptx):
         assert _first_name(parsers, media_type) == "docling"
-    assert len(parsers.sandboxes) == 1
+    assert [_name(e) for e in parsers.registry.resolve(docx)] == ["docx", "docling"]
+    assert [_name(e) for e in parsers.registry.resolve(PDF)] == ["docling", "pypdf", "pdfium"]
+    assert len(parsers.sandboxes) == 6
 
 
 def test_flag_on_without_artifacts_refuses() -> None:

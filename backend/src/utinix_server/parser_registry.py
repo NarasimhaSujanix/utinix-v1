@@ -14,27 +14,15 @@ Owner: Bedrock (Lourdu Raju).
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Final
 
-from utinix.lens.api import (
-    DOCLING_MEDIA_TYPES,
-    ExtractorPort,
-    ExtractorRegistry,
-    TabularExtractor,
-    TextExtractor,
-)
+from utinix.lens.api import ROUTED_PARSERS, ExtractorPort, ExtractorRegistry
 from utinix_server.parser_sandbox import SandboxedExtractor, SandboxLimits
 
 DOCLING_FLAG: Final = "UTINIX_LENS_DOCLING"
 DOCLING_ARTIFACTS: Final = "UTINIX_DOCLING_ARTIFACTS"
-DOCLING_FACTORY: Final = "utinix.lens.api:docling_extractor"
-# (name, factory path, media types): sandboxed parsers tried after Docling. pypdf and DOCX
-# join here once #295 and #296 merge (Task 15).
-SANDBOXED_FALLBACKS: tuple[tuple[str, str, frozenset[str]], ...] = ()
-# Light parsers that run in the worker itself. JSON joins once #296 merges.
-IN_PROCESS: tuple[Callable[[], ExtractorPort], ...] = (TextExtractor, TabularExtractor)
 _LIMITS: Final = SandboxLimits()
 
 
@@ -64,25 +52,28 @@ class WorkerParsers:
 
 
 def worker_parsers(env: Mapping[str, str], *, limits: SandboxLimits = _LIMITS) -> WorkerParsers:
-    """Docling (sandboxed, if on), then the sandboxed fallbacks, then the in-process parsers."""
+    """The Lens parser table in its order, with Docling at its slot only when the flag is on."""
+    docling = docling_enabled(env)
+    artifacts = env.get(DOCLING_ARTIFACTS, "")
+    if docling and not artifacts:
+        raise ValueError(f"{DOCLING_FLAG}=on needs {DOCLING_ARTIFACTS}")
     sandboxes: list[SandboxedExtractor] = []
-    if docling_enabled(env):
-        artifacts = env.get(DOCLING_ARTIFACTS, "")
-        if not artifacts:
-            raise ValueError(f"{DOCLING_FLAG}=on needs {DOCLING_ARTIFACTS}")
-        sandboxes.append(
-            SandboxedExtractor(
-                DOCLING_FACTORY,
-                DOCLING_MEDIA_TYPES,
-                name="docling",
-                limits=limits,
-                factory_kwargs={"artifacts_path": artifacts},
-                environ=env,
-            )
+    ordered: list[ExtractorPort] = []
+    for slot in ROUTED_PARSERS:
+        if slot.name == "docling" and not docling:
+            continue
+        if not slot.sandboxed:
+            ordered.append(slot.build())
+            continue
+        kwargs = {"artifacts_path": artifacts} if slot.name == "docling" else None
+        sandbox = SandboxedExtractor(
+            slot.factory,
+            slot.media_types,
+            name=slot.name,
+            limits=limits,
+            factory_kwargs=kwargs,
+            environ=env,
         )
-    sandboxes.extend(
-        SandboxedExtractor(factory, media_types, name=name, limits=limits, environ=env)
-        for name, factory, media_types in SANDBOXED_FALLBACKS
-    )
-    in_process = tuple(make() for make in IN_PROCESS)
-    return WorkerParsers(ExtractorRegistry((*sandboxes, *in_process)), tuple(sandboxes), limits)
+        sandboxes.append(sandbox)
+        ordered.append(sandbox)
+    return WorkerParsers(ExtractorRegistry(ordered), tuple(sandboxes), limits)

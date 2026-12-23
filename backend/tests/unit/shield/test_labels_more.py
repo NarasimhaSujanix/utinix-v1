@@ -90,3 +90,12 @@ def test_identifiers_glued_to_letters_are_masked(raw: str, secret: str) -> None:
     out, count = scrub(raw)
     assert count >= 1, out
     assert secret not in out, out
+
+
+@pytest.mark.parametrize(
+    "raw", ["Aadhaar 1234 5678 9012", "UID: 0123-4567-8901", "VID 1234 5678 9012 3456"]
+)
+def test_labelled_aadhaar_starting_0_or_1_is_masked(raw: str) -> None:
+    masked, hits = scrub(raw)
+    assert hits == 1, masked
+    assert no_long_digits(masked), masked

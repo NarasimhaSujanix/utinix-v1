@@ -207,3 +207,26 @@ async def test_fake_publish_with_lost_claim_keeps_no_version() -> None:
     assert store.chunks == []
     assert repo.current_version(DOC) is None
     assert queue.jobs[job].status == "running"
+
+
+async def test_boxes_are_recorded_by_the_fake_and_default_to_empty() -> None:
+    store = FakeRetrieval()
+    repo = FakeChunkRepository(store, documents={DOC: ORG})
+    boxed = NewChunk(
+        content="boxed",
+        embedding=(1.0, 0.0),
+        audience=frozenset({"HR-CO"}),
+        bboxes=((1, 0.1, 0.2, 0.9, 0.3),),
+    )
+    await repo.publish_version(ORG, DOC, [boxed, chunk("plain")], JAN)
+    by_content = {c.content: c.bboxes for c in store.chunks}
+    assert by_content == {"boxed": ((1, 0.1, 0.2, 0.9, 0.3),), "plain": ()}
+
+
+@pytest.mark.parametrize(
+    "box", [(0, 0.1, 0.1, 0.2, 0.2), (1, 0.1, 0.1, 1.2, 0.2), (1, 0.5, 0.1, 0.2, 0.2)]
+)
+def test_bad_boxes_are_rejected(box: tuple[float, float, float, float, float]) -> None:
+    bad = NewChunk(content="x", embedding=(1.0,), audience=frozenset({"A"}), bboxes=(box,))
+    with pytest.raises(ValueError, match="box"):
+        validate_new_chunks([bad], JAN)

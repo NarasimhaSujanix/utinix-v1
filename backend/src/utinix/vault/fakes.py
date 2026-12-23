@@ -98,6 +98,7 @@ class FakeChunk:
     page_start: int | None = None
     page_end: int | None = None
     breadcrumb: tuple[str, ...] = ()
+    bboxes: tuple[tuple[float, float, float, float, float], ...] = ()
 
     def visible(self, scope: RetrievalScope, as_of: datetime) -> bool:
         in_force = self.valid_from <= as_of and (self.valid_to is None or as_of < self.valid_to)
@@ -234,6 +235,7 @@ class FakeChunkRepository:
                 page_start=c.page_start,
                 page_end=c.page_end,
                 breadcrumb=c.breadcrumb,
+                bboxes=c.bboxes,
                 valid_to=effective_to,
             )
             for c in chunks

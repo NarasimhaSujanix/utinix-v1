@@ -42,15 +42,15 @@ const BlockRenderer = ({ block, ctx, index }: Props): JSX.Element => {
     case "paragraph":
       return <ParagraphBlock block={block} ctx={ctx} />;
     case "list":
-      return <ListBlock block={block} />;
+      return <ListBlock block={block} ctx={ctx} />;
     case "heading":
       return <HeadingBlock block={block} />;
     case "table":
-      return <TableBlock block={block} />;
+      return <TableBlock block={block} ctx={ctx} />;
     case "code":
       return <CodeBlock block={block} />;
     case "callout":
-      return <CalloutBlock block={block} />;
+      return <CalloutBlock block={block} ctx={ctx} />;
     case "draft":
       return <DraftBlock block={block} />;
     case "art":
@@ -66,7 +66,7 @@ const BlockRenderer = ({ block, ctx, index }: Props): JSX.Element => {
     case "file":
       return <FileBlock block={block} />;
     case "check":
-      return <CheckBlock block={block} />;
+      return <CheckBlock block={block} ctx={ctx} />;
     case "quote":
       return <QuoteBlock block={block} />;
     case "compare":
@@ -76,7 +76,7 @@ const BlockRenderer = ({ block, ctx, index }: Props): JSX.Element => {
     case "ask":
       return <AskBlock block={block} />;
     case "kv":
-      return <KvBlock block={block} />;
+      return <KvBlock block={block} ctx={ctx} />;
     case "trans":
       return <TransBlock block={block} />;
     case "email":
@@ -90,7 +90,7 @@ const BlockRenderer = ({ block, ctx, index }: Props): JSX.Element => {
     case "run":
       return <RunBlock block={block} />;
     case "notice":
-      return <NoticeBlock block={block} />;
+      return <NoticeBlock block={block} ctx={ctx} />;
     case "photo":
       return <PhotoBlock block={block} />;
     case "flow":

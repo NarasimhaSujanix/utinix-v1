@@ -1,7 +1,8 @@
 import { Checkbox, FormControlLabel, Stack } from "@mui/material";
-import type { CheckBlockData } from "./types";
+import Inline from "./Inline";
+import type { BlockCtx, CheckBlockData } from "./types";
 
-const CheckBlock = ({ block }: { block: CheckBlockData }): JSX.Element => (
+const CheckBlock = ({ block, ctx }: { block: CheckBlockData; ctx?: BlockCtx }): JSX.Element => (
   <Stack spacing={0.5}>
     {block.items.map((it, i) => (
       <FormControlLabel
@@ -15,7 +16,7 @@ const CheckBlock = ({ block }: { block: CheckBlockData }): JSX.Element => (
               fontSize: 14,
             }}
           >
-            {it.label}
+            <Inline text={it.label} ctx={ctx} />
           </span>
         }
       />

@@ -1,14 +1,14 @@
 import { Icon } from "@iconify/react";
-import { Box, Button, Chip, IconButton, Stack, Tooltip, Typography } from "@mui/material";
+import { Box, Button, IconButton, Stack, Tooltip, Typography } from "@mui/material";
 import { useState } from "react";
 import BlockRenderer from "components/blocks/BlockRenderer";
 import { PLAIN_REF, renderWithCites } from "components/blocks/renderWithCites";
 import type { Message } from "components/blocks/types";
-import AvatarBubble from "components/common/AvatarBubble";
 import { useChat } from "providers/ChatProvider";
 import FollowupsRow from "./FollowupsRow";
 import MessageSteps from "./MessageSteps";
 import { refusalCopy } from "./refusalCopy";
+import UtinixMark from "./UtinixMark";
 import ResearchCard from "./ResearchCard";
 import SourcesRow from "./SourcesRow";
 
@@ -28,6 +28,29 @@ const plainText = (m: Message): string => {
   });
   return parts.join("\n\n");
 };
+
+const TYPE_TONE: Record<string, [string, string]> = {
+  PDF: ["var(--color-primary-l)", "var(--color-primary-t)"],
+  XLS: ["var(--color-ok-l)", "var(--color-ok-t)"],
+  CSV: ["var(--color-ok-l)", "var(--color-ok-t)"],
+  DOC: ["var(--color-secondary-l)", "var(--color-secondary-t)"],
+  SP: ["var(--color-secondary-l)", "var(--color-secondary-t)"],
+  SQL: ["var(--color-warn-l)", "var(--color-warn-t)"],
+};
+
+const FileTypeBox = ({ type, size }: { type: string; size: number }): JSX.Element => {
+  const tone = TYPE_TONE[type] ?? ["var(--color-bg3)", "var(--color-text2)"];
+  return (
+    <Box
+      sx={{ width: size, height: size, borderRadius: "10px", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 11.5, fontWeight: 700, flex: "none", bgcolor: tone[0], color: tone[1] }}
+    >
+      {type}
+    </Box>
+  );
+};
+
+const formatSize = (bytes: number): string =>
+  bytes >= 1_048_576 ? `${(bytes / 1_048_576).toFixed(1)} MB` : `${String(Math.max(1, Math.round(bytes / 1024)))} KB`;
 
 const copy = (text: string): void => {
   void navigator.clipboard.writeText(text).catch(() => {
@@ -50,14 +73,22 @@ const MessageItem = ({ message, citationsById, isLast = false }: Props): JSX.Ele
 
   if (message.role === "user") {
     return (
-      <Stack spacing={0.75} sx={{ alignItems: "flex-end", alignSelf: "flex-end", maxWidth: "82%", width: editing !== null ? "82%" : undefined }}>
+      <Stack spacing="8px" sx={{ alignItems: "flex-end", alignSelf: "flex-end", maxWidth: "82%", width: editing !== null ? "82%" : undefined, "&:hover .umact, & .umact:focus-within": { opacity: 1 } }}>
         {(message.files ?? []).map((f) => (
-          <Chip
+          <Box
             key={f.fileId}
-            size="small"
-            icon={<Icon icon="material-symbols:attach-file-rounded" width={14} />}
-            label={f.name}
-          />
+            sx={{ display: "flex", alignItems: "center", gap: "8px", p: "6px 8px 6px 6px", borderRadius: "10px", border: "1px solid var(--color-line)", bgcolor: "var(--color-bg)", fontSize: 13, maxWidth: 260 }}
+          >
+            <FileTypeBox type={f.kind} size={30} />
+            <Box sx={{ minWidth: 0 }}>
+              <Box component="span" sx={{ display: "block", fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                {f.name}
+              </Box>
+              <Box component="span" sx={{ fontSize: 12, color: "var(--color-text2)" }}>
+                {formatSize(f.size)}
+              </Box>
+            </Box>
+          </Box>
         ))}
         {editing !== null ? (
           <Stack spacing={1} sx={{ width: "100%" }}>
@@ -117,7 +148,7 @@ const MessageItem = ({ message, citationsById, isLast = false }: Props): JSX.Ele
             >
               {message.text}
             </Box>
-            <Stack direction="row" spacing={0.25}>
+            <Stack direction="row" spacing={0.25} className="umact" sx={{ opacity: 0, transition: "opacity .12s" }}>
               <Tooltip title="Edit message">
                 <span>
                   <IconButton
@@ -151,20 +182,33 @@ const MessageItem = ({ message, citationsById, isLast = false }: Props): JSX.Ele
   }
 
   const streaming = message.streaming === true;
-  // This answer's own citations: sources keyed "<message id>#<ref>" (live and reopened alike).
+  // This answer's own citations: sources keyed "<message id>#<ref>" for live/reopened chats,
+  // plus message.citations for the reference seed data.
   const prefix = `${message.id}#`;
   const ownRefs: Record<number, string> = {};
   for (const id of Object.keys(sources)) {
     const n = Number(id.slice(prefix.length));
     if (id.startsWith(prefix) && Number.isInteger(n)) ownRefs[n] = id;
   }
-  const hasOwnRefs = Object.keys(ownRefs).length > 0;
-  const ctx = { messageId: message.id, citationsById: { ...citationsById, ...ownRefs } };
+  const hasOwnRefs = Object.keys(ownRefs).length > 0 || Object.keys(message.citations ?? {}).length > 0;
+  const ctx = {
+    messageId: message.id,
+    citationsById: { ...citationsById, ...ownRefs, ...(message.citations ?? {}) },
+  };
   const followupBlocks = (message.blocks ?? []).some((b) => b.type === "followups");
   return (
-    <Stack direction="row" spacing={2} sx={{ alignItems: "flex-start" }}>
-      <AvatarBubble name="Utinix" size={30} bg="var(--color-primary)" fg="var(--color-on-primary)" />
-      <Stack sx={{ flex: 1, minWidth: 0 }} spacing={1.5}>
+    <Stack direction="row" spacing="14px" sx={{ alignItems: "flex-start" }}>
+      <UtinixMark size={30} />
+      <Stack sx={{ flex: 1, minWidth: 0 }} spacing="14px">
+        {message.styleName ? (
+          <Box
+            component="span"
+            sx={{ alignSelf: "flex-start", display: "inline-flex", alignItems: "center", gap: "4px", fontSize: 12, fontWeight: 500, px: "9px", py: "2px", borderRadius: "99px", bgcolor: "var(--color-secondary-l)", color: "var(--color-secondary-t)" }}
+          >
+            <Icon icon="material-symbols:text-fields-rounded" width={12} />
+            {message.styleName}
+          </Box>
+        ) : null}
         {message.research_ ? <ResearchCard message={message} /> : null}
         <MessageSteps message={message} />
         {message.text ? (
@@ -216,9 +260,6 @@ const MessageItem = ({ message, citationsById, isLast = false }: Props): JSX.Ele
               );
             })()
           : null}
-        {!streaming && isLast && !followupBlocks && (message.followups ?? []).length > 0 ? (
-          <FollowupsRow items={message.followups ?? []} />
-        ) : null}
         {!streaming ? (
           <Stack direction="row" spacing={0.25} sx={{ color: "var(--color-text2)", alignItems: "center" }}>
             <Tooltip title={copied ? "Copied" : "Copy response"}>
@@ -279,11 +320,14 @@ const MessageItem = ({ message, citationsById, isLast = false }: Props): JSX.Ele
               </IconButton>
             </Tooltip>
             {message.modelId ? (
-              <Typography variant="caption" color="text.secondary" sx={{ ml: 1, textTransform: "capitalize" }}>
+              <Typography variant="caption" sx={{ ml: 1, textTransform: "capitalize", fontSize: 12, color: "var(--color-text3)" }}>
                 {message.modelId}
               </Typography>
             ) : null}
           </Stack>
+        ) : null}
+        {!streaming && isLast && !followupBlocks && (message.followups ?? []).length > 0 ? (
+          <FollowupsRow items={message.followups ?? []} />
         ) : null}
       </Stack>
     </Stack>

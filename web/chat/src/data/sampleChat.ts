@@ -1,6 +1,7 @@
 import type { Block, Message } from "components/blocks/types";
 import { showcaseBlocks } from "data/blocks-showcase";
 import { chatStore } from "data/chats";
+import { refConversations } from "data/refConversations";
 
 export interface ChatPayload {
   id: string;
@@ -139,9 +140,29 @@ const previewFor = (id: string): string => {
 /** Chats created at runtime through POST /chats (kept for the lifetime of the mock worker). */
 export const createdChats = new Map<string, { title: string }>();
 
+/** Reference conversations: stamp message times so they read as recent. */
+const refPayload = (id: string, messages: Message[]): ChatPayload => {
+  const base = Date.now() - messages.length * 90_000;
+  const stamped = messages.map((m, i) => ({ ...m, createdAt: new Date(base + i * 60_000).toISOString() }));
+  const citations: Record<number, string> = {};
+  stamped.forEach((m) => {
+    Object.assign(citations, m.citations);
+  });
+  return {
+    id,
+    title: titleFor(id) ?? `Chat ${id}`,
+    when: "today",
+    updatedAt: new Date().toISOString(),
+    messages: stamped,
+    citations,
+  };
+};
+
 export const getChatPayload = (id: string): ChatPayload => {
   const factory = sampleBy[id];
   if (factory) return factory();
+  const ref = refConversations[id];
+  if (ref) return refPayload(id, ref);
   const title = createdChats.get(id)?.title ?? titleFor(id) ?? `Chat ${id}`;
   const isNew = createdChats.has(id);
   const messages: Message[] = isNew

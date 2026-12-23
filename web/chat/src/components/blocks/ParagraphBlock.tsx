@@ -1,5 +1,5 @@
 import { Typography } from "@mui/material";
-import { renderWithCites } from "./renderWithCites";
+import Inline from "./Inline";
 import type { BlockCtx, ParagraphBlockData } from "./types";
 
 interface Props {
@@ -8,8 +8,8 @@ interface Props {
 }
 
 const ParagraphBlock = ({ block, ctx }: Props): JSX.Element => (
-  <Typography component="p" sx={{ m: 0, lineHeight: 1.65, color: "var(--color-text)" }}>
-    {renderWithCites(block.text, ctx)}
+  <Typography component="p" sx={{ m: 0, lineHeight: 1.65, color: "var(--color-text)", whiteSpace: "pre-line" }}>
+    <Inline text={block.text} ctx={ctx} />
   </Typography>
 );
 

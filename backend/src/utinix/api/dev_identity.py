@@ -26,10 +26,22 @@ def dev_principal_from_env(env: Mapping[str, str]) -> Principal | None:
     """The configured dev principal, or ``None`` when dev identity is off.
 
     Raises ``ValueError`` when it is on but incomplete, so a half-set environment fails at
-    startup instead of answering as nobody.
+    startup instead of answering as nobody, and ``RuntimeError`` when ``UTINIX_ENV`` names a
+    deployed profile: there every request would act as one configured user, with no CSRF
+    check (#84).
     """
     if env.get("UTINIX_DEV_IDENTITY") != "1":
         return None
+    # wiring imports this module; importing it at call time avoids the cycle.
+    from utinix.api.wiring import DEPLOYED_PROFILES, ENV_VAR  # noqa: PLC0415
+
+    profile = env.get(ENV_VAR, "").strip().lower()
+    if profile in DEPLOYED_PROFILES:
+        raise RuntimeError(
+            f"UTINIX_DEV_IDENTITY=1 with {ENV_VAR}={profile!r}: dev identity makes every request "
+            "one fixed user and must never run in a deployment. Configure Keycloak "
+            "(UTINIX_OIDC_ISSUER) instead."
+        )
     user = env.get("UTINIX_DEV_USER", "").strip()
     org = env.get("UTINIX_DEV_ORG_ID", "").strip()
     groups = frozenset(g.strip() for g in env.get("UTINIX_DEV_GROUPS", "").split(",") if g.strip())

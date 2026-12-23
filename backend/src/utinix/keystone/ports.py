@@ -12,6 +12,7 @@ Owner: Keystone (Rajesh).
 
 from __future__ import annotations
 
+import ipaddress
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -102,6 +103,10 @@ class KeystoneConfig:
         return uri in (self.redirect_uri, *self.redirect_uris)
 
     def __post_init__(self) -> None:
+        if not _trusted_issuer(self.issuer):
+            # The ID token's signature is not checked (ADR 0011 decision 2): only a channel the
+            # API can trust may carry it. Plain http is allowed on loopback only (#81).
+            raise ValueError("the issuer must be https, or http on loopback only")
         if len(self.state_key) < 32:
             raise ValueError("state_key must be at least 32 random bytes")
         if WORKSPACE not in self.apps:
@@ -142,3 +147,17 @@ class OidcClient(Protocol):
         ...
 
     async def end_session_endpoint(self) -> str | None: ...
+
+
+def _trusted_issuer(issuer: str) -> bool:
+    parts = urlsplit(issuer)
+    if parts.scheme == "https":
+        return bool(parts.hostname)
+    if parts.scheme != "http" or not parts.hostname:
+        return False
+    if parts.hostname == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(parts.hostname).is_loopback
+    except ValueError:
+        return False

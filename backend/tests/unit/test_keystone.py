@@ -30,7 +30,7 @@ from utinix.vault.fakes import FakeSessionStore
 from utinix_server.main import keystone_config_from_env
 
 ORG = uuid.UUID("0b3db4f6-2afe-503f-bb1f-37e7ecd948d9")
-ISSUER = "http://idp.test/realms/utinix"
+ISSUER = "https://idp.test/realms/utinix"
 CLIENT = "utinix-api"
 CONFIG = KeystoneConfig(
     issuer=ISSUER,

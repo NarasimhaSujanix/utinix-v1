@@ -191,6 +191,15 @@ async def start_sign_in(
         start = await keystone.begin_sign_in(
             return_to, host=_origin_host(request), app=app, level=wanted
         )
+    except ConnectionError:
+        # The provider is down or answers nonsense: the contract's 503, not a 500 (#82).
+        _log.warning("auth.sign_in.provider_unreachable")
+        return problem_response(
+            status_code=503,
+            title="Sign-in is unavailable",
+            code="sign_in_unavailable",
+            detail="The identity provider cannot be reached. Try again shortly.",
+        )
     except (ValueError, SignInError):
         return problem_response(
             status_code=400,
@@ -243,6 +252,8 @@ async def complete_sign_in(
         new = await keystone.complete_sign_in(
             code=code, state=state, login_cookie=request.cookies.get(LOGIN_COOKIE)
         )
+        # Signing in again replaces this browser's earlier session instead of leaving it open.
+        await keystone.end_session(request.cookies.get(SESSION_COOKIE))
     except SignInError as failure:
         _log.warning("auth.sign_in.refused", extra={"error.type": failure.code})
         await _audit(request, "auth.sign_in.refused", "denied", None, {"code": failure.code})
@@ -293,10 +304,19 @@ async def sign_out(request: Request) -> Response:
     keystone = _keystone(request)
     if keystone is None:
         return _not_configured()
-    who = await authenticate(request)
-    if isinstance(who, JSONResponse):
-        return who
-    logout_url = await keystone.sign_out(request.cookies.get(SESSION_COOKIE, ""))
+    token = request.cookies.get(SESSION_COOKIE)
+    who: Principal | None = None  # who signs out; None when the session had already ended
+    if await keystone.session(token) is not None:
+        # A live session must prove the request is the page's own (CSRF), so another site
+        # cannot sign the user out.
+        verified = await authenticate(request)
+        if isinstance(verified, JSONResponse):
+            return verified
+        who = verified
+    if who is None:
+        # Expired or unknown: nothing to protect, so just clear the cookies (#82).
+        _log.info("auth.sign_out.no_session")
+    logout_url = await keystone.sign_out(token, host=_origin_host(request))
     _log.info("auth.sign_out")
     await _audit(request, "auth.sign_out", "success", who, {"app": who.app if who else None})
     response = JSONResponse({"logout_url": logout_url} if logout_url else {})

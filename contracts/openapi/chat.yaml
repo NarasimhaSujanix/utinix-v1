@@ -78,7 +78,7 @@ paths:
       responses:
         "302": { description: To the identity provider; sets the short-lived login-state cookie }
         "400": { description: "Unknown app or level (code sign_in_option_unknown)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
-        "503": { description: Sign-in is not configured, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "503": { description: "Sign-in is not configured, or the identity provider cannot be reached (code sign_in_unavailable)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /auth/callback:
     get:
       tags: [auth]
@@ -103,7 +103,13 @@ paths:
       tags: [auth]
       operationId: signOut
       summary: End the session
-      security: [{ session: [], csrf: [] }]
+      description: |
+        Always clears the session and CSRF cookies. A live session must send X-CSRF-Token, so
+        another site cannot sign the user out; an expired or unknown session needs nothing.
+        logout_url, when present, is the identity provider's sign-out page with client_id and
+        post_logout_redirect_uri (the root of this origin); follow it to end the provider's
+        session too. It is absent when the provider cannot be reached.
+      security: [{ session: [], csrf: [] }, {}]
       responses:
         "200":
           description: Signed out; the cookies are cleared
@@ -113,8 +119,7 @@ paths:
                 type: object
                 properties:
                   logout_url: { type: string, description: The identity provider's sign-out page, if any }
-        "401": { description: No valid session, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
-        "403": { description: Missing or wrong X-CSRF-Token, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "403": { description: Missing or wrong X-CSRF-Token on a live session, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
 
   # ----- me --------------------------------------------------------------
   /api/v1/me:

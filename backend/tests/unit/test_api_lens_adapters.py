@@ -494,7 +494,7 @@ SAMPLES_93 = [
     "51-0000012345",
 ]
 
-_SHIELD_MISSES = {"1234  5678  9012", "1234.5678.9012", "Aadhaar123456789012"}
+_SHIELD_MISSES = {"1234  5678  9012", "1234.5678.9012"}
 _SHIELD_MISS = pytest.mark.xfail(
     strict=True, reason="Shield misses this format; reported to Shield owner"
 )

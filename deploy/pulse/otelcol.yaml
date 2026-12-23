@@ -68,6 +68,9 @@ processors:
       - utinix.lane
       - utinix.parser
       - utinix.pages
+      - utinix.sandbox
+      - utinix.quality.finding
+      - utinix.injection.flag
     blocked_values:
       - '\b\d{4}\s?\d{4}\s?\d{4}\b'            # Aadhaar-shaped
       - '\b[6-9]\d{9}\b'                       # Indian mobile

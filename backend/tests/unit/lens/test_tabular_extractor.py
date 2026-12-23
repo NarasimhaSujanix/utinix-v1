@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import pytest
 
-from utinix.lens.internal.extractors.tabular import DEFAULT_MAX_BYTES, TabularExtractor
+from utinix.lens.internal.extractors.tabular import (
+    DEFAULT_MAX_BYTES,
+    TabularExtractor,
+    sniff_delimiter,
+)
 from utinix.lens.internal.failures import FailureReason, IngestionError
 from utinix.lens.internal.model import BlockKind, DocumentMeta
 
@@ -115,3 +119,77 @@ def test_each_row_carries_the_breadcrumb_of_the_document_title() -> None:
 
 def test_the_extractor_claims_both_tabular_types() -> None:
     assert TabularExtractor().media_types == frozenset({"text/csv", "text/tab-separated-values"})
+
+
+def test_csv_bom_semicolon_quoted_newline() -> None:
+    data = '\ufeffName;Note;Place\r\n"Ravi";"line one\nline two";Hyderabad\r\n'
+    doc = TabularExtractor().parse(data.encode(), _meta())
+    assert [b.text for b in doc.blocks] == [
+        "Name: Ravi | Note: line one\nline two | Place: Hyderabad"
+    ]
+    assert "\ufeff" not in doc.blocks[0].text
+
+
+def test_csv_sniffs_delimiters() -> None:
+    assert sniff_delimiter("a;b;c\n1;2;3\n") == ";"
+    assert sniff_delimiter('a,b\n"x;y",2\n') == ","
+    assert sniff_delimiter("a|b|c\n1|2|3") == "|"
+    assert sniff_delimiter("") == ","
+
+
+def test_a_sep_line_names_the_delimiter_and_is_not_a_row() -> None:
+    doc = TabularExtractor().parse(b"sep=;\na;b\n1;2\n", _meta())
+    assert [b.text for b in doc.blocks] == ["a: 1 | b: 2"]
+
+
+def test_csv_oversized_field() -> None:
+    payload = b'a,b\n"' + b"x" * 200_000 + b'",1\n'
+    with pytest.raises(IngestionError) as caught:
+        TabularExtractor().parse(payload, _meta())
+    assert caught.value.reason is FailureReason.TOO_LARGE
+    assert caught.value.detail_code == "csv_field_too_large"
+
+
+def test_tsv() -> None:
+    doc = TabularExtractor().parse(
+        b"Zone\tLoad\nNorth\t42 MW\n", _meta("text/tab-separated-values")
+    )
+    assert [b.text for b in doc.blocks] == ["Zone: North | Load: 42 MW"]
+
+
+def test_a_tsv_is_never_sniffed_to_another_delimiter() -> None:
+    doc = TabularExtractor().parse(b"a;b\tc\n1;2\t3\n", _meta("text/tab-separated-values"))
+    assert doc.blocks[0].text == "a;b: 1;2 | c: 3"
+
+
+def test_csv_rendered_output_is_capped_relative_to_the_input() -> None:
+    header = ",".join(f"{'Column heading ' * 20}{i}" for i in range(60))
+    body = "\n".join(",".join("1" for _ in range(60)) for _ in range(800))
+    with pytest.raises(IngestionError) as caught:
+        TabularExtractor().parse(f"{header}\n{body}".encode(), _meta())
+    assert caught.value.reason is FailureReason.TOO_LARGE
+    assert caught.value.detail_code == "table_output_too_large"
+
+
+def test_a_label_column_with_no_header_row_renders_label_value() -> None:
+    data = b"Consumer No:,12345678\nName,Ramesh\nBill Date,01-04-2024\n"
+    doc = TabularExtractor().parse(data, _meta())
+    assert [b.text for b in doc.blocks] == [
+        "Consumer No: 12345678",
+        "Name: Ramesh",
+        "Bill Date: 01-04-2024",
+    ]
+    assert all(b.kind is BlockKind.TABLE for b in doc.blocks)
+
+
+def test_an_ordinary_header_sheet_is_not_mistaken_for_key_value() -> None:
+    doc = TabularExtractor().parse(b"Category,Rate\nLT-1,4.50\nLT-2,6.00\n", _meta())
+    assert [b.text for b in doc.blocks] == [
+        "Category: LT-1 | Rate: 4.50",
+        "Category: LT-2 | Rate: 6.00",
+    ]
+
+
+def test_repeated_headers_are_disambiguated() -> None:
+    doc = TabularExtractor().parse(b"Rate,Rate\n1,2\n", _meta())
+    assert doc.blocks[0].text == "Rate: 1 | Rate (2): 2"

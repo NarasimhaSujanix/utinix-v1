@@ -24,6 +24,7 @@ from utinix.lens.ports import (
     Embedding,
     IngestionJob,
     JobState,
+    MaskBlock,
     StoredChunk,
 )
 
@@ -41,6 +42,38 @@ _IDENTIFIER_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"(?<!\d)(?:\+91[ \-]?|0)?[6-9]\d{4}[ \-]?\d{5}(?!\d)"),
 )
 REDACTION = "[REDACTED]"
+_SEGMENT_TOKEN = re.compile(r"[\w/#.\-]+")
+_YEAR = re.compile(r"(?:19|20)\d{2}(?:-\d{2,4})?")
+
+
+def _identifier_spans(text: str) -> list[tuple[int, int]]:
+    """Non-overlapping identifier spans, left to right (earlier patterns win a tie)."""
+    found = sorted(
+        (match.start(), -match.end())
+        for pattern in _IDENTIFIER_PATTERNS
+        for match in pattern.finditer(text)
+    )
+    spans: list[tuple[int, int]] = []
+    for start, negative_end in found:
+        if not spans or start >= spans[-1][1]:
+            spans.append((start, -negative_end))
+    return spans
+
+
+def _x_out(text: str) -> str:
+    return "".join("X" if ch.isalnum() else ch for ch in text)
+
+
+def _mask_segment(segment: str) -> str:
+    """A breadcrumb segment: replaced whole when it is itself an identifier-shaped token."""
+    text = segment.strip()
+    digits = sum(ch.isdigit() for ch in text)
+    shaped = _SEGMENT_TOKEN.fullmatch(text) and not _YEAR.fullmatch(text)
+    if shaped and (digits >= 6 or (digits >= 4 and any(ch.isalpha() for ch in text))):
+        return REDACTION
+    for pattern in _IDENTIFIER_PATTERNS:
+        segment = pattern.sub(REDACTION, segment)
+    return segment
 
 
 class FakeObjectStore:
@@ -69,6 +102,48 @@ class FakeMask:
             masked, hits = pattern.subn(REDACTION, masked)
             redactions += hits
         return masked, redactions
+
+    async def mask_blocks(self, blocks: Sequence[MaskBlock]) -> tuple[tuple[MaskBlock, ...], int]:
+        """Mask the blocks as one text, keeping each block, its order and its breadcrumb depth.
+
+        Like Shield: an identifier inside one block gets the redaction token; one split over
+        blocks is replaced piece by piece with ``X`` so no original digit survives anywhere.
+        """
+        texts = [block.text for block in blocks]
+        spans = _identifier_spans(" ".join(texts))
+        masked_texts: list[str] = []
+        first, start = 0, 0
+        for text in texts:
+            end = start + len(text)
+            while first < len(spans) and spans[first][1] <= start:
+                first += 1
+            parts: list[str] = []
+            cursor = start
+            i = first
+            while i < len(spans) and spans[i][0] < end:
+                lo, hi = max(spans[i][0], start), min(spans[i][1], end)
+                whole = spans[i][0] >= start and spans[i][1] <= end
+                parts.append(text[cursor - start : lo - start])
+                piece = text[lo - start : hi - start]
+                parts.append(REDACTION if whole else _x_out(piece))
+                cursor = hi
+                i += 1
+            parts.append(text[cursor - start :])
+            masked_texts.append("".join(parts))
+            start = end + 1
+        # Shield's rule: a breadcrumb segment equal to a block's text that masking changed takes
+        # that block's masked text, so a heading split across blocks is masked in its crumbs too.
+        segments: dict[str, str] = {
+            text: masked for text, masked in zip(texts, masked_texts, strict=True) if masked != text
+        }
+        masked = tuple(
+            MaskBlock(
+                text,
+                tuple(segments.setdefault(part, _mask_segment(part)) for part in block.path),
+            )
+            for block, text in zip(blocks, masked_texts, strict=True)
+        )
+        return masked, len(spans)
 
 
 class FakeEmbedder:

@@ -131,16 +131,11 @@ class MaskedDocument:
 
     Only this type may be chunked and stored. Build it with `as_masked()`; direct
     construction from outside this module raises.
-
-    `structure_degraded` records that an identifier straddled a block boundary, so the
-    document was flattened to keep the masking safe at the cost of its breadcrumbs. Callers
-    that care about citation quality can surface it.
     """
 
     meta: DocumentMeta
     blocks: tuple[Block, ...] = field(default_factory=tuple)
     redaction_count: int = 0
-    structure_degraded: bool = False
     provenance: object = None
 
     def __post_init__(self) -> None:
@@ -161,14 +156,12 @@ def as_masked(
     meta: DocumentMeta,
     blocks: tuple[Block, ...],
     redaction_count: int,
-    structure_degraded: bool = False,
 ) -> MaskedDocument:
     """The only sanctioned way to build a `MaskedDocument`. Call it from the masking stage."""
     return MaskedDocument(
         meta=meta,
         blocks=blocks,
         redaction_count=redaction_count,
-        structure_degraded=structure_degraded,
         provenance=_MASK_PROVENANCE,
     )
 

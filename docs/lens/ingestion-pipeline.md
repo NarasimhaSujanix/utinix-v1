@@ -115,12 +115,11 @@ The ordering has a second payoff: because the document is masked first, chunk sp
 **Masking spans block boundaries, not just chunk boundaries.** Masking each block in isolation
 only moves the leak: `<p>`, `<br>`, `<td>` and `<li>` are all block tags, so a page rendering as
 `Aadhaar 1234 5678 9012` arrives as three separate blocks and a per-block masker never sees the
-number. `_mask_document` therefore also hands the masker a flattened view in which adjacent
-blocks are contiguous, compares that against the structure-preserving pass, and — when the
-flattened pass redacts more — keeps the safe text and returns a single-block `MaskedDocument`
-with `structure_degraded=True`. Losing breadcrumbs on the rare document that splits an identifier
-is the right trade against indexing that identifier in the clear. `test_an_identifier_split_across_two_blocks_is_masked`
-and `test_an_identifier_split_by_a_blank_line_is_masked` pin this.
+number. `_mask_document` therefore hands every block to `MaskPort.mask_blocks` at once. Shield
+reads them as one text and redacts the part of each match a block holds, so the number is found
+and every block keeps its kind, level, page and breadcrumb depth. There is no flattened
+fallback and no loss of structure. `tests/unit/lens/test_mask_stage.py` (over `FakeMask`) and
+`tests/unit/test_api_lens_mask_blocks.py` (over the real Shield) pin this.
 
 Breadcrumbs and the title are masked too, not only block text: both are built from document
 content and both are persisted beside the chunk, and the breadcrumb is rendered with every
@@ -163,13 +162,12 @@ class MaskedDocument:
     meta: DocumentMeta
     blocks: tuple[Block, ...] = field(default_factory=tuple)
     redaction_count: int = 0
-    structure_degraded: bool = False
     provenance: object = None  # must be the module-private token; see as_masked()
 
     def text(self) -> str: ...
 
 
-def as_masked(*, meta, blocks, redaction_count, structure_degraded=False) -> MaskedDocument: ...
+def as_masked(*, meta, blocks, redaction_count) -> MaskedDocument: ...
 ```
 
 They carry nearly the same fields. They are two types anyway because **the type checker is the
@@ -182,9 +180,6 @@ re-exported publicly — fails at construction rather than slipping through revi
 yourself wanting to build a `MaskedDocument` directly to skip a masking round-trip, that is the
 hole both mechanisms exist to close — call `as_masked` from the masking stage, nowhere else.
 `test_a_masked_document_cannot_be_built_without_going_through_as_masked` pins the guard.
-
-`structure_degraded` records that an identifier straddled a block boundary, so the document was
-flattened to one block to keep masking safe (§2.1) at the cost of its breadcrumbs.
 
 Note the asymmetry: `is_empty()` is only on `ParsedDocument`, because emptiness is an extraction
 outcome, checked once at stage 6.

@@ -44,12 +44,21 @@ MASKED = [
     ("consumer account no 123456789", K.CONSUMER_NUMBER, "XXXXX6789"),
     ("উপভোক্তা নং ১২৩৪৫৬৭৮৯", K.CONSUMER_NUMBER, "XXXXX6789"),
     ("customer id 12345678901", K.CONSUMER_NUMBER, "XXXXXXX8901"),
+    ("நுகர்வோர் 1234567890", K.CONSUMER_NUMBER, "XXXXXX7890"),
+    ("வாடிக்கையாளர் எண் 123456789", K.CONSUMER_NUMBER, "XXXXX6789"),
+    ("వినియోగదారులు 1234567890", K.CONSUMER_NUMBER, "XXXXXX7890"),
+    ("ಗ್ರಾಹಕ 123456789", K.CONSUMER_NUMBER, "XXXXX6789"),
+    ("ഉപഭോക്താവ് 1234567890", K.CONSUMER_NUMBER, "XXXXXX7890"),
     ("PAN ABCPE1234F", K.PAN, "XXXXX1234X"),
     ("pan abcpe1234f", K.PAN, "XXXXX1234X"),
     ("account number 123456789", K.BANK_ACCOUNT, "XXXXX6789"),
     ("123456789 is my account number", K.BANK_ACCOUNT, "XXXXX6789"),
     ("bank a/c 1234567890", K.BANK_ACCOUNT, "XXXXXX7890"),
     ("a/c 12345678901234", K.BANK_ACCOUNT, "XXXXXXXXXX1234"),
+    ("வங்கி கணக்கு 123456789", K.BANK_ACCOUNT, "XXXXX6789"),
+    ("బ్యాంకు ఖాతా 123456789", K.BANK_ACCOUNT, "XXXXX6789"),
+    ("ಬ್ಯಾಂಕ್ ಖಾತೆ 123456789", K.BANK_ACCOUNT, "XXXXX6789"),
+    ("ബാങ്ക് അക്കൗണ്ട് 123456789", K.BANK_ACCOUNT, "XXXXX6789"),
     (f"typo {AADHAAR[:-1]}7", K.CONSUMER_NUMBER, "XXXXXXXX2347"),
     ("ref 1234567890123456789012", K.LONG_NUMBER, "X" * 18 + "9012"),
 ]
@@ -61,6 +70,98 @@ def test_identifier_is_masked_and_counted(text: str, kind: IdentifierKind, expec
     assert expected in report.text.value
     assert dict(report.counts) == {kind: 1}
     assert re.search(r"[0-9]{5}", report.text.value) is None, "a long digit run survived"
+
+
+@pytest.mark.parametrize(
+    "cue",
+    [
+        "account",
+        "खाता",
+        "ব্যাংক",
+        "வங்கி",
+        "బ్యాంకు",
+        "ಬ್ಯಾಂಕ್",
+        "ബാങ്ക്",
+        "ਬੈਂਕ",
+        "બેંક",
+        "ବ୍ୟାଙ୍କ",
+        "বেংক",
+        "बँक",
+        "बैंक",
+        "بينڪ",
+        "بینک",
+        "حساب",
+        "बॅंक",
+        "ᱵᱮᱝᱠ",
+    ],
+)
+def test_bank_cues_in_major_languages(cue: str) -> None:
+    report = mask_with_report(f"{cue} 123456789")
+    assert report.text.value == f"{cue} XXXXX6789"
+    assert dict(report.counts) == {K.BANK_ACCOUNT: 1}
+
+
+@pytest.mark.parametrize(
+    "cue",
+    [
+        "consumer",
+        "उपभोक्ता",
+        "গ্রাহক",
+        "நுகர்வோர்",
+        "వినియోగదారులు",
+        "ಗ್ರಾಹಕ",
+        "ഉപഭോക്താവ്",
+        "ਗ੍ਰਾਹਕ",
+        "ગ્રાહક",
+        "ଗ୍ରାହକ",
+        "ভোক্তা",
+        "صارف",
+        "ᱩᱯᱵᱷᱳᱜᱤᱭᱟᱹ",
+    ],
+)
+def test_consumer_cues_in_major_languages(cue: str) -> None:
+    report = mask_with_report(f"{cue} 123456789")
+    assert report.text.value == f"{cue} XXXXX6789"
+    assert dict(report.counts) == {K.CONSUMER_NUMBER: 1}
+
+
+@pytest.mark.parametrize(
+    ("cue", "kind"),
+    [
+        ("khatta", K.BANK_ACCOUNT),
+        ("byank", K.BANK_ACCOUNT),
+        ("vangi", K.BANK_ACCOUNT),
+        ("byanku", K.BANK_ACCOUNT),
+        ("byanka", K.BANK_ACCOUNT),
+        ("banku", K.BANK_ACCOUNT),
+        ("khatu", K.BANK_ACCOUNT),
+        ("khate", K.BANK_ACCOUNT),
+        ("hisap", K.BANK_ACCOUNT),
+        ("khathe", K.BANK_ACCOUNT),
+        ("akkount", K.BANK_ACCOUNT),
+        ("khatem", K.BANK_ACCOUNT),
+        ("akount", K.BANK_ACCOUNT),
+        ("upbhokta", K.CONSUMER_NUMBER),
+        ("grahak", K.CONSUMER_NUMBER),
+        ("grahok", K.CONSUMER_NUMBER),
+        ("konsiumar", K.CONSUMER_NUMBER),
+        ("nugarvor", K.CONSUMER_NUMBER),
+        ("vadikkaiyar", K.CONSUMER_NUMBER),
+        ("viniyogadarulu", K.CONSUMER_NUMBER),
+        ("kastamar", K.CONSUMER_NUMBER),
+        ("grahaka", K.CONSUMER_NUMBER),
+        ("balakedara", K.CONSUMER_NUMBER),
+        ("upabhoktavu", K.CONSUMER_NUMBER),
+        ("upbhogta", K.CONSUMER_NUMBER),
+        ("bhokta", K.CONSUMER_NUMBER),
+        ("saraf", K.CONSUMER_NUMBER),
+        ("upbhogiya", K.CONSUMER_NUMBER),
+    ],
+)
+def test_romanized_cues_in_code_mixed_numbers(cue: str, kind: IdentifierKind) -> None:
+    report = mask_with_report(f"{cue} 123456789")
+    assert report.text.value == f"{cue} XXXXX6789"
+    assert dict(report.counts) == {kind: 1}
 
 
 def test_several_identifiers_in_one_message() -> None:

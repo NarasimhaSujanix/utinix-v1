@@ -52,7 +52,15 @@ class ShieldSafetyGate:
     ) -> GateVerdict:
         context = CheckContext(request_id=request_id, assistant_id=assistant_id)
         request = OutputRequest(context=context, question=MaskedText(question), answer=answer)
-        return _gate_verdict(await self.shield.check_output(request), "output_rails")
+        verdict = await self.shield.check_output(request)
+        gate = _gate_verdict(verdict, "output_rails")
+        if gate.outcome == "allow" and verdict.text is not None:
+            # Shield's text is the answer to show: masked by pii_out, with any notice (REDACT).
+            return GateVerdict(outcome="allow", text=verdict.text)
+        return gate
+
+    def mask_quote(self, quote: str) -> str:
+        return self.shield.mask_answer(quote).value
 
 
 def _gate_verdict(verdict: Verdict, reason: str) -> GateVerdict:

@@ -179,11 +179,16 @@ class GateVerdict:
     the completed event's ``refusal_type`` — the FSM uses it only when ``outcome`` is
     ``block`` or ``handover``. ``reason`` is a stable rail-level code (``harm``,
     ``hidden_text``, ``abuse``), never user text, suitable for logs and telemetry.
+
+    ``text`` is set by ``check_response`` on ``allow``: the answer as Shield says to show it
+    (personal numbers masked, a required notice appended). The FSM sends it instead of the
+    model's text; ``None`` means show the answer as given.
     """
 
     outcome: Literal["allow", "block", "handover"]
     reason: str = ""
     refusal: str | None = None
+    text: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

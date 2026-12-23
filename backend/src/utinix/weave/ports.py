@@ -192,6 +192,11 @@ class SafetyGate(Protocol):
         assistant_id: str,
     ) -> GateVerdict: ...
 
+    def mask_quote(self, quote: str) -> str:
+        """A citation quote masked as answers are, so a number masked in the answer cannot
+        reach the user through its quote."""
+        ...
+
 
 @runtime_checkable
 class QuoteVerifier(Protocol):

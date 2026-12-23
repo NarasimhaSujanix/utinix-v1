@@ -48,6 +48,7 @@ from utinix.api.wiring import (
 from utinix.conduit.api import Gateway
 from utinix.conduit.config import GatewayConfig
 from utinix.conduit.ports import Caller, GatewayRequestRecord
+from utinix.contracts.text import MaskedText
 from utinix.cortex import ChatAlias, Message, OutputSchema
 from utinix.cortex.catalogue import load_catalogue
 from utinix.cortex.client import VLLMCortex
@@ -374,6 +375,9 @@ class TracedShield:
         verdict = await self.inner.check_input(request)
         self._end(started, verdict)
         return verdict
+
+    def mask_answer(self, text: str, *, permitted: bool = False) -> MaskedText:
+        return self.inner.mask_answer(text, permitted=permitted)
 
     async def check_output(self, request: OutputRequest) -> Verdict:
         started = self.rec.begin(

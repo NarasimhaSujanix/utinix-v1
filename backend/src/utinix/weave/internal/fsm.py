@@ -112,8 +112,11 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                         ):
                             yield event
                         return
-                    for part in reply:
-                        yield emitter.text_delta(part)
+                    if response_gate.text is not None:  # Shield's masked text (REDACT)
+                        yield emitter.text_delta(response_gate.text)
+                    else:
+                        for part in reply:
+                            yield emitter.text_delta(part)
                     await ports.audit.record_answered(
                         chat_id=request.chat_id,
                         message_id=request.message_id,
@@ -258,8 +261,10 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                         yield event
                     return
 
-                if answer_text:
-                    yield emitter.text_delta(answer_text)
+                # Shield's text when it changed the answer (masked numbers, a notice: REDACT).
+                shown = response_gate.text if response_gate.text is not None else answer_text
+                if shown:
+                    yield emitter.text_delta(shown)
                 for citation, chunk in cited:
                     if chunk is None:  # narrowed above; keeps the type checker honest
                         continue
@@ -269,7 +274,7 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                         clause_id=chunk.clause_id,
                         title=chunk.title,
                         page=chunk.page,
-                        quote=original_span(chunk.text, citation.quote),
+                        quote=_shown_quote(ports, original_span(chunk.text, citation.quote)),
                         chunk_id=chunk.chunk_id,
                     )
                 await ports.audit.record_answered(
@@ -359,6 +364,11 @@ async def _stopped_by_shield(
     yield emitter.message_completed(
         outcome="refused", refusal_type=RefusalType.NOT_PERMITTED, usage=ports.usage.totals
     )
+
+
+def _shown_quote(ports: WeavePorts, quote: str) -> str:
+    """A quote as the user may see it: masked like the answer when Shield is wired."""
+    return ports.safety.mask_quote(quote) if ports.safety is not None else quote
 
 
 async def _check_prompt(*, request: ChatAnswerRequest, ports: WeavePorts) -> GateVerdict:

@@ -1118,6 +1118,48 @@ async def test_fsm_handover_without_a_message_refuses() -> None:
     assert not _notices(events)
 
 
+async def test_fsm_shows_shields_redacted_answer_and_masks_the_quotes() -> None:
+    """A REDACT on the answer: the user sees Shield's text, not the model's, and each citation
+    quote is masked the same way, so a number masked in the answer cannot leak via its quote."""
+    safety = FakeSafetyGate(answer_mask=lambda text: text.replace("180", "XXX"))
+    ports = make_ports(
+        classifier=policy_classifier(),
+        retriever=FakeRetriever(chunks=[good_chunk()]),
+        generator=FakeGenerator(
+            token_batches=[tokens_for('{"verdict":...}')], outputs=[good_output()]
+        ),
+        safety=safety,
+    )
+
+    events = [e async for e in run_chat_answer(request=make_request(), ports=ports)]
+
+    assert_answered(events)
+    text = "".join(e.text for e in events if isinstance(e, TextDelta))
+    quotes = [e.quote for e in events if isinstance(e, CitationEvent)]
+    assert "XXX days" in text
+    assert "180" not in text
+    assert quotes
+    assert all("180" not in q for q in quotes)
+    assert all("XXX" in q for q in quotes)
+
+
+async def test_fsm_general_reply_shows_shields_redacted_text() -> None:
+    general = FakeGeneralResponder(parts=("call ", "180 now"))
+    safety = FakeSafetyGate(answer_mask=lambda text: text.replace("180", "XXX"))
+    ports = dataclasses.replace(
+        make_ports(
+            classifier=FakeLaneClassifier(decision=LaneDecision(lane=Lane.CHIT_CHAT)),
+            safety=safety,
+        ),
+        general=general,
+    )
+
+    events = [e async for e in run_chat_answer(request=make_request(query="hi"), ports=ports)]
+
+    assert_answered(events)
+    assert "".join(e.text for e in events if isinstance(e, TextDelta)) == "call XXX now"
+
+
 async def test_fsm_without_a_safety_gate_runs_unchanged() -> None:
     """``WeavePorts.safety is None`` is the dev/test default; the FSM behaves as before."""
     ports = make_ports(

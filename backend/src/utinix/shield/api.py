@@ -318,6 +318,11 @@ class Shield:
         ports = self._ports
         return PiiView(audience, ports.pii_policy, permitted, ports.internal_domains)
 
+    def mask_answer(self, text: str, *, permitted: bool = False) -> MaskedText:
+        """Text shown to the user (an answer's quote, say), masked by the answers policy, as
+        ``check_output`` masks the answer itself."""
+        return mask_text(text, self._view("answer", permitted=permitted)).text
+
     async def mask_message(self, text: str) -> MaskReport:
         """Ingress masking with the Tier-0 rules, then the entity detector when wired in. Use
         this where the caller can await; ``mask()`` is the rules alone. If the detector is

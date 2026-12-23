@@ -7,7 +7,7 @@ the paths tests want and no more.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Literal
@@ -280,6 +280,7 @@ class FakeSafetyGate:
     prompt_handovers: tuple[str, ...] = ()  # phrases that hand over instead (#419)
     response_handovers: tuple[str, ...] = ()
     refusal: str | None = None
+    answer_mask: Callable[[str], str] | None = None  # Shield's answer masking (REDACT)
     prompt_calls: list[str] = field(default_factory=list[str])
     response_calls: list[tuple[str, str]] = field(default_factory=list[tuple[str, str]])
 
@@ -303,7 +304,11 @@ class FakeSafetyGate:
             return GateVerdict(outcome="block", reason="output_safety", refusal=self.refusal)
         if any(p.casefold() in folded for p in self.response_handovers):
             return GateVerdict(outcome="handover", reason="output_safety", refusal=self.refusal)
-        return GateVerdict(outcome="allow")
+        shown = self.answer_mask(answer) if self.answer_mask else None
+        return GateVerdict(outcome="allow", text=shown)
+
+    def mask_quote(self, quote: str) -> str:
+        return self.answer_mask(quote) if self.answer_mask else quote
 
 
 @dataclass(slots=True)

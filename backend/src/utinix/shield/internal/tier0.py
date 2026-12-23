@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from types import MappingProxyType
 
 from utinix.contracts.text import MaskedText
@@ -68,10 +68,62 @@ _IFSC = re.compile(_L + r"[A-Za-z]{4}0[A-Za-z0-9]{6}" + _R)
 _EPIC = re.compile(_L + r"[A-Za-z]{3}[0-9]{7}" + _R)
 _METER = re.compile(_L + r"(?P<make>[A-Za-z]{2,5})-?(?P<digits>[0-9]{8})" + _R)
 _DIGIT_RUN = re.compile(_L + r"[0-9]{9,}" + _R)
-_BANK_WORDS = re.compile(r"bank|account|a/c|acct|खाता|बैंक|ব্যাংক|হিসাব", re.IGNORECASE)
+_BANK_CUES: Mapping[str, tuple[str, ...]] = {
+    "en": ("bank", "account", "a/c", "acct"),
+    "hi": ("खाता", "बैंक", "khatta", "khata"),
+    "bn": ("ব্যাংক", "হিসাব", "byank", "hisab"),
+    "ta": ("வங்கி", "கணக்கு", "vangi", "kanakku"),
+    "te": ("బ్యాంకు", "ఖాతా", "byanku", "khata"),
+    "kn": ("ಬ್ಯಾಂಕ್", "ಖಾತೆ", "byanka", "khate"),
+    "ml": ("ബാങ്ക്", "അക്കൗണ്ട്", "banku", "akkount"),
+    "pa": ("ਬੈਂਕ", "ਖਾਤਾ", "khata"),
+    "gu": ("બેંક", "ખાતું", "khatu"),
+    "or": ("ବ୍ୟାଙ୍କ", "ଖାତା", "byank", "khata"),
+    "as": ("বেংক", "হিচাপ", "hisap"),
+    "mr": ("बँक", "खाते", "khathe"),
+    "ne": ("बैंक", "खाता", "khata"),
+    "sa": ("बैंक", "खाता", "khata"),
+    "sd": ("بينڪ", "اڪائونٽ", "hisab"),
+    "ur": ("بینک", "اکاؤنٹ", "hisab"),
+    "brx": ("बैंक", "खाता", "khata"),
+    "doi": ("बैंक", "खाता", "khata"),
+    "ks": ("بینک", "حساب", "hisab"),
+    "kok": ("बॅंक", "खातें", "khatem"),
+    "mai": ("बैंक", "खाता", "khata"),
+    "mni": ("ব্যাংক", "হিসাব", "hisab"),
+    "sat": ("ᱵᱮᱝᱠ", "ᱟᱠᱟᱣᱩᱱᱴ", "akount"),
+}
+_CONSUMER_CUES: Mapping[str, tuple[str, ...]] = {
+    "en": (r"consumer", "customer", r"cons\.? ?no", r"\bcid\b"),
+    "hi": ("उपभोक्ता", "ग्राहक", "upbhokta", "grahak"),
+    "bn": ("গ্রাহক", "কনজিউমার", "grahok", "konsiumar"),
+    "ta": ("நுகர்வோர்", "வாடிக்கையாளர்", "nugarvor", "vadikkaiyar"),
+    "te": ("వినియోగదారులు", "కస్టమర్", "viniyogadarulu", "kastamar"),
+    "kn": ("ಗ್ರಾಹಕ", "ಬಳಕೆದಾರ", "grahaka", "balakedara"),
+    "ml": ("ഉപഭോക്താവ്", "കസ്റ്റമർ", "upabhoktavu", "kastamar"),
+    "pa": ("ਗ੍ਰਾਹਕ", "ਉਪਭੋਗਤਾ", "grahak", "upbhogta"),
+    "gu": ("ગ્રાહક", "ઉપભોક્તા", "grahak", "upbhokta"),
+    "or": ("ଗ୍ରାହକ", "ଉପଭୋକ୍ତା", "grahak", "upbhokta"),
+    "as": ("গ্ৰাহক", "ভোক্তা", "grahok", "bhokta"),
+    "mr": ("ग्राहक", "उपभोक्ता", "grahak", "upbhokta"),
+    "ne": ("उपभोक्ता", "ग्राहक", "upbhokta", "grahak"),
+    "sa": ("उपभोक्ता", "ग्राहक", "upbhokta", "grahak"),
+    "sd": ("صارف", "کسٹمر", "saraf", "kastamar"),
+    "ur": ("صارف", "کسٹمر", "saraf", "kastamar"),
+    "brx": ("उपभोक्ता", "ग्राहक", "upbhokta", "grahak"),
+    "doi": ("उपभोक्ता", "ग्राहक", "upbhokta", "grahak"),
+    "ks": ("صارف", "کسٹمر", "saraf", "kastamar"),
+    "kok": ("उपभोक्ता", "ग्राहक", "upbhokta", "grahak"),
+    "mai": ("उपभोक्ता", "ग्राहक", "upbhokta", "grahak"),
+    "mni": ("ভোক্তা", "গ্রাহক", "bhokta", "grahok"),
+    "sat": ("ᱩᱯᱵᱷᱳᱜᱤᱭᱟᱹ", "ᱜᱨᱟᱦᱚᱠ", "upbhogiya", "grahok"),
+}
+_BANK_WORDS = re.compile(
+    "|".join(cue for cues in _BANK_CUES.values() for cue in cues), re.IGNORECASE
+)
 # A consumer word wins over a bank word ("consumer account no" is a consumer number).
 _CONSUMER_WORDS = re.compile(
-    r"consumer|customer|cons\.? ?no|\bcid\b|उपभोक्ता|ग्राहक|গ্রাহক|কনজিউমার", re.IGNORECASE
+    "|".join(cue for cues in _CONSUMER_CUES.values() for cue in cues), re.IGNORECASE
 )
 
 Rule = Callable[[re.Match[str], str], str]

@@ -59,3 +59,17 @@ async def test_an_answer_about_self_harm_is_handed_over() -> None:
     assert verdict.outcome == "handover"
     assert verdict.refusal is not None
     assert "14416" in verdict.refusal
+
+
+async def test_an_answer_with_a_phone_number_is_shown_masked() -> None:
+    """pii_out enforces by default: Shield masks the number and the gate passes that text on."""
+    verdict = await _gate().check_response(
+        question="q", answer="Call 9876543210 for help [1].", request_id="r1", assistant_id=""
+    )
+
+    assert verdict.outcome == "allow"
+    assert verdict.text == "Call XXXXXX3210 for help [1]."
+
+
+async def test_a_quote_is_masked_like_the_answer() -> None:
+    assert _gate().mask_quote("Section office: 9876543210") == "Section office: XXXXXX3210"

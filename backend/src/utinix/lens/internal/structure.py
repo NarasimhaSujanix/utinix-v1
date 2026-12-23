@@ -12,7 +12,7 @@ All patterns are linear: bounded repeats over classes that do not overlap, no ne
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Sequence
+from collections.abc import Collection
 from dataclasses import replace
 
 from utinix.lens.internal.model import Block, BlockKind, ParsedDocument
@@ -64,12 +64,22 @@ _CLAUSE = re.compile(
 # Electrical quantity units: "11 kV Consumers" is not clause 11, "100 kVA and above" is not
 # clause 100. One list, so the clause reader and any other reader of "<number> <unit>" agree.
 ENERGY_UNITS = r"kv|kva|kvah|kvar|kvarh|kw|kwh|mw|mwh|mva|mvah|mvar|mvarh|gw|gwh|mu|mus|units?"
+# A date ("15 March 2024", "1. Jan 2024") or an amount ("1.5 Lakh", "2.50 Per Unit") that starts
+# a line is not a clause either.
+_MONTHS = (
+    r"january|february|march|april|may|june|july|august|september|october|november|december|"
+    r"jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec"
+)
+_AMOUNT_WORDS = r"lakhs?|lacs?|crores?|rupees?|rs|per|paise"
 UNIT_AFTER = re.compile(
-    r"\s*(?:%|(?:" + ENERGY_UNITS + r"|hp|v|w|a|amps?|percent|rs\.?|paise|"
-    r"days?|months?|years?|hours?|hrs?|km|mm|cm|sq\.?|ph|phase|nos?\.?)\b)",
+    r"\s*(?:%|(?:" + ENERGY_UNITS + r"|" + _MONTHS + r"|" + _AMOUNT_WORDS + r"|hp|v|w|a|amps?|"
+    r"percent|days?|months?|years?|hours?|hrs?|km|mm|cm|sq\.?|ph|phase|nos?\.?)\b)",
     re.IGNORECASE,
 )
+_MAX_NUMBER_PARTS = 3  # "10.2.3" is a clause; "192.168.0.127" is an address
 
+# Sources whose text has no structure of its own: plain text and the PDF text layer.
+FLAT_TEXT_MEDIA = frozenset({"text/plain", "application/pdf"})
 _WRAP_MARKS = "-\u2010\u00ad\x02"
 _SENTENCE_END = (".", ":", ";", ":-", "/-", "\u0964")
 _NOT_HEADING_END = (".", ":", ";", ",", "\u0964")
@@ -80,24 +90,38 @@ _DOTTED_CLAUSE = re.compile(r"(?:\d{1,3}\.)+\d{0,3}\s+\S")  # "3. ", "2.1 ": nev
 
 def clause_match(text: str) -> re.Match[str] | None:
     found = _CLAUSE.match(text)
-    if found and found.group(1).isdigit() and UNIT_AFTER.match(text, found.end()):
-        return None
+    if found and found.group(1)[0].isdigit():
+        if found.group(1).rstrip(".").count(".") >= _MAX_NUMBER_PARTS:
+            return None
+        if UNIT_AFTER.match(text, found.end()):
+            return None
     return found
 
 
-def flat_level(text: str, fallback: int, path: Sequence[str]) -> int:
-    """`3` -> 1, `3.2` -> 2; `(a)` nests under the current clause; named parts are level 1."""
+def clause_number(text: str) -> str | None:
+    """The dotted number that starts `text` ("3.2" for "3.2. Rates"), or None for a named part
+    (Annexure, Chapter, a Hindi word), a sub-item or text with no clause."""
     found = clause_match(text)
-    if not found:
-        return max(fallback, 1)
-    token = found.group(1)
-    if token[0].isdigit():
-        return token.rstrip(".").count(".") + 1
-    if token.startswith("("):
-        if path and path[-1].lstrip().startswith("("):
-            return len(path)
-        return len(path) + 1
-    return 1
+    if not found or not found.group(1)[0].isdigit():
+        return None
+    return found.group(1).rstrip(".")
+
+
+def _nest(path: tuple[str, ...], title: str) -> tuple[str, ...]:
+    """`path` with the clause `title` added. Its parent is a numeric prefix of it: 3.2 sits under
+    3, 3.2.1 under 3.2. Entries that are not a prefix are dropped, never kept as a parent, and no
+    missing level is invented (3 then 3.2.1 gives 3, 3.2.1). A named part (Annexure B, a Hindi
+    chapter) starts a top-level part, and a number nests under a named part."""
+    number = clause_number(title)
+    if number is None:
+        return (title,)
+    kept = list(path)
+    while kept:
+        parent = clause_number(kept[-1])
+        if parent is None or number.startswith(parent + "."):
+            break
+        kept.pop()
+    return (*kept, title)
 
 
 def _is_text_heading(line: str) -> bool:
@@ -168,6 +192,8 @@ def structure_plain(document: ParsedDocument, running: Collection[int] = ()) -> 
     left alone, for the caller to drop, since as headings they would restart the breadcrumb on
     every page.
     """
+    if document.meta.media_type not in FLAT_TEXT_MEDIA:
+        return document  # DOCX, HTML, JSON, XML, sheets and slides carry their own structure
     if any(b.kind is BlockKind.HEADING or b.path for b in document.blocks):
         return document
     out: list[Block] = []
@@ -183,12 +209,12 @@ def structure_plain(document: ParsedDocument, running: Collection[int] = ()) -> 
             if _is_text_heading(title) and (
                 not following or (len(title) <= _HEADING_LINE and not following.islower())
             ):
-                path = (*path[: flat_level(title, len(path) + 1, path) - 1], title)
+                path = _nest(path, title)
                 out.append(Block(BlockKind.HEADING, title, block.page, path))
                 if rest.strip():
                     out.append(Block(BlockKind.PARAGRAPH, rest, block.page, path))
                 continue
             if token := _clause_token(title):
-                path = (*path[: flat_level(token, len(path) + 1, path) - 1], token)
+                path = _nest(path, token)
             out.append(Block(BlockKind.PARAGRAPH, segment, block.page, path))
     return replace(document, blocks=tuple(out))

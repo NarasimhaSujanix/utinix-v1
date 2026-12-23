@@ -119,7 +119,11 @@ def docling_to_parsed(doc: DoclingDocument, meta: DocumentMeta) -> ParsedDocumen
     last_headers: list[str] | None = None
     last_cols = 0
 
-    for item, _depth in doc.iterate_items(included_content_layers={ContentLayer.BODY}):
+    # traverse_pictures: text drawn over a picture (a stamp, a diagram label, a clause in a scanned
+    # figure) is a child of the picture and is skipped otherwise.
+    for item, _depth in doc.iterate_items(
+        included_content_layers={ContentLayer.BODY}, traverse_pictures=True
+    ):
         if isinstance(item, TableItem):
             headers, body = _table_rows(item)
             cols = item.data.num_cols

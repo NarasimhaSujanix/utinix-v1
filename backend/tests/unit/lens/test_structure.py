@@ -6,6 +6,7 @@ The unit tests read the structure stage directly; the end-to-end ones go through
 
 from __future__ import annotations
 
+import time
 from datetime import date
 
 import pytest
@@ -34,7 +35,7 @@ from utinix.lens.internal.structure import (
     UNIT_AFTER,
     clause_lines,
     clause_match,
-    flat_level,
+    clause_number,
     structure_plain,
 )
 from utinix.lens.ports import IngestionJob, JobState
@@ -97,10 +98,10 @@ async def test_plain_text_clause_headings() -> None:
 
 
 def test_units_are_not_clause_numbers() -> None:
-    assert flat_level("11 kV Consumers", 2, ()) == 2
-    assert flat_level("100 kVA and above", 2, ()) == 2
-    assert flat_level("11 Consumers", 2, ()) == 1
-    assert flat_level("3.2 Domestic", 1, ()) == 2
+    assert clause_number("11 kV Consumers") is None
+    assert clause_number("100 kVA and above") is None
+    assert clause_number("11 Consumers") == "11"
+    assert clause_number("3.2 Domestic") == "3.2"
     assert clause_match("10 % rebate is allowed") is None
 
 
@@ -283,3 +284,106 @@ def test_a_running_header_is_dropped_not_made_a_heading() -> None:
     normalized, dropped = normalize_document(document)
     assert dropped == 4
     assert not any("CHAPTER 3" in b.text for b in normalized.blocks)
+
+
+def _paths(text: str) -> list[tuple[str, ...]]:
+    return [b.path for b in structure_plain(_doc(text)).blocks]
+
+
+def test_a_parent_is_always_a_numeric_prefix_of_its_child() -> None:
+    paths = _paths("4 Intro\nBody of four.\n3.2 Wrong Parent\nBody.\n7.1.1 Jump Deep\nBody.")
+    assert ("4 Intro", "3.2 Wrong Parent") not in paths
+    assert ("3.2 Wrong Parent",) in paths
+    assert ("7.1.1 Jump Deep",) in paths
+    assert not any("4 Intro" in p and len(p) > 1 for p in paths)
+
+
+def test_a_missing_level_is_not_invented() -> None:
+    paths = _paths("3 General\nSupply on request.\n3.2.1 Deep Clause\nBody text here.")
+    assert ("3 General", "3.2.1 Deep Clause") in paths
+    assert not any(x == "3.2" for p in paths for x in p)
+
+
+def test_siblings_replace_each_other() -> None:
+    paths = _paths("3 General\nBody one.\n3.1 First\nBody a.\n3.2 Second\nBody b.")
+    assert ("3 General", "3.2 Second") in paths
+    assert not any(p[-2:] == ("3.1 First", "3.2 Second") for p in paths)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "1. January 2024 order",
+        "15 March 2024 Order",
+        "1.5 Lakh Subsidy",
+        "2.50 Per Unit",
+        "4 Lakh Rupees",
+        "1 Jan 2024",
+        "5 crore Rupees",
+        "192.168.0.127 Host",
+        "1.2.3.4 Version",
+        "2 RS Fifty",
+    ],
+)
+def test_dates_amounts_and_addresses_are_not_clauses(line: str) -> None:
+    assert clause_number(line) is None
+    doc = structure_plain(_doc(f"Intro sentence here.\n{line}\nMore text follows."))
+    assert [b.kind for b in doc.blocks] == [BlockKind.PARAGRAPH]
+
+
+def test_a_date_after_a_sentence_end_does_not_split() -> None:
+    parts = clause_lines(
+        "The order was made. 1. January 2024 was notified.\n1. January 2024 was it."
+    )
+    assert len(parts) == 1
+    assert len(clause_lines("The order was made.\n1. January 2024 was notified.")) == 1
+
+
+def test_three_level_clauses_and_schedule_headings_stay() -> None:
+    assert clause_number("10.2.3 Version Notes") == "10.2.3"
+    doc = structure_plain(_doc("Schedule of Tariff\nRates follow below."))
+    assert [b.text for b in doc.blocks if b.kind is BlockKind.HEADING] == ["Schedule of Tariff"]
+
+
+def test_hostile_input_stays_linear() -> None:
+    started = time.perf_counter()
+    for text in ("1." * 50_000, "1.1" * 50_000, "\n".join(["1. Aa"] * 20_000), "(" * 50_000):
+        structure_plain(_doc(text))
+    assert time.perf_counter() - started < 5
+
+
+@pytest.mark.parametrize(
+    "media",
+    [
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "text/html",
+        "application/json",
+        "application/xml",
+        "text/markdown",
+    ],
+)
+def test_documents_with_their_own_structure_are_never_clause_split(media: str) -> None:
+    document = _doc("1. Short title\nBody text of the clause.\n2. Definitions\nMore.", media=media)
+    assert structure_plain(document) is document
+    normalized, _ = normalize_document(document)
+    assert len(normalized.blocks) == 1
+    assert normalized.blocks[0].path == ()
+
+
+async def test_plain_text_keeps_line_breaks_and_joins_wrap_hyphens() -> None:
+    payload = (
+        b"The Commission reviews consump-\ntion each year\nunder the order.\n\nNext paragraph."
+    )
+    meta = DocumentMeta(title="", media_type="text/plain")
+    parsed = TextExtractor().parse(payload, meta)
+    assert (
+        parsed.blocks[0].text == "The Commission reviews consump-\ntion each year\nunder the order."
+    )
+    normalized, _ = normalize_document(parsed)
+    assert "consumption each year under the order." in normalized.blocks[0].text
+    store = await _ingest(TextExtractor(), "w.txt", payload)
+    stored = store.stored_chunks()
+    joined = normalized.text()
+    for chunk in stored:
+        assert chunk.text == joined[chunk.span.start : chunk.span.end]
+    assert "consumption" in " ".join(c.text for c in stored)

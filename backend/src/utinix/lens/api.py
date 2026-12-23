@@ -69,6 +69,7 @@ from utinix.lens.ports import (
     ObjectNotReady,
     ObjectStorePort,
     PageCounter,
+    StageObserver,
     StoredChunk,
 )
 
@@ -209,6 +210,7 @@ __all__ = [
     "ParsedDocument",
     "RoutedParser",
     "Span",
+    "StageObserver",
     "StoredChunk",
     "TabularExtractor",
     "TextExtractor",

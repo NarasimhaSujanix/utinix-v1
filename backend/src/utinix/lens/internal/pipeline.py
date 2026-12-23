@@ -121,6 +121,7 @@ from utinix.lens.ports import (
     NamedExtractor,
     ObjectNotReady,
     ObjectStorePort,
+    StageObserver,
     StoredChunk,
 )
 from utinix.pulse import METRICS, span
@@ -186,6 +187,22 @@ class IngestionDeps:
     registry: ExtractorRegistry
     job_deadline_seconds: float = 900.0
     today: Callable[[], date] = _today_in_ist
+    observer: StageObserver | None = None
+    """Dev tooling only (see `StageObserver`); None in the worker, so production pays nothing."""
+
+
+class _Lap:
+    """Times the stretch since the last mark and reports it to the observer, if there is one."""
+
+    def __init__(self, deps: IngestionDeps) -> None:
+        self._observer = deps.observer
+        self._last = time.perf_counter()
+
+    def mark(self, name: str, artefact: object) -> None:
+        now = time.perf_counter()
+        if self._observer is not None:
+            self._observer.on_stage(name, now - self._last, artefact)
+        self._last = now
 
 
 @dataclass(frozen=True, slots=True)
@@ -277,8 +294,9 @@ def _outranks(error: IngestionError, held: IngestionError) -> bool:
 
 async def _extract(
     candidates: tuple[ExtractorPort, ...], payload: bytes, meta: DocumentMeta
-) -> ParsedDocument:
-    """Try each candidate in order and report the failure that decided the outcome.
+) -> tuple[ParsedDocument, str]:
+    """Try each candidate in order and report the failure that decided the outcome; on success
+    return the document and the name of the parser that produced it.
 
     That is the final failure that stopped the chain if there was one, else the first typed
     failure (candidates are ordered most specific first), with a typed extractor failure
@@ -316,7 +334,7 @@ async def _extract(
                 stage.set_attribute("utinix.parser", parser)
                 stage.set_attribute("utinix.pages", len(document.pages))
                 stage.set_attribute("utinix.outcome", "ok")
-                return document
+                return document, parser
     raise (
         first if first is not None else IngestionError(FailureReason.UNSUPPORTED_TYPE, "no_handler")
     )
@@ -380,7 +398,9 @@ async def _embed_and_store(
     """One batched embedding call for the whole document, then one write."""
     # The header goes into the embedding only; what is stored (and cited) is the raw span.
     title = document.meta.title
+    lap = _Lap(deps)
     embeddings = await deps.embedder.embed([chunk.embed_text(title) for chunk in chunks])
+    lap.mark("embed", embeddings)
     # Right before the write, after the slowest stage: a job reaped and handed to a second
     # worker must not publish a second copy of the document.
     with _dependency("claim_check"):
@@ -410,28 +430,34 @@ async def _embed_and_store(
         chunks=stored,
         content_sha256=content_sha256,
     )
+    lap.mark("store", None)
 
 
 async def _pipeline(deps: IngestionDeps, job: IngestionJob) -> _Outcome:
     """Run the stages. Raises `IngestionError` or `_DependencyDown` on any failure."""
     with _dependency("object_fetch", errors=_FETCH_ERRORS):
         payload = await deps.objects.fetch(job.object_ref)
+    lap = _Lap(deps)
 
     detected = await asyncio.to_thread(
         refine_container, payload, detect_type(payload[:_SNIFF_BYTES], job.filename)
     )
     check_office_container(payload, detected.media_type)  # before any expansion of the package
+    lap.mark("detect", detected)
     candidates = deps.registry.resolve(detected.media_type)
     if not candidates:
         raise IngestionError(FailureReason.UNSUPPORTED_TYPE, detected.media_type.replace("/", "_"))
 
     with _dependency("extract", errors=(ExtractorUnavailable,)):
-        document = await _extract(candidates, payload, _seed_meta(detected.media_type))
+        document, parser = await _extract(candidates, payload, _seed_meta(detected.media_type))
+    lap.mark("extract", (document, parser))
     if document.pages:
         check_text_layer(document)
+    lap.mark("quality", document)
     # After the quality check, which reads the raw text for garbling; before the empty check,
     # so a document that is only controls or running lines is rejected as empty.
     document, _dropped = normalize_document(document)
+    lap.mark("normalize", document)
     if document.is_empty():
         raise IngestionError(FailureReason.EMPTY_DOCUMENT, "no_extractable_text")
     check_token_floor(document)  # every type, on what normalisation left
@@ -453,17 +479,20 @@ async def _pipeline(deps: IngestionDeps, job: IngestionJob) -> _Outcome:
             raise IngestionError(FailureReason.CORRUPT, "expired_in_text")
 
     detector = scan_for_injection(document)
+    lap.mark("injection", detector)
     if detector is not None:
         raise IngestionError(FailureReason.INJECTION_SUSPECTED, detector)
 
     with _dependency("mask"):
         masked = await _mask_document(deps.mask, document)
+    lap.mark("mask", masked)
 
     content_sha256 = hashlib.sha256(masked.text().encode("utf-8")).hexdigest()
     chunks = chunk_document(masked)
     if not chunks:
         raise IngestionError(FailureReason.EMPTY_DOCUMENT, "no_chunks")
     chunks = screen_chunks(chunks)
+    lap.mark("chunk", chunks)
     for chunk in chunks:
         for flag in chunk.flags or ():
             METRICS.lens_injection_flag(flag)

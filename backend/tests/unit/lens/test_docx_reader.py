@@ -373,10 +373,10 @@ def test_a_tracked_deleted_numbered_paragraph_takes_no_number() -> None:
     assert _texts(_raw_docx(body, _decimal_list())) == ["1 First", "2 Third"]
 
 
-def test_a_numbered_paragraph_with_all_runs_deleted_takes_no_number() -> None:
+def test_a_numbered_paragraph_with_all_runs_deleted_but_mark_kept_keeps_its_number() -> None:
     runs = f'<w:del w:id="8" w:author="x">{_run("Second", "w:delText")}</w:del>'
     body = _item("First") + _item("", runs=runs) + _item("Third")
-    assert _texts(_raw_docx(body, _decimal_list())) == ["1 First", "2 Third"]
+    assert _texts(_raw_docx(body, _decimal_list())) == ["1 First", "3 Third"]
 
 
 def test_an_empty_numbered_paragraph_counts_but_emits_no_label_only_block() -> None:
@@ -438,3 +438,14 @@ def test_the_output_budget_is_per_document_not_per_table() -> None:
     with pytest.raises(IngestionError) as error:  # ... four of them together do not
         _blocks(_raw_docx(_wide_table() * 4 + "<w:p/>"))
     assert error.value.reason is FailureReason.TOO_LARGE
+
+
+def test_lvl_restart_through_the_reader_restarts_sub_items_after_a_new_parent() -> None:
+    body = _item("A", 0) + _item("A one", 1) + _item("A two", 1) + _item("B", 0) + _item("B one", 1)
+    assert _texts(_raw_docx(body, _decimal_list())) == [
+        "1 A",
+        "1.1 A one",
+        "1.2 A two",
+        "2 B",
+        "2.1 B one",
+    ]

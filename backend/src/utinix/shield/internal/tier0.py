@@ -19,6 +19,12 @@ from types import MappingProxyType
 
 from utinix.contracts.text import MaskedText
 from utinix.shield.internal.fold import fold
+from utinix.shield.internal.labels import (
+    aadhaar_labelled,
+    consumer_labelled,
+    mobile_layouts,
+    pan_labelled,
+)
 from utinix.shield.internal.personal import mask_email, mask_names_and_addresses
 from utinix.shield.internal.pii_policy import PROMPT, PiiAction, PiiView
 from utinix.shield.ports import IdentifierKind, MaskReport
@@ -173,6 +179,10 @@ _RULES: tuple[Callable[[str], Iterator[_Candidate]], ...] = (
     _shape(_EPIC, K.VOTER_ID),
     _shape(_METER, K.METER_SERIAL),
     _digit_runs,
+    aadhaar_labelled,  # a label makes a number personal whatever its check digit
+    mobile_layouts,
+    pan_labelled,
+    consumer_labelled,
 )
 _PRIORITY = {K.AADHAAR: 0, K.PHONE: 1, K.PAN: 2, K.IFSC: 3, K.VOTER_ID: 4, K.METER_SERIAL: 5}
 
@@ -184,7 +194,7 @@ def _meter_mask(raw: str) -> str:
 
 # The mask of a span that is exactly one match of a shaped rule, as the PII pack shows it.
 _SHAPE_MASKS: dict[IdentifierKind, Callable[[str], str]] = {
-    K.PAN: lambda raw: "XXXXX" + raw[5:9] + "X",
+    K.PAN: lambda raw: "XXXXX" + _only_digits(raw) + "X",
     K.IFSC: lambda raw: raw[:5].upper() + "XXXXXX",
     K.VOTER_ID: _keep_last,
     K.METER_SERIAL: _meter_mask,
@@ -218,6 +228,8 @@ def identifier_spans(text: str, view: PiiView = PROMPT) -> tuple[IdentifierSpan,
     )
     merged: list[tuple[int, int, int, IdentifierKind, bool]] = []  # start, end, rank, kind, single
     for start, rank, end, kind in found:
+        if merged and (start, end) == merged[-1][:2]:  # the same span found twice: one identifier
+            continue
         if merged and start < merged[-1][1]:  # overlaps: merge; the higher-priority kind wins
             first, last_end, last_rank, last_kind, _ = merged[-1]
             best = (last_rank, last_kind) if last_rank <= rank else (rank, kind)

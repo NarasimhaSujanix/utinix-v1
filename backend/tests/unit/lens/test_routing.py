@@ -216,7 +216,7 @@ async def test_a_document_above_the_floor_still_succeeds() -> None:
     "failure",
     [
         IngestionError(FailureReason.CORRUPT, "pdf_parse_error"),
-        IngestionError(FailureReason.EXTRACTION_FAILED, "parse_timeout"),
+        IngestionError(FailureReason.EXTRACTION_FAILED, "parser_crashed"),
     ],
 )
 async def test_a_recoverable_failure_falls_through_to_the_next_extractor(
@@ -240,6 +240,7 @@ async def test_a_recoverable_failure_falls_through_to_the_next_extractor(
         IngestionError(FailureReason.CORRUPT, "xlsx_entity_declaration"),
         IngestionError(FailureReason.CORRUPT, "pptx_entity_declaration"),
         IngestionError(FailureReason.TOO_LARGE, "parse_memory_cap"),  # a bomb: not retried
+        IngestionError(FailureReason.EXTRACTION_FAILED, "parse_timeout"),  # no deadline left
     ],
 )
 async def test_a_final_failure_stops_the_chain_and_is_the_one_reported(
@@ -254,3 +255,38 @@ async def test_a_final_failure_stops_the_chain_and_is_the_one_reported(
     assert result.failure is not None
     assert result.failure.reason is failure.reason
     assert result.failure.detail_code == failure.detail_code
+
+
+async def test_a_docling_timeout_ends_the_chain_and_is_reported_as_parse_timeout() -> None:
+    timeout = IngestionError(FailureReason.EXTRACTION_FAILED, "parse_timeout")
+    docling = _Stub(PDF_MEDIA_TYPE, timeout, "docling")
+    pypdf = _Stub(PDF_MEDIA_TYPE, _doc(PDF_MEDIA_TYPE, Block(BlockKind.PARAGRAPH, LONG)), "pypdf")
+    deps = _deps(b"%PDF-1.7 body", ExtractorRegistry((docling, pypdf)))
+    result = await _run(deps, "doc.pdf")
+    assert (docling.calls, pypdf.calls) == (1, 0)
+    assert result.state is JobState.QUARANTINED  # not retryable: the file is not re-run
+    assert result.failure is not None
+    assert (result.failure.detail_code, result.failure.retryable) == ("parse_timeout", False)
+
+
+async def test_the_final_failure_of_a_later_extractor_is_the_one_reported() -> None:
+    crash = IngestionError(FailureReason.EXTRACTION_FAILED, "parser_crashed")
+    locked = IngestionError(FailureReason.ENCRYPTED, "pdf_user_password")
+    docling = _Stub(PDF_MEDIA_TYPE, crash, "docling")
+    pypdf = _Stub(PDF_MEDIA_TYPE, locked, "pypdf")
+    pdfium = _Stub(PDF_MEDIA_TYPE, _doc(PDF_MEDIA_TYPE, Block(BlockKind.PARAGRAPH, LONG)), "pdfium")
+    deps = _deps(b"%PDF-1.7 body", ExtractorRegistry((docling, pypdf, pdfium)))
+    result = await _run(deps, "doc.pdf")
+    assert pdfium.calls == 0
+    assert result.failure is not None
+    assert result.failure.reason is FailureReason.ENCRYPTED
+
+
+async def test_a_typed_failure_is_preferred_over_a_crash_when_nothing_is_final() -> None:
+    crash = IngestionError(FailureReason.EXTRACTION_FAILED, "parser_crashed")
+    broken = IngestionError(FailureReason.CORRUPT, "pdf_parse_error")
+    stubs = (_Stub(PDF_MEDIA_TYPE, crash, "docling"), _Stub(PDF_MEDIA_TYPE, broken, "pypdf"))
+    deps = _deps(b"%PDF-1.7 body", ExtractorRegistry(stubs))
+    result = await _run(deps, "doc.pdf")
+    assert result.failure is not None
+    assert result.failure.detail_code == "pdf_parse_error"

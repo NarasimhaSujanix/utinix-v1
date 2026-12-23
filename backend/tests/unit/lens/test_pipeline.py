@@ -512,7 +512,10 @@ async def test_fallback_parse_of_part_scanned_pdf_quarantines() -> None:
         pages=(PageFacts(1, 500, 0.0), PageFacts(2, 0, 0.95)),
     )
     registry = ExtractorRegistry(
-        (_Fixed(IngestionError(FailureReason.EXTRACTION_FAILED, "parse_timeout")), _Fixed(fallback))
+        (
+            _Fixed(IngestionError(FailureReason.EXTRACTION_FAILED, "parser_crashed")),
+            _Fixed(fallback),
+        )
     )
     deps = _deps(payload=b"%PDF-1.7 body", registry=registry)
     job = _job(filename="doc.pdf")
@@ -654,13 +657,13 @@ async def test_extract_span_has_no_content(stage_spans: list[tuple[str, _Recorde
 async def test_failed_and_unnamed_parsers_are_counted(
     stage_spans: list[tuple[str, _RecordedSpan]],
 ) -> None:
-    timeout = IngestionError(FailureReason.EXTRACTION_FAILED, "parse_timeout")
-    registry = ExtractorRegistry((_Parser("docling", timeout), _Parser(None)))
+    crash = IngestionError(FailureReason.EXTRACTION_FAILED, "parser_crashed")
+    registry = ExtractorRegistry((_Parser("docling", crash), _Parser(None)))
     deps = _deps(payload=b"%PDF-1.7 x", registry=registry)
-    before = (_parse_count("docling", "timeout"), _parse_count("other", "ok"))
+    before = (_parse_count("docling", "crashed"), _parse_count("other", "ok"))
     result = await ingest_object(deps, _job(filename="a.pdf"))
     assert result.state is JobState.SUCCEEDED  # the fallback parsed it
-    assert (_parse_count("docling", "timeout"), _parse_count("other", "ok")) == (
+    assert (_parse_count("docling", "crashed"), _parse_count("other", "ok")) == (
         before[0] + 1,
         before[1] + 1,
     )

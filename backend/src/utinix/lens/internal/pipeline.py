@@ -137,16 +137,22 @@ _SANDBOX_OUTCOMES = {
     "parser_bad_reply": "bad_reply",
 }
 
-# Failures that stop the extractor chain (see `_is_final`).
-#
-# Asymmetry: hitting the sandbox memory cap is TOO_LARGE (final): a payload that exhausts memory
-# in one parser is a bomb, and the next parser would only be bombed too. A sandbox timeout is
-# EXTRACTION_FAILED (falls through): pypdf can time out on a large valid PDF that PDFium, which
-# is linear, reads fine.
+# Failures that stop the extractor chain (see `_is_final`). Memory cap (TOO_LARGE) and timeout
+# are both final: a payload that exhausts memory in one parser is a bomb, and one that ran a full
+# parse cap leaves no room in the job deadline for another parse, so trying the next parser only
+# turned a clean `parse_timeout` into a retryable `job_deadline`. A sandbox crash (the child died
+# quickly) and a typed failure such as pypdf's `pdf_parse_error` still fall through.
 _FINAL_REASONS = frozenset({FailureReason.ENCRYPTED, FailureReason.TOO_LARGE})
 _FINAL_DETAILS = frozenset(
-    {"xml_entity_declaration", "xlsx_entity_declaration", "pptx_entity_declaration", "docx_bad_xml"}
+    {
+        "xml_entity_declaration",
+        "xlsx_entity_declaration",
+        "pptx_entity_declaration",
+        "docx_bad_xml",
+        "parse_timeout",
+    }
 )
+_CRASH_DETAILS = frozenset({"parser_crashed", "parser_bad_reply"})
 
 # Errors that mean "a dependency is down", not "this document is bad". Deliberately narrow:
 # anything broader would classify a bug in our own code as a retryable outage and spin on it.
@@ -257,22 +263,29 @@ def _parse_outcome(error: BaseException) -> str:
 def _is_final(error: IngestionError) -> bool:
     """Whether no other extractor should try this payload after `error`.
 
-    Final: a password the user must supply, a size cap (a different parser would only spend the
-    same resources again), and an entity declaration or unreadable XML inside the package
-    (hostile input). Anything else, such as pypdf failing on a broken xref or a sandbox timeout,
-    is one parser's limit and falls through.
+    Final: a password the user must supply, a size or memory cap, a sandbox timeout, and an
+    entity declaration or unreadable XML inside the package (hostile input). Anything else, such
+    as pypdf failing on a broken xref or a sandbox crash, is one parser's limit and falls through.
     """
     return error.reason in _FINAL_REASONS or error.detail_code in _FINAL_DETAILS
+
+
+def _outranks(error: IngestionError, held: IngestionError) -> bool:
+    """Whether `error` should replace `held` as the reported failure."""
+    if _is_final(error) != _is_final(held):
+        return _is_final(error)
+    return held.detail_code in _CRASH_DETAILS and error.detail_code not in _CRASH_DETAILS
 
 
 async def _extract(
     candidates: tuple[ExtractorPort, ...], payload: bytes, meta: DocumentMeta
 ) -> ParsedDocument:
-    """Try each candidate in order, reporting the FIRST (most specific) typed failure.
+    """Try each candidate in order and report the failure that decided the outcome.
 
-    Candidates are ordered most specific first, so the first failure is the informative one;
-    reporting the last meant a specific `encrypted` was overwritten by a generic
-    `unsupported_type` from a fallback handler that was never going to work.
+    That is the final failure that stopped the chain if there was one, else the first typed
+    failure (candidates are ordered most specific first), with a typed extractor failure
+    preferred over a sandbox crash. Reporting the last meant a specific `encrypted` was
+    overwritten by a generic `unsupported_type` from a fallback handler that never could work.
 
     Handlers run in a worker thread: `ExtractorPort.parse` is synchronous, and OCR at the
     measured ~2 pages/s would otherwise block the event loop for ~25 s on a 50-page scan,
@@ -289,12 +302,12 @@ async def _extract(
                 document = await asyncio.to_thread(extractor.parse, payload, meta)
             except IngestionError as error:
                 METRICS.lens_parse(parser, _parse_outcome(error), time.perf_counter() - started)
-                if first is None:
+                if first is None or _outranks(error, first):
                     first = error
                     stage.set_attribute("utinix.parser", parser)
                     stage.set_attribute("utinix.outcome", _parse_outcome(error))
                 if _is_final(error):
-                    break  # a hostile or locked file does not get a second parser
+                    break  # a hostile, locked or too slow file does not get a second parser
             except Exception as error:
                 METRICS.lens_parse(parser, _parse_outcome(error), time.perf_counter() - started)
                 stage.set_attribute("utinix.parser", parser)

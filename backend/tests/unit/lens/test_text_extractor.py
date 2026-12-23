@@ -210,10 +210,9 @@ def test_an_empty_payload_parses_to_an_empty_document() -> None:
     assert TextExtractor().parse(b"", _meta("text/plain")).is_empty()
 
 
-def test_the_extractor_claims_the_four_text_types() -> None:
-    assert TextExtractor().media_types == frozenset(
-        {"text/plain", "text/markdown", "text/html", "application/xml"}
-    )
+def test_the_extractor_claims_the_three_text_types() -> None:
+    # application/xml belongs to the XML extractor, which delegates malformed XML back here.
+    assert TextExtractor().media_types == frozenset({"text/plain", "text/markdown", "text/html"})
 
 
 def test_text_extractor_refuses_over_byte_cap() -> None:

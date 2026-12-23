@@ -16,6 +16,7 @@ from utinix.lens.internal.extractors.jsondoc import JsonExtractor
 from utinix.lens.internal.extractors.pdf import PdfExtractor
 from utinix.lens.internal.extractors.tabular import TabularExtractor
 from utinix.lens.internal.extractors.text import TextExtractor
+from utinix.lens.internal.extractors.xml import XmlExtractor
 from utinix.lens.internal.failures import FailureReason, FailureRecord, IngestionError
 from utinix.lens.internal.model import (
     Block,
@@ -74,6 +75,7 @@ def default_registry() -> ExtractorRegistry:
             PdfExtractor(),
             DocxExtractor(),
             JsonExtractor(),
+            XmlExtractor(),
             TextExtractor(),
             TabularExtractor(),
         )
@@ -131,6 +133,7 @@ __all__ = [
     "TabularExtractor",
     "TextExtractor",
     "WireError",
+    "XmlExtractor",
     "chunk_document",
     "default_registry",
     "docling_extractor",

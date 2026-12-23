@@ -28,7 +28,10 @@ from utinix.lens.internal.model import Block, BlockKind, DocumentMeta, ParsedDoc
 
 _HTML_TYPES = frozenset({"text/html", "application/xml"})
 _MARKDOWN_TYPES = frozenset({"text/markdown"})
-_CLAIMED = frozenset({"text/plain", "text/markdown", "text/html", "application/xml"})
+# `application/xml` is not claimed: the XML extractor owns it and hands malformed XML and XHTML
+# back to this parser itself. Claimed twice, the registry would fall through to this parser
+# when XML is refused, and a refused entity declaration would be indexed anyway.
+_CLAIMED = frozenset({"text/plain", "text/markdown", "text/html"})
 
 _BLOCK_TAGS = frozenset({"p", "div", "li", "section", "article", "blockquote", "pre", "br"})
 _HEADING_TAGS = frozenset({"h1", "h2", "h3", "h4", "h5", "h6"})

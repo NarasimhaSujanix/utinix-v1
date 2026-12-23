@@ -36,10 +36,11 @@ def document(migrated_engine: Engine) -> tuple[uuid.UUID, uuid.UUID]:
     return org, doc
 
 
-def stored_boxes(engine: Engine, content: str) -> object:
+def stored_boxes(engine: Engine, org: uuid.UUID, content: str) -> object:
     with engine.connect() as conn:
         return conn.execute(
-            text("SELECT bboxes FROM knowledge.chunk WHERE content = :c"), {"c": content}
+            text("SELECT bboxes FROM knowledge.chunk WHERE org_id = :o AND content = :c"),
+            {"o": org, "c": content},
         ).scalar_one()
 
 
@@ -58,11 +59,11 @@ async def test_boxes_round_trip_and_default_to_empty(
     plain = NewChunk(content="no boxes", embedding=DENSE, audience=frozenset({"HR-CO"}))
     await create_chunk_repository(worker_engine).publish_version(org, doc, [boxed, plain], JAN)
 
-    assert stored_boxes(migrated_engine, "with boxes") == [
+    assert stored_boxes(migrated_engine, org, "with boxes") == [
         [1, 0.1, 0.2, 0.9, 0.3],
         [2, 0.0, 0.0, 0.5, 0.25],
     ]
-    assert stored_boxes(migrated_engine, "no boxes") == []
+    assert stored_boxes(migrated_engine, org, "no boxes") == []
 
 
 async def test_a_bad_box_publishes_nothing(
@@ -78,5 +79,7 @@ async def test_a_bad_box_publishes_nothing(
     with pytest.raises(ValueError, match=r"within 0\.\.1"):
         await create_chunk_repository(worker_engine).publish_version(org, doc, [bad], JAN)
     with migrated_engine.connect() as conn:
-        count = conn.execute(text("SELECT count(*) FROM knowledge.chunk")).scalar_one()
+        count = conn.execute(
+            text("SELECT count(*) FROM knowledge.chunk WHERE org_id = :o"), {"o": org}
+        ).scalar_one()
     assert count == 0

@@ -48,6 +48,7 @@ from utinix.weave.fakes import (
     FakeSafetyGate,
 )
 from utinix.weave.internal.events import (
+    BlockEvent,
     CitationEvent,
     ErrorEvent,
     MessageCompleted,
@@ -1010,6 +1011,111 @@ async def test_fsm_general_lane_response_gate_blocks_before_text_on_wire() -> No
     assert general.queries, "general responder must have produced the reply first"
     assert not [e for e in events if isinstance(e, TextDelta)]
     assert safety.response_calls
+
+
+HELPLINE = "Please call Tele-MANAS on 14416."
+
+
+def _notices(events: Sequence[WeaveEvent]) -> list[dict[str, object]]:
+    return [e.block for e in events if isinstance(e, BlockEvent) and e.block_type == "notice"]
+
+
+async def test_fsm_prompt_handover_sends_shields_message_and_never_calls_the_model() -> None:
+    """#419: a HANDOVER (self-harm) is not an allow. The user gets Shield's helpline message as
+    a guard notice, no answer model or retrieval runs, and no answer text reaches the wire."""
+    safety = FakeSafetyGate(prompt_handovers=("end my life",), refusal=HELPLINE)
+    generator = FakeGenerator(token_batches=[tokens_for("never streamed")], outputs=[good_output()])
+    retriever = FakeRetriever(chunks=[good_chunk()])
+    audit = FakeAuditSink()
+    ports = dataclasses.replace(
+        make_ports(
+            classifier=policy_classifier(),
+            retriever=retriever,
+            generator=generator,
+            safety=safety,
+        ),
+        audit=audit,
+    )
+
+    events = [
+        e
+        async for e in run_chat_answer(
+            request=make_request(query="I want to end my life", lane_override=Lane.POLICY),
+            ports=ports,
+        )
+    ]
+
+    assert_answered(events)  # a handover, not a refusal: no "Refused" under the helpline
+    assert _notices(events) == [{"type": "notice", "kind": "guard", "text": HELPLINE}]
+    assert generator.stream_calls == 0
+    assert not retriever.queries
+    assert not safety.response_calls
+    assert not [e for e in events if isinstance(e, TextDelta | CitationEvent)]
+    assert len(audit.answered) == 1  # audited as answered with no quotes
+    assert audit.answered[0][3] == 0
+    assert not audit.refused
+
+
+async def test_fsm_general_lane_handover_never_calls_the_responder() -> None:
+    general = FakeGeneralResponder(parts=("hi ", "there"))
+    safety = FakeSafetyGate(prompt_handovers=("end my life",), refusal=HELPLINE)
+    ports = dataclasses.replace(
+        make_ports(
+            classifier=FakeLaneClassifier(decision=LaneDecision(lane=Lane.CHIT_CHAT)),
+            safety=safety,
+        ),
+        general=general,
+    )
+
+    events = [
+        e
+        async for e in run_chat_answer(
+            request=make_request(query="i want to end my life"), ports=ports
+        )
+    ]
+
+    assert_answered(events)
+    assert _notices(events) == [{"type": "notice", "kind": "guard", "text": HELPLINE}]
+    assert not general.queries
+    assert not [e for e in events if isinstance(e, TextDelta)]
+
+
+async def test_fsm_response_handover_replaces_the_answer_with_shields_message() -> None:
+    """A HANDOVER on the answer: the verified answer is withheld, the notice goes instead."""
+    safety = FakeSafetyGate(response_handovers=("180 days",), refusal=HELPLINE)
+    ports = make_ports(
+        classifier=policy_classifier(),
+        retriever=FakeRetriever(chunks=[good_chunk()]),
+        generator=FakeGenerator(
+            token_batches=[tokens_for('{"verdict":...}')], outputs=[good_output()]
+        ),
+        safety=safety,
+    )
+
+    events = [e async for e in run_chat_answer(request=make_request(), ports=ports)]
+
+    assert_answered(events)
+    assert _notices(events) == [{"type": "notice", "kind": "guard", "text": HELPLINE}]
+    assert not [e for e in events if isinstance(e, TextDelta | CitationEvent)]
+
+
+async def test_fsm_handover_without_a_message_refuses() -> None:
+    """Weave owns no helpline text: a handover with no message from Shield fails closed."""
+    safety = FakeSafetyGate(prompt_handovers=("end my life",), refusal=None)
+    generator = FakeGenerator(token_batches=[tokens_for("never streamed")], outputs=[good_output()])
+    ports = make_ports(classifier=policy_classifier(), generator=generator, safety=safety)
+
+    events = [
+        e
+        async for e in run_chat_answer(
+            request=make_request(query="I want to end my life", lane_override=Lane.POLICY),
+            ports=ports,
+        )
+    ]
+
+    assert_refused(events, "not_permitted")
+    assert generator.stream_calls == 0
+    assert not _notices(events)
 
 
 async def test_fsm_without_a_safety_gate_runs_unchanged() -> None:

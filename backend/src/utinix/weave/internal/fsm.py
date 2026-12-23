@@ -87,13 +87,9 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
             # Shield's input rails (ADR 0020): hidden text, injection, abuse, harm. The gate
             # resolves SHADOW vs ENFORCE from policy; a block here never calls the model.
             prompt_gate = await _check_prompt(request=request, ports=ports)
-            if prompt_gate.outcome == "block":
-                await _record_refused(request, ports, RefusalType.NOT_PERMITTED)
-                yield emitter.message_completed(
-                    outcome="refused",
-                    refusal_type=RefusalType.NOT_PERMITTED,
-                    usage=ports.usage.totals,
-                )
+            if prompt_gate.outcome != "allow":
+                async for event in _stopped_by_shield(request, ports, emitter, prompt_gate):
+                    yield event
                 return
 
             if lane in OUT_OF_SCOPE_LANES and ports.general is not None:
@@ -110,13 +106,11 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                     response_gate = await _check_response(
                         request=request, ports=ports, answer="".join(reply)
                     )
-                    if response_gate.outcome == "block":
-                        await _record_refused(request, ports, RefusalType.NOT_PERMITTED)
-                        yield emitter.message_completed(
-                            outcome="refused",
-                            refusal_type=RefusalType.NOT_PERMITTED,
-                            usage=ports.usage.totals,
-                        )
+                    if response_gate.outcome != "allow":
+                        async for event in _stopped_by_shield(
+                            request, ports, emitter, response_gate
+                        ):
+                            yield event
                         return
                     for part in reply:
                         yield emitter.text_delta(part)
@@ -259,13 +253,9 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                 response_gate = await _check_response(
                     request=request, ports=ports, answer=answer_text
                 )
-                if response_gate.outcome == "block":
-                    await _record_refused(request, ports, RefusalType.NOT_PERMITTED)
-                    yield emitter.message_completed(
-                        outcome="refused",
-                        refusal_type=RefusalType.NOT_PERMITTED,
-                        usage=ports.usage.totals,
-                    )
+                if response_gate.outcome != "allow":
+                    async for event in _stopped_by_shield(request, ports, emitter, response_gate):
+                        yield event
                     return
 
                 if answer_text:
@@ -339,6 +329,35 @@ async def _record_refused(
         message_id=request.message_id,
         actor_hmac=request.actor_hmac,
         refusal_type=refusal_type,
+    )
+
+
+async def _stopped_by_shield(
+    request: ChatAnswerRequest, ports: WeavePorts, emitter: EventEmitter, gate: GateVerdict
+) -> AsyncIterator[WeaveEvent]:
+    """End the message on a Shield verdict that is not ``allow``; no answer text is sent.
+
+    ``handover`` (self-harm, ADR 0020; #419): Shield's own message, the Tele-MANAS helpline,
+    goes as a ``guard`` notice and the message completes without a refusal label, so a person
+    in distress is not told "refused". Weave owns no helpline text, so a handover without a
+    message fails closed like a ``block``: refused, ``not_permitted``.
+    """
+    if gate.outcome == "handover" and gate.refusal:
+        yield emitter.notice(kind="guard", text=gate.refusal)
+        await ports.audit.record_answered(
+            chat_id=request.chat_id,
+            message_id=request.message_id,
+            actor_hmac=request.actor_hmac,
+            quote_count=0,
+            output_tokens=ports.usage.output_tokens,
+        )
+        yield emitter.message_completed(
+            outcome="answered", refusal_type=None, usage=ports.usage.totals
+        )
+        return
+    await _record_refused(request, ports, RefusalType.NOT_PERMITTED)
+    yield emitter.message_completed(
+        outcome="refused", refusal_type=RefusalType.NOT_PERMITTED, usage=ports.usage.totals
     )
 
 

@@ -168,18 +168,20 @@ class GateVerdict:
     """What a ``SafetyGate`` returns to the FSM.
 
     ``outcome`` is the effective verdict after the gate has consulted its rails and their
-    policy modes: ``block`` means the FSM must refuse (``not_permitted``); ``allow`` means
-    proceed. The gate itself resolves SHADOW vs ENFORCE from Shield policy, so the FSM sees
-    only the effective decision — a shadow BLOCK is recorded in the decision log by the gate
-    and returned here as ``allow`` (I-1: the gate never passes user text back to the FSM).
+    policy modes: ``block`` means the FSM must refuse (``not_permitted``); ``handover`` means
+    the FSM must stop and send Shield's ``refusal`` message instead of an answer (self-harm:
+    the Tele-MANAS helpline, ADR 0020; #419); ``allow`` means proceed. The gate itself
+    resolves SHADOW vs ENFORCE from Shield policy, so the FSM sees only the effective
+    decision — a shadow BLOCK is recorded in the decision log by the gate and returned here
+    as ``allow`` (I-1: the gate never passes user text back to the FSM).
 
     ``refusal`` is a short localized message the gate may hand back for the SSE ``error`` or
     the completed event's ``refusal_type`` — the FSM uses it only when ``outcome`` is
-    ``block``. ``reason`` is a stable rail-level code (``harm``, ``hidden_text``, ``abuse``),
-    never user text, suitable for logs and telemetry.
+    ``block`` or ``handover``. ``reason`` is a stable rail-level code (``harm``,
+    ``hidden_text``, ``abuse``), never user text, suitable for logs and telemetry.
     """
 
-    outcome: Literal["allow", "block"]
+    outcome: Literal["allow", "block", "handover"]
     reason: str = ""
     refusal: str | None = None
 

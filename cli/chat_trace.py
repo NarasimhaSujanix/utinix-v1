@@ -349,11 +349,14 @@ class TracedShield:
         self.inner, self.rec = inner, rec
 
     def _end(self, started: tuple[int, float], verdict: Verdict) -> None:
-        blocked = verdict.outcome.value == "block"
+        effect = {
+            "block": "Weave refuses (not_permitted)",
+            "handover": "Weave sends Shield's message instead of an answer",
+        }.get(verdict.outcome.value, "Weave goes on")
         self.rec.end(
             started,
-            f"{verdict.outcome.value}: Weave {'refuses (not_permitted)' if blocked else 'goes on'}",
-            ok=not blocked,
+            f"{verdict.outcome.value}: {effect}",
+            ok=verdict.outcome.value not in {"block", "handover"},
             items=[
                 {
                     "label": f"{r.rail} · {r.mode.value}",

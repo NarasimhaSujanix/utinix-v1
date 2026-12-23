@@ -51,6 +51,7 @@ from utinix.vault.ports import (
 )
 from utinix.weave import ChatAnswerRequest, PriorTurn, WeaveEvent, run_chat_answer
 from utinix.weave.internal.events import (
+    BlockEvent,
     CitationEvent,
     ErrorEvent,
     Heartbeat,
@@ -183,15 +184,21 @@ async def _pump(
     """
     text: list[str] = []
     citations: list[NewCitation] = []
+    notices: list[str] = []  # Shield's guard notices: a handover's helpline (#419)
     try:
         async for event in events:
             if isinstance(event, TextDelta):
                 text.append(event.text)
             elif isinstance(event, CitationEvent):
                 citations.append(_stored_citation(event))
+            elif isinstance(event, BlockEvent):
+                notices += _guard_notice(event)
             elif isinstance(event, MessageCompleted):
                 if keep is not None:
-                    await keep(reply_from(event, "".join(text), citations))
+                    # A handover sends no answer text, only Shield's notice: store the notice,
+                    # so the helpline is still there when the chat is opened again.
+                    body = "".join(text) or "\n\n".join(notices)
+                    await keep(reply_from(event, body, citations))
                 _log.info("api.chat.completed", extra={"utinix.answer.outcome": event.outcome})
             if buffer is not None:
                 try:
@@ -299,6 +306,15 @@ _REASONS: dict[str, RefusalReason] = {
     "not_permitted": "no_permission",
     "out_of_scope": "out_of_scope",
 }
+
+
+def _guard_notice(event: BlockEvent) -> list[str]:
+    block = event.block
+    if event.block_type == "notice" and block.get("kind") == "guard":
+        text = block.get("text")
+        if isinstance(text, str) and text:
+            return [text]
+    return []
 
 
 def _stored_citation(event: CitationEvent) -> NewCitation:

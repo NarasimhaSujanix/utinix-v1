@@ -22,6 +22,9 @@ from utinix.api.wiring import ChatServices
 from utinix.conduit.fakes import FakeGateway
 from utinix.contracts.text import MaskedText
 from utinix.cortex.fakes import FakeChatModel
+from utinix.shield.api import Shield, ShieldPorts
+from utinix.shield.fakes import FakeClock, FakeDecisionSink, FakeSafetyClassifier
+from utinix.shield.ports import RailMode, SafetyLevel, SafetyResult
 from utinix.vault.fakes import FakeConversations
 from utinix.vault.ports import AssistantReply, MessageRef, StoredMessage
 from utinix.weave import PriorTurn
@@ -95,6 +98,27 @@ async def test_a_refusal_is_stored_with_its_type() -> None:
     reply = (await call(chat, "GET", f"/api/v1/chats/{chat_id}")).json()["messages"][-1]
     assert reply["outcome"] == "refused"
     assert reply.get("refusalType") in {"not_found", "out_of_scope"}
+
+
+async def test_a_handover_is_stored_with_shields_message() -> None:
+    """#419: self-harm is handed over with Shield's helpline notice and no answer model call.
+    The notice is the reply's stored text, so the helpline is still there when the chat is
+    opened again."""
+    self_harm = SafetyResult(SafetyLevel.UNSAFE, ("Suicide & Self-Harm",))
+    ports = ShieldPorts(
+        FakeDecisionSink(), FakeClock(), safety=FakeSafetyClassifier({"end my life": self_harm})
+    )
+    chat = dataclasses.replace(
+        await stored("{}"),  # the lane reply only: an answer model call would fail the test
+        shield_engine=Shield(ports, modes={"harm": RailMode.ENFORCE}),
+    )
+    chat_id = await new_chat(chat)
+    await call(
+        chat, "POST", f"/api/v1/chats/{chat_id}/messages", {"content": "I want to end my life"}
+    )
+    reply = (await call(chat, "GET", f"/api/v1/chats/{chat_id}")).json()["messages"][-1]
+    assert reply["outcome"] == "answered"
+    assert "14416" in reply["text"]  # Tele-MANAS
 
 
 async def test_another_users_chat_is_not_found() -> None:

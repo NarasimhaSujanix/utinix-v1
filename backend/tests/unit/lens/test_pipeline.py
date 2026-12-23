@@ -505,11 +505,11 @@ def _pdf_meta() -> DocumentMeta:
 
 
 async def test_fallback_parse_of_part_scanned_pdf_quarantines() -> None:
-    """A fallback parser that read only the text page must not let the document be indexed."""
+    """A fallback parser that read only one text page of three must not let it be indexed."""
     fallback = ParsedDocument(
         meta=_pdf_meta(),
         blocks=(Block(BlockKind.PARAGRAPH, "tariff text " * 20, page=1),),
-        pages=(PageFacts(1, 500, 0.0), PageFacts(2, 0, 0.95)),
+        pages=(PageFacts(1, 500, 0.0), PageFacts(2, 0, 0.95), PageFacts(3, 0, 0.95)),
     )
     registry = ExtractorRegistry(
         (

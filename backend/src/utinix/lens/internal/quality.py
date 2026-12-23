@@ -5,9 +5,10 @@ extractor produced it. A page is flagged (and would be OCR'd once OCR ships) whe
 a scan (a picture with almost no text), a stamped scan (a picture whose thin text layer is a
 signature stamp), text drawn as outlines (vector paths, no text layer), Indic text in a
 non-Unicode font, or garbled. A document where no page has usable text is an empty document;
-one where only some pages are flagged is a failed extraction, so the document is never indexed
-with silent holes in it. A document with real text but under `MIN_TOKENS_PER_PAGE` word tokens
-a page is refused as too thin. Counts only, never text (I-1).
+one where most pages (over `MAX_OCR_PAGE_SHARE`) are flagged is refused as needing OCR; with
+fewer, the picture pages are skipped and counted, and the readable ones are indexed. Legacy-font
+text is always refused. A document with real text but under `MIN_TOKENS_PER_PAGE` word tokens
+a readable page is refused as too thin. Counts only, never text (I-1).
 """
 
 from __future__ import annotations
@@ -34,6 +35,11 @@ THIN_LAYER_CHARS: Final = 300
 # vector paths. One compound path can hold every glyph, so path SEGMENTS are counted (a filled
 # square is 5): a blank page or one with a few rules has a handful.
 OUTLINE_SEGMENTS: Final = 600
+
+# A document is refused for OCR only when MORE than this share of its pages need it. Below that
+# the few picture pages (a photo cover, a full-bleed image) are skipped and the rest is indexed,
+# since the pages still carry whatever real text they have. Exactly half is still ingested.
+MAX_OCR_PAGE_SHARE: Final = 0.5
 
 SCANNED: Final = "scanned"
 STAMPED_SCAN: Final = "stamped_scan"
@@ -138,10 +144,13 @@ def pages_needing_ocr(document: ParsedDocument) -> tuple[int, ...]:
 
 
 def check_text_layer(document: ParsedDocument) -> None:
-    """Raise when pages need OCR (OCR is not built, so they are refused) or text is too thin.
+    """Raise when no page is readable, a page is legacy-font text, or most pages need OCR.
 
-    `no_text_layer` if no page is readable, `legacy_font_needs_ocr` if a page is legacy-font
-    text, else `needs_ocr`. `too_few_tokens_per_page` when real text is under the floor.
+    `legacy_font_needs_ocr` if any page is legacy-font text (its gibberish would pollute search),
+    `no_text_layer` if no page is readable, `needs_ocr` only when more than `MAX_OCR_PAGE_SHARE`
+    of the pages need OCR. Otherwise the document is ingested with the text of every page: a photo
+    cover or a full-bleed image page in a designed brochure must not reject the whole document.
+    `too_few_tokens_per_page` when the readable pages hold real text under the floor.
     """
     reasons = ocr_reasons(document)
     if reasons:
@@ -153,7 +162,8 @@ def check_text_layer(document: ParsedDocument) -> None:
             raise IngestionError(FailureReason.EXTRACTION_FAILED, "legacy_font_needs_ocr")
         if usable == 0:
             raise IngestionError(FailureReason.EMPTY_DOCUMENT, "no_text_layer")
-        raise IngestionError(FailureReason.EXTRACTION_FAILED, "needs_ocr")
+        if len(reasons) > MAX_OCR_PAGE_SHARE * len(document.pages):
+            raise IngestionError(FailureReason.EXTRACTION_FAILED, "needs_ocr")
     if document.pages:
         check_token_floor(document)
 
@@ -161,11 +171,19 @@ def check_text_layer(document: ParsedDocument) -> None:
 def check_token_floor(document: ParsedDocument) -> None:
     """Raise `too_few_tokens_per_page` when the text is under the floor, for any document type.
 
-    An unpaged document counts as one page. Empty documents are not this check's business: the
-    empty-document check owns them. Run after normalisation too, so a document it empties of
-    running lines and boilerplate is refused instead of stored as a few stray chunks.
+    An unpaged document counts as one page. Image pages (they need OCR, which is not built) are
+    left out of both sides of the floor, so a brochure of mostly pictures is not asked for text it
+    cannot have. Empty documents are not this check's business: the empty-document check owns
+    them. Run after normalisation too, so a document it empties of running lines and boilerplate
+    is refused instead of stored as a few stray chunks.
     """
     if document.blocks:
-        tokens = sum(len(_TOKEN.findall(block.text)) for block in document.blocks)
-        if tokens < max(1, len(document.pages)) * MIN_TOKENS_PER_PAGE:
+        reasons = ocr_reasons(document) if document.pages else {}
+        readable = max(1, len(document.pages) - len(reasons))
+        tokens = sum(
+            len(_TOKEN.findall(block.text))
+            for block in document.blocks
+            if block.page not in reasons
+        )
+        if tokens < readable * MIN_TOKENS_PER_PAGE:
             raise IngestionError(FailureReason.EXTRACTION_FAILED, "too_few_tokens_per_page")

@@ -433,7 +433,9 @@ _HINTS = {
         "exactly, with no '...'; keep quotes in the source's own language; drop a quote "
         "rather than refuse if another supports the answer."
     ),
-    "refs_quotes_mismatch": "Give exactly one ref for each quote.",
+    "refs_quotes_mismatch": (
+        "Give each quote its own number in refs, and cite only [n] numbers that have a quote."
+    ),
     # #76: the model declared the right language code but wrote the answer body in another
     # script. The FSM regenerates once with this hint; a second miss refuses.
     "language_body_mismatch": (

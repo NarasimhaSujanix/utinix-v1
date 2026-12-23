@@ -215,8 +215,8 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
 
                 resolved = _citations_from(verdict)
                 if resolved is None:
-                    # refs/quotes length mismatch → treat as a verify fail,
-                    # not a silent drop of the extra refs.
+                    # A body marker with no quote behind it, or duplicate refs: a failed
+                    # verify, never a footnote without a source (I-4).
                     regenerate_hint = "refs_quotes_mismatch"
                     continue
                 citations, answer_text = resolved
@@ -446,31 +446,31 @@ _MARKER_RE = re.compile(r"\[(\d+)\]")
 def _citations_from(verdict: Answered) -> tuple[tuple[Citation, ...], str] | None:
     """Build Citations and the answer with its ``[n]`` markers renumbered to ``1..n``.
 
-    Returns ``(citations, answer)`` or ``None`` on mismatch (#78, I-4); the FSM treats a
-    ``None`` return as a failed verify and regenerates. Three rules the verdict must pass
-    before a user sees a footnote:
+    Returns ``(citations, answer)`` or ``None`` when the verdict would ship a footnote with no
+    source behind it (#78, I-4); the FSM treats ``None`` as a failed verify and regenerates.
 
-    - lengths match: ``len(refs) == len(quotes)``; otherwise a dangling ref would ship with
-      no source behind it.
-    - refs are unique: ``[1, 1]`` would collapse two different quotes under one footnote in
-      the UI.
-    - every ``[n]`` marker in ``verdict.answer`` is in ``refs``: a model that writes
-      ``cites [1][2][3]`` with only two refs would ship a footnote the verifier never saw.
+    ``refs[i]`` is the citation number of ``quotes[i]`` (the prompt says so). The rules:
 
-    The model often numbers refs by source label (``[2], [3]``) rather than ``1..n``. Rather
-    than refuse a sound answer over that, renumber refs to a contiguous ``1..n`` in quote
-    order and rewrite the body's markers to match, so the UI shows ``[1], [2]`` with a
-    source behind each.
+    - refs are unique: ``[1, 1]`` would collapse two different quotes under one footnote.
+    - every ``[n]`` marker in ``verdict.answer`` is a ref that has a quote. A ref with no quote
+      (more refs than quotes) is dropped when the body never cites it, and forces a regenerate
+      when it does: that footnote would have no source.
+    - a quote the model left without a ref is kept as a further source, numbered after the
+      paired ones. The model often lists every supporting quote but cites only the first; on
+      Spark A that refused EX-01 as not_found twice over, since the retry repeats the reply.
+      Every quote is still verified before anything reaches the wire.
+
+    The model also numbers refs by source label (``[2], [3]``) rather than ``1..n``, so the
+    paired refs are renumbered to ``1..n`` in quote order and the body's markers rewritten.
     """
     refs, quotes = verdict.refs, verdict.quotes
-    if len(refs) != len(quotes):
-        return None
     if len(set(refs)) != len(refs):
         return None
+    paired = refs[: len(quotes)]
     markers_in_text = {int(m) for m in _MARKER_RE.findall(verdict.answer)}
-    if not markers_in_text.issubset(set(refs)):
+    if not markers_in_text.issubset(set(paired)):
         return None
-    remap = {old: new for new, old in enumerate(refs, start=1)}
+    remap = {old: new for new, old in enumerate(paired, start=1)}
     answer = _MARKER_RE.sub(lambda m: f"[{remap[int(m.group(1))]}]", verdict.answer)
     citations = tuple(
         Citation(ref=new, chunk_id=quote.chunk_id, quote=quote.text)

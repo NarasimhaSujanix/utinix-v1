@@ -185,7 +185,7 @@ async def test_fsm_port_failure_emits_error_then_completed_refused() -> None:
 
 
 def _answered_with_ref_quote_mismatch() -> ModelOutput:
-    """Answered verdict with three refs but only one quote."""
+    """Answered verdict with three refs but only one quote; the body cites none of them."""
     return ModelOutput(
         verdict=Answered(
             kind="answered",
@@ -196,11 +196,39 @@ def _answered_with_ref_quote_mismatch() -> ModelOutput:
     )
 
 
-async def test_fsm_refs_quotes_mismatch_counts_as_verify_fail() -> None:
-    """Extra refs with no quote must regenerate, not ship with unverified refs."""
+async def test_fsm_extra_refs_no_marker_uses_are_dropped() -> None:
+    """Refs beyond the quotes have no source; when the body cites none of them they are
+    dropped and the answer ships with the quote it has, never with a ref that has no quote."""
     generator = FakeGenerator(
-        token_batches=[tokens_for("one"), tokens_for("two")],
-        outputs=[_answered_with_ref_quote_mismatch(), _answered_with_ref_quote_mismatch()],
+        token_batches=[tokens_for("one")],
+        outputs=[_answered_with_ref_quote_mismatch()],
+    )
+    ports = make_ports(
+        classifier=policy_classifier(),
+        retriever=FakeRetriever(chunks=[good_chunk()]),
+        generator=generator,
+    )
+    req = make_request(lane_override=Lane.POLICY)
+
+    events = [e async for e in run_chat_answer(request=req, ports=ports)]
+
+    assert_answered(events)
+    assert generator.stream_calls == 1
+    assert [e.ref for e in events if isinstance(e, CitationEvent)] == [1]
+
+
+async def test_fsm_regenerates_when_the_body_cites_a_ref_with_no_quote() -> None:
+    """``[2]`` in the body with only one quote would ship a footnote with no source: regenerate."""
+    bad = ModelOutput(
+        verdict=Answered(
+            kind="answered",
+            quotes=[Quote(chunk_id="c1", text="180 days for eligible staff")],
+            answer="Eligible staff get 180 days [2].",
+            refs=[1, 2],
+        )
+    )
+    generator = FakeGenerator(
+        token_batches=[tokens_for("one"), tokens_for("two")], outputs=[bad, bad]
     )
     ports = make_ports(
         classifier=policy_classifier(),
@@ -212,8 +240,70 @@ async def test_fsm_refs_quotes_mismatch_counts_as_verify_fail() -> None:
     events = [e async for e in run_chat_answer(request=req, ports=ports)]
 
     assert_refused(events, "not_found")
-    assert generator.stream_calls == 2  # the mismatch forced a regenerate
+    assert generator.stream_calls == 2
     assert not [e for e in events if isinstance(e, CitationEvent)]
+
+
+async def test_fsm_keeps_quotes_the_model_left_unnumbered() -> None:
+    """EX-01 on Spark A: three verified quotes, ``refs: [1]`` and one ``[1]`` in the body. The
+    answer is sound, so it ships; the unnumbered quotes follow as sources [2] and [3] instead
+    of the whole answer being refused as not_found."""
+    chunks = [
+        good_chunk(
+            chunk_id="c1",
+            text="2.1 Maternity leave is 182 days with full pay. 2.2 From the third child it is "
+            "12 weeks. 2.4 Contract staff are paid their full remuneration.",
+        )
+    ]
+    out = ModelOutput(
+        verdict=Answered(
+            kind="answered",
+            quotes=[
+                Quote(chunk_id="c1", text="Maternity leave is 182 days with full pay."),
+                Quote(chunk_id="c1", text="From the third child it is 12 weeks."),
+                Quote(chunk_id="c1", text="Contract staff are paid their full remuneration."),
+            ],
+            answer="Contract staff get 182 days, then 12 weeks from the third child, "
+            "fully paid [1].",
+            refs=[1],
+        )
+    )
+    generator = FakeGenerator(token_batches=[tokens_for("one")], outputs=[out])
+    ports = make_ports(
+        classifier=policy_classifier(),
+        retriever=FakeRetriever(chunks=chunks),
+        generator=generator,
+    )
+    req = make_request(lane_override=Lane.POLICY)
+
+    events = [e async for e in run_chat_answer(request=req, ports=ports)]
+
+    assert_answered(events)
+    assert generator.stream_calls == 1  # no regenerate
+    assert [e.ref for e in events if isinstance(e, CitationEvent)] == [1, 2, 3]
+    body = "".join(e.text for e in events if isinstance(e, TextDelta))
+    assert body.endswith("fully paid [1].")
+
+
+async def test_fsm_unnumbered_quotes_follow_renumbered_refs() -> None:
+    """``refs: [2]`` (numbered by source label) pairs with the first quote and becomes [1];
+    the second, unnumbered quote follows as [2]."""
+    out = _answered(answer="Maternity leave is 180 days [2].", quotes=_two_quotes(), refs=[2])
+    generator = FakeGenerator(token_batches=[tokens_for("one")], outputs=[out])
+    ports = make_ports(
+        classifier=policy_classifier(),
+        retriever=FakeRetriever(chunks=_two_chunks()),
+        generator=generator,
+    )
+    req = make_request(lane_override=Lane.POLICY)
+
+    events = [e async for e in run_chat_answer(request=req, ports=ports)]
+
+    assert_answered(events)
+    cites = [e for e in events if isinstance(e, CitationEvent)]
+    assert [(e.ref, e.chunk_id) for e in cites] == [(1, "c1"), (2, "c2")]
+    body = "".join(e.text for e in events if isinstance(e, TextDelta))
+    assert body == "Maternity leave is 180 days [1]."
 
 
 # ---- #78: markers in the answer text must be a subset of refs ----------

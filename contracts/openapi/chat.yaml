@@ -1357,6 +1357,10 @@ components:
         updatedAt: { type: string, format: date-time }
         idleDays: { type: integer }
         assistantId: { type: string }
+        messageCount:
+          type: integer
+          minimum: 0
+          description: Number of turns in the chat; the list screens use it for the "N messages" badge (#240 chat-group parity).
         archived:
           type: object
           properties:
@@ -1403,6 +1407,23 @@ components:
         assistantId: { type: string }
         modelId: { type: string }
         styleId: { type: string }
+        styleName:
+          type: string
+          description: Human-readable name for `styleId`, so the SPA can render the style chip without a second lookup (#240 chat-group parity).
+        thinkingSecs:
+          type: integer
+          minimum: 0
+          description: |
+            Wall-clock seconds the model spent in thinking before the first text delta. Used by
+            the SPA to render the "thought for N seconds" affordance under the assistant reply.
+            Absent when the model does not emit thinking (`showThinking: false`, #240).
+        citations:
+          type: object
+          additionalProperties: { type: string }
+          description: |
+            Per-message citation map: inline `[N]` reference number to source id. Mirrors the
+            chat-level `Chat.citations` but scoped to this one reply, so a reopened chat can
+            renumber refs per-answer (fix #369 landed the server-side renumbering, #240).
         blocks: { type: array, items: { $ref: '#/components/schemas/Block' } }
         followups: { type: array, items: { type: string } }
         feedback: { type: string, enum: [up, down] }
@@ -1897,6 +1918,12 @@ components:
         id: { type: string }
         title: { type: string }
         kind: { type: string, enum: [db-table, pdf-project, pdf-attached, sharepoint-doc, knowledge-article] }
+        kindLabel:
+          type: string
+          description: |
+            Human-readable label for `kind`: "Database table", "Project PDF", "Attached PDF",
+            "SharePoint document", "Knowledge article". The SPA uses it for the source
+            chip without mapping the enum itself (#240 chat-group parity).
         via: { type: string }
         excerpt: { type: string }
         accessOk: { type: boolean }

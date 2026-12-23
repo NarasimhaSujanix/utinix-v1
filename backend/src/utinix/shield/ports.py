@@ -342,3 +342,43 @@ class DecisionSink(Protocol):
 
 class Clock(Protocol):
     def now(self) -> datetime: ...
+
+
+# Chat-attached upload scanning (ADR 0023). An upload reaches Shield after the port layer
+# has size-capped it and the Lens MIME sniffer has confirmed the declared type; Shield
+# refuses the file when a known signature or policy rule fires.
+
+UploadBlockReason = Literal[
+    "malware_eicar",  # the universal AV test string; a real scanner would catch it too
+    "malware_signature",  # a signature from the plug-in MalwareScanner
+    "macro_enabled",  # DOCX with vbaProject.bin
+    "pdf_javascript",  # PDF with a /JavaScript action
+    "pdf_embedded_file",  # PDF with an /EmbeddedFile; carrier for a payload the scan misses
+    "pdf_encrypted",  # encrypted PDF: cannot scan; cannot ingest
+    "docx_bad_zip",  # a DOCX that does not open as a ZIP
+    "upload_too_large",  # defence in depth; the port layer also caps this
+    "unsupported_mime",  # scan_upload was called with a MIME outside the whitelist
+]
+
+
+@dataclass(frozen=True, slots=True)
+class UploadVerdict:
+    """What ``scan_upload`` decided. ``PASS`` means hand off to Lens; ``BLOCK`` means refuse.
+
+    ``reason`` is a stable code (never user content, I-1); the API maps it to a 415/422/451.
+    """
+
+    outcome: Outcome
+    reason: UploadBlockReason | None = None
+    rail: str | None = None
+
+    def blocked(self) -> bool:
+        return self.outcome is Outcome.BLOCK
+
+
+class MalwareScanner(Protocol):
+    """Optional plug-in for a real signature engine (clamd, YARA, cloud API). The default
+    scanner in Shield only catches the EICAR test string and the format-aware policy rules;
+    production wires this to the engine the deployment runs."""
+
+    async def scan(self, payload: bytes, mime: str) -> UploadVerdict: ...

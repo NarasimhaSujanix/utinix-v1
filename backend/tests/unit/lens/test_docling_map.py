@@ -323,3 +323,11 @@ async def test_identifiers_in_table_row_and_heading_never_reach_the_store() -> N
 def test_non_clause_text_is_checked(text: str) -> None:
     # "2026" has more than three digits, so it is not read as a clause number.
     assert clause_level(text) is None
+
+
+def test_docling_keeps_text_drawn_over_a_picture() -> None:
+    doc = _doc()
+    picture = doc.add_picture(prov=_prov(1))
+    doc.add_text(label=DocItemLabel.TEXT, text="Stamp over figure", prov=_prov(1), parent=picture)
+    texts = [b.text for b in docling_to_parsed(doc, META).blocks]
+    assert "Stamp over figure" in texts

@@ -54,11 +54,12 @@ def _read_part(zf: zipfile.ZipFile, name: str, cap: int, *, required: bool) -> E
         if required:
             raise IngestionError(FailureReason.CORRUPT, "docx_missing_body") from error
         return None
-    except RuntimeError as error:  # zipfile raises it for an encrypted member (password needed)
-        raise IngestionError(FailureReason.ENCRYPTED, "docx_encrypted") from error
     except (zlib.error, NotImplementedError, OverflowError) as error:
         # a damaged deflate stream, an unsupported compression method or an absurd size field
+        # (NotImplementedError is a RuntimeError, so it must be caught before the next clause)
         raise IngestionError(FailureReason.CORRUPT, "docx_bad_member") from error
+    except RuntimeError as error:  # zipfile raises it for an encrypted member (password needed)
+        raise IngestionError(FailureReason.ENCRYPTED, "docx_encrypted") from error
     if len(data) > cap:
         raise IngestionError(FailureReason.TOO_LARGE, "docx_xml_cap_exceeded")
     try:

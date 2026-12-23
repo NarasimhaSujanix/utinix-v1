@@ -91,7 +91,7 @@ def test_a_trailing_heading_after_a_table_stands_alone() -> None:
     assert [chunk.text for chunk in chunk_document(doc)] == ["a: 1", "Annexure"]
 
 
-_MASKS = ("XXXX XXXX 0124", "XXXXXX3210", "XXXXX1234X", "SBINXXXXXXX", "[NAME]", "[EMAIL]")
+_MASKS = ("XXXX XXXX 0124", "XXXXXX3210", "XXXXX1234X", "SBIN0XXXXXX", "[NAME]", "[EMAIL]")
 
 
 def _whole_masks_only(chunks_text: list[str], mask: str) -> None:
@@ -120,3 +120,27 @@ def test_overlap_edge_never_lands_inside_a_mask(overlap: int) -> None:
     assert len(chunks) > 1
     _whole_masks_only([chunk.text for chunk in chunks], mask)
     assert all(chunk.span.end - chunk.span.start == len(chunk.text) for chunk in chunks)
+
+
+@pytest.mark.parametrize(
+    ("lead", "mask"),
+    [
+        ("wwwwww", "XXXX XXXX 0124"),
+        ("", "MH-XXXX0124"),
+        ("x ", "XXXX XXXX 0124"),
+    ],
+)
+@pytest.mark.parametrize("target", range(30, 61))
+def test_masks_glued_to_letters_or_at_the_target_edge_stay_whole(
+    lead: str, mask: str, target: int
+) -> None:
+    text = "a" * (target - len(lead) - 4) + lead + mask + " " + "b" * 90
+    for overlap in (0, 7, 15):
+        chunks = chunk_document(_masked(_para(text)), target_chars=target, overlap_chars=overlap)
+        _whole_masks_only([chunk.text for chunk in chunks], mask)
+
+
+def test_a_long_run_of_x_is_not_a_mask_and_respects_the_target() -> None:
+    chunks = chunk_document(_masked(_para("X" * 5000)), target_chars=100, overlap_chars=0)
+    assert all(len(chunk.text) <= 100 for chunk in chunks)
+    assert "".join(chunk.text for chunk in chunks) == "X" * 5000

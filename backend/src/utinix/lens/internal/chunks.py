@@ -33,7 +33,7 @@ ROW_PAIR_SEPARATOR = "; "  # how a table row joins its `header: value` pairs
 _MASK_SHAPE = re.compile(
     r"\[[A-Za-z_ ]{1,30}(?: ending \w{1,8})?\]"
     r"|X{4} X{4} \d{4}"
-    r"|(?:\b[A-Za-z]{2,6}-?)?X{4,}[A-Za-z0-9]{0,6}"
+    r"|(?:[A-Za-z]{2,6}-|[A-Z]{4}0)?X{4,32}[A-Za-z0-9]{0,6}"
 )
 
 # Checked longest-first so "? " is not mistaken for a bare newline boundary.
@@ -83,11 +83,17 @@ def _place(document: MaskedDocument) -> list[_Placed]:
     return placed
 
 
-def _clear_of_masks(position: int, masks: list[tuple[int, int]], starts: list[int]) -> int:
-    """Move a cut out of the middle of a mask, to the mask's end, so the mask stays whole."""
+def _clear_of_masks(
+    position: int, cursor: int, masks: list[tuple[int, int]], starts: list[int]
+) -> int:
+    """Move a cut out of the middle of a mask so the mask stays whole in the next piece.
+
+    Backs up to the mask's start (so the piece never outgrows the target); only when that would
+    leave an empty piece does it move on to the mask's end.
+    """
     index = bisect_right(starts, position) - 1
     if index >= 0 and masks[index][0] < position < masks[index][1]:
-        return masks[index][1]
+        return masks[index][0] if masks[index][0] > cursor else masks[index][1]
     return position
 
 
@@ -125,7 +131,7 @@ def _split_long(placed: _Placed, target_chars: int, overlap_chars: int) -> list[
             elif (space := text.rfind(" ", cursor, limit)) > cursor:
                 # No sentence end: break after a space so words stay whole where one exists.
                 cut = space + 1
-        cut = min(_clear_of_masks(cut, masks, starts), len(text))
+        cut = min(_clear_of_masks(cut, cursor, masks, starts), len(text))
         start = (
             cursor if not regions else _mask_start(max(0, cursor - overlap_chars), masks, starts)
         )

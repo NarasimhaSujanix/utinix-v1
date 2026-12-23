@@ -14,6 +14,8 @@ boundary match no pattern in either chunk and reach the store intact.
 
 from __future__ import annotations
 
+import re
+from bisect import bisect_right
 from dataclasses import dataclass, replace
 
 from utinix.lens.internal.model import Block, BlockKind, MaskedDocument, Span
@@ -23,6 +25,20 @@ DEFAULT_OVERLAP_CHARS = 200
 BLOCK_SEPARATOR_LENGTH = 2  # len("\n\n"), how blocks are joined in MaskedDocument.text()
 
 ROW_PAIR_SEPARATOR = "; "  # how a table row joins its `header: value` pairs
+
+# The shapes Shield leaves behind (`XXXX XXXX 0124`, `XXXXXX0124`, `XXXXX1234X`, `AAAAAXXXXXX`,
+# `MAKE-XXXX0124`, `[NAME]`, `[EMAIL]`, `[label ending 0124]`). Lens must not import Shield, so
+# the shapes are matched here; a cut or an overlap edge inside one would leave half a mask in a
+# chunk that retrieval then quotes. Deliberately a little broad: an extra match only moves a cut.
+_MASK_SHAPE = re.compile(
+    r"\[[A-Za-z_ ]{1,30}(?: ending \w{1,8})?\]"
+    r"|X{4} X{4} \d{4}"
+    r"|(?:[A-Za-z]{2,6}-|[A-Z]{4}0)?X{4,32}[A-Za-z0-9]{0,6}"
+)
+
+CRUMB_SEPARATOR = " \u203a "  # joins the levels of an embedding header
+MAX_HEADER_LEVELS = 5  # the title and the four most specific breadcrumb levels
+MAX_HEADER_CHARS = 400  # keeps title + breadcrumb well inside the embedder's input limit
 
 # Checked longest-first so "? " is not mistaken for a bare newline boundary.
 _SENTENCE_ENDINGS = (". ", "! ", "? ", ".\n", "\n")
@@ -37,6 +53,27 @@ class Chunk:
     breadcrumb: tuple[str, ...]
     page: int | None
     span: Span
+
+    def embed_text(self, title: str = "") -> str:
+        """What is embedded: a `title \u203a section` header, then the chunk text.
+
+        Only the embedding input carries the header. `text` stays the raw document slice, which
+        is what is stored and what a citation quotes (invariant I-4). The title appears once even
+        when it is also the first breadcrumb level; of a deep breadcrumb the title and the four
+        most specific levels are kept, and the header is capped so it cannot crowd out the body.
+        The title and breadcrumb are the masked ones (invariant I-6).
+        """
+        levels: list[str] = []
+        for raw in (title, *self.breadcrumb):
+            level = " ".join(raw.split())
+            if level and level not in levels:
+                levels.append(level)
+        if len(levels) > MAX_HEADER_LEVELS:
+            levels = [levels[0], *levels[-(MAX_HEADER_LEVELS - 1) :]]
+        header = CRUMB_SEPARATOR.join(levels)
+        if len(header) > MAX_HEADER_CHARS:
+            header = header[: MAX_HEADER_CHARS - 1].rstrip() + "\u2026"
+        return f"{header}\n\n{self.text}" if header else self.text
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,9 +108,36 @@ def _place(document: MaskedDocument) -> list[_Placed]:
     return placed
 
 
+def _clear_of_masks(
+    position: int, cursor: int, masks: list[tuple[int, int]], starts: list[int]
+) -> int:
+    """Move a cut out of the middle of a mask so the mask stays whole in the next piece.
+
+    Backs up to the mask's start (so the piece never outgrows the target); only when that would
+    leave an empty piece does it move on to the mask's end.
+    """
+    index = bisect_right(starts, position) - 1
+    if index >= 0 and masks[index][0] < position < masks[index][1]:
+        return masks[index][0] if masks[index][0] > cursor else masks[index][1]
+    return position
+
+
+def _mask_start(position: int, masks: list[tuple[int, int]], starts: list[int]) -> int:
+    """Move an overlap edge back to the start of the mask it falls inside, if any."""
+    index = bisect_right(starts, position) - 1
+    if index >= 0 and masks[index][0] < position < masks[index][1]:
+        return masks[index][0]
+    return position
+
+
 def _split_long(placed: _Placed, target_chars: int, overlap_chars: int) -> list[_Region]:
-    """Split one oversized block on sentence boundaries, extending each piece back by overlap."""
+    """Split one oversized block on sentence boundaries, extending each piece back by overlap.
+
+    Neither a cut nor an overlap edge lands inside a Shield mask.
+    """
     text = placed.block.text
+    masks = [match.span() for match in _MASK_SHAPE.finditer(text)]
+    starts = [start for start, _ in masks]
     regions: list[_Region] = []
     cursor = 0
     while cursor < len(text):
@@ -92,7 +156,10 @@ def _split_long(placed: _Placed, target_chars: int, overlap_chars: int) -> list[
             elif (space := text.rfind(" ", cursor, limit)) > cursor:
                 # No sentence end: break after a space so words stay whole where one exists.
                 cut = space + 1
-        start = cursor if not regions else max(0, cursor - overlap_chars)
+        cut = min(_clear_of_masks(cut, cursor, masks, starts), len(text))
+        start = (
+            cursor if not regions else _mask_start(max(0, cursor - overlap_chars), masks, starts)
+        )
         regions.append(
             _Region(
                 start=placed.start + start,
@@ -154,6 +221,14 @@ def _row_region(placed: _Placed, start: int, end: int) -> _Region:
     )
 
 
+def _ancestor_run_start(held: list[_Placed], path: tuple[str, ...]) -> int:
+    """Index where the run of held headings that all sit above `path` begins."""
+    start = len(held)
+    while start and path[: len(held[start - 1].block.path)] == held[start - 1].block.path:
+        start -= 1
+    return start
+
+
 def _regions(placed: list[_Placed], target_chars: int, overlap_chars: int) -> list[_Region]:
     """Group placed blocks into chunk-sized regions.
 
@@ -161,25 +236,60 @@ def _regions(placed: list[_Placed], target_chars: int, overlap_chars: int) -> li
     with prose, and are never overlapped: a repeated row would be retrieved and cited twice. A
     row longer than the target is split between its pairs. Overlap only ever applies inside
     `_split_long`, to prose.
+
+    A heading with no body is held back. If the next heading sits under it (it is that
+    section's parent), it is carried into the child's first chunk. If the next heading is a
+    sibling or an unrelated section, the held heading is its own small chunk, never dropped and
+    never presented as the next section's text. Headings still held at the end of the document
+    join the last prose chunk when they fit, else stand alone.
     """
     regions: list[_Region] = []
     pending: list[_Placed] = []
+    held: list[_Placed] = []
+
+    def region_of(items: list[_Placed]) -> _Region:
+        return _Region(
+            start=items[0].start,
+            end=items[-1].end,
+            breadcrumb=items[-1].block.path,
+            page=items[-1].block.page,
+        )
 
     def flush() -> None:
         if not pending:
             return
-        regions.append(
-            _Region(
-                start=pending[0].start,
-                end=pending[-1].end,
-                breadcrumb=pending[0].block.path,
-                page=pending[0].block.page,
-            )
-        )
+        regions.append(region_of(pending))
         pending.clear()
 
-    for item in placed:
+    def release_held() -> None:
+        """Held headings that nothing absorbed each become their own chunk."""
+        flush()
+        regions.extend(region_of([heading]) for heading in held)
+        held.clear()
+
+    for index, item in enumerate(placed):
         is_table = item.block.kind is BlockKind.TABLE
+        is_heading = item.block.kind is BlockKind.HEADING
+        short = len(item.block.text) <= target_chars
+
+        if is_heading and short:
+            # Only trailing headings that are all ancestors of this one are carried; anything
+            # before them is a sibling or unrelated section and stands alone.
+            carried = _ancestor_run_start(held, item.block.path)
+            ancestors = held[carried:]
+            del held[carried:]
+            release_held()
+            nxt = placed[index + 1] if index + 1 < len(placed) else None
+            if nxt is None or (nxt.block.kind is BlockKind.HEADING):
+                held.extend([*ancestors, item])
+                continue
+            flush()
+            pending.extend([*ancestors, item])
+            continue
+
+        if held:
+            release_held()
+
         if is_table and len(item.block.text) > target_chars:
             flush()
             regions.extend(_split_row(item, target_chars))
@@ -190,10 +300,11 @@ def _regions(placed: list[_Placed], target_chars: int, overlap_chars: int) -> li
             regions.extend(_split_long(item, target_chars, overlap_chars))
             continue
 
-        incompatible = pending and (
-            (pending[0].block.kind is BlockKind.TABLE) != is_table
-            or pending[0].block.path != item.block.path
-            or pending[0].block.page != item.block.page
+        tail = pending[-1] if pending else None
+        incompatible = tail is not None and (
+            (tail.block.kind is BlockKind.TABLE) != is_table
+            or tail.block.path != item.block.path
+            or tail.block.page != item.block.page
         )
         too_long = pending and (item.end - pending[0].start) > target_chars
         if incompatible or too_long:
@@ -201,7 +312,29 @@ def _regions(placed: list[_Placed], target_chars: int, overlap_chars: int) -> li
         pending.append(item)
 
     flush()
+    if held:
+        _settle_trailing(regions, held, placed, target_chars)
     return regions
+
+
+def _settle_trailing(
+    regions: list[_Region], held: list[_Placed], placed: list[_Placed], target_chars: int
+) -> None:
+    """Headings with no body anywhere after them: join the last prose chunk if they fit."""
+    first, last = held[0], held[-1]
+    previous = regions[-1] if regions else None
+    prose_ends = {item.end for item in placed if item.block.kind is not BlockKind.TABLE}
+    if (
+        previous is not None
+        and previous.end in prose_ends
+        and last.end - previous.start <= target_chars
+        and first.start - previous.end == BLOCK_SEPARATOR_LENGTH
+    ):
+        regions[-1] = replace(previous, end=last.end)
+        return
+    regions.append(
+        _Region(start=first.start, end=last.end, breadcrumb=last.block.path, page=last.block.page)
+    )
 
 
 def chunk_document(

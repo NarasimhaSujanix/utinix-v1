@@ -358,7 +358,9 @@ async def _embed_and_store(
     content_sha256: str,
 ) -> None:
     """One batched embedding call for the whole document, then one write."""
-    embeddings = await deps.embedder.embed([chunk.text for chunk in chunks])
+    # The header goes into the embedding only; what is stored (and cited) is the raw span.
+    title = document.meta.title
+    embeddings = await deps.embedder.embed([chunk.embed_text(title) for chunk in chunks])
     # Right before the write, after the slowest stage: a job reaped and handed to a second
     # worker must not publish a second copy of the document.
     with _dependency("claim_check"):

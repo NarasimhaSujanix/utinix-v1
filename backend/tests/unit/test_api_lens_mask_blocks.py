@@ -58,6 +58,12 @@ _S4_GAP = pytest.mark.xfail(
 )
 
 
+@pytest.fixture(autouse=True)
+def _no_token_floor(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests cover masking, not the token floor, which refuses their one-line payloads."""
+    monkeypatch.setattr("utinix.lens.internal.quality.MIN_TOKENS_PER_PAGE", 0)
+
+
 def _gaps(
     rows: Sequence[object], leaking: Sequence[int], *, ids: Sequence[str] = ()
 ) -> list[object]:

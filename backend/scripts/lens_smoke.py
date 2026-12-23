@@ -124,7 +124,7 @@ class Collector:
         elif name == "mask" and isinstance(artefact, MaskedDocument):
             self.masked = artefact
         elif name == "chunk" and isinstance(artefact, tuple):
-            self.chunks = tuple(c for c in artefact if isinstance(c, Chunk))  # pyright: ignore[reportUnknownVariableType]
+            self.chunks = tuple(c for c in artefact if isinstance(c, Chunk))  # pyright: ignore[reportUnknownVariableType] - filtered by isinstance
 
     @property
     def pages(self) -> int:

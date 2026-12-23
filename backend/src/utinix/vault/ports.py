@@ -365,6 +365,59 @@ class MessageRepository(Protocol):
     ) -> None: ...
 
 
+# Share-chat tokens (I-10, ADR 0025). The owner creates one, anyone with the token
+# can read the masked chat, the owner can revoke. The server stores only the hash.
+
+
+@dataclass(frozen=True, slots=True)
+class ShareView:
+    """A redeemed share. `chat_id` lets the caller load messages via the chat read path;
+    `created_by` is the owner's `user_id`, never their name or email (I-1)."""
+
+    chat_id: UUID
+    created_by: UUID
+    created_at: datetime
+
+
+class ShareRepository(Protocol):
+    """Share-chat tokens keyed by `sha256(token)` (I-10, ADR 0025).
+
+    Runs as `utinix_api`; RLS keeps `create` and `revoke` to the owner's chats. `resolve`
+    runs unauthenticated: the token *is* the authority. The repository never returns the
+    plain token — it is given back once by `create`, kept only in the response body.
+    """
+
+    async def create(
+        self,
+        who: Requester,
+        chat_id: UUID,
+        *,
+        expires_at: datetime | None = None,
+    ) -> str:
+        """Open a new share for a chat the caller owns. Returns the plain token (43 chars,
+        256 bits of entropy from `secrets.token_urlsafe`). The stored row carries only the
+        sha256 hash. Raises `LookupError` if the chat is not the caller's or does not exist
+        (RLS collapses both to the same 404-shape error).
+        """
+        ...
+
+    async def resolve(self, token: str) -> ShareView | None:
+        """Look the token up by its sha256 hash. Returns `None` for unknown, revoked, or
+        expired tokens — the three failures look the same to a caller, so a scanner cannot
+        tell a live chat id from a dead one. Never raises for a bad token: a wrong-length
+        or non-urlsafe string is simply not a match.
+        """
+        ...
+
+    async def revoke(self, who: Requester, chat_id: UUID) -> int:
+        """Revoke every live share on a chat the caller owns. Returns the number of rows
+        marked revoked (0 is fine; it means nothing was live). Idempotent: a second call
+        returns 0. Rows are kept for the CERT-In 180-day audit window (I-11); only
+        `revoked_at` is set, the hash is not cleared.
+        """
+        ...
+
+
 # Ingestion for Lens: the job queue, uploaded objects and knowledge intake.
 
 IngestionStatus = Literal["queued", "running", "failed", "done", "quarantined"]

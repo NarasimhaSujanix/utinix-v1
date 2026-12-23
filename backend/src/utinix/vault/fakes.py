@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import secrets
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -59,6 +60,7 @@ from utinix.vault.ports import (
     ScanResult,
     ScanVerdict,
     SessionRecord,
+    ShareView,
     SignIn,
     StoredAttachment,
     StoredMessage,
@@ -272,6 +274,10 @@ class FakeConversations:
     chats: dict[UUID, _FakeChat] = field(default_factory=dict[UUID, _FakeChat])
     ratings: dict[tuple[UUID, UUID], str] = field(default_factory=dict[tuple[UUID, UUID], str])
 
+    def require_chat(self, who: Requester, chat_id: UUID) -> None:
+        """Raise ``LookupError`` unless ``who`` can see ``chat_id`` (the RLS owner check)."""
+        self._chat(who, chat_id)
+
     def _chat(self, who: Requester, chat_id: UUID) -> _FakeChat:
         chat = self.chats.get(chat_id)
         if chat is None or chat.owner != who or chat.deleted:
@@ -373,6 +379,82 @@ class FakeConversations:
         chat.messages.append(message)
         chat.updated_at = message.ref.created_at
         return message.ref
+
+
+@dataclass
+class _ShareRow:
+    """One share. Kept exactly as the Postgres row would be: hash, not token."""
+
+    chat_id: UUID
+    token_hash: bytes
+    created_by: UUID
+    created_at: datetime
+    expires_at: datetime | None
+    revoked_at: datetime | None = None
+
+
+@dataclass
+class FakeShareRepository:
+    """`ShareRepository` in memory, with the adapter's rules (I-10, ADR 0025).
+
+    Mirrors the Postgres adapter: owner check on `create` and `revoke`, hash-only storage,
+    revoked and expired rows resolve to `None`. Needs a `FakeConversations` to answer the
+    owner check the same way RLS will in production.
+    """
+
+    conversations: FakeConversations
+    clock: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
+    rows: dict[bytes, _ShareRow] = field(default_factory=dict[bytes, _ShareRow])
+
+    async def create(
+        self,
+        who: Requester,
+        chat_id: UUID,
+        *,
+        expires_at: datetime | None = None,
+    ) -> str:
+        if expires_at is not None:
+            require_aware(expires_at)
+        try:
+            self.conversations.require_chat(who, chat_id)
+        except LookupError as exc:
+            raise LookupError("chat not found for this user") from exc
+        token = secrets.token_urlsafe(32)
+        token_hash = hashlib.sha256(token.encode("utf-8")).digest()
+        self.rows[token_hash] = _ShareRow(
+            chat_id=chat_id,
+            token_hash=token_hash,
+            created_by=who.user_id,
+            created_at=self.clock(),
+            expires_at=expires_at,
+        )
+        return token
+
+    async def resolve(self, token: str) -> ShareView | None:
+        token_hash = hashlib.sha256(token.encode("utf-8")).digest()
+        row = self.rows.get(token_hash)
+        if row is None or row.revoked_at is not None:
+            return None
+        if row.expires_at is not None and self.clock() >= row.expires_at:
+            return None
+        return ShareView(
+            chat_id=row.chat_id,
+            created_by=row.created_by,
+            created_at=row.created_at,
+        )
+
+    async def revoke(self, who: Requester, chat_id: UUID) -> int:
+        try:
+            self.conversations.require_chat(who, chat_id)
+        except LookupError:
+            return 0
+        now = self.clock()
+        marked = 0
+        for row in self.rows.values():
+            if row.chat_id == chat_id and row.revoked_at is None:
+                row.revoked_at = now
+                marked += 1
+        return marked
 
 
 @dataclass

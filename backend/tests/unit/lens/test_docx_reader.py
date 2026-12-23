@@ -152,8 +152,7 @@ def test_docx_and_xlsx_two_row_headers_are_combined() -> None:  # the DOCX half
     for col, text in enumerate(("LT-I", "1.95", "3.10")):
         table.cell(2, col).text = text
     assert _texts(_save(document)) == [
-        "Category \u203a Slab: LT-I | Energy charge \u203a 0-50: 1.95"
-        " | Energy charge \u203a 51-100: 3.10"
+        "Category Slab: LT-I | Energy charge 0-50: 1.95 | Energy charge 51-100: 3.10"
     ]
 
 

@@ -5,11 +5,11 @@ from __future__ import annotations
 import pytest
 
 from utinix.lens.internal.extractors.rows import (
-    CRUMB_SEP,
     clean_headers,
     clean_key,
     key_value_rows,
     output_limit,
+    render_row,
     render_rows,
     stack_headers,
     subheader_rows,
@@ -17,12 +17,32 @@ from utinix.lens.internal.extractors.rows import (
 from utinix.lens.internal.failures import FailureReason, IngestionError
 
 
-def test_the_header_join_is_the_breadcrumb_separator() -> None:
-    assert CRUMB_SEP == " \u203a "
-    assert stack_headers([["Energy charge", "Energy charge"], ["0-50", "51-100"]]) == [
-        f"Energy charge{CRUMB_SEP}0-50",
-        f"Energy charge{CRUMB_SEP}51-100",
-    ]
+@pytest.mark.parametrize(
+    ("header_rows", "keys"),
+    [
+        ([["Consumer", "Consumer"], ["No", "Name"]], ["Consumer No", "Consumer Name"]),
+        ([["Consumer"], ["No"]], ["Consumer No"]),
+        (
+            [["Energy charge", "Energy charge"], ["0-50", "51-100"]],
+            ["Energy charge 0-50", "Energy charge 51-100"],
+        ),
+        (
+            [["Charges", "Charges"], ["Energy", "Energy"], ["0-50", "51-100"]],
+            ["Charges Energy 0-50", "Charges Energy 51-100"],
+        ),
+        ([["Rate", "Slab"], ["Rate", "Band"], ["Fixed", "Band"]], ["Rate Fixed", "Slab Band"]),
+    ],
+)
+def test_grouped_headers_join_with_a_space_so_shield_reads_the_label(
+    header_rows: list[list[str]], keys: list[str]
+) -> None:
+    assert stack_headers(header_rows) == keys
+    assert "\u203a" not in "".join(keys)
+
+
+def test_the_row_key_is_consumer_no() -> None:
+    headers = stack_headers([["Consumer", "Units"], ["No", ""]])
+    assert render_row(headers, ["12345678", "120"]) == "Consumer No: 12345678 | Units: 120"
 
 
 def test_a_repeated_header_value_is_kept_once_and_short_rows_pad() -> None:

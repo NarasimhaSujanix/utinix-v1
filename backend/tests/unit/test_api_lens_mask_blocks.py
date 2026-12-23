@@ -159,7 +159,7 @@ async def test_identifiers_masked_everywhere() -> None:
     ("label", "name", "payload", "ids"),
     _gaps(
         I6_SHAPES,
-        [0, 1, 2, 3, 4, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18],
+        [0, 1, 2, 3, 4, 9, 10, 11, 12, 13, 14, 15, 16, 17],
         ids=[shape[0] for shape in I6_SHAPES],
     ),
 )
@@ -185,9 +185,7 @@ async def test_r1_csv_and_json_keys_are_masked_end_to_end(key: str) -> None:
 # --- test_r1_nested_and_table_shapes_are_masked_end_to_end
 
 
-@pytest.mark.parametrize(
-    ("name", "payload"), _gaps(R1_NESTED, [2, 3, 4, 6, 8, 9, 10, 11, 12, 13, 14, 15, 25])
-)
+@pytest.mark.parametrize(("name", "payload"), _gaps(R1_NESTED, [2, 3, 4, 6, 8, 9, 10, 11, 15, 25]))
 async def test_r1_nested_and_table_shapes_are_masked_end_to_end(name: str, payload: bytes) -> None:
     await _assert_masked(name, payload, ["12345678", "KA1234567"])
 
@@ -195,7 +193,7 @@ async def test_r1_nested_and_table_shapes_are_masked_end_to_end(name: str, paylo
 # --- test_r1b_*
 
 
-@pytest.mark.parametrize(("name", "payload"), _gaps(R1B, [5, 6, 7, 8, 9, 10]))
+@pytest.mark.parametrize(("name", "payload"), _gaps(R1B, [7, 8, 9, 10]))
 async def test_r1b_keys_ending_in_a_colon_are_masked_and_never_doubled(
     name: str, payload: bytes
 ) -> None:

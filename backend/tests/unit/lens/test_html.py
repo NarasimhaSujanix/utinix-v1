@@ -56,14 +56,14 @@ def test_html_two_row_header_keeps_slab_bands_with_their_rates() -> None:
         <tr><th rowspan="2">Category</th><th colspan="3">Energy charge (Rs/kWh)</th></tr>
         <tr><th>0-50</th><th>51-100</th><th>101-200</th></tr>
         <tr><td>LT-I Domestic</td><td>1.95</td><td>3.10</td><td>4.80</td></tr></table>""") == [
-        "Category: LT-I Domestic | Energy charge (Rs/kWh) \u203a 0-50: 1.95 | "
-        "Energy charge (Rs/kWh) \u203a 51-100: 3.10 | "
-        "Energy charge (Rs/kWh) \u203a 101-200: 4.80"
+        "Category: LT-I Domestic | Energy charge (Rs/kWh) 0-50: 1.95 | "
+        "Energy charge (Rs/kWh) 51-100: 3.10 | "
+        "Energy charge (Rs/kWh) 101-200: 4.80"
     ]
     assert _rows("""<table><thead><tr><td>Slab</td><td colspan="2">Rate</td></tr>
         <tr><td></td><td>Fixed</td><td>Energy</td></tr></thead>
         <tbody><tr><td>0-50</td><td>10</td><td>1.95</td></tr></tbody></table>""") == [
-        "Slab: 0-50 | Rate \u203a Fixed: 10 | Rate \u203a Energy: 1.95"
+        "Slab: 0-50 | Rate Fixed: 10 | Rate Energy: 1.95"
     ]
 
 

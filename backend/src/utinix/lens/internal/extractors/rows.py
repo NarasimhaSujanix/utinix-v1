@@ -15,7 +15,7 @@ from utinix.lens.internal.failures import FailureReason, IngestionError
 
 # The breadcrumb separator: a single right-pointing angle quote. Stacked headers join with it so a
 # column reads "group > band" the way a heading path does.
-CRUMB_SEP = " \u203a "
+HEADER_JOIN = " "  # joins the levels of a grouped header into one row key
 
 _MIB = 1024 * 1024
 _OUTPUT_RATIO = 16  # rendered characters per input character (plus one MiB) ...
@@ -67,7 +67,9 @@ def clean_headers(raw: Sequence[str]) -> list[str]:
 
 def stack_headers(rows: Sequence[Sequence[str]]) -> list[str]:
     """Header rows combined column by column: a group over its sub-headers reads group,
-    CRUMB_SEP, band. A value repeated down a column (a merged cell) is kept once."""
+    HEADER_JOIN, band, so `Consumer No: 123` is one label Shield can read (a separator inside
+    it would hide the label). A level that repeats an earlier one, as a merged cell does down a
+    column, is kept once."""
     width = max((len(r) for r in rows), default=0)
     out: list[str] = []
     for col in range(width):
@@ -76,7 +78,7 @@ def stack_headers(rows: Sequence[Sequence[str]]) -> list[str]:
             value = " ".join(str(row[col]).split()) if col < len(row) else ""
             if value and value not in parts:
                 parts.append(value)
-        out.append(CRUMB_SEP.join(parts))
+        out.append(HEADER_JOIN.join(parts))
     return out
 
 

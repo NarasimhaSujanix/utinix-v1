@@ -157,10 +157,7 @@ def test_xlsx_group_header_stacks_its_sub_headers() -> None:
     sheet.append([None, "0-50", "51-100"])
     sheet.append(["LT-I", "3.10", "4.50"])
     (line,) = _texts(_xlsx(book))
-    assert (
-        line
-        == "Category: LT-I | Energy charge \u203a 0-50: 3.10 | Energy charge \u203a 51-100: 4.50"
-    )
+    assert line == "Category: LT-I | Energy charge 0-50: 3.10 | Energy charge 51-100: 4.50"
 
 
 def test_xlsx_key_value_sheet_renders_as_label_value() -> None:

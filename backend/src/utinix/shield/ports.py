@@ -52,6 +52,30 @@ class MaskReport:
         return sum(self.counts.values())
 
 
+@dataclass(frozen=True, slots=True)
+class DocumentBlock:
+    """One block of a document: its text and its breadcrumb (headings above it). Lens keeps a
+    block's page and boxes itself and pairs them with the masked block by position."""
+
+    text: str = field(repr=False)
+    path: tuple[str, ...] = field(default=(), repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class DocumentMaskReport:
+    """A document's blocks, masked together: same blocks, same order, same breadcrumb depth.
+
+    Counts carry no content (I-1). No original value or reverse map is kept (I-6).
+    """
+
+    blocks: tuple[DocumentBlock, ...]
+    counts: Mapping[IdentifierKind, int]
+
+    @property
+    def total(self) -> int:
+        return sum(self.counts.values())
+
+
 @runtime_checkable
 class Masker(Protocol):
     """Masks every Tier-0 identifier before the text is stored, embedded, logged or sent on."""

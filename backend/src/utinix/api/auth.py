@@ -261,6 +261,50 @@ async def sign_out(request: Request) -> Response:
     return response
 
 
+@router.get("/admin/v1/directory", operation_id="getDirectorySettings")
+async def get_directory_settings(request: Request) -> Response:
+    """The identity provider and sign-in policy this server runs with (AD-US-28), read-only.
+
+    P0 has one organisation and one OIDC provider, set in the server's configuration; changing
+    it later goes through a four-eyes ChangeRequest (I-9). No secret is ever returned.
+    """
+    keystone = _keystone(request)
+    if keystone is None:
+        return _not_configured()
+    who = await require_permission(request, Permission.MANAGE_PLATFORM)
+    if isinstance(who, JSONResponse):
+        return who
+    config = keystone.config
+    body: dict[str, object] = {
+        "provider": {
+            "protocol": "oidc",
+            "issuer": config.issuer,
+            "client_id": config.client_id,
+            "scopes": list(config.scopes),
+            "subject_claim": config.subject_claim,
+            "groups_claim": config.groups_claim,
+            "redirect_uris": [config.redirect_uri, *config.redirect_uris],
+        },
+        "sign_in": {
+            "session_hours": config.session_ttl.total_seconds() / 3600,
+            "apps": [
+                {
+                    "app": app,
+                    "idle_minutes": int(policy.idle_timeout.total_seconds() // 60),
+                    "min_level": policy.min_level.acr,
+                }
+                for app, policy in sorted(config.apps.items())
+            ],
+            "role_levels": {role: level.acr for role, level in sorted(config.role_levels.items())},
+        },
+        "editable": False,
+    }
+    _log.info("auth.directory.read")
+    return Response(
+        json.dumps(body), media_type="application/json", headers={"Cache-Control": "no-store"}
+    )
+
+
 @router.get("/api/v1/me", operation_id="getMe")
 async def get_me(request: Request) -> Response:
     who = await authenticate(request)

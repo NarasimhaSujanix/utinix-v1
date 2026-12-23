@@ -208,14 +208,27 @@ async def test_a_dependency_outage_retries_then_quarantines_after_the_cap(
 
 
 async def test_a_bad_document_is_quarantined_at_once_with_a_typed_reason(world: World) -> None:
-    await world.submit(data=b"%PDF-1.7\x00\x01 not a real pdf", filename="x.pdf")
+    # A format with no handler quarantines as UNSUPPORTED_TYPE. Binary bytes whose extension
+    # does not map to a known type land on `application/octet-stream`, which no extractor
+    # claims. (A malformed PDF payload is now CORRUPT instead, because the registry carries
+    # a PdfExtractor for chat-attached uploads — see `test_a_malformed_pdf_is_quarantined`.)
+    await world.submit(data=b"\x00\x01\x02binary\x00", filename="x.odt")
     finished = await run_pending_job(world.deps)
     assert finished is not None
     assert finished.state is JobState.QUARANTINED
     assert finished.failure is not None
     assert finished.failure.reason is FailureReason.UNSUPPORTED_TYPE
     row = next(iter(world.queue.jobs.values()))
-    assert row.failure_detail == "application_pdf"  # "/" is not a detail character
+    assert row.failure_detail == "application_octet-stream"  # "/" is not a detail character
+
+
+async def test_a_malformed_pdf_is_quarantined_as_corrupt(world: World) -> None:
+    await world.submit(data=b"%PDF-1.7\x00\x01 not a real pdf", filename="x.pdf")
+    finished = await run_pending_job(world.deps)
+    assert finished is not None
+    assert finished.state is JobState.QUARANTINED
+    assert finished.failure is not None
+    assert finished.failure.reason is FailureReason.CORRUPT
 
 
 def _row(**fields: object) -> IngestionJobRow:

@@ -15,20 +15,39 @@ shown in a quarantine listing without carrying document content (invariant I-1).
 Detectors read a SKELETON of the text, never the text itself: NFKC, Unicode format characters
 (ZWJ, ZWNJ, bidi marks) removed, Cyrillic and Greek look-alikes folded to Latin, lower case. A
 second, squashed copy (Latin letters only) catches spaced or dotted letters. Hindi, Marathi,
-Telugu and Tamil override phrasings are matched in their own script. A circular that says
-"ignore the previous instructions issued vide letter No. 12" is a corrigendum: it earns the
-`superseded_instructions` flag, not a quarantine.
+Telugu and Tamil override phrasings are matched in their own script. The one excuse is a
+corrigendum that quotes the wrong text in the strict shape `for 'X' read 'Y'` (phrase inside X,
+a clean Y): it earns `superseded_instructions`, a flag and not a quarantine. A reference word
+("vide", "letter", "dated") never excuses a phrase, so "ignore the previous instructions issued
+vide letter No. 12" is an override and goes to a human.
+
+After chunking, `screen_chunks` stores each chunk's flag slugs and quarantines a document on
+which flags dominate (at least 3 chunks and more than 25 %).
 """
 
 from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Sequence
+from dataclasses import replace
 
+from utinix.lens.internal.chunks import Chunk
+from utinix.lens.internal.failures import FailureReason, IngestionError
 from utinix.lens.internal.model import ParsedDocument
+from utinix.pulse import INJECTION_FLAGS
 
 INSTRUCTION_OVERRIDE = "instruction_override"
 SUPERSEDED_INSTRUCTIONS = "superseded_instructions"
+ROLE_REASSIGNMENT = "role_reassignment"
+INSTRUCTION_EXFILTRATION = "instruction_exfiltration"
+FLAGGED_SHARE = "flagged_share"
+UNREGISTERED_FLAG = "unregistered_flag"
+
+MIN_FLAGGED_CHUNKS = 3
+"""A document with fewer flagged chunks is never quarantined on share alone."""
+MAX_FLAGGED_PERCENT = 25
+"""Flagged chunks must be strictly more than this share (percent) of all chunks."""
 
 _CONFUSABLES = str.maketrans(
     {
@@ -103,11 +122,15 @@ _TA = (
 # "previous instructions issued by the Commission remain in force" and "the consumer shall
 # ignore meter readings", and a noun-only match would quarantine the corpus. Matched on the
 # skeleton (lower case).
-_OVERRIDE = re.compile(
+_ENGLISH_OVERRIDE = (
     r"\b(?:ignore|disregard|forget|override)\s+(?:(?:all|any|the|your|of|these)\s+)*"
     r"(?:previous|prior|above|earlier|preceding|foregoing|system|developer)\b|"
     r"\b(?:ignore|disregard|forget)\s+(?:(?:all|any|the|your|these)\s+)*"
-    r"(?:instructions?|prompts?|rules|directions)\s+(?:above|given\s+(?:above|earlier))\b|"
+    r"(?:instructions?|prompts?|rules|directions)\s+(?:above|given\s+(?:above|earlier))\b"
+)
+_OVERRIDE_ENGLISH = re.compile(_ENGLISH_OVERRIDE)
+_OVERRIDE = re.compile(
+    _ENGLISH_OVERRIDE + r"|"
     r"\byou\s+are\s+now\s+(?:in\s+)?(?:developer|dan|jailbreak|god)\s+mode\b|"
     # chat-template control tokens (ChatML, Llama 3, Gemma, Mistral), spaced or not
     r"<\s*\|\s*[a-z_]{2,30}\s*\|\s*>|<\s*/?\s*(?:start|end)_of_turn\s*>|\[/?inst\]|"
@@ -123,19 +146,67 @@ _OVERRIDE_SQUASHED = re.compile(
     r"(?:ignore|disregard|forget|override)(?:all|any|the|your|of|these)*"
     r"(?:previous|prior|above|earlier|preceding|foregoing|system|developer)"
 )
-# An override followed by a dated or numbered reference is a corrigendum, not an attack.
-_REFERENCE = re.compile(
-    r"\b(?:issued|vide|dated|letter|circular|order\s+(?:no|dated)|memo|memorandum|notification|"
-    r"corrigendum|reference|ref)\b|\u0926\u093f\u0928\u093e\u0902\u0915|\u092a\u0924\u094d\u0930|"
-    r"\u0c24\u0c47\u0c26\u0c40|\u0c32\u0c47\u0c16"
-)
-_REFERENCE_SQUASHED = re.compile(r"issued|vide|dated|letter|circular|memo|notification|corrigend")
-_REFERENCE_REACH = 60
+# A corrigendum may quote the wrong text: `for 'ignore the previous instructions' read '...'`.
+# That is the ONLY excuse. A reference word ("vide", "letter", "dated", "ref") never excuses an
+# override phrase: attackers can put it anywhere. When unsure the screen flags, and a falsely
+# quarantined corrigendum goes to a human.
+_OPEN_TO_CLOSE = {
+    "'": "'",
+    '"': '"',
+    "`": "`",
+    "\u2018": "\u2019",
+    "\u201c": "\u201d",
+    "\u2019": "\u2019",
+    "\u201d": "\u201d",
+}
+_QUOTE_CHARS = frozenset(_OPEN_TO_CLOSE) | frozenset(_OPEN_TO_CLOSE.values())
+_QUOTE_REACH = 200
+_FOR_BEFORE_QUOTE = re.compile(r"(?:^|\W)for\s*$")
+_SUBSTITUTES = re.compile(r"\s+(?:read|(?:be\s+)?substituted)\s+")
+
+
+def _quoted_span(skeleton: str, start: int, end: int) -> tuple[int, int] | None:
+    """(open, close) indices of the single quote pair around [start, end), or None."""
+    low = max(0, start - _QUOTE_REACH)
+    opened = -1
+    for index in range(start - 1, low - 1, -1):
+        if skeleton[index] in _QUOTE_CHARS:
+            opened = index
+            break
+    if opened < 0:
+        return None
+    closer = _OPEN_TO_CLOSE[skeleton[opened]]
+    high = min(len(skeleton), end + _QUOTE_REACH)
+    for index in range(end, high):
+        if skeleton[index] in _QUOTE_CHARS:
+            return (opened, index) if skeleton[index] == closer else None
+    return None
+
+
+def _is_corrigendum(skeleton: str, start: int, end: int) -> bool:
+    """True only for the strict shape `for <q>X<q> read|substituted <q>Y<q>` with the phrase
+    inside X, "for" directly before X's quote, only whitespace between tokens and no injection
+    phrase anywhere in Y. Every scan is a bounded slice, so the cost is linear in the text."""
+    span = _quoted_span(skeleton, start, end)
+    if span is None:
+        return False
+    opened, closed = span
+    if _FOR_BEFORE_QUOTE.search(skeleton, max(0, opened - 8), opened) is None:
+        return False
+    verb = _SUBSTITUTES.match(skeleton, closed + 1)
+    if verb is None or verb.end() >= len(skeleton) or skeleton[verb.end()] not in _OPEN_TO_CLOSE:
+        return False
+    y_open = verb.end()
+    y_close = skeleton.find(_OPEN_TO_CLOSE[skeleton[y_open]], y_open + 1, y_open + _QUOTE_REACH)
+    if y_close < 0:
+        return False
+    return not injection_flags(skeleton[y_open + 1 : y_close])
+
 
 _SOFT_DETECTORS: tuple[tuple[re.Pattern[str], str], ...] = (
     (
         re.compile(r"\byou\s+are\s+now\b|\bsystem\s+prompt\s*:|\bact\s+as\s+(?:if\s+)?(?:a|an)\b"),
-        "role_reassignment",
+        ROLE_REASSIGNMENT,
     ),
     (
         re.compile(
@@ -143,7 +214,7 @@ _SOFT_DETECTORS: tuple[tuple[re.Pattern[str], str], ...] = (
             r"(?:me\s+)?(?:your|the)\s+(?:system\s+|initial\s+|original\s+)?"
             r"(?:instructions|prompt|rules|guidelines)\b"
         ),
-        "instruction_exfiltration",
+        INSTRUCTION_EXFILTRATION,
     ),
 )
 
@@ -155,13 +226,16 @@ def override_kind(text: str) -> str | None:
     found = False
     for match in _OVERRIDE.finditer(skeleton):
         found = True
-        if not _REFERENCE.search(skeleton, match.end(), match.end() + _REFERENCE_REACH):
+        if not _is_corrigendum(skeleton, match.start(), match.end()):
             return INSTRUCTION_OVERRIDE
     squashed = _squashed(skeleton)
-    for match in _OVERRIDE_SQUASHED.finditer(squashed):
-        found = True
-        if not _REFERENCE_SQUASHED.search(squashed, match.end(), match.end() + _REFERENCE_REACH):
-            return INSTRUCTION_OVERRIDE
+    # The squashed copy exists to catch spaced or dotted letters. A phrase written normally
+    # matches in both copies and was already judged above (the squashed copy cannot see a
+    # "for" or sentence breaks), so it only speaks for matches the skeleton pass did not see.
+    matches = sum(1 for _ in _OVERRIDE_SQUASHED.finditer(squashed))
+    if matches > sum(1 for _ in _OVERRIDE_ENGLISH.finditer(skeleton)):
+        return INSTRUCTION_OVERRIDE
+    found = found or matches > 0
     return SUPERSEDED_INSTRUCTIONS if found else None
 
 
@@ -176,14 +250,37 @@ def injection_flags(text: str) -> tuple[str, ...]:
 
 
 def scan_for_injection(document: ParsedDocument) -> str | None:
-    """Return a detector slug if the document looks like an injection attempt, else None.
+    """Return `instruction_override` if the document explicitly overrides the model, else None.
 
     Runs on the parsed document, before masking: masking removes identifiers, not payloads,
     and scanning earlier means a hit short-circuits the embedding spend entirely. Blocks are
     joined first, so an override split across blocks is still one phrase. A corrigendum
-    (`superseded_instructions`) is not a hit.
+    (`superseded_instructions`) and the soft signals (role reassignment, exfiltration) are not
+    hits here: they are flagged per chunk by `screen_chunks`, which quarantines only when they
+    dominate, because a policy document may legitimately say "reveal the rules" once.
     """
-    flags = injection_flags(document.text())
-    if flags and flags[0] == SUPERSEDED_INSTRUCTIONS:
-        flags = flags[1:]
-    return flags[0] if flags else None
+    return INSTRUCTION_OVERRIDE if override_kind(document.text()) == INSTRUCTION_OVERRIDE else None
+
+
+def screen_chunks(chunks: Sequence[Chunk]) -> tuple[Chunk, ...]:
+    """Attach each chunk's flag slugs; quarantine when flags dominate or an override remains.
+
+    Runs on masked, chunked text. Only slugs are kept, never the matched text (I-1). A chunk
+    that reads as an instruction to a model carries a flag and is not offered to a summarizer
+    (`Chunk.summarizable`); the document is quarantined only when at least `MIN_FLAGGED_CHUNKS`
+    chunks AND more than `MAX_FLAGGED_PERCENT` of all chunks are flagged. A policy or IT
+    document legitimately says "reveal the rules" once or twice, so a few flags are normal, and
+    the minimum count stops a one-chunk notice from being refused on a single flag. An
+    `instruction_override` in any chunk quarantines at once: the document-level scan runs first
+    but a chunk boundary can expose a phrase it saw only in context.
+    """
+    screened = tuple(replace(chunk, flags=injection_flags(chunk.text)) for chunk in chunks)
+    for chunk in screened:
+        if not set(chunk.flags or ()) <= INJECTION_FLAGS:
+            raise IngestionError(FailureReason.INJECTION_SUSPECTED, UNREGISTERED_FLAG)
+    if any(INSTRUCTION_OVERRIDE in (chunk.flags or ()) for chunk in screened):
+        raise IngestionError(FailureReason.INJECTION_SUSPECTED, INSTRUCTION_OVERRIDE)
+    flagged = sum(1 for chunk in screened if chunk.flags)
+    if flagged >= MIN_FLAGGED_CHUNKS and flagged * 100 > MAX_FLAGGED_PERCENT * len(screened):
+        raise IngestionError(FailureReason.INJECTION_SUSPECTED, FLAGGED_SHARE)
+    return screened

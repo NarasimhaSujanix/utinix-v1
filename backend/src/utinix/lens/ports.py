@@ -13,7 +13,7 @@ rather than a review finding.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from enum import StrEnum
 from typing import Protocol, runtime_checkable
@@ -72,6 +72,18 @@ class StoredChunk:
     page: int | None
     span: Span
     embedding: Embedding
+    flags: tuple[str, ...] | None = None
+    """Injection flag slugs (members of `utinix.pulse.INJECTION_FLAGS`), never text.
+
+    None means "not known" and is what a chunk read back from Postgres reports: the Vault has no
+    flags column yet, so the Postgres adapter does not persist them. Only the pipeline sets a
+    tuple, and only the fake store keeps it.
+    """
+
+    @property
+    def summarizable(self) -> bool:
+        """Fails closed: unknown flags are not summarizable."""
+        return self.flags == ()
 
 
 class JobState(StrEnum):
@@ -119,14 +131,30 @@ class ObjectStorePort(Protocol):
     async def fetch(self, object_ref: str) -> bytes: ...
 
 
+@dataclass(frozen=True, slots=True)
+class MaskBlock:
+    """What the masker sees of a block: its text and its breadcrumb. Lens keeps the block's
+    kind, level and page itself and pairs them with the masked block by position."""
+
+    text: str = field(repr=False)
+    path: tuple[str, ...] = field(default=(), repr=False)
+
+
 @runtime_checkable
 class MaskPort(Protocol):
-    """Shield's masking. Returns the masked text and how many redactions were made.
+    """Shield's masking.
 
-    There is deliberately no inverse (invariant I-6).
+    ``mask_blocks`` reads the whole document's blocks as one text, so an identifier split by a
+    line break or a table cell is found. It returns the same blocks in the same order, each
+    with its breadcrumb at the same depth, and the number of redactions. ``mask`` is for one
+    short string (the title). There is deliberately no inverse (invariant I-6).
     """
 
     async def mask(self, text: str) -> tuple[str, int]: ...
+
+    async def mask_blocks(
+        self, blocks: Sequence[MaskBlock]
+    ) -> tuple[tuple[MaskBlock, ...], int]: ...
 
 
 @runtime_checkable

@@ -13,13 +13,12 @@ a silent breach of I-6, the one invariant with no unmask path to recover through
 document first also makes chunk spans index into masked text, which answer-time quote
 verification needs anyway.
 
-**Masking spans block boundaries, not just chunk boundaries.** Masking each block in isolation
-only moved the problem: `<p>`, `<br>`, `<td>` and `<li>` are all block tags, so a page
-rendering as `Aadhaar 1234 5678 9012` arrives as three blocks and a per-block masker never
-sees the number. `_mask_document` therefore also hands the masker a flattened view in which
-adjacent blocks are contiguous, compares the two passes, and - when the flattened one redacts
-more - keeps the safe text and drops the structure. Losing breadcrumbs on the rare document
-that splits an identifier is the right trade against indexing that identifier in the clear.
+**Masking spans block boundaries, not just chunk boundaries.** `<p>`, `<br>`, `<td>` and `<li>`
+are all block tags, so a page rendering as `Aadhaar 1234 5678 9012` arrives as three blocks and
+a per-block masker never sees the number. `_mask_document` hands every block to the masker at
+once, which reads them as one text and redacts the part of a match each block holds. Every
+block keeps its kind, level, page and breadcrumb depth, so a split identifier costs nothing in
+citation quality.
 
 **Breadcrumbs and the title are masked too.** Both are built from document content and both
 are persisted beside the chunk; the breadcrumb is rendered with every citation, so an
@@ -82,7 +81,7 @@ import asyncio
 import hashlib
 import logging
 import time
-from collections.abc import Callable, Generator, Sequence
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import date, datetime
@@ -92,10 +91,8 @@ from utinix.lens.internal.chunks import Chunk, chunk_document
 from utinix.lens.internal.detect import check_office_container, detect_type, refine_container
 from utinix.lens.internal.effective import effective_dates, resolve_window
 from utinix.lens.internal.failures import FailureReason, FailureRecord, IngestionError
-from utinix.lens.internal.injection import scan_for_injection
+from utinix.lens.internal.injection import scan_for_injection, screen_chunks
 from utinix.lens.internal.model import (
-    BLOCK_SEPARATOR,
-    Block,
     BlockKind,
     DocumentMeta,
     MaskedDocument,
@@ -119,6 +116,7 @@ from utinix.lens.ports import (
     IngestionJob,
     JobState,
     JobStorePort,
+    MaskBlock,
     MaskPort,
     NamedExtractor,
     ObjectNotReady,
@@ -311,66 +309,51 @@ async def _extract(
     )
 
 
-def _first_heading(document: ParsedDocument) -> str:
-    """The document's own first heading, if it has one."""
-    for block in document.blocks:
-        if block.kind is BlockKind.HEADING and block.text.strip():
-            return block.text.strip()
-    return ""
-
-
-async def _mask_strings(mask: MaskPort, values: Sequence[str]) -> tuple[str, ...]:
-    """Mask several short strings in one call.
-
-    Used for the title and for breadcrumb segments. Every extractor collapses whitespace
-    inside a heading, so these are newline-free and a newline join round-trips exactly. One
-    call rather than one per segment keeps the Shield round-trips proportional to documents
-    rather than to headings.
-    """
-    if not values:
-        return ()
-    masked, _ = await mask.mask("\n".join(values))
-    parts = masked.split("\n")
-    if len(parts) != len(values):  # pragma: no cover - defensive
-        raise IngestionError(FailureReason.EXTRACTION_FAILED, "mask_reshaped_metadata")
-    return tuple(parts)
-
-
 async def _mask_document(mask: MaskPort, document: ParsedDocument) -> MaskedDocument:
-    """Mask a document's text, breadcrumbs and title, spanning block boundaries."""
-    texts = [collapse_block_separators(block.text) for block in document.blocks]
-    structural, structural_hits = await mask.mask(BLOCK_SEPARATOR.join(texts))
-    # The same text with adjacent blocks made contiguous, so an identifier split across a
-    # block boundary is visible to the masker at all.
-    flattened, flattened_hits = await mask.mask(" ".join(texts))
+    """Mask every stored field of a document, keeping its structure.
 
-    raw_title = document.meta.title or _first_heading(document)
-    title = (await _mask_strings(mask, (raw_title,)))[0] if raw_title else ""
-
-    if flattened_hits > structural_hits:
-        # An identifier straddles a block boundary. Keep the safe text and give up the
-        # structure: a degraded breadcrumb is recoverable, an indexed Aadhaar is not.
-        return as_masked(
-            meta=replace(document.meta, title=title),
-            blocks=(Block(kind=BlockKind.PARAGRAPH, text=flattened),),
-            redaction_count=flattened_hits,
-            structure_degraded=True,
-        )
-
-    parts = structural.split(BLOCK_SEPARATOR)
-    if len(parts) != len(texts):  # pragma: no cover - defensive
+    All blocks go to the masker together, so an identifier split by a line break or a table
+    cell is found; each block keeps its kind, level and page, and its breadcrumb its depth.
+    Breadcrumbs, the title and table rows (rendered as blocks) all pass through the mask
+    (I-6): nothing that reaches storage or the embedder skips it.
+    """
+    blocks = document.blocks
+    # One call for the whole document. A title the extractor supplied goes first as a block of
+    # its own, so it is read in context like everything else; a title taken from the first
+    # heading is that heading block's masked text. Either way no identifier fragment survives
+    # in `meta.title`, which is stored and prefixed to every embedding input (I-6).
+    heading = next(
+        (
+            index
+            for index, block in enumerate(blocks)
+            if block.kind is BlockKind.HEADING and block.text.strip()
+        ),
+        None,
+    )
+    lead = [MaskBlock(document.meta.title)] if document.meta.title else []
+    sent = [*lead, *(MaskBlock(collapse_block_separators(b.text), b.path) for b in blocks)]
+    masked_all, hits = await mask.mask_blocks(sent)
+    masked_title = tuple(masked_all[: len(lead)])
+    masked_blocks = masked_all[len(lead) :]
+    if len(masked_all) != len(sent) or any(
+        len(masked.path) != len(block.path)
+        for masked, block in zip(masked_blocks, blocks, strict=True)
+    ):
         raise IngestionError(FailureReason.EXTRACTION_FAILED, "mask_reshaped_document")
 
-    segments = sorted({segment for block in document.blocks for segment in block.path})
-    masked_segments = dict(zip(segments, await _mask_strings(mask, segments), strict=True))
-    blocks = tuple(
-        replace(block, text=text, path=tuple(masked_segments[part] for part in block.path))
-        for block, text in zip(document.blocks, parts, strict=True)
-    )
+    if masked_title:
+        title = masked_title[0].text
+    elif heading is not None:
+        title = masked_blocks[heading].text.strip()
+    else:
+        title = ""
     return as_masked(
         meta=replace(document.meta, title=title),
-        blocks=blocks,
-        redaction_count=structural_hits,
+        blocks=tuple(
+            replace(block, text=masked.text, path=masked.path)
+            for block, masked in zip(blocks, masked_blocks, strict=True)
+        ),
+        redaction_count=hits,
     )
 
 
@@ -399,6 +382,7 @@ async def _embed_and_store(
             page=chunk.page,
             span=chunk.span,
             embedding=embedding,
+            flags=chunk.flags,
         )
         for chunk, embedding in zip(chunks, embeddings, strict=True)
     )
@@ -465,6 +449,10 @@ async def _pipeline(deps: IngestionDeps, job: IngestionJob) -> _Outcome:
     chunks = chunk_document(masked)
     if not chunks:
         raise IngestionError(FailureReason.EMPTY_DOCUMENT, "no_chunks")
+    chunks = screen_chunks(chunks)
+    for chunk in chunks:
+        for flag in chunk.flags or ():
+            METRICS.lens_injection_flag(flag)
 
     with _dependency("dedup_lookup"):
         already_known = await deps.chunks.has_content(

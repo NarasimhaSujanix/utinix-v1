@@ -51,12 +51,14 @@ from utinix.lens.api import (
     IngestionError,
     IngestionJob,
     JobState,
+    MaskBlock,
     ObjectNotReady,
     StoredChunk,
     default_registry,
     document_family,
 )
 from utinix.shield import api as shield
+from utinix.shield.ports import DocumentBlock
 from utinix.vault.ports import (
     MAX_BREADCRUMB_CHARS,
     MAX_BREADCRUMB_DEPTH,
@@ -573,6 +575,12 @@ class ShieldMask:
         report = shield.mask_document(text)
         return report.text.value, report.total
 
+    async def mask_blocks(self, blocks: Sequence[MaskBlock]) -> tuple[tuple[MaskBlock, ...], int]:
+        report = shield.mask_document_blocks(
+            [DocumentBlock(block.text, block.path) for block in blocks]
+        )
+        return tuple(MaskBlock(m.text, m.path) for m in report.blocks), report.total
+
 
 @dataclass(frozen=True, slots=True)
 class VaultObjects:
@@ -653,6 +661,9 @@ class _NotInTheApi:
         raise self._refuse()
 
     async def mask(self, text: str) -> tuple[str, int]:
+        raise self._refuse()
+
+    async def mask_blocks(self, blocks: Sequence[MaskBlock]) -> tuple[tuple[MaskBlock, ...], int]:
         raise self._refuse()
 
     async def embed(self, texts: Sequence[str]) -> tuple[Embedding, ...]:

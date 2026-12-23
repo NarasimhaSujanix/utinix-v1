@@ -238,3 +238,203 @@ def test_deeply_nested_tables_fail_typed() -> None:
     with pytest.raises(IngestionError) as info:
         _blocks(_with_part("word/document.xml", body.encode()))
     assert info.value.detail_code == "docx_too_deep"
+
+
+# --- review fixes (E6b-fix): typed errors, nesting, tracked deletions, clause citations ---
+
+
+def _raw_docx(body: str, numbering: str | None = None) -> bytes:
+    """A docx whose document.xml is `body` (inside w:body), keeping the template's styles."""
+    source = _save(Document())
+    out = io.BytesIO()
+    document = f"<w:document {_NS}><w:body>{body}</w:body></w:document>".encode()
+    with (
+        zipfile.ZipFile(io.BytesIO(source)) as zin,
+        zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zout,
+    ):
+        for info in zin.infolist():
+            data = zin.read(info.filename)
+            if info.filename == "word/document.xml":
+                data = document
+            elif info.filename == "word/numbering.xml" and numbering is not None:
+                data = f"<w:numbering {_NS}>{numbering}</w:numbering>".encode()
+            zout.writestr(info.filename, data)
+    return out.getvalue()
+
+
+def _decimal_list(num_id: int = 90) -> str:
+    levels = _level(0, "decimal", "%1") + _level(1, "decimal", "%1.%2")
+    return (
+        f'<w:abstractNum w:abstractNumId="{num_id}">{levels}</w:abstractNum>'
+        f'<w:num w:numId="{num_id}"><w:abstractNumId w:val="{num_id}"/></w:num>'
+    )
+
+
+def _item(text: str, ilvl: int = 0, *, ppr_extra: str = "", runs: str | None = None) -> str:
+    body = _run(text) if runs is None else runs
+    return (
+        f'<w:p><w:pPr><w:numPr><w:ilvl w:val="{ilvl}"/><w:numId w:val="90"/></w:numPr>'
+        f"{ppr_extra}</w:pPr>{body}</w:p>"
+    )
+
+
+def _patched_zip(offset_local: int, offset_central: int, patch: bytes, *, mask: bool) -> bytes:
+    """document.xml's local and central headers patched at the given offsets."""
+    raw = bytearray(_save(Document()))
+    for signature, offset in ((b"PK\x03\x04", offset_local), (b"PK\x01\x02", offset_central)):
+        at = raw.find(signature)
+        while at != -1:
+            if mask:
+                raw[at + offset] |= patch[0]
+            else:
+                raw[at + offset : at + offset + len(patch)] = patch
+            at = raw.find(signature, at + 4)
+    return bytes(raw)
+
+
+def test_a_damaged_deflate_stream_is_typed_corrupt_not_zlib_error() -> None:
+    source = _save(Document())
+    with zipfile.ZipFile(io.BytesIO(source)) as zf:
+        info = zf.getinfo("word/document.xml")
+        assert info.compress_type == zipfile.ZIP_DEFLATED
+        start = info.header_offset + 30 + len(info.filename.encode()) + len(info.extra or b"")
+    raw = bytearray(source)
+    raw[start : start + info.compress_size] = b"\xff" * info.compress_size
+    with pytest.raises(IngestionError) as error:
+        _blocks(bytes(raw))
+    assert error.value.reason is FailureReason.CORRUPT
+    assert error.value.detail_code == "docx_bad_member"
+
+
+def test_an_encrypted_member_is_typed_encrypted_not_runtime_error() -> None:
+    raw = _patched_zip(6, 8, b"\x01", mask=True)  # general-purpose bit 0: encrypted
+    with pytest.raises(IngestionError) as error:
+        _blocks(raw)
+    assert error.value.reason is FailureReason.ENCRYPTED
+
+
+def test_an_unsupported_compression_method_is_typed_corrupt() -> None:
+    raw = _patched_zip(8, 10, b"\x62\x00", mask=False)  # method 98, no decompressor
+    with pytest.raises(IngestionError) as error:
+        _blocks(raw)
+    assert error.value.reason is FailureReason.CORRUPT
+
+
+@pytest.mark.parametrize("value", ["9" * 5000, "\u00b2", "-3", "1e3", ""])
+def test_a_hostile_grid_span_never_raises_untyped(value: str) -> None:
+    cell = f"<w:tc><w:tcPr><w:gridSpan w:val='{value}'/></w:tcPr><w:p>{_run('A')}</w:p></w:tc>"
+    before = f"<w:trPr><w:gridBefore w:val='{value}'/></w:trPr>"
+    table = f"<w:tbl><w:tr>{before}{cell}<w:tc><w:p>{_run('B')}</w:p></w:tc></w:tr></w:tbl>"
+    texts = _texts(_raw_docx(table + "<w:p/>"))
+    assert texts
+    assert "A" in " ".join(texts)
+
+
+def test_a_wide_grid_span_is_clamped() -> None:
+    cell = "<w:tc><w:tcPr><w:gridSpan w:val='9999'/></w:tcPr><w:p>" + _run("A") + "</w:p></w:tc>"
+    row2 = f"<w:tr>{cell}</w:tr>"
+    texts = _texts(_raw_docx(f"<w:tbl><w:tr>{cell}</w:tr>{row2}</w:tbl>"))
+    assert max(len(t) for t in texts) < 64 * 20
+
+
+def _boxes(depth: int) -> str:
+    inner = f"<w:p>{_run('deep')}</w:p>"
+    for _ in range(depth):
+        inner = f"<w:p><w:r><w:pict><w:txbxContent>{inner}</w:txbxContent></w:pict></w:r></w:p>"
+    return inner
+
+
+def test_deeply_nested_text_boxes_fail_typed_not_recursion_error() -> None:
+    with pytest.raises(IngestionError) as error:
+        _blocks(_raw_docx(_boxes(3000)))
+    assert error.value.reason is FailureReason.CORRUPT
+    assert error.value.detail_code == "docx_too_deep"
+
+
+def test_deeply_nested_text_boxes_in_a_table_cell_fail_typed() -> None:
+    cell = f"<w:tbl><w:tr><w:tc>{_boxes(3000)}</w:tc></w:tr></w:tbl><w:p/>"
+    with pytest.raises(IngestionError) as error:
+        _blocks(_raw_docx(cell))
+    assert error.value.detail_code == "docx_too_deep"
+
+
+def test_shallow_text_boxes_are_still_read() -> None:
+    assert "deep" in _texts(_raw_docx(_boxes(5)))
+
+
+def test_a_tracked_deleted_numbered_paragraph_takes_no_number() -> None:
+    mark = '<w:rPr><w:del w:id="9" w:author="x"/></w:rPr>'
+    gone = _item(
+        "",
+        ppr_extra=mark,
+        runs=f'<w:del w:id="8" w:author="x">{_run("Second", "w:delText")}</w:del>',
+    )
+    body = _item("First") + gone + _item("Third")
+    assert _texts(_raw_docx(body, _decimal_list())) == ["1 First", "2 Third"]
+
+
+def test_a_numbered_paragraph_with_all_runs_deleted_takes_no_number() -> None:
+    runs = f'<w:del w:id="8" w:author="x">{_run("Second", "w:delText")}</w:del>'
+    body = _item("First") + _item("", runs=runs) + _item("Third")
+    assert _texts(_raw_docx(body, _decimal_list())) == ["1 First", "2 Third"]
+
+
+def test_an_empty_numbered_paragraph_counts_but_emits_no_label_only_block() -> None:
+    body = _item("First") + _item("", runs="") + _item("Third")
+    assert _texts(_raw_docx(body, _decimal_list())) == ["1 First", "3 Third"]
+
+
+def _heading(text: str, level: int) -> str:
+    return f'<w:p><w:pPr><w:pStyle w:val="Heading{level}"/></w:pPr>{_run(text)}</w:p>'
+
+
+def test_a_dotted_clause_that_starts_with_a_unit_like_word_keeps_its_parent() -> None:
+    body = _heading("3 Tariffs", 1) + _heading("3.3 A licensee shall pay", 1)
+    paths = [b.path for b in _blocks(_raw_docx(body))]
+    assert paths == [("3 Tariffs",), ("3 Tariffs", "3.3 A licensee shall pay")]
+
+
+def test_a_bare_integer_before_a_unit_is_still_not_a_clause() -> None:
+    body = _heading("3 Tariffs", 1) + _heading("11 kV supply", 2)
+    paths = [b.path for b in _blocks(_raw_docx(body))]
+    assert paths == [("3 Tariffs",), ("3 Tariffs", "11 kV supply")]
+
+
+def test_a_label_is_kept_when_the_text_only_starts_with_the_same_characters() -> None:
+    body = _item("10 kV consumers") + _item("Plain") + _item("2 already numbered")
+    assert _texts(_raw_docx(body, _decimal_list())) == [
+        "1 10 kV consumers",
+        "2 Plain",
+        "3 2 already numbered",
+    ]
+
+
+def test_a_text_that_already_starts_with_its_label_word_is_not_doubled() -> None:
+    assert _texts(_raw_docx(_item("1 Already numbered"), _decimal_list())) == ["1 Already numbered"]
+
+
+def test_clause_after_a_deeper_clause_pops_back_to_its_level() -> None:
+    body = _heading("3 Tariffs", 1) + _heading("3.1.4 Slab", 1) + _heading("3.2 Commercial", 1)
+    assert [b.path for b in _blocks(_raw_docx(body))][-1] == ("3 Tariffs", "3.2 Commercial")
+
+
+def test_a_single_row_table_renders_as_one_joined_row() -> None:
+    table = (
+        "<w:tbl><w:tr>"
+        + "".join(f"<w:tc><w:p>{_run(t)}</w:p></w:tc>" for t in ("Name", "Value"))
+        + "</w:tr></w:tbl><w:p/>"
+    )
+    assert _texts(_raw_docx(table)) == ["Name | Value"]
+
+
+def _wide_table() -> str:
+    header = "".join(f"<w:tc><w:p>{_run('H' * 100)}</w:p></w:tc>" for _ in range(10))
+    row = "<w:tr>" + "".join(f"<w:tc><w:p>{_run('v')}</w:p></w:tc>" for _ in range(10)) + "</w:tr>"
+    return f"<w:tbl><w:tr>{header}</w:tr>{row * 500}</w:tbl>"
+
+
+def test_the_output_budget_is_per_document_not_per_table() -> None:
+    assert _blocks(_raw_docx(_wide_table() + "<w:p/>"))  # one such table fits ...
+    with pytest.raises(IngestionError) as error:  # ... four of them together do not
+        _blocks(_raw_docx(_wide_table() * 4 + "<w:p/>"))
+    assert error.value.reason is FailureReason.TOO_LARGE

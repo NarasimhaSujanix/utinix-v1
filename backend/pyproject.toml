@@ -25,6 +25,7 @@ dependencies = [
     # RST columns with per-org data keys (ADR 0013 rule 4).
     "cryptography>=44",
     "pypdf>=5.1",    # BSD-3-Clause. Lens only: text extraction from chat-attached PDFs (#164).
+    "defusedxml>=0.7",  # PSF-2.0. Lens only: safe XML parsing for DOCX attachments (#164).
 ]
 
 [project.scripts]
@@ -205,3 +206,16 @@ source_modules = [
 ]
 forbidden_modules = ["pypdf"]
 allow_indirect_imports = true  # going through utinix.lens is the point
+
+[[tool.importlinter.contracts]]
+id = "defusedxml-only-lens"
+name = "Only lens imports defusedxml"
+type = "forbidden"
+source_modules = [
+    "utinix.api", "utinix.weave", "utinix.agents", "utinix.conduit",
+    "utinix.proof_runtime", "utinix.notify", "utinix.shield",
+    "utinix.relay", "utinix.cortex", "utinix.keystone", "utinix.policy",
+    "utinix.audit", "utinix.vault", "utinix.pulse", "utinix.config", "utinix.contracts",
+]
+forbidden_modules = ["defusedxml"]
+allow_indirect_imports = true

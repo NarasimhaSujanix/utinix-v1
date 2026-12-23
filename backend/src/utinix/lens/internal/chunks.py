@@ -36,6 +36,10 @@ _MASK_SHAPE = re.compile(
     r"|(?:[A-Za-z]{2,6}-|[A-Z]{4}0)?X{4,32}[A-Za-z0-9]{0,6}"
 )
 
+CRUMB_SEPARATOR = " \u203a "  # joins the levels of an embedding header
+MAX_HEADER_LEVELS = 5  # the title and the four most specific breadcrumb levels
+MAX_HEADER_CHARS = 400  # keeps title + breadcrumb well inside the embedder's input limit
+
 # Checked longest-first so "? " is not mistaken for a bare newline boundary.
 _SENTENCE_ENDINGS = (". ", "! ", "? ", ".\n", "\n")
 
@@ -49,6 +53,27 @@ class Chunk:
     breadcrumb: tuple[str, ...]
     page: int | None
     span: Span
+
+    def embed_text(self, title: str = "") -> str:
+        """What is embedded: a `title \u203a section` header, then the chunk text.
+
+        Only the embedding input carries the header. `text` stays the raw document slice, which
+        is what is stored and what a citation quotes (invariant I-4). The title appears once even
+        when it is also the first breadcrumb level; of a deep breadcrumb the title and the four
+        most specific levels are kept, and the header is capped so it cannot crowd out the body.
+        The title and breadcrumb are the masked ones (invariant I-6).
+        """
+        levels: list[str] = []
+        for raw in (title, *self.breadcrumb):
+            level = " ".join(raw.split())
+            if level and level not in levels:
+                levels.append(level)
+        if len(levels) > MAX_HEADER_LEVELS:
+            levels = [levels[0], *levels[-(MAX_HEADER_LEVELS - 1) :]]
+        header = CRUMB_SEPARATOR.join(levels)
+        if len(header) > MAX_HEADER_CHARS:
+            header = header[: MAX_HEADER_CHARS - 1].rstrip() + "\u2026"
+        return f"{header}\n\n{self.text}" if header else self.text
 
 
 @dataclass(frozen=True, slots=True)

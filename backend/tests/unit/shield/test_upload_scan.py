@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import io
 import zipfile
+import zlib
 from dataclasses import dataclass, field
 
 import pytest
@@ -29,10 +30,13 @@ def _tiny_pdf(body: bytes = b"1 0 obj\n<< /Type /Catalog >>\nendobj\n") -> bytes
 
 def _tiny_docx(extra: dict[str, bytes] | None = None) -> bytes:
     buf = io.BytesIO()
+    parts = {
+        "[Content_Types].xml": b"<?xml version='1.0'?><Types/>",
+        "word/document.xml": b"<?xml version='1.0'?><document/>",
+        **(extra or {}),  # a test may replace a default part
+    }
     with zipfile.ZipFile(buf, "w") as archive:
-        archive.writestr("[Content_Types].xml", b"<?xml version='1.0'?><Types/>")
-        archive.writestr("word/document.xml", b"<?xml version='1.0'?><document/>")
-        for name, body in (extra or {}).items():
+        for name, body in parts.items():
             archive.writestr(name, body)
     return buf.getvalue()
 
@@ -162,3 +166,102 @@ async def test_eicar_wins_over_format_specific_scans(mime: str) -> None:
     verdict = await scan_upload(payload, mime)
     assert verdict.outcome is Outcome.BLOCK
     assert verdict.reason == "malware_eicar"
+
+
+# ------------------------------------------------------------------ obfuscated forms (#459)
+
+
+@pytest.mark.parametrize(
+    ("name", "reason"),
+    [
+        (b"/J#61vaScript", "pdf_javascript"),
+        (b"/#4A#53", "pdf_javascript"),  # /JS
+        (b"/Embedded#46ile", "pdf_embedded_file"),
+        (b"/#45ncrypt", "pdf_encrypted"),
+    ],
+)
+async def test_a_pdf_name_written_with_hex_escapes_is_still_refused(
+    name: bytes, reason: str
+) -> None:
+    pdf = _tiny_pdf(b"1 0 obj\n<< /Type /Catalog " + name + b" (x) >>\nendobj\n")
+    verdict = await scan_upload(pdf, PDF)
+    assert verdict.blocked()
+    assert verdict.reason == reason
+
+
+def _object_stream_pdf(objects: bytes, *, filter_name: bytes = b"/FlateDecode") -> bytes:
+    data = zlib.compress(objects) if filter_name == b"/FlateDecode" else objects
+    return _tiny_pdf(
+        b"5 0 obj\n<< /Type /ObjStm /N 1 /First 4 /Filter "
+        + filter_name
+        + b" /Length "
+        + str(len(data)).encode()
+        + b" >>\nstream\n"
+        + data
+        + b"\nendstream\nendobj\n"
+    )
+
+
+async def test_javascript_hidden_in_a_compressed_object_stream_is_refused() -> None:
+    pdf = _object_stream_pdf(b"6 0 << /S /JavaScript /JS (app.alert(1)) >>")
+    assert b"JavaScript" not in pdf  # invisible to a raw byte search
+    verdict = await scan_upload(pdf, PDF)
+    assert verdict.reason == "pdf_javascript"
+
+
+async def test_an_object_stream_with_clean_objects_passes() -> None:
+    verdict = await scan_upload(_object_stream_pdf(b"6 0 << /Type /Font /F1 1 >>"), PDF)
+    assert verdict.outcome is Outcome.PASS
+
+
+async def test_an_object_stream_that_cannot_be_decoded_is_refused() -> None:
+    """Fail closed: objects we cannot read might hold anything."""
+    pdf = _object_stream_pdf(b"<414243>", filter_name=b"/ASCIIHexDecode")
+    verdict = await scan_upload(pdf, PDF)
+    assert verdict.reason == "pdf_unscannable"
+
+
+async def test_a_compression_bomb_object_stream_is_refused_not_expanded() -> None:
+    pdf = _object_stream_pdf(b"\0" * (64 * 1024 * 1024))
+    verdict = await scan_upload(pdf, PDF)
+    assert verdict.reason == "pdf_unscannable"
+
+
+async def test_a_renamed_macro_part_found_by_content_type_is_refused() -> None:
+    docx = _tiny_docx(
+        {
+            "[Content_Types].xml": b"<Types><Override PartName='/word/x.bin' "
+            b"ContentType='application/vnd.ms-office.vbaProject'/></Types>",
+            "word/x.bin": b"\xd0\xcf\x11\xe0",
+        }
+    )
+    verdict = await scan_upload(docx, DOCX)
+    assert verdict.reason == "macro_enabled"
+
+
+async def test_a_macro_relationship_is_refused() -> None:
+    docx = _tiny_docx(
+        {
+            "word/_rels/document.xml.rels": b"<Relationships><Relationship Type="
+            b"'http://schemas.microsoft.com/office/2006/relationships/vbaProject' "
+            b"Target='other.bin'/></Relationships>"
+        }
+    )
+    verdict = await scan_upload(docx, DOCX)
+    assert verdict.reason == "macro_enabled"
+
+
+async def test_a_macro_enabled_main_document_type_is_refused() -> None:
+    docx = _tiny_docx(
+        {
+            "[Content_Types].xml": b"<Types><Override PartName='/word/document.xml' ContentType="
+            b"'application/vnd.ms-word.document.macroEnabled.main+xml'/></Types>"
+        }
+    )
+    verdict = await scan_upload(docx, DOCX)
+    assert verdict.reason == "macro_enabled"
+
+
+async def test_a_macro_part_name_in_another_case_is_refused() -> None:
+    verdict = await scan_upload(_tiny_docx({"word/VBAPROJECT.BIN": b"x"}), DOCX)
+    assert verdict.reason == "macro_enabled"

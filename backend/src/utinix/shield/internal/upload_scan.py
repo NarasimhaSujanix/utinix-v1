@@ -6,8 +6,9 @@ is the last gate before extraction. It runs:
 * universal EICAR match (the AV test signature; a real scanner would catch it too),
 * an optional plug-in ``MalwareScanner`` for signature engines (clamd, YARA, cloud API),
 * format-aware policy rules that refuse carriers we will not ingest regardless of the
-  scanner's verdict: encrypted PDFs, PDFs with ``/JavaScript`` or ``/EmbeddedFile`` objects,
-  DOCX with ``word/vbaProject.bin`` (macros), DOCX that are not valid ZIPs.
+  scanner's verdict: encrypted PDFs, PDFs with ``/JavaScript`` or ``/EmbeddedFile`` objects
+  (names decoded, compressed object streams inflated), DOCX with a VBA project (macros), and
+  DOCX that are not valid ZIPs.
 
 Reasons are stable codes (``UploadBlockReason``); the API maps them to HTTP status (I-1,
 no user content in logs or errors).
@@ -17,12 +18,15 @@ Owner: Shield + Proof (Kartick).
 
 from __future__ import annotations
 
+import re
 import zipfile
+import zlib
 from io import BytesIO
 
 from utinix.shield.ports import (
     MalwareScanner,
     Outcome,
+    UploadBlockReason,
     UploadVerdict,
 )
 from utinix.vault.ports import ATTACHMENT_MIME, MAX_ATTACHMENT_BYTES
@@ -87,47 +91,131 @@ def _format_checks(payload: bytes, mime: str) -> UploadVerdict | None:
 def _scan_pdf(payload: bytes) -> UploadVerdict | None:
     """Refuse PDFs we will not ingest: encrypted, or carrying JavaScript or embedded files.
 
-    The scan is a byte search for the PDF name tokens. False positives are acceptable: the
-    user re-exports the PDF without the feature, which is also how a real DLP would act.
+    Names are compared after decoding ``#xx`` escapes (``/J#61vaScript`` is ``/JavaScript``,
+    PDF 32000 section 7.3.5), and objects packed into compressed object streams (``/ObjStm``,
+    PDF 1.5+) are decompressed and scanned too, since their names never appear in the raw
+    bytes (#459). An object stream that cannot be decoded, or that expands past
+    ``_MAX_INFLATED_BYTES``, is refused: unread objects might hold anything (fail closed).
+    False positives are acceptable: the user re-exports the PDF without the feature, which is
+    also how a real DLP would act.
     """
-    if _contains_name(payload, b"/Encrypt"):
-        return UploadVerdict(Outcome.BLOCK, reason="pdf_encrypted", rail="pdf_policy")
-    if _contains_name(payload, b"/JavaScript") or _contains_name(payload, b"/JS"):
-        return UploadVerdict(Outcome.BLOCK, reason="pdf_javascript", rail="pdf_policy")
-    if _contains_name(payload, b"/EmbeddedFile"):
-        return UploadVerdict(Outcome.BLOCK, reason="pdf_embedded_file", rail="pdf_policy")
+    inflated = _object_stream_contents(payload)
+    if inflated is None:
+        return UploadVerdict(Outcome.BLOCK, reason="pdf_unscannable", rail="pdf_policy")
+    names = _pdf_names(payload)
+    for chunk in inflated:
+        names |= _pdf_names(chunk)
+    for name, reason in _PDF_BLOCKED_NAMES:
+        if name in names:
+            return UploadVerdict(Outcome.BLOCK, reason=reason, rail="pdf_policy")
     return None
 
 
-_PDF_NAME_DELIMITERS = frozenset(b" \t\r\n/<([>")
+# Checked in this order, so an encrypted PDF reports `pdf_encrypted` whatever else it holds.
+_PDF_BLOCKED_NAMES: tuple[tuple[bytes, UploadBlockReason], ...] = (
+    (b"Encrypt", "pdf_encrypted"),
+    (b"JavaScript", "pdf_javascript"),
+    (b"JS", "pdf_javascript"),
+    (b"EmbeddedFile", "pdf_embedded_file"),
+    (b"EmbeddedFiles", "pdf_embedded_file"),
+)
+# A PDF name: "/" then regular characters up to whitespace or a delimiter (section 7.2.2).
+_PDF_NAME = re.compile(rb"/([^\x00\t\n\x0c\r ()<>\[\]{}/%]*)")
+_PDF_HEX_ESCAPE = re.compile(rb"#([0-9A-Fa-f]{2})")
+_PDF_STREAM = re.compile(rb"(?<!end)stream(?:\r\n|\n|\r)")  # not `endstream`
+_PDF_OBJ = re.compile(rb"\d+\s+\d+\s+obj\b")
+_PDF_FILTERS = frozenset(
+    {
+        b"FlateDecode", b"Fl", b"ASCIIHexDecode", b"AHx", b"ASCII85Decode", b"A85",
+        b"LZWDecode", b"LZW", b"RunLengthDecode", b"RL", b"CCITTFaxDecode", b"CCF",
+        b"JBIG2Decode", b"DCTDecode", b"DCT", b"JPXDecode", b"Crypt",
+    }
+)  # fmt: skip
+_MAX_DICT_LOOKBACK = 8192  # bytes before `stream` searched for the object's dictionary
+_MAX_INFLATED_BYTES = 32 * 1024 * 1024  # all object streams together; a bomb stops here
 
 
-def _contains_name(payload: bytes, token: bytes) -> bool:
-    """A PDF name token is followed by a delimiter (space, newline, ``/``, ``(``, ``<``).
+def _pdf_names(data: bytes) -> set[bytes]:
+    """Every name in ``data`` with its ``#xx`` escapes decoded."""
+    return {
+        _PDF_HEX_ESCAPE.sub(lambda m: bytes([int(m[1], 16)]), match[1])
+        for match in _PDF_NAME.finditer(data)
+    }
 
-    Matching on the delimiter avoids ``/JavaScript`` falsely firing on ``/JavaScriptxyz``.
+
+def _object_stream_contents(payload: bytes) -> list[bytes] | None:
+    """The decoded bytes of every ``/ObjStm`` stream, or ``None`` if one cannot be decoded.
+
+    An unfiltered object stream needs nothing: its names are already in the raw bytes.
     """
-    start = 0
-    name_len = len(token)
-    while True:
-        idx = payload.find(token, start)
-        if idx < 0:
-            return False
-        after = idx + name_len
-        if after >= len(payload) or payload[after] in _PDF_NAME_DELIMITERS:
-            return True
-        start = idx + 1
+    contents: list[bytes] = []
+    budget = _MAX_INFLATED_BYTES
+    for match in _PDF_STREAM.finditer(payload):
+        names = _pdf_names(_stream_dictionary(payload, match.start()))
+        if b"ObjStm" not in names:
+            continue
+        filters = names & _PDF_FILTERS
+        if not filters:
+            continue
+        if not filters <= {b"FlateDecode", b"Fl"}:
+            return None  # a filter we do not decode here
+        end = payload.find(b"endstream", match.end())
+        data = payload[match.end() : end if end >= 0 else len(payload)]
+        inflated = _inflate(data, budget)
+        if inflated is None:
+            return None
+        budget -= len(inflated)
+        contents.append(inflated)
+    return contents
+
+
+def _stream_dictionary(payload: bytes, stream_at: int) -> bytes:
+    """The bytes from the nearest ``N G obj`` before ``stream_at`` up to it: the dictionary."""
+    window_start = max(0, stream_at - _MAX_DICT_LOOKBACK)
+    window = payload[window_start:stream_at]
+    starts = [m.end() for m in _PDF_OBJ.finditer(window)]
+    return window[starts[-1] :] if starts else window
+
+
+def _inflate(data: bytes, budget: int) -> bytes | None:
+    """zlib-inflate at most ``budget`` bytes; ``None`` if corrupt or it would exceed that."""
+    inflater = zlib.decompressobj()
+    try:
+        out = inflater.decompress(data, budget + 1)
+    except zlib.error:
+        return None
+    if len(out) > budget or inflater.unconsumed_tail:
+        return None
+    return out
+
+
+# Markers of a VBA project in a DOCX, matched in lower case wherever the package declares
+# parts: the content types, and every relationships file. A renamed part still has to be
+# declared as a VBA project for Word to load it (#459).
+_DOCX_MACRO_MARKERS = (
+    b"application/vnd.ms-office.vbaproject",  # the VBA project part's content type
+    b"/relationships/vbaproject",  # the relationship that points at it
+    b"macroenabled",  # a macro-enabled main document or template content type
+)
+_MAX_DOCX_PART_READ = 1024 * 1024  # declarations are small; never inflate more than this
 
 
 def _scan_docx(payload: bytes) -> UploadVerdict | None:
     """DOCX is a ZIP; refuse one that will not open, or that carries a macro project."""
+    macro = UploadVerdict(Outcome.BLOCK, reason="macro_enabled", rail="docx_policy")
     try:
         with zipfile.ZipFile(BytesIO(payload)) as archive:
-            names = set(archive.namelist())
-    except zipfile.BadZipFile:
+            names = archive.namelist()
+            if any(name.rsplit("/", 1)[-1].casefold() == "vbaproject.bin" for name in names):
+                return macro
+            for name in names:
+                if name == "[Content_Types].xml" or name.endswith(".rels"):
+                    with archive.open(name) as part:
+                        declared = part.read(_MAX_DOCX_PART_READ).lower()
+                    if any(marker in declared for marker in _DOCX_MACRO_MARKERS):
+                        return macro
+    except (zipfile.BadZipFile, zlib.error, NotImplementedError, EOFError):
         return UploadVerdict(Outcome.BLOCK, reason="docx_bad_zip", rail="docx_policy")
-    if "word/vbaProject.bin" in names:
-        return UploadVerdict(Outcome.BLOCK, reason="macro_enabled", rail="docx_policy")
     return None
 
 

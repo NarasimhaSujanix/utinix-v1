@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter as Counter_
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import cast
@@ -24,6 +25,30 @@ PARSE_OUTCOMES = frozenset(
     {"ok", "failed", "timeout", "memory_cap", "crashed", "bad_reply", "unavailable"}
 )
 RESTART_CAUSES = frozenset({"timeout", "memory_cap", "crashed", "bad_reply", "recycle"})
+SANDBOXES = frozenset({"light", "heavy", "ocr"})
+QUALITY_FINDINGS = frozenset(
+    {
+        "page_without_text",
+        "low_ocr_confidence",
+        "ocr_page_read",
+        "ocr_page_empty",
+        "short_chunk",
+        "long_chunk",
+        "dropped_element",
+        "redaction",
+    }
+)
+INJECTION_FLAGS = frozenset(
+    {
+        "instruction_override",
+        "superseded_instructions",
+        "ignore_instructions",
+        "system_prompt",
+        "role_override",
+        "exfiltration",
+        "tool_instruction",
+    }
+)
 
 _LATENCY = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 1.5, 2.5, 5.0, 10.0, 30.0, 60.0)
 _PARSE = (0.05, 0.25, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0, 900.0)
@@ -51,6 +76,7 @@ class Metrics:
 
     def __init__(self, registry: CollectorRegistry | None = None) -> None:
         self.registry = registry or CollectorRegistry()
+        self._restart_counts: Counter_[str] = Counter_()
         r = self.registry
         self.build_info = Gauge(
             "utinix_build_info", "Build and service", ["service", "version"], registry=r
@@ -119,6 +145,24 @@ class Metrics:
             ["cause"],
             registry=r,
         )
+        self.lens_sandbox_restarts = Counter(
+            "utinix_lens_sandbox_restarts_by_sandbox",
+            "Parser sandbox restarts by sandbox and cause",
+            ["sandbox", "cause"],
+            registry=r,
+        )
+        self.lens_quality = Counter(
+            "utinix_lens_quality_findings",
+            "Extraction quality findings, counts only",
+            ["finding"],
+            registry=r,
+        )
+        self.lens_injection = Counter(
+            "utinix_lens_injection_flags",
+            "Chunks flagged by the injection screen, by flag",
+            ["flag"],
+            registry=r,
+        )
         # Create every closed-set series at 0 up front. Otherwise an error series is born at 1,
         # rate() never sees that first error, and "no errors" reads as "no data".
         for alias in ALIASES:
@@ -135,6 +179,12 @@ class Metrics:
         self.lens_ocr_pages.inc(0)
         for cause in RESTART_CAUSES:
             self.lens_restarts.labels(cause)
+            for sandbox in SANDBOXES:
+                self.lens_sandbox_restarts.labels(sandbox, cause)
+        for finding in QUALITY_FINDINGS:
+            self.lens_quality.labels(finding)
+        for flag in INJECTION_FLAGS:
+            self.lens_injection.labels(flag)
 
     def http_request(self, route: str, method: str, status: int, seconds: float) -> None:
         r, m = label(route), label(method, METHODS)
@@ -169,8 +219,23 @@ class Metrics:
     def lens_pages_needing_ocr(self, count: int) -> None:
         self.lens_ocr_pages.inc(count)
 
-    def lens_sandbox_restart(self, cause: str) -> None:
-        self.lens_restarts.labels(label(cause, RESTART_CAUSES)).inc()
+    def lens_sandbox_restart(self, cause: str, sandbox: str | None = None) -> None:
+        c = label(cause, RESTART_CAUSES)
+        self.lens_restarts.labels(c).inc()
+        if sandbox is not None:
+            sb = label(sandbox, SANDBOXES)
+            self.lens_sandbox_restarts.labels(sb, c).inc()
+            self._restart_counts[f"{sb}.{c}"] += 1
+
+    def lens_quality_finding(self, finding: str, count: int = 1) -> None:
+        self.lens_quality.labels(label(finding, QUALITY_FINDINGS)).inc(count)
+
+    def lens_injection_flag(self, flag: str, count: int = 1) -> None:
+        self.lens_injection.labels(label(flag, INJECTION_FLAGS)).inc(count)
+
+    def lens_restart_summary(self) -> dict[str, int]:
+        """Restarts per ``sandbox.cause`` with a non-zero count (closed labels, counts only)."""
+        return dict(sorted(self._restart_counts.items()))
 
 
 METRICS = Metrics()

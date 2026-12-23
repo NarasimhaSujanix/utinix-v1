@@ -60,14 +60,23 @@ REAP_EVERY_SECONDS: Final = 60.0
 STALE_AFTER: Final = timedelta(minutes=5)  # heartbeats come every 30 s
 # What a job needs besides the parse: fetch, mask, embed, store.
 STAGE_MARGIN_SECONDS: Final = 60.0
+# What each extractor that fails fast (a crash, a typed refusal) costs before the next one runs.
+QUICK_FAILURE_SECONDS: Final = 10.0
 
 
-def check_job_deadline(limits: SandboxLimits, job_deadline_seconds: float) -> None:
-    """Refuse limits under which a parse can outlast the job (see the module docstring)."""
-    if limits.worst_case_seconds + STAGE_MARGIN_SECONDS >= job_deadline_seconds:
+def check_job_deadline(
+    limits: SandboxLimits, job_deadline_seconds: float, chain_length: int = 1
+) -> None:
+    """Refuse limits under which one extractor chain can outlast the job (see the docstring).
+
+    A timeout or memory cap ends the chain, so the worst case is one full parse plus a quick
+    failure for each of the other `chain_length - 1` extractors tried before it.
+    """
+    worst = limits.worst_case_seconds + (chain_length - 1) * QUICK_FAILURE_SECONDS
+    if worst + STAGE_MARGIN_SECONDS >= job_deadline_seconds:
         raise ValueError(
-            "sandbox init_seconds + cap_seconds + grace + stage margin must be less than the"
-            " job deadline"
+            "sandbox init_seconds + cap_seconds + grace + quick failures of the extractor chain"
+            " + stage margin must be less than the job deadline"
         )
 
 
@@ -136,7 +145,11 @@ async def run(env: Mapping[str, str]) -> None:
         registry=parsers.registry,
     )
     try:
-        check_job_deadline(parsers.limits, deps.job_deadline_seconds)  # before any job runs
+        longest_chain = max(
+            (len(parsers.registry.resolve(t)) for t in parsers.registry.supported_types()),
+            default=1,
+        )
+        check_job_deadline(parsers.limits, deps.job_deadline_seconds, longest_chain)  # pre-job
         stop = asyncio.Event()
         loop = asyncio.get_running_loop()
         for signum in (signal.SIGTERM, signal.SIGINT):

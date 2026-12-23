@@ -188,6 +188,19 @@ def test_the_default_parse_worst_case_ends_inside_the_job_deadline(tmp_path: Pat
     lens_worker.check_job_deadline(limits, job_deadline)  # does not raise
 
 
+def test_the_default_longest_chain_fits_the_job_deadline() -> None:
+    chain = len(worker_parsers(ON).registry.resolve(PDF))
+    assert chain == 3  # docling, pypdf, pdfium
+    lens_worker.check_job_deadline(SandboxLimits(), 900.0, chain)  # does not raise
+
+
+def test_a_cap_that_fits_one_parse_but_not_the_chain_is_refused() -> None:
+    limits = SandboxLimits(cap_seconds=800.0)  # 30 + 800 + 5 + 60 = 895 < 900 for one parse
+    lens_worker.check_job_deadline(limits, 900.0)  # does not raise
+    with pytest.raises(ValueError, match="job deadline"):
+        lens_worker.check_job_deadline(limits, 900.0, chain_length=3)  # +20 s of quick failures
+
+
 @pytest.mark.parametrize(
     "limits",
     [

@@ -125,3 +125,23 @@ def test_hyphenation_in_text_and_running_lines_after_normalization() -> None:
     document, dropped = normalize_document(_doc(blocks, 5))
     assert dropped == 10
     assert all(b.text.startswith("Body") for b in document.blocks)
+
+
+def test_a_short_line_on_two_of_three_pages_is_content_not_a_running_line() -> None:
+    fixed = "Fixed charge Rs. 150 per kW per month"
+    blocks = [
+        _para("ACME POWER DISTRIBUTION", 1),
+        _para(fixed, 1),
+        _para(f"Body 1 {LOREM}", 1),
+        _para("ACME POWER DISTRIBUTION", 2),
+        _para(fixed, 2),
+        _para(f"Body 2 {LOREM}", 2),
+        _para("ACME POWER DISTRIBUTION", 3),
+        _para("Closing remarks for the year", 3),
+        _para(f"Body 3 {LOREM}", 3),
+    ]
+    document, dropped = normalize_document(_doc(blocks, 3))
+    texts = [b.text for b in document.blocks]
+    assert texts.count(fixed) == 2  # on 2 of 3 pages: kept
+    assert "ACME POWER DISTRIBUTION" not in texts  # on 3 of 3 pages: dropped
+    assert dropped == 3

@@ -6,6 +6,7 @@ Fixtures are built here with openpyxl and python-pptx; no binary file is committ
 from __future__ import annotations
 
 import io
+import time
 import zipfile
 import zlib
 from typing import Any
@@ -51,6 +52,43 @@ def _zip(parts: dict[str, bytes]) -> bytes:
         for name, data in parts.items():
             archive.writestr(name, data)
     return out.getvalue()
+
+
+def _patch_directory(package: bytes, name: str, offset: int, data: bytes) -> bytes:
+    """Overwrite `data` at `offset` inside the central-directory record of member `name`."""
+    out = bytearray(package)
+    position = out.find(b"PK\x01\x02")
+    while position >= 0:
+        name_length = int.from_bytes(out[position + 28 : position + 30], "little")
+        if bytes(out[position + 46 : position + 46 + name_length]) == name.encode():
+            out[position + offset : position + offset + len(data)] = data
+            return bytes(out)
+        position = out.find(b"PK\x01\x02", position + 4)
+    raise AssertionError(name)
+
+
+def _encrypt_member(package: bytes, name: str) -> bytes:
+    """Set the ZipCrypto "encrypted" flag on a member, as a password-protected zip does."""
+    return _patch_directory(package, name, 8, b"\x01\x00")
+
+
+def _unknown_method(package: bytes, name: str) -> bytes:
+    """Declare compression method 99 (AES / unknown) for a member."""
+    return _patch_directory(package, name, 10, (99).to_bytes(2, "little"))
+
+
+def _corrupt_stream(package: bytes, name: str) -> bytes:
+    """Overwrite the start of a member's deflate stream with an invalid block header."""
+    with zipfile.ZipFile(io.BytesIO(package)) as archive:
+        info = archive.getinfo(name)
+    extra = int.from_bytes(package[info.header_offset + 28 : info.header_offset + 30], "little")
+    start = info.header_offset + 30 + len(name.encode()) + extra
+    return package[:start] + b"\xff" * 8 + package[start + 8 :]
+
+
+def _under_declared(package: bytes, name: str) -> bytes:
+    """Make the central directory claim a member is 10 bytes when it is really larger."""
+    return _patch_directory(package, name, 24, (10).to_bytes(4, "little"))
 
 
 def _texts(document: ParsedDocument, kind: BlockKind = BlockKind.TABLE) -> list[str]:
@@ -246,24 +284,173 @@ def test_zip_bomb_is_refused_before_parsing(monkeypatch: pytest.MonkeyPatch) -> 
     assert caught.value.reason is FailureReason.TOO_LARGE
 
 
-def test_entity_declarations_in_a_workbook_are_refused() -> None:
+def _book_parts(*rows: list[Any]) -> dict[str, bytes]:
     book = openpyxl.Workbook()
     sheet = book.active
     assert sheet is not None
-    sheet.append(["Name", "Note"])
-    sheet.append(["Ravi", "seed"])
+    for row in rows:
+        sheet.append(row)
     out = io.BytesIO()
     book.save(out)
     with zipfile.ZipFile(io.BytesIO(out.getvalue())) as archive:
-        parts = {name: archive.read(name) for name in archive.namelist()}
-    sheet_xml = parts["xl/worksheets/sheet1.xml"].replace(b"seed", b"&xxe;")
-    parts["xl/worksheets/sheet1.xml"] = (
-        b'<!DOCTYPE s [<!ENTITY xxe SYSTEM "file:///etc/hostname">]>' + sheet_xml
+        return {name: archive.read(name) for name in archive.namelist()}
+
+
+def _parse_xlsx(package: bytes) -> ParsedDocument:
+    return XlsxExtractor().parse(package, DocumentMeta(title="t", media_type=XLSX_MEDIA_TYPE))
+
+
+def _with_entity(xml: bytes, declaration: bytes) -> bytes:
+    """Insert a DOCTYPE right after the XML declaration, where it is legal."""
+    end = xml.index(b"?>") + 2 if xml.startswith(b"<?xml") else 0
+    return xml[:end] + declaration + xml[end:]
+
+
+def test_entity_declarations_in_a_sheet_are_refused() -> None:
+    # defusedxml is what makes openpyxl refuse entities; it is a core dependency, and this test
+    # fails loudly if it ever stops being installed.
+    parts = _book_parts(["Name", "Note"], ["Ravi", "ok"])
+    cell = (
+        b'<row r="3"><c r="A3" t="inlineStr"><is><t>Row</t></is></c>'
+        b'<c r="B3" t="inlineStr"><is><t>%s</t></is></c></row></sheetData>'
+    )
+    clean = dict(parts)
+    clean["xl/worksheets/sheet1.xml"] = (
+        parts["xl/worksheets/sheet1.xml"]
+        .replace(b"</sheetData>", cell % b"&amp;")
+        .replace(b'ref="A1:B2"', b'ref="A1:B3"')
+    )
+    assert "&" in "".join(_texts(_parse_xlsx(_zip(clean))))  # the control parses
+    hostile = dict(parts)
+    hostile["xl/worksheets/sheet1.xml"] = _with_entity(
+        parts["xl/worksheets/sheet1.xml"]
+        .replace(b"</sheetData>", cell % b"&xxe;")
+        .replace(b'ref="A1:B2"', b'ref="A1:B3"'),
+        b'<!DOCTYPE s [<!ENTITY xxe SYSTEM "file:///etc/hostname">]>',
     )
     with pytest.raises(IngestionError) as caught:
-        XlsxExtractor().parse(_zip(parts), DocumentMeta(title="t", media_type=XLSX_MEDIA_TYPE))
+        _parse_xlsx(_zip(hostile))
+    assert (caught.value.reason, caught.value.detail_code) == (
+        FailureReason.CORRUPT,
+        "xlsx_invalid",
+    )
+
+
+def test_xlsx_zipcrypto_member_is_encrypted() -> None:
+    package = _encrypt_member(_zip(_book_parts(["a", "b"])), "[Content_Types].xml")
+    with pytest.raises(IngestionError) as caught:
+        _parse_xlsx(package)
+    assert (caught.value.reason, caught.value.detail_code) == (
+        FailureReason.ENCRYPTED,
+        "office_encrypted",
+    )
+
+
+def test_xlsx_corrupt_deflate_stream_is_corrupt() -> None:
+    parts = _book_parts(["a", "b"])
+    parts["xl/worksheets/sheet1.xml"] += b" " * 2000  # long enough to hold the damage
+    package = _corrupt_stream(_zip(parts), "xl/workbook.xml")
+    with pytest.raises(IngestionError) as caught:
+        _parse_xlsx(package)
+    assert (caught.value.reason, caught.value.detail_code) == (
+        FailureReason.CORRUPT,
+        "xlsx_invalid",
+    )
+
+
+def test_xlsx_unknown_compression_method_is_corrupt() -> None:
+    package = _unknown_method(_zip(_book_parts(["a", "b"])), "xl/workbook.xml")
+    with pytest.raises(IngestionError) as caught:
+        _parse_xlsx(package)
+    assert (caught.value.reason, caught.value.detail_code) == (
+        FailureReason.CORRUPT,
+        "xlsx_invalid",
+    )
+
+
+def test_xlsx_member_that_under_declares_its_size_is_typed_not_read_unbounded() -> None:
+    parts = _book_parts(["a", "b"], ["c", "d"])
+    parts["xl/worksheets/sheet1.xml"] += b" " * 5000
+    package = _under_declared(_zip(parts), "xl/worksheets/sheet1.xml")
+    assert (declared := detect.declared_unpacked_size(package)) is not None
+    assert declared < sum(len(v) for v in parts.values())  # the cap sees the lie
+    with pytest.raises(IngestionError) as caught:
+        _parse_xlsx(package)
     assert caught.value.reason is FailureReason.CORRUPT
-    assert "hostname" not in str(caught.value)
+
+
+def test_a_huge_merged_range_in_a_tiny_file_is_refused_quickly() -> None:
+    parts = _book_parts(["x"])
+    sheet = parts["xl/worksheets/sheet1.xml"]
+    parts["xl/worksheets/sheet1.xml"] = sheet.replace(
+        b"</sheetData>",
+        b'</sheetData><mergeCells count="1"><mergeCell ref="A1:XFD1048576"/></mergeCells>',
+    )
+    package = _zip(parts)
+    assert len(package) < 10_000
+    started = time.monotonic()
+    with pytest.raises(IngestionError) as caught:
+        _parse_xlsx(package)
+    assert time.monotonic() - started < 2
+    assert (caught.value.reason, caught.value.detail_code) == (
+        FailureReason.TOO_LARGE,
+        "xlsx_merge_too_large",
+    )
+
+
+def test_the_cell_cap_covers_the_whole_workbook(monkeypatch: pytest.MonkeyPatch) -> None:
+    book = openpyxl.Workbook()
+    first = book.active
+    assert first is not None
+    for sheet in (first, book.create_sheet("B"), book.create_sheet("C")):
+        for row in range(4):
+            sheet.append([f"k{row}", "v"])  # 8 cells a sheet: under 20, but 24 in all
+    monkeypatch.setattr(xlsx_module, "MAX_CELLS", 20)
+    with pytest.raises(IngestionError) as caught:
+        _xlsx(book)
+    assert caught.value.reason is FailureReason.TOO_LARGE
+
+
+def test_the_sheet_cap_is_checked_before_the_workbook_is_loaded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    book = openpyxl.Workbook()
+    book.create_sheet("B")
+    book.create_sheet("C")
+    monkeypatch.setattr(xlsx_module, "_MAX_SHEETS", 2)
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise AssertionError("workbook was loaded")
+
+    monkeypatch.setattr(xlsx_module.openpyxl, "load_workbook", refuse)
+    with pytest.raises(IngestionError) as caught:
+        _xlsx(book)
+    assert (caught.value.reason, caught.value.detail_code) == (
+        FailureReason.TOO_LARGE,
+        "xlsx_sheet_cap_exceeded",
+    )
+
+
+def test_very_hidden_sheets_are_skipped_and_hidden_ones_are_marked() -> None:
+    book = openpyxl.Workbook()
+    shown = book.active
+    assert shown is not None
+    shown.title = "Tariffs"
+    shown.append(["Category", "Rate"])
+    shown.append(["Domestic", 2.5])
+    lookup = book.create_sheet("Lookup")
+    lookup.append(["Code", "Name"])
+    lookup.append(["D", "Domestic"])
+    lookup.sheet_state = "hidden"
+    secret = book.create_sheet("Scratch")
+    secret.append(["Code", "Name"])
+    secret.append(["S", "Withheld"])
+    secret.sheet_state = "veryHidden"
+    document = _xlsx(book)
+    assert _texts(document, BlockKind.HEADING) == ["Tariffs", "Lookup (hidden)"]
+    assert {b.path for b in document.blocks} == {("Tariffs",), ("Lookup (hidden)",)}
+    assert not any("Withheld" in b.text for b in document.blocks)
+    assert "Code: D | Name: Domestic" in _texts(document)
 
 
 def test_a_sheet_claiming_a_million_rows_is_refused() -> None:

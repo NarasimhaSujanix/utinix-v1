@@ -53,13 +53,13 @@ class Chunk:
     breadcrumb: tuple[str, ...]
     page: int | None
     span: Span
-    flags: tuple[str, ...] = ()
-    """Injection flag slugs from `screen_chunks`; never the matched text (I-1)."""
+    flags: tuple[str, ...] | None = None
+    """Injection flag slugs from `screen_chunks`; None until screened. Never matched text (I-1)."""
 
     @property
     def summarizable(self) -> bool:
-        """A flagged chunk is stored and searchable but never sent to a summarizer."""
-        return not self.flags
+        """Only a screened chunk with no flags may reach a summarizer; unknown fails closed."""
+        return self.flags == ()
 
     def embed_text(self, title: str = "") -> str:
         """What is embedded: a `title \u203a section` header, then the chunk text.

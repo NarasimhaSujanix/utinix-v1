@@ -72,12 +72,18 @@ class StoredChunk:
     page: int | None
     span: Span
     embedding: Embedding
-    flags: tuple[str, ...] = ()
-    """Injection flag slugs (members of `utinix.pulse.INJECTION_FLAGS`), never text."""
+    flags: tuple[str, ...] | None = None
+    """Injection flag slugs (members of `utinix.pulse.INJECTION_FLAGS`), never text.
+
+    None means "not known" and is what a chunk read back from Postgres reports: the Vault has no
+    flags column yet, so the Postgres adapter does not persist them. Only the pipeline sets a
+    tuple, and only the fake store keeps it.
+    """
 
     @property
     def summarizable(self) -> bool:
-        return not self.flags
+        """Fails closed: unknown flags are not summarizable."""
+        return self.flags == ()
 
 
 class JobState(StrEnum):

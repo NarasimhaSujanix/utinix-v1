@@ -425,7 +425,7 @@ async def _pipeline(deps: IngestionDeps, job: IngestionJob) -> _Outcome:
         raise IngestionError(FailureReason.EMPTY_DOCUMENT, "no_chunks")
     chunks = screen_chunks(chunks)
     for chunk in chunks:
-        for flag in chunk.flags:
+        for flag in chunk.flags or ():
             METRICS.lens_injection_flag(flag)
 
     with _dependency("dedup_lookup"):

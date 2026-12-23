@@ -287,3 +287,76 @@ async def test_connection_store_outage_fails_closed() -> None:
     )
 
     assert (result.decision, result.reason) == ("deny", "unavailable")
+
+
+# ------------------------------------------------------------------ connection ownership (#451)
+
+
+async def test_a_connection_to_another_connector_is_denied(
+    policy: FakeToolPolicyStore, store: FakeConnectionStore
+) -> None:
+    """The call's connector policy says `always`, but the connection belongs to a connector
+    where the tool is blocked: the gate must not apply connector A's policy to connector B's
+    connection."""
+    allowed, _ = await _connected(store, policy)
+    other = await store.add_connector(ADMIN, "jira", "Jira", "oauth_api")
+    policy.add_connector(ORG, other, enabled=True)
+    other_conn = await store.connect(USER, other, _tokens())
+    await policy.set_policy(USER, allowed, "search", "always")
+    await policy.set_policy(USER, other, "search", "blocked")
+
+    result = await gate(policy, store).check(USER, ToolCall(allowed, other_conn.id, "search"))
+
+    assert result.decision == "deny"
+    assert result.reason == "connection_mismatch"
+
+
+async def test_an_admin_cannot_use_a_colleagues_personal_connection(
+    policy: FakeToolPolicyStore, store: FakeConnectionStore
+) -> None:
+    """Admins can *see* personal connections (RLS), but acting with one would use the
+    colleague's OAuth token: impersonation (I-2). Reported as not_found, revealing nothing."""
+    connector, conn = await _connected(store, policy)
+    await policy.set_policy(ADMIN, connector, "search", "always")
+    assert await store.get(ADMIN, conn) is not None  # visible to the admin
+
+    result = await gate(policy, store).check(ADMIN, ToolCall(connector, conn, "search"))
+
+    assert result.decision == "deny"
+    assert result.reason == "not_found"
+
+
+async def test_the_owner_can_still_use_their_personal_connection(
+    policy: FakeToolPolicyStore, store: FakeConnectionStore
+) -> None:
+    connector, conn = await _connected(store, policy)
+    await policy.set_policy(USER, connector, "search", "always")
+
+    result = await gate(policy, store).check(USER, ToolCall(connector, conn, "search"))
+
+    assert result.decision == "allow"
+
+
+async def test_an_organisation_connection_is_usable_by_anyone_who_sees_it() -> None:
+    info = ConnectionInfo(
+        id=uuid.uuid4(),
+        connector_id=uuid.uuid4(),
+        owner_user_id=None,  # shared by the organisation
+        status="connected",
+        token_epoch=1,
+        access_expires_at=None,
+        scopes=(),
+        connected_at=datetime.now(UTC),
+    )
+
+    @dataclass
+    class _One:
+        async def get(self, caller: ConnectionCaller, connection_id: uuid.UUID) -> ConnectionInfo:
+            del caller, connection_id
+            return info
+
+    result = await ToolGate(_AlwaysPolicy(), _One()).check(
+        USER, ToolCall(info.connector_id, info.id, "search")
+    )
+
+    assert result.decision == "allow"

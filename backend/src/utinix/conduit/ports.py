@@ -179,7 +179,8 @@ ToolDenyReason = Literal[
     "blocked_by_admin",  # an admin blocked this tool for everyone
     "blocked",  # the user blocked this tool
     "policy_unavailable",  # the policy could not be read (fail closed)
-    "not_found",  # no such connection, or not visible to the caller
+    "not_found",  # no such connection, not visible, or someone else's personal connection
+    "connection_mismatch",  # the connection belongs to a different connector than the call
     "revoked",  # the connection was revoked
     "not_connected",  # expired or errored, not usable
     "epoch_stale",  # revoked/reconnected since the plan was authorized (fail closed)

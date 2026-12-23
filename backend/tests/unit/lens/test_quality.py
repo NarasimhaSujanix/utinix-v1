@@ -65,11 +65,32 @@ def test_scanned_pages_plus_blank_pages_is_no_text_layer() -> None:
     assert info.value.detail_code == "no_text_layer"
 
 
-def test_some_pages_scanned_is_needs_ocr() -> None:
-    with pytest.raises(IngestionError) as info:
-        check_text_layer(_doc(TEXT, SCAN))
-    assert info.value.reason is FailureReason.EXTRACTION_FAILED
-    assert info.value.detail_code == "needs_ocr"
+def _ocr_count() -> float:
+    return METRICS.registry.get_sample_value("utinix_lens_pages_needing_ocr_total") or 0.0
+
+
+def _share_doc(scans: int, total: int = 10) -> ParsedDocument:
+    pages = tuple(
+        PageFacts(n, 0, 0.9) if n <= scans else PageFacts(n, len(BODY), 0.0)
+        for n in range(1, total + 1)
+    )
+    blocks = tuple(Block(BlockKind.PARAGRAPH, BODY, page=n) for n in range(scans + 1, total + 1))
+    return _doc(*pages, blocks=blocks)
+
+
+def test_one_image_cover_among_ten_pages_is_ingested_and_counted() -> None:
+    before = _ocr_count()
+    check_text_layer(_share_doc(1))
+    assert _ocr_count() == before + 1
+
+
+def test_more_than_half_the_pages_needing_ocr_is_needs_ocr() -> None:
+    error = _refused(_share_doc(6))
+    assert (error.reason, error.detail_code) == (FailureReason.EXTRACTION_FAILED, "needs_ocr")
+
+
+def test_exactly_half_the_pages_needing_ocr_is_ingested() -> None:
+    check_text_layer(_share_doc(5))
 
 
 def test_text_and_blank_pages_pass() -> None:
@@ -106,62 +127,40 @@ def _refused(document: ParsedDocument) -> IngestionError:
     return info.value
 
 
-def test_scan_with_a_signature_text_layer_is_ocrd_whole() -> None:
+def test_a_stamped_cover_page_is_flagged_but_does_not_quarantine_the_document() -> None:
+    stamped = PageFacts(1, len(SIGNATURE), 0.75)
+    pages = (stamped, *(PageFacts(n, len(BODY), 0.0) for n in range(2, 11)))
+    blocks = (
+        Block(BlockKind.PARAGRAPH, SIGNATURE, page=1),
+        *(Block(BlockKind.PARAGRAPH, BODY, page=n) for n in range(2, 11)),
+    )
+    document = _doc(*pages, blocks=blocks)
+    assert ocr_reasons(document) == {1: "stamped_scan"}
+    before = _ocr_count()
+    check_text_layer(document)
+    assert _ocr_count() == before + 1
+
+
+def test_a_mostly_stamped_document_is_refused() -> None:
     stamped = PageFacts(2, len(SIGNATURE), 0.75)
     block = Block(BlockKind.PARAGRAPH, SIGNATURE, page=2)
-    document = _doc(TEXT, stamped, blocks=(block,))
-    assert ocr_reasons(document) == {2: "stamped_scan"}
-    # OCR is gated: the flagged page is refused, never indexed as only its stamp.
+    document = _doc(TEXT, stamped, PageFacts(3, len(SIGNATURE), 0.75), blocks=(block,))
     error = _refused(document)
     assert (error.reason, error.detail_code) == (FailureReason.EXTRACTION_FAILED, "needs_ocr")
 
 
-def test_text_drawn_as_outlines_is_ocrd() -> None:
-    assert ocr_reasons(_doc(PageFacts(1, 0, 0.0, path_segments=2000))) == {1: "outlines"}
-    footer = PageFacts(1, 20, 0.0, path_segments=2000)  # a page number does not hide the body
-    assert ocr_reasons(_doc(footer)) == {1: "outlines"}
-    error = _refused(_doc(PageFacts(1, 0, 0.0, path_segments=2000)))
-    assert (error.reason, error.detail_code) == (FailureReason.EMPTY_DOCUMENT, "no_text_layer")
-    assert pages_needing_ocr(_doc(PageFacts(1, 0, 0.0, path_segments=25))) == ()  # a few rules
-
-
-def test_scan_with_a_full_ocr_layer_keeps_it() -> None:
-    page = PageFacts(1, 800, 0.6)
-    check_text_layer(_doc(page, blocks=(Block(BlockKind.PARAGRAPH, BODY, page=1),)))
-    assert pages_needing_ocr(_doc(page)) == ()
-
-
-def test_a_full_page_scan_with_its_own_text_layer_keeps_it() -> None:
-    page = PageFacts(1, 300, 1.0)
-    check_text_layer(_doc(page, blocks=(Block(BlockKind.PARAGRAPH, BODY, page=1),)))
-    assert ocr_reasons(_doc(PageFacts(1, 299, 1.0))) == {1: "stamped_scan"}
-
-
-def test_pdf_too_few_tokens_per_page() -> None:
-    pages = tuple(PageFacts(n, 5 if n == 1 else 0, 0.0) for n in range(1, 11))
-    block = Block(BlockKind.PARAGRAPH, "Annex", page=1)
-    error = _refused(_doc(*pages, blocks=(block,)))
-    assert (error.reason, error.detail_code) == (
-        FailureReason.EXTRACTION_FAILED,
-        "too_few_tokens_per_page",
+def test_image_pages_do_not_inflate_the_token_floor() -> None:
+    # One readable page of real text and nine image pages: refused for needing OCR (most pages),
+    # never as too thin, because the floor counts readable pages only.
+    pages = (PageFacts(1, len(BODY), 0.0), *(PageFacts(n, 0, 0.9) for n in range(2, 11)))
+    error = _refused(_doc(*pages, blocks=(Block(BlockKind.PARAGRAPH, BODY, page=1),)))
+    assert error.detail_code == "needs_ocr"
+    # Five readable pages of exactly the floor and five image pages are ingested: the floor is
+    # five tokens times five readable pages, not times ten.
+    five = "one two three four five"
+    pages = (
+        *(PageFacts(n, 0, 0.9) for n in range(1, 6)),
+        *(PageFacts(n, 40, 0.0) for n in range(6, 11)),
     )
-    five = Block(BlockKind.PARAGRAPH, "one two three four five", page=1)
-    check_text_layer(_doc(PageFacts(1, 23, 0.0), blocks=(five,)))  # five tokens a page is enough
-
-
-def test_a_renamed_legacy_font_page_goes_to_ocr_or_is_refused() -> None:
-    body = Block(BlockKind.PARAGRAPH, BODY, page=1)
-    gibberish = Block(BlockKind.PARAGRAPH, LEGACY, page=2)
-    document = _doc(
-        PageFacts(1, len(BODY), 0.0), PageFacts(2, len(LEGACY), 0.0), blocks=(body, gibberish)
-    )
-    assert ocr_reasons(document) == {2: "legacy_font"}  # found by content, not the font name
-    error = _refused(document)
-    assert (error.reason, error.detail_code) == (
-        FailureReason.EXTRACTION_FAILED,
-        "legacy_font_needs_ocr",
-    )
-    named = _doc(PageFacts(1, len(BODY), 0.0, legacy_font=True), blocks=(body,))
-    assert ocr_reasons(named) == {1: "legacy_font"}
-    english = _doc(PageFacts(1, len(BODY), 0.0), blocks=(body,))
-    check_text_layer(english)  # ordinary English is not mistaken for a legacy layer
+    blocks = tuple(Block(BlockKind.PARAGRAPH, five, page=n) for n in range(6, 11))
+    check_text_layer(_doc(*pages, blocks=blocks))

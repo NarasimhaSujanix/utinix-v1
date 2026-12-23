@@ -504,7 +504,7 @@ an identifier value in it. `test_the_failure_record_carries_no_document_text` ch
 | Password-protected or DRM'd | `ENCRYPTED` | `pdf_password_required` |
 | Exceeds a bound your handler sets: pages, rows, records, bytes | `TOO_LARGE` | `row_cap_exceeded`, `page_cap_exceeded` |
 | Parsed, but the library returned nothing usable (no text layer, blank scan) | `EMPTY_DOCUMENT` | `no_text_layer` |
-| Some pages are scans, stamped scans (a picture with only a signature stamp as text), text drawn as outlines, or garbled; OCR is not built, so they are refused | `EXTRACTION_FAILED` | `needs_ocr` |
+| More than half of the pages are scans, stamped scans (a picture with only a signature stamp as text), text drawn as outlines, or garbled; OCR is not built, so they are refused. With half or fewer, those pages are skipped (counted in a metric) and the rest is indexed | `EXTRACTION_FAILED` | `needs_ocr` |
 | A page is Indic text in a non-Unicode font (found by font name or by content) | `EXTRACTION_FAILED` | `legacy_font_needs_ocr` |
 | Real text but under 5 word tokens a page | `EXTRACTION_FAILED` | `too_few_tokens_per_page` |
 | Parser ran and failed for a reason none of the above describes | `EXTRACTION_FAILED` | `record_not_an_object` |

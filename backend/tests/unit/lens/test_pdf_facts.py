@@ -43,9 +43,14 @@ def test_image_page_is_fully_covered() -> None:
     assert facts.image_coverage > 0.95
 
 
-def test_part_scanned_pdf_flags_one_page() -> None:
+def test_pdf_with_one_scanned_page_among_text_pages_is_ingested() -> None:
     facts = pdf_page_facts(minimal_pdf([_TEXT, None, _TEXT]))
     assert [f.page for f in facts] == [1, 2, 3]
+    check_text_layer(_document(facts))  # one picture page does not refuse the document
+
+
+def test_mostly_scanned_pdf_needs_ocr() -> None:
+    facts = pdf_page_facts(minimal_pdf([_TEXT, None, None]))
     with pytest.raises(IngestionError) as info:
         check_text_layer(_document(facts))
     assert info.value.reason is FailureReason.EXTRACTION_FAILED
@@ -141,7 +146,7 @@ def test_image_inside_form_xobjects_counts_in_page_space(
 
 
 def test_scanned_page_drawn_through_a_scaled_form_still_needs_ocr() -> None:
-    facts = pdf_page_facts(minimal_pdf([_TEXT, None], form_cms=("200 0 0 200 0 0",)))
+    facts = pdf_page_facts(minimal_pdf([_TEXT, None, None], form_cms=("200 0 0 200 0 0",)))
     with pytest.raises(IngestionError) as info:
         check_text_layer(_document(facts))
     assert info.value.detail_code == "needs_ocr"

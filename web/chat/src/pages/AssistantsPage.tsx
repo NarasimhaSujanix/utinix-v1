@@ -29,13 +29,24 @@ import {
   type AssistantDetail,
 } from "services/api/assistants";
 
+/** /assistants/:dept carries either a tab (owned, mine) or a department to filter All by. */
+export const readAssistantsSegment = (segment: string | undefined): { tab: "all" | "owned" | "mine"; dept: string } =>
+  segment === "owned" || segment === "mine" ? { tab: segment, dept: "" } : { tab: "all", dept: segment ?? "" };
+
 const AssistantsPage = (): JSX.Element => {
-  const { view } = useParams<{ view?: string }>();
+  // The route is /assistants/:dept, where the segment is a tab (owned, mine) or a department name.
+  const { dept: segment } = useParams<{ dept?: string }>();
   const navigate = useNavigate();
   const { enqueueSnackbar } = useSnackbar();
   const { setAssistant } = useChat();
-  const [tab, setTab] = useState<string>(view === "owned" || view === "mine" ? view : "all");
-  const [dept, setDept] = useState("");
+  const { tab, dept: segmentDept } = readAssistantsSegment(segment);
+  const setTab = (next: string): void => { void navigate(paths.assistants(next === "all" ? undefined : next)); };
+  const [dept, setDept] = useState(segmentDept);
+  const [seenSegment, setSeenSegment] = useState(segment);
+  if (segment !== seenSegment) {
+    setSeenSegment(segment);
+    setDept(segmentDept);
+  }
   const [q, setQ] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -217,7 +228,6 @@ const AssistantsPage = (): JSX.Element => {
           enqueueSnackbar(pending ? "Created, sent to admins for publishing approval" : "Assistant created (private)", {
             variant: "success",
           });
-          setTab("mine");
           void navigate(paths.assistants("mine"));
         }}
       />

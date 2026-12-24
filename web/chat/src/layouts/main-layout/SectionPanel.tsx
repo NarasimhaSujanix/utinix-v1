@@ -9,7 +9,6 @@ import { Icon } from "@iconify/react";
 import { useAuth } from "providers/AuthProvider";
 import { sectionForPathname, type SectionKey } from "routes/sitemap";
 import { externalLinks } from "routes/paths";
-import { mockEnabled } from "config";
 import { categoryLabel, type ConnectorCardData } from "components/sections/connectors/ConnectorCard";
 import type { ChatPage } from "services/api/types";
 import UserAvatar from "./UserAvatar";
@@ -146,18 +145,11 @@ type Listed<T> = { items: T[] } | undefined;
 const count = <T,>(d: Listed<T>, f?: (x: T) => boolean): number | undefined =>
   d === undefined ? undefined : f === undefined ? d.items.length : d.items.filter(f).length;
 
-// The use-case library only exists on the mock API (no backend route yet), so its entry is mock-only.
-const useUseCaseTotal = (): { total: number } | undefined =>
-  useSWR<{ total: number }>(mockEnabled ? "/usecases" : null).data;
-const useCaseLink = (total: number | undefined): PanelLinkDef[] =>
-  mockEnabled ? [{ to: "/usecases", label: "Use-case demos", icon: "material-symbols:layers-outline-rounded", count: total }] : [];
-
 const STATUS_DOT = { on: "var(--color-ok-t)", off: "var(--color-text3)", warn: "var(--color-warn-t)" } as const;
 
 const ChatsPanel = ({ onSearch }: { onSearch: () => void }): JSX.Element => {
   const { data: active } = useSWR<ChatPage>("/chats?tab=active");
   const { data: archived } = useSWR<ChatPage>("/chats?tab=archived");
-  const useCases = useUseCaseTotal();
   const items = active?.items ?? [];
   const starred = items.filter((c) => c.starred === true);
   const recents = items.filter((c) => c.starred !== true).slice(0, 14);
@@ -211,7 +203,6 @@ const ChatsPanel = ({ onSearch }: { onSearch: () => void }): JSX.Element => {
         group={{
           items: [
             { to: "/chats", label: "All chats", icon: "material-symbols:chat-bubble-outline-rounded", count: active?.items.length, match: (p) => p === "/chats" },
-            ...useCaseLink(useCases?.total),
             { to: "/chats/archived", label: "Archived", icon: "material-symbols:inventory-2-outline-rounded", count: archived?.items.length },
             { to: "/projects", label: "Projects", icon: "material-symbols:folder-open-outline-rounded" },
             { to: "/artifacts", label: "Artifacts", icon: "material-symbols:grid-view-outline-rounded" },
@@ -292,8 +283,6 @@ const ProjectsPanel = (): JSX.Element => {
           {
             items: [
               { to: "/projects", label: "All projects", icon: "material-symbols:grid-view-outline-rounded", count: count(mine) },
-              { to: "/projects/shared", label: "Shared with me", icon: "material-symbols:group-outline-rounded", count: count(shared) },
-              { to: "/projects/archived", label: "Archived", icon: "material-symbols:inventory-2-outline-rounded" },
             ],
           },
           { label: "Your projects", items: (mine?.items ?? []).map(link) },
@@ -337,7 +326,6 @@ const AssistantsPanel = (): JSX.Element => {
   const { data } = useSWR<{ items: AsstItem[] }>("/assistants?scope=all");
   const { data: owned } = useSWR<{ items: AsstItem[] }>("/assistants?scope=owned");
   const { data: mine } = useSWR<{ items: AsstItem[] }>("/assistants?scope=mine");
-  const useCases = useUseCaseTotal();
   const items = data?.items ?? [];
   const depts = [...new Set(items.map((a) => a.dept))];
   // As in the mockup: official assistants plus your own; private ones and other staff's builds are left out.
@@ -353,7 +341,6 @@ const AssistantsPanel = (): JSX.Element => {
               { to: "/assistants", label: "All assistants", icon: "material-symbols:grid-view-outline-rounded", count: count(data) },
               { to: "/assistants/owned", label: "Owned by me", icon: "material-symbols:key-outline-rounded", count: count(owned) },
               { to: "/assistants/mine", label: "Made by me", icon: "material-symbols:person-outline-rounded", count: count(mine) },
-              ...useCaseLink(useCases?.total),
             ],
           },
           {
@@ -385,8 +372,8 @@ const AgentsPanel = (): JSX.Element => {
         groups: [
           {
             items: [
-              { to: "/agents", label: "My agents", icon: "material-symbols:smart-toy-outline-rounded", count: count(agents), match: (p) => p === "/agents" || p === "/agents/mine" },
-              { to: "/agents/gallery", label: "Ready-made agents", icon: "material-symbols:grid-view-outline-rounded", count: count(templates) },
+              { to: "/agents/gallery", label: "My agents", icon: "material-symbols:smart-toy-outline-rounded", count: count(agents) },
+              { to: "/agents/templates", label: "Ready-made agents", icon: "material-symbols:grid-view-outline-rounded", count: count(templates) },
               { to: "/agents/runs", label: "Runs", icon: "material-symbols:monitor-heart-outline-rounded", count: count(runs) },
             ],
           },
@@ -466,24 +453,31 @@ const KnowledgePanel = (): JSX.Element => {
   );
 };
 
+type ScheduledItem = { id: string; name: string; on: boolean };
 const ScheduledPanel = (): JSX.Element => {
-  const { data } = useSWR<{ items: Array<{ id: string; name: string; on: boolean }> }>("/scheduled?tab=all");
+  // The same keys ScheduledPage reads, so its changes show here too.
+  const { data: active } = useSWR<{ items: ScheduledItem[] }>("/scheduled?tab=active");
+  const { data: paused } = useSWR<{ items: ScheduledItem[] }>("/scheduled?tab=paused");
   return (
     <SimplePanel
       def={{
         title: "Scheduled",
-        action: { to: "/scheduled", label: "New task" },
+        action: { to: "/scheduled/active", label: "New task" },
         groups: [
           {
             items: [
-              { to: "/scheduled", label: "All tasks", icon: "material-symbols:schedule-outline-rounded", count: count(data) },
-              { to: "/scheduled/active", label: "Active", icon: "material-symbols:play-arrow-outline-rounded" },
-              { to: "/scheduled/paused", label: "Paused", icon: "material-symbols:pause-outline-rounded" },
+              { to: "/scheduled/active", label: "Active", icon: "material-symbols:play-arrow-outline-rounded", count: count(active) },
+              { to: "/scheduled/paused", label: "Paused", icon: "material-symbols:pause-outline-rounded", count: count(paused) },
             ],
           },
           {
             label: "Tasks",
-            items: (data?.items ?? []).map((t) => ({ to: "/scheduled", label: t.name, dot: t.on ? STATUS_DOT.on : STATUS_DOT.off, match: () => false })),
+            items: [...(active?.items ?? []), ...(paused?.items ?? [])].map((t) => ({
+              to: t.on ? "/scheduled/active" : "/scheduled/paused",
+              label: t.name,
+              dot: t.on ? STATUS_DOT.on : STATUS_DOT.off,
+              match: () => false,
+            })),
           },
         ],
       }}

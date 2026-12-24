@@ -38,6 +38,11 @@ const ConnectorsPage = (): JSX.Element => {
   const [status, setStatus] = useState<"all" | "connected" | "available">(
     category === "connected" ? "connected" : "all",
   );
+  const [seenCategory, setSeenCategory] = useState(category);
+  if (category !== seenCategory) {
+    setSeenCategory(category);
+    setStatus(category === "connected" ? "connected" : "all");
+  }
   const [query, setQuery] = useState("");
   const [pickedId, setOpenId] = useState<string | null>(null);
   const [customOpen, setCustomOpen] = useState(false);

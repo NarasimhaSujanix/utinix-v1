@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { Link as RouterLink, useNavigate, useParams } from "react-router";
 import useSWR from "swr";
 import { useSnackbar } from "notistack";
@@ -28,11 +27,17 @@ import {
   type RunSummary,
 } from "services/api/agents";
 
+/** The tab an /agents/:view URL opens. "gallery" is My agents, "templates" is Ready-made. */
+export const agentsTab = (view: string | undefined): "gallery" | "templates" | "runs" =>
+  view === "runs" || view === "templates" ? view : "gallery";
+
 const AgentsPage = (): JSX.Element => {
   const { view } = useParams<{ view?: string }>();
   const navigate = useNavigate();
   const { enqueueSnackbar } = useSnackbar();
-  const [tab, setTab] = useState<string>(view === "runs" || view === "templates" ? view : "gallery");
+  // The URL is the tab, so the side panel's links and the tabs here always agree.
+  const tab = agentsTab(view);
+  const setTab = (next: string): void => { void navigate(paths.agents(next)); };
   const { data: agentsData, isLoading: agentsLoading } = useSWR<{ items: AgentCardData[] }>("/agents");
   const { data: tplData } = useSWR<{ items: AgentTemplate[] }>(tab === "templates" ? "/agents/templates" : null);
   const { data: runsData } = useSWR<{ items: RunSummary[] }>("/runs", { refreshInterval: tab === "runs" ? 2000 : 0 });

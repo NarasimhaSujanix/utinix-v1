@@ -57,6 +57,25 @@ jobs:
       - run: uv --directory backend sync --locked
       - run: make lint typecheck walls test
 
+  # Integration tests and the leak gate on real Postgres (Testcontainers; the hosted runner has
+  # Docker). This gates I-5, I-9 and I-11, whose tests need the database (#96).
+  backend-db:
+    name: backend-db
+    needs: trust
+    if: needs.trust.outputs.trusted == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          working-directory: backend
+          enable-cache: true
+      - run: uv --directory backend sync --locked
+      - run: make test-integration leak
+
   web:
     name: web
     needs: trust
@@ -82,7 +101,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [backend, web]
+    needs: [backend, backend-db, web]
     runs-on: ubuntu-latest
     steps:
       - env:

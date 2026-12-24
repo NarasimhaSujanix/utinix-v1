@@ -8,27 +8,46 @@ lands. Do not let them diverge in the meantime.
 Identity is not a parameter here. `collection_id` says where a document goes; who is asking
 comes from the verified session, never from a body or a query (invariant I-2), which is why
 `IngestionRequest` forbids extra fields outright rather than ignoring them.
+
+Held documents (ADR 0027): a document whose table numbers two OCR readers disagreed on is
+stored but not searchable until a knowledge owner accepts or rejects it. The list and the
+findings carry places and counts only (I-1). Accept and reject take no body at all: the
+decider is the session's user, and Vault checks the role again in SQL (I-5).
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import uuid
 from collections.abc import Callable
-from datetime import date
-from typing import Annotated
+from datetime import date, datetime
+from typing import Annotated, Final, Literal
 
 from fastapi import APIRouter, Header, Query, Request, Response, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from utinix.api.auth import authenticate, forbidden
+from utinix.api.lens_adapters import to_job
 from utinix.api.problems import Problem, problem_response
 from utinix.keystone import Principal
-from utinix.lens.api import FailureReason, IngestionDeps, IngestionJob, JobState, JobStorePort
+from utinix.lens.api import (
+    FailureReason,
+    IngestionDeps,
+    IngestionError,
+    IngestionJob,
+    JobState,
+    JobStorePort,
+    check_filename,
+)
+from utinix.vault.ports import DECIDERS, Caller, HeldReview, IngestionJobRow, ReviewOutcome
+
+_log = logging.getLogger("utinix.api.ingestion")
 
 QUARANTINE_PATH = "/admin/v1/ingestions/quarantine"
+HELD_PATH = "/admin/v1/ingestions/held"
 
 # admin.yaml constrains the Idempotency-Key header; the bounds live here so the 400 can say
 # which rule was broken instead of collapsing into FastAPI's 422 body-validation bucket.
@@ -71,6 +90,8 @@ class IngestionFailure(BaseModel):
     # omitted rather than emitted as "". The routes serialise with exclude_none for this.
     detail_code: str | None = None
     retryable: bool = False
+    # The 1-based pages the failure is about; absent when it is not about particular pages.
+    pages: list[int] | None = None
 
 
 class IngestionAccepted(BaseModel):
@@ -96,6 +117,36 @@ class QuarantineList(BaseModel):
     items: list[IngestionStatus]
 
 
+class HeldList(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[IngestionStatus]
+
+
+class HeldFinding(BaseModel):
+    """One doubtful table: its place and counts. No field could carry a digit or a cell (I-1)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    page: int
+    bbox: tuple[float, float, float, float]
+    numbers: int
+    missing: int
+    extra: int
+    substitutions: int
+    unfinished: bool
+
+
+class HeldFindings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    job_id: str
+    state: JobState
+    decision: Literal["accepted", "rejected"] | None = None
+    decided_at: datetime | None = None
+    findings: list[HeldFinding]
+
+
 def request_fingerprint(request: IngestionRequest) -> str:
     """A stable hash of the whole request body, for comparing two uses of one key.
 
@@ -119,6 +170,7 @@ def _to_status(job: IngestionJob) -> IngestionStatus:
                 reason=job.failure.reason,
                 detail_code=job.failure.detail_code or None,
                 retryable=job.failure.retryable,
+                pages=list(job.failure.pages) or None,
             )
         ]
     )
@@ -129,6 +181,27 @@ def _to_status(job: IngestionJob) -> IngestionStatus:
         chunk_count=job.chunk_count,
         failures=failures,
     )
+
+
+def _filename_problem(filename: str | None) -> JSONResponse | None:
+    """A 422 for a filename the intake rules refuse, else None.
+
+    Refused here, where the caller can still be told: only the extension is kept with the job,
+    so the worker never sees the name to judge it (OWASP file upload: validate the name before
+    anything else). The code says what was wrong, never the name itself (I-1).
+    """
+    if filename is None:
+        return None
+    try:
+        check_filename(filename)
+    except IngestionError as error:
+        return problem_response(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            title="Filename not allowed",
+            code=error.detail_code,
+            detail="The filename is not one this service accepts.",
+        )
+    return None
 
 
 def _key_problem(idempotency_key: str | None) -> JSONResponse | None:
@@ -159,8 +232,123 @@ JobsFor = Callable[[Principal], JobStorePort]
 WRITERS = ("knowledge_owner", "platform_admin")
 READERS = (*WRITERS, "auditor")
 
+# Why a held document was not decided, as the 409 the contract declares for each.
+_CONFLICTS: Final[dict[ReviewOutcome, tuple[str, str]]] = {
+    "not_held": (
+        "Not waiting for a decision",
+        "The job was never held, or it was already accepted or rejected.",
+    ),
+    "version_superseded": (
+        "A newer version is in force",
+        "A version of this document written after this one was held is in force. "
+        "This one can only be rejected.",
+    ),
+    "window_ended": (
+        "Its period in force is over",
+        "The document's last day in force has passed. It can only be rejected.",
+    ),
+}
 
-def build_router(deps: IngestionDeps, jobs_for: JobsFor | None = None) -> APIRouter:
+
+def _job_not_found() -> JSONResponse:
+    return problem_response(
+        status_code=status.HTTP_404_NOT_FOUND,
+        title="No such ingestion job",
+        code="job_not_found",
+        detail="The job id is unknown.",
+    )
+
+
+def _review_unavailable() -> JSONResponse:
+    return problem_response(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        title="Held documents unavailable",
+        code="held_review_unavailable",
+        detail="Held documents cannot be read or decided now. Try again later.",
+    )
+
+
+def _caller(who: Principal) -> Caller:
+    """The verified caller as Vault takes it (I-2). The dev principal names its user by a
+    string, so it gets a UUID derived from its organisation and name, as in
+    `knowledge_uploads._staff_id`."""
+    try:
+        user = uuid.UUID(who.user_id)
+    except ValueError:
+        user = uuid.uuid5(who.org_id, who.user_id)
+    return Caller(org_id=who.org_id, user_id=user, roles=who.roles)
+
+
+def _job_id(job_id: str) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(job_id)
+    except ValueError:
+        return None
+
+
+def _to_findings(row: IngestionJobRow) -> HeldFindings:
+    job = to_job(row)
+    return HeldFindings(
+        job_id=job.job_id,
+        state=job.state,
+        decision=row.decision,
+        decided_at=row.decided_at,
+        findings=[
+            HeldFinding(
+                page=finding.page,
+                bbox=finding.bbox,
+                numbers=finding.numbers,
+                missing=finding.missing,
+                extra=finding.extra,
+                substitutions=finding.substitutions,
+                unfinished=finding.unfinished,
+            )
+            for finding in row.findings
+        ],
+    )
+
+
+_OWNERS_ONLY: Final = "Deciding a held document needs the knowledge owner role."
+
+
+def _refusal(outcome: ReviewOutcome) -> JSONResponse:
+    """Why Vault did not decide the job, as the Problem the contract declares."""
+    if outcome == "self_approval":
+        return problem_response(
+            status_code=status.HTTP_403_FORBIDDEN,
+            title="Another owner must decide",
+            code="self_approval",
+            detail="You started this ingestion, so another knowledge owner must accept it.",
+        )
+    if outcome in _CONFLICTS:
+        title, detail = _CONFLICTS[outcome]
+        return problem_response(
+            status_code=status.HTTP_409_CONFLICT, title=title, code=outcome, detail=detail
+        )
+    return _job_not_found()
+
+
+async def _decide(
+    store: HeldReview, caller: Caller, job_id: uuid.UUID, *, accept: bool
+) -> IngestionStatus | JSONResponse:
+    """Accept or reject one held job as `caller`, and answer with the job as it now is."""
+    try:
+        outcome = await (store.accept if accept else store.reject)(caller, job_id)
+        row = await store.get(caller, job_id) if outcome in {"accepted", "rejected"} else None
+    except PermissionError:
+        # Vault checked the role in SQL and refused (I-5): the session's roles are stale.
+        return forbidden(_OWNERS_ONLY)
+    except ConnectionError:
+        _log.warning("api.ingestion.held_review_unavailable")
+        return _review_unavailable()
+    # The outcome is one of a fixed set of codes; the job row and the audit keep the ids.
+    _log.info("api.ingestion.held_decided", extra={"utinix.outcome": outcome})
+    return _refusal(outcome) if row is None else _to_status(to_job(row))
+
+
+def build_router(  # noqa: PLR0915 - one closure per route; the routes themselves are short
+    deps: IngestionDeps, jobs_for: JobsFor | None = None, review: HeldReview | None = None
+) -> APIRouter:
     """Wire the ingest routes to one set of adapters.
 
     The caller comes from `authenticate` (I-2) and needs a knowledge owner's or a platform
@@ -168,8 +356,33 @@ def build_router(deps: IngestionDeps, jobs_for: JobsFor | None = None) -> APIRou
     organisation and roles, so Vault's row-level security checks the same roles again. Without
     a caller at all (no Keystone, no dev principal: the in-memory fakes) the routes stay open,
     as they were before Keystone, for local tests only.
+
+    The held routes are never open: a decision needs a decider, so they always authenticate.
+    `review` is Vault's held store; None (no database configured) answers 503.
     """
     router = APIRouter()
+
+    async def reviewer(
+        request: Request, roles: tuple[str, ...], denied: str
+    ) -> tuple[HeldReview, Caller] | JSONResponse:
+        who = await authenticate(request)
+        if isinstance(who, JSONResponse):
+            return who
+        if not who.has_any_role(*roles):
+            return forbidden(denied)
+        if review is None:
+            return _review_unavailable()
+        return review, _caller(who)
+
+    async def decide(http: Request, job_id: str, accept: bool) -> IngestionStatus | JSONResponse:
+        found = await reviewer(http, tuple(sorted(DECIDERS)), _OWNERS_ONLY)
+        if isinstance(found, JSONResponse):
+            return found
+        store, caller = found
+        parsed = _job_id(job_id)
+        if parsed is None:
+            return _job_not_found()
+        return await _decide(store, caller, parsed, accept=accept)
 
     async def jobs(request: Request, roles: tuple[str, ...]) -> JobStorePort | JSONResponse:
         app = request.app.state
@@ -197,7 +410,7 @@ def build_router(deps: IngestionDeps, jobs_for: JobsFor | None = None) -> APIRou
         store = await jobs(http, WRITERS)
         if isinstance(store, JSONResponse):
             return store
-        bad_key = _key_problem(idempotency_key)
+        bad_key = _key_problem(idempotency_key) or _filename_problem(request.filename)
         if bad_key is not None:
             return bad_key
         assert idempotency_key is not None  # noqa: S101 - _key_problem rejected None
@@ -257,6 +470,64 @@ def build_router(deps: IngestionDeps, jobs_for: JobsFor | None = None) -> APIRou
         return QuarantineList(items=[_to_status(job) for job in held])
 
     @router.get(
+        HELD_PATH,
+        operation_id="listHeldIngestions",
+        response_model=HeldList,
+        response_model_exclude_none=True,
+    )
+    async def list_held(
+        http: Request,
+        limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    ) -> HeldList | JSONResponse:
+        found = await reviewer(http, READERS, "Held documents need an admin or auditor role.")
+        if isinstance(found, JSONResponse):
+            return found
+        store, caller = found
+        try:
+            rows = await store.held(caller, limit)
+        except ConnectionError:
+            _log.warning("api.ingestion.held_review_unavailable")
+            return _review_unavailable()
+        return HeldList(items=[_to_status(to_job(row)) for row in rows])
+
+    @router.get(
+        "/admin/v1/ingestions/{job_id}/findings",
+        operation_id="getIngestionFindings",
+        response_model=HeldFindings,
+        response_model_exclude_none=True,
+    )
+    async def get_findings(http: Request, job_id: str) -> HeldFindings | JSONResponse:
+        found = await reviewer(http, READERS, "Held documents need an admin or auditor role.")
+        if isinstance(found, JSONResponse):
+            return found
+        store, caller = found
+        parsed = _job_id(job_id)
+        try:
+            row = None if parsed is None else await store.get(caller, parsed)
+        except ConnectionError:
+            _log.warning("api.ingestion.held_review_unavailable")
+            return _review_unavailable()
+        return _job_not_found() if row is None else _to_findings(row)
+
+    @router.post(
+        "/admin/v1/ingestions/{job_id}/accept",
+        operation_id="acceptHeldIngestion",
+        response_model=IngestionStatus,
+        response_model_exclude_none=True,
+    )
+    async def accept_held(http: Request, job_id: str) -> IngestionStatus | JSONResponse:
+        return await decide(http, job_id, accept=True)
+
+    @router.post(
+        "/admin/v1/ingestions/{job_id}/reject",
+        operation_id="rejectHeldIngestion",
+        response_model=IngestionStatus,
+        response_model_exclude_none=True,
+    )
+    async def reject_held(http: Request, job_id: str) -> IngestionStatus | JSONResponse:
+        return await decide(http, job_id, accept=False)
+
+    @router.get(
         "/admin/v1/ingestions/{job_id}",
         operation_id="getIngestion",
         response_model=IngestionStatus,
@@ -268,18 +539,16 @@ def build_router(deps: IngestionDeps, jobs_for: JobsFor | None = None) -> APIRou
             return store
         job = await store.get(job_id)
         if job is None:
-            return problem_response(
-                status_code=status.HTTP_404_NOT_FOUND,
-                title="No such ingestion job",
-                code="job_not_found",
-                detail="The job id is unknown.",
-            )
+            return _job_not_found()
         return _to_status(job)
 
     return router
 
 
 __all__ = [
+    "HeldFinding",
+    "HeldFindings",
+    "HeldList",
     "IngestionAccepted",
     "IngestionFailure",
     "IngestionRequest",

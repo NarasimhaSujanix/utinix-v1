@@ -292,18 +292,19 @@ async def test_a_dependency_outage_retries_then_quarantines_after_the_cap(
 
 
 async def test_a_bad_document_is_quarantined_at_once_with_a_typed_reason(world: World) -> None:
-    # A format with no handler quarantines as UNSUPPORTED_TYPE. Binary bytes whose extension
-    # does not map to a known type land on `application/octet-stream`, which no extractor
-    # claims. (A malformed PDF payload is now CORRUPT instead, because the registry carries
-    # a PdfExtractor for chat-attached uploads — see `test_a_malformed_pdf_is_quarantined`.)
+    # A type outside the allowlist is refused at the intake gate, before any parser, as
+    # TYPE_NOT_ALLOWED: the extension alone decides it here. (A malformed PDF payload is
+    # CORRUPT instead, because it is an allowed type a parser then fails on - see
+    # `test_a_malformed_pdf_is_quarantined`.)
     await world.submit(data=b"\x00\x01\x02binary\x00", filename="x.odt")
     finished = await run_pending_job(world.deps)
     assert finished is not None
     assert finished.state is JobState.QUARANTINED
     assert finished.failure is not None
-    assert finished.failure.reason is FailureReason.UNSUPPORTED_TYPE
+    assert finished.failure.reason is FailureReason.TYPE_NOT_ALLOWED
+    assert finished.failure.retryable is False
     row = next(iter(world.queue.jobs.values()))
-    assert row.failure_detail == "application_octet-stream"  # "/" is not a detail character
+    assert row.failure_detail == "extension_not_allowed"
 
 
 async def test_a_malformed_pdf_is_quarantined_as_corrupt(world: World) -> None:
@@ -452,17 +453,17 @@ async def test_invalid_model_output_is_not_an_outage() -> None:
 
 
 @pytest.mark.parametrize(
-    ("error", "code"),
+    ("error", "reason", "code"),
     [
-        (LookupError("gone"), "object_missing"),
-        (PermissionError("blocked"), "object_blocked"),
-        (ValueError("sha mismatch"), "object_checksum"),
+        (LookupError("gone"), FailureReason.CORRUPT, "object_missing"),
+        (PermissionError("blocked"), FailureReason.MALWARE_FOUND, "object_blocked"),
+        (ValueError("sha mismatch"), FailureReason.CORRUPT, "object_checksum"),
     ],
 )
-async def test_object_faults_are_typed_and_corrupt(error: Exception, code: str) -> None:
+async def test_object_faults_are_typed(error: Exception, reason: FailureReason, code: str) -> None:
     with pytest.raises(IngestionError) as caught:
         await _objects(error).fetch(str(uuid.uuid4()))
-    assert (caught.value.reason, caught.value.detail_code) == (FailureReason.CORRUPT, code)
+    assert (caught.value.reason, caught.value.detail_code) == (reason, code)
     assert caught.value.__cause__ is error
 
 
@@ -476,6 +477,7 @@ async def test_blocked_object_quarantines_without_retry(world: World) -> None:
     assert finished.attempts == 1
     assert finished.failure is not None
     assert finished.failure.retryable is False
+    assert finished.failure.reason is FailureReason.MALWARE_FOUND
     assert finished.failure.detail_code == "object_blocked"
 
 

@@ -23,12 +23,96 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Health"
+  /admin/v1/uploads:
+    post:
+      operationId: uploadKnowledgeFile
+      summary: Store one knowledge document, ready to be ingested
+      description: |
+        Takes the file and returns an `object_ref` for `createIngestion`. The file is checked
+        by the same intake rules the ingestion runs, so a file that could never be ingested is
+        refused here. It is stored in quarantine and is not readable until the virus scan
+        clears it; an ingestion created meanwhile waits for the scan. Storing the same bytes
+        again returns the same `object_ref`. One file per request, at most 200 MB (the object
+        store's own cap). Needs the knowledge owner or platform admin role.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: The document, with its original filename. The only part.
+      responses:
+        "201":
+          description: The file is stored and waits for its virus scan
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/KnowledgeUpload"
+        "400":
+          description: The body is not a form with exactly one part, `file` (`invalid_form`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          description: Nobody is signed in
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: The caller lacks the role, or the CSRF token is missing or wrong
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "408":
+          description: The file did not arrive in time (`upload_timeout`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "413":
+          description: The file is over the cap, or expands past the bomb guards (`too_large`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "415":
+          description: |
+            The type is not accepted, or the name and the bytes disagree. `code` is
+            `type_not_allowed`, `unsupported_type` or `type_mismatch`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "422":
+          description: |
+            The intake rules refuse the file. `code` is one of the ingestion failure reasons,
+            such as `encrypted`, `corrupt`, `macros_present` or `archive_not_supported`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: The file store is not available (`storage_unavailable`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
   /admin/v1/ingestions:
     post:
       operationId: createIngestion
       summary: Ingest one stored object into a collection
       description: |
-        Accepts a reference to an object Relay has already stored and returns a job id.
+        Accepts a reference to an object already stored (by Relay, or by `uploadKnowledgeFile`)
+        and returns a job id.
         Ingestion is asynchronous: poll the job for progress. Audience groups are inherited
         from the collection, so this request never carries permissions. Identity comes from
         the session cookie; no request carries a user id (invariant I-2).
@@ -105,6 +189,221 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+  /admin/v1/ingestions/held:
+    get:
+      operationId: listHeldIngestions
+      summary: Documents read to the end and waiting for a knowledge owner's decision
+      description: |
+        A held document is stored but not searchable: two OCR readers did not agree on the
+        numbers of at least one table. Each item's failure entry names the reason
+        (`low_quality`, `digit_mismatch`) and the pages; `getIngestionFindings` says where on
+        each page. Most recently held first. Carries places and counts only, never document
+        text, filenames or the numbers themselves (invariant I-1). Needs the knowledge owner,
+        platform admin or auditor role.
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+      responses:
+        "200":
+          description: The held jobs
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HeldList"
+        "401":
+          description: Nobody is signed in
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: The caller lacks the role
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "422":
+          description: limit is outside 1..200
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: Held documents cannot be read now (`held_review_unavailable`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /admin/v1/ingestions/{job_id}/findings:
+    get:
+      operationId: getIngestionFindings
+      summary: Where the doubtful tables of a held document are
+      description: |
+        One entry per table whose numbers the readers did not agree on: its page, its box on
+        the page and how many numbers differed. Never a number, a cell or any other text of
+        the document (invariant I-1): the owner looks at the page itself to decide. A job
+        that was never held has no findings; one that was decided keeps them, with the
+        decision. Needs the knowledge owner, platform admin or auditor role.
+      parameters:
+        - name: job_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The job's findings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HeldFindings"
+        "401":
+          description: Nobody is signed in
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: The caller lacks the role
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: No such job in the caller's organisation (`job_not_found`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: Held documents cannot be read now (`held_review_unavailable`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /admin/v1/ingestions/{job_id}/accept:
+    post:
+      operationId: acceptHeldIngestion
+      summary: Accept a held document as it was read
+      description: |
+        The held document becomes the version in force exactly as written: nothing is read
+        again. It supersedes the current version of its document family as any new version
+        does. In force from the requested `effective_from`, or from this moment when the
+        ingestion requested none. Needs the knowledge owner role; who decided comes from the
+        session, and the request has no body (invariant I-2). The decision is recorded in the
+        audit trail. Deciding is idempotent by state: a repeat answers 409 `not_held`, and
+        `getIngestion` says what the job became.
+      parameters:
+        - name: job_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The job, now succeeded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IngestionStatus"
+        "401":
+          description: Nobody is signed in
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: |
+            The caller is not a knowledge owner or the CSRF token is missing or wrong, or
+            (`self_approval`) the caller started this ingestion: another owner must decide.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: No such job in the caller's organisation (`job_not_found`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: |
+            The document cannot be accepted. `code` says why: `not_held` when the job is not
+            waiting for a decision (never held, or already decided); `version_superseded` when
+            a version of the same document written after this one was held is or was in force,
+            or the version in force starts no earlier than this one would; `window_ended` when
+            the document's own period in force is already over. Nothing was changed; a
+            superseded or ended document can only be rejected.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: The decision could not be stored now (`held_review_unavailable`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /admin/v1/ingestions/{job_id}/reject:
+    post:
+      operationId: rejectHeldIngestion
+      summary: Reject a held document
+      description: |
+        The held document's chunks are deleted; it was never searchable. The job ends as a
+        refusal: `getIngestion` reports it `quarantined` with its `low_quality` reason, and it
+        is not in the quarantine list, because nothing waits for a human any more. Uploading
+        the file again reads it again. Needs the knowledge owner role; who decided comes from
+        the session, and the request has no body (invariant I-2). The decision is recorded in
+        the audit trail.
+      parameters:
+        - name: job_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The job, now refused
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IngestionStatus"
+        "401":
+          description: Nobody is signed in
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: The caller is not a knowledge owner, or the CSRF token is missing or wrong
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: No such job in the caller's organisation (`job_not_found`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: The job is not waiting for a decision (`not_held`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: The decision could not be stored now (`held_review_unavailable`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
   /admin/v1/ingestions/{job_id}:
     get:
       operationId: getIngestion
@@ -156,6 +455,21 @@ components:
         status: { type: integer }
         detail: { type: string }
         code: { type: string }
+    KnowledgeUpload:
+      type: object
+      additionalProperties: false
+      required: [object_ref, name, media_type, size_bytes]
+      properties:
+        object_ref:
+          type: string
+          description: What `createIngestion` takes as `object_ref`.
+        name:
+          type: string
+          description: The filename for display, with personal identifiers masked.
+        media_type:
+          type: string
+          description: Found from the bytes, not from the name or the request.
+        size_bytes: { type: integer, minimum: 1 }
     IngestionRequest:
       type: object
       additionalProperties: false
@@ -167,7 +481,7 @@ components:
           minLength: 1
         object_ref:
           type: string
-          description: The stored object Relay produced. Not the bytes themselves.
+          description: The stored object. Not the bytes themselves.
           minLength: 1
         doc_family_id:
           type: [string, "null"]
@@ -202,7 +516,11 @@ components:
       description: |
         failed is retryable (a dependency was down); quarantined is terminal and awaits a
         human. Keeping them apart stops one model-server outage from burying good documents.
-      enum: [pending, running, succeeded, failed, quarantined]
+        held is a document read to the end whose table numbers two OCR readers did not agree
+        on: it is stored but not searchable until an owner accepts or rejects it. Its failure
+        entry names the reason (low_quality, digit_mismatch). Accepted, it is succeeded.
+        Rejected, it is quarantined with that reason, but is not in the quarantine list.
+      enum: [pending, running, succeeded, failed, quarantined, held]
     IngestionFailure:
       type: object
       additionalProperties: false
@@ -210,6 +528,11 @@ components:
       properties:
         reason:
           type: string
+          description: |
+            Why the document did not become chunks. The first nine are the original set; the
+            rest name what the intake gate, the virus scan, the OCR quality gate and the chat
+            deadline refuse (Lens two-lane ingestion). A client must show an unknown reason
+            as a generic failure and never drop the row.
           enum:
             - unsupported_type
             - empty_document
@@ -220,10 +543,27 @@ components:
             - injection_suspected
             - extraction_failed
             - dependency_unavailable
+            - malware_found
+            - scanner_unavailable
+            - signatures_stale
+            - type_not_allowed
+            - type_mismatch
+            - macros_present
+            - too_many_pages
+            - archive_not_supported
+            - no_text_found
+            - low_quality
+            - timeout
         detail_code:
           type: string
           description: A short stable slug. Never document content.
         retryable: { type: boolean }
+        pages:
+          type: array
+          description: |
+            The 1-based pages the failure is about, when it is about particular pages (for a
+            held document, the pages of its doubtful tables). Absent otherwise.
+          items: { type: integer, minimum: 1 }
     IngestionStatus:
       type: object
       additionalProperties: false
@@ -247,5 +587,70 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/IngestionStatus"
+    HeldList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/IngestionStatus"
+    HeldFinding:
+      type: object
+      description: |
+        One table whose numbers two OCR readers did not agree on: a place and counts. There
+        is no field a digit or a cell of the document could travel in (invariant I-1).
+      additionalProperties: false
+      required: [page, bbox, numbers, missing, extra, substitutions, unfinished]
+      properties:
+        page: { type: integer, minimum: 1 }
+        bbox:
+          type: array
+          description: Left, top, right, bottom of the table, each a fraction of the page.
+          minItems: 4
+          maxItems: 4
+          items: { type: number, minimum: 0, maximum: 1 }
+        numbers:
+          type: integer
+          minimum: 0
+          description: Distinct numbers in the table as the vision model read it.
+        missing:
+          type: integer
+          minimum: 0
+          description: Of those, how many line OCR did not find in the same place.
+        extra:
+          type: integer
+          minimum: 0
+          description: Numbers line OCR found there that the table does not have.
+        substitutions:
+          type: integer
+          minimum: 0
+          description: Missing numbers one or two digits away from an extra one, a likely misread.
+        unfinished:
+          type: boolean
+          description: True when the page held more numbers than one check compares.
+    HeldFindings:
+      type: object
+      additionalProperties: false
+      required: [job_id, state, findings]
+      properties:
+        job_id: { type: string }
+        state:
+          $ref: "#/components/schemas/IngestionState"
+        decision:
+          type: string
+          description: Present once a knowledge owner decided the held job.
+          enum: [accepted, rejected]
+        decided_at:
+          type: string
+          format: date-time
+          description: When it was decided. Who decided is in the audit trail, not here.
+        findings:
+          type: array
+          description: In page order. Empty for a job that was never held.
+          maxItems: 500
+          items:
+            $ref: "#/components/schemas/HeldFinding"
 security:
   - session: []

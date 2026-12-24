@@ -9,6 +9,7 @@ export const stateLabel: Record<IngestionState, { label: string; tone: Tone }> =
   succeeded: { label: "Ready", tone: "ok" },
   failed: { label: "Failed, will retry", tone: "warn" },
   quarantined: { label: "Needs review", tone: "err" },
+  held: { label: "Held: numbers to check", tone: "warn" },
 };
 
 const reasonLabel: Record<FailureReason, string> = {
@@ -21,6 +22,19 @@ const reasonLabel: Record<FailureReason, string> = {
   injection_suspected: "Hidden instructions suspected",
   extraction_failed: "Text extraction failed",
   dependency_unavailable: "A service was down",
+  malware_found: "Virus scan blocked the file",
+  scanner_unavailable: "Virus scanner was down",
+  signatures_stale: "Virus scanner is out of date",
+  type_not_allowed: "File type not accepted",
+  type_mismatch: "File name and content do not match",
+  macros_present: "File has macros or scripts",
+  too_many_pages: "Too many pages",
+  archive_not_supported: "Archives are not accepted",
+  no_text_found: "No readable text on the pages",
+  low_quality: "Text could not be read reliably",
+  timeout: "Reading took too long",
 };
 
-export const failureText = (f: IngestionFailure) => reasonLabel[f.reason];
+// The contract asks for this: a reason this build does not know is still shown, never blank.
+export const failureText = (f: IngestionFailure): string =>
+  (reasonLabel as Record<string, string | undefined>)[f.reason] ?? "Could not be read";

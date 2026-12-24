@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import AsyncIterator
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, cast
 
@@ -11,18 +12,26 @@ import httpx
 import pytest
 import pytest_asyncio
 import yaml
+from fastapi.routing import APIRoute
+from jsonschema import Draft202012Validator
 from pydantic import BaseModel
 
 from utinix.api.app import create_app
 from utinix.api.ingestion import (
+    HeldFinding,
+    HeldFindings,
+    HeldList,
     IngestionAccepted,
     IngestionFailure,
     IngestionRequest,
     IngestionStatus,
     Problem,
     QuarantineList,
+    build_router,
 )
+from utinix.api.knowledge_uploads import KnowledgeUpload
 from utinix.api.wiring import build_ingestion_deps
+from utinix.keystone import Principal
 from utinix.lens.api import (
     FailureReason,
     FailureRecord,
@@ -39,6 +48,13 @@ from utinix.lens.fakes import (
     FakeJobStore,
     FakeMask,
     FakeObjectStore,
+)
+from utinix.vault import ports as vault
+from utinix.vault.fakes import (
+    FakeChunkRepository,
+    FakeHeldReview,
+    FakeIngestionQueue,
+    FakeRetrieval,
 )
 
 REPO = Path(__file__).resolve().parents[3]
@@ -76,9 +92,14 @@ async def client(deps: IngestionDeps) -> AsyncIterator[httpx.AsyncClient]:
 
 def test_the_ingest_paths_are_in_the_contract() -> None:
     paths = _spec()["paths"]
+    assert "/admin/v1/uploads" in paths
     assert "/admin/v1/ingestions" in paths
     assert "/admin/v1/ingestions/{job_id}" in paths
     assert "/admin/v1/ingestions/quarantine" in paths
+    assert "/admin/v1/ingestions/held" in paths
+    assert "/admin/v1/ingestions/{job_id}/findings" in paths
+    assert "/admin/v1/ingestions/{job_id}/accept" in paths
+    assert "/admin/v1/ingestions/{job_id}/reject" in paths
 
 
 def test_the_request_model_matches_the_contract_schema() -> None:
@@ -91,11 +112,15 @@ def test_the_request_model_matches_the_contract_schema() -> None:
 @pytest.mark.parametrize(
     ("schema_name", "model"),
     [
+        ("KnowledgeUpload", KnowledgeUpload),
         ("IngestionRequest", IngestionRequest),
         ("IngestionAccepted", IngestionAccepted),
         ("IngestionStatus", IngestionStatus),
         ("IngestionFailure", IngestionFailure),
         ("QuarantineList", QuarantineList),
+        ("HeldList", HeldList),
+        ("HeldFinding", HeldFinding),
+        ("HeldFindings", HeldFindings),
         ("Problem", Problem),
     ],
 )
@@ -463,3 +488,212 @@ async def test_doc_family_id_over_200_chars_is_422(client: httpx.AsyncClient) ->
         headers=HEADERS,
     )
     assert accepted.status_code == 202
+
+
+@pytest.mark.parametrize(
+    ("filename", "code"),
+    [
+        ("../../etc/passwd", "filename_path_separator"),
+        ("..%2f..%2fetc%2fpasswd", "filename_path_separator"),
+        ("shell.php.pdf", "filename_double_extension"),
+        ("order.pdf\x00.txt", "filename_control_character"),
+        ("report.pdf:stream", "filename_colon"),
+        ("CON.pdf", "filename_reserved_name"),
+        ("a" * 300 + ".pdf", "filename_too_long"),
+    ],
+)
+async def test_a_filename_the_intake_rules_refuse_is_a_422_that_never_echoes_it(
+    client: httpx.AsyncClient, filename: str, code: str
+) -> None:
+    """OWASP file upload: the name is validated at submit, where the caller can be told."""
+    response = await client.post(
+        "/admin/v1/ingestions", json={**GOOD_BODY, "filename": filename}, headers=HEADERS
+    )
+    _assert_problem(response, status_code=422, code=code)
+    assert filename not in response.text
+
+
+async def test_an_ordinary_filename_is_accepted(client: httpx.AsyncClient) -> None:
+    response = await client.post(
+        "/admin/v1/ingestions",
+        json={**GOOD_BODY, "filename": "Tariff Order 2026-27 (final).pdf"},
+        headers=HEADERS,
+    )
+    assert response.status_code == 202
+
+
+# ------------------------------------------------------------------------- held documents
+
+HELD_OPERATIONS = {
+    ("GET", "/admin/v1/ingestions/held"): "listHeldIngestions",
+    ("GET", "/admin/v1/ingestions/{job_id}/findings"): "getIngestionFindings",
+    ("POST", "/admin/v1/ingestions/{job_id}/accept"): "acceptHeldIngestion",
+    ("POST", "/admin/v1/ingestions/{job_id}/reject"): "rejectHeldIngestion",
+}
+
+
+def _conforms(body: object, schema_name: str) -> None:
+    """`body` is valid against the contract's own schema, references and all."""
+    schema = {"$ref": f"#/components/schemas/{schema_name}", "components": _spec()["components"]}
+    validator: Any = Draft202012Validator(schema)  # jsonschema's stubs leave iter_errors untyped
+    assert [error.message for error in validator.iter_errors(body)] == []
+
+
+def test_the_held_operations_are_served_under_the_contracts_names() -> None:
+    paths = _spec()["paths"]
+    served = {
+        (method, route.path): route.operation_id
+        for route in build_router(build_ingestion_deps()).routes
+        if isinstance(route, APIRoute)
+        for method in route.methods or ()
+    }
+    for (method, path), operation in HELD_OPERATIONS.items():
+        assert paths[path][method.lower()]["operationId"] == operation
+        assert served[method, path] == operation
+
+
+def test_the_held_paths_declare_every_answer_the_routes_give() -> None:
+    paths = _spec()["paths"]
+    always = {"200", "401", "403", "503"}
+    assert set(paths["/admin/v1/ingestions/held"]["get"]["responses"]) == always | {"422"}
+    findings = paths["/admin/v1/ingestions/{job_id}/findings"]["get"]["responses"]
+    assert set(findings) == always | {"404"}
+    for decision in ("accept", "reject"):
+        operation = paths[f"/admin/v1/ingestions/{{job_id}}/{decision}"]["post"]
+        assert set(operation["responses"]) == always | {"404", "409"}
+        assert "not_held" in operation["responses"]["409"]["description"]
+        assert "requestBody" not in operation, "a decision has no body to forge a decider in"
+    accept = paths["/admin/v1/ingestions/{job_id}/accept"]["post"]["responses"]
+    assert "version_superseded" in accept["409"]["description"]
+
+
+def test_a_finding_has_no_field_that_could_carry_text() -> None:
+    """I-1: a place and counts. A string-typed field is where a digit or a cell would leak."""
+    declared = _spec()["components"]["schemas"]["HeldFinding"]
+    assert declared["additionalProperties"] is False
+    assert set(declared["required"]) == set(declared["properties"])
+    kinds = {name: schema["type"] for name, schema in declared["properties"].items()}
+    assert set(kinds.values()) == {"integer", "array", "boolean"}
+    assert declared["properties"]["bbox"]["items"]["type"] == "number"
+    findings = _spec()["components"]["schemas"]["HeldFindings"]["properties"]
+    assert not set(findings) & {"decided_by", "text", "content", "values", "filename"}
+
+
+FINDING = vault.HeldFinding(page=3, bbox=(0.1, 0.2, 0.9, 0.6), numbers=12, missing=1, extra=1)
+
+
+@pytest_asyncio.fixture
+async def held() -> AsyncIterator[tuple[httpx.AsyncClient, str]]:
+    """A signed-in knowledge owner's client, and the id of one held job in their organisation."""
+    org_id, collection, document = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    queue = FakeIngestionQueue()
+    chunks = FakeChunkRepository(FakeRetrieval(), queue=queue)
+    chunks.documents[document] = org_id
+    job = await queue.create(
+        vault.NewIngestionJob(
+            collection_id=collection,
+            object_id=uuid.uuid4(),
+            idempotency_key=KEY,
+            request_fingerprint="a" * 64,
+            doc_family_id="tariff",
+            source_ext="pdf",
+            max_attempts=4,
+        )
+    )
+    assert await queue.claim("w1") is not None
+    await chunks.hold_version(
+        org_id,
+        document,
+        [vault.NewChunk("masked text", [1.0] + [0.0] * 1023, frozenset({"field-staff"}))],
+        datetime.now(UTC),
+        hold=vault.JobHold(job.id, "w1", 1, (FINDING,)),
+    )
+    app = create_app(held_review=FakeHeldReview(queue, chunks, org_id))
+    app.state.dev_principal = Principal(
+        user_id=str(uuid.uuid4()),
+        org_id=org_id,
+        groups=frozenset(),
+        roles=frozenset({"knowledge_owner"}),
+    )
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as made:
+        yield made, str(job.id)
+
+
+async def test_the_held_answers_conform_to_the_contract(
+    held: tuple[httpx.AsyncClient, str],
+) -> None:
+    client, job_id = held
+    listing = await client.get("/admin/v1/ingestions/held")
+    assert listing.status_code == 200
+    _conforms(listing.json(), "HeldList")
+    (item,) = listing.json()["items"]
+    assert (item["job_id"], item["state"]) == (job_id, "held")
+    assert item["failures"] == [
+        {"reason": "low_quality", "detail_code": "digit_mismatch", "retryable": False, "pages": [3]}
+    ]
+
+    findings = await client.get(f"/admin/v1/ingestions/{job_id}/findings")
+    assert findings.status_code == 200
+    _conforms(findings.json(), "HeldFindings")
+    assert findings.json() == {
+        "job_id": job_id,
+        "state": "held",
+        "findings": [
+            {
+                "page": 3,
+                "bbox": [0.1, 0.2, 0.9, 0.6],
+                "numbers": 12,
+                "missing": 1,
+                "extra": 1,
+                "substitutions": 0,
+                "unfinished": False,
+            }
+        ],
+    }
+
+    accepted = await client.post(f"/admin/v1/ingestions/{job_id}/accept")
+    assert accepted.status_code == 200
+    _conforms(accepted.json(), "IngestionStatus")
+    assert accepted.json()["state"] == "succeeded"
+    decided = await client.get(f"/admin/v1/ingestions/{job_id}/findings")
+    _conforms(decided.json(), "HeldFindings")
+    assert decided.json()["decision"] == "accepted"
+
+    again = await client.post(f"/admin/v1/ingestions/{job_id}/accept")
+    _assert_problem(again, status_code=409, code="not_held")
+    _conforms(again.json(), "Problem")
+
+
+async def test_a_rejected_held_job_conforms_and_leaves_both_lists(
+    held: tuple[httpx.AsyncClient, str],
+) -> None:
+    client, job_id = held
+    rejected = await client.post(f"/admin/v1/ingestions/{job_id}/reject")
+    assert rejected.status_code == 200
+    _conforms(rejected.json(), "IngestionStatus")
+    assert rejected.json()["state"] == "quarantined"
+    assert (await client.get("/admin/v1/ingestions/held")).json() == {"items": []}
+    _assert_problem(
+        await client.post(f"/admin/v1/ingestions/{job_id}/reject"), status_code=409, code="not_held"
+    )
+    _assert_problem(
+        await client.post(f"/admin/v1/ingestions/{uuid.uuid4()}/accept"),
+        status_code=404,
+        code="job_not_found",
+    )
+
+
+async def test_the_held_routes_need_a_session_even_where_the_others_are_open(
+    client: httpx.AsyncClient,
+) -> None:
+    """The fakes-only app leaves ingestion open for local runs; a decision always has a decider."""
+    _assert_problem(
+        await client.get("/admin/v1/ingestions/held"), status_code=401, code="unauthenticated"
+    )
+    for decision in ("accept", "reject"):
+        _assert_problem(
+            await client.post(f"/admin/v1/ingestions/{uuid.uuid4()}/{decision}"),
+            status_code=401,
+            code="unauthenticated",
+        )

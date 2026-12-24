@@ -216,17 +216,42 @@ litellm_compose() {
     docker compose -f "$ROOT/deploy/litellm/docker-compose.yaml" "$@"
 }
 
+# The log shipper: the proxy's request and error lines, without content, into Pulse (Grafana).
+litellm_log_pids() {
+  local pid
+  for pid in $(pgrep -f "cli/litellm_logs.py" || true); do
+    grep -qaP '(^|\x00)[^\x00]*cli/litellm_logs\.py(\x00|$)' "/proc/$pid/cmdline" 2>/dev/null && echo "$pid"
+  done
+  return 0
+}
+
+litellm_logs_start() {
+  [[ -n "$(litellm_log_pids)" ]] && return 0
+  setsid nohup python3 "$ROOT/cli/litellm_logs.py" >"$STATE/litellm-logs.log" 2>&1 </dev/null &
+  echo "litellm log shipper started: Grafana > Utinix / LiteLLM"
+}
+
+litellm_logs_stop() {
+  local pids; pids="$(litellm_log_pids)"
+  [[ -n "$pids" ]] && kill $pids && echo "litellm log shipper stopped"
+  return 0
+}
+
 litellm() {
   case "${1:-status}" in
-    up|start) litellm_compose up -d --wait && echo "litellm up: $LITELLM_URL (internal network only)" ;;
-    down|stop) litellm_compose down && echo "litellm stopped (the API falls back only if the switch is off)" ;;
+    up|start) litellm_compose up -d --wait && echo "litellm up: $LITELLM_URL (internal network only)" \
+                && litellm_logs_start ;;
+    down|stop) litellm_logs_stop; litellm_compose down \
+                 && echo "litellm stopped (the API falls back only if the switch is off)" ;;
     on) litellm up && printf 'litellm\n' > "$LITELLM_ENGINE_FILE" && chat restart \
           && echo "the API now sends answer generation through LiteLLM (\`utinix litellm off\` to undo)" ;;
     off) printf 'vllm\n' > "$LITELLM_ENGINE_FILE" && chat restart \
           && echo "the API calls vLLM directly again; the proxy keeps running (\`utinix litellm down\`)" ;;
     status) curl -sf -m 3 "$LITELLM_URL/health/readiness" >/dev/null \
               && echo "litellm up: $LITELLM_URL" || echo "litellm down"
-            echo "API engine: $(cat "$LITELLM_ENGINE_FILE" 2>/dev/null || echo vllm) (saved; applies at the next API start)" ;;
+            echo "API engine: $(cat "$LITELLM_ENGINE_FILE" 2>/dev/null || echo vllm) (saved; applies at the next API start)"
+            [[ -n "$(litellm_log_pids)" ]] && echo "log shipper: running (Grafana > Utinix / LiteLLM)" \
+              || echo "log shipper: stopped (\`utinix litellm up\` starts it)" ;;
     logs) docker logs --tail "${2:-100}" utinix-litellm ;;
     *) usage ;;
   esac
@@ -429,7 +454,8 @@ One service by NAME (a model, api, synth-live, dev-db, sources-db, pulse, keyclo
 Parts
   models up|down|restart|status|smoke|check|logs NAME [N]   (NAME: reason, embed, rerank)
   models start|stop NAME ...   one server, e.g. a candidate: gemma-e2b, gemma-e4b, granite-h-1b
-  litellm up|down|status|logs [N]   LiteLLM proxy, internal network only
+  litellm up|down|status|logs [N]   LiteLLM proxy, internal network only; `up` also ships its
+                        request and error lines (no content) to Grafana > Utinix / LiteLLM
   litellm on|off        send the API's answer generation through LiteLLM, or straight to vLLM
                         (saved; restarts the API; UTINIX_GATEWAY_ENGINE overrides it)
   pulse  up|down|status|check|alert-test|logs NAME [N]       (NAME: grafana, prometheus, ...)

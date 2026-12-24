@@ -15,6 +15,7 @@ from utinix.cortex.ports import (
     ChatResult,
     Finished,
     Message,
+    OcrReader,
     OutputSchema,
     RerankHit,
     TextDelta,
@@ -111,3 +112,18 @@ class FakeReranker:
         ]
         hits.sort(key=lambda h: (-h.score, h.index))
         return hits[:top_n] if top_n is not None else hits
+
+
+@dataclass
+class FakeOcrReader:
+    """Answers from a script keyed by reader; an exception in it is raised. Calls are kept."""
+
+    replies: dict[str, object] = field(default_factory=dict[str, object])
+    calls: list[tuple[str, str, int]] = field(default_factory=list[tuple[str, str, int]])
+
+    async def read(self, image: bytes, *, reader: OcrReader, media_type: str) -> object:
+        self.calls.append((reader, media_type, len(image)))
+        reply = self.replies.get(reader)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply

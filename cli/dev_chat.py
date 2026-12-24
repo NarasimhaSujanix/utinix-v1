@@ -100,8 +100,19 @@ SAMPLES = [
 ]
 
 
+# `utinix litellm on|off` writes the engine here, so a restart from the console keeps it.
+ENGINE_FILE = RUNTIME / "gateway-engine"
+
+
 def litellm_on() -> bool:
-    """True when ``UTINIX_GATEWAY_ENGINE=litellm`` (ADR 0027): generation goes via the proxy."""
+    """True when the engine is ``litellm`` (ADR 0027): generation goes via the proxy.
+
+    ``UTINIX_GATEWAY_ENGINE`` wins; otherwise the saved choice in ``ENGINE_FILE``, which is
+    copied into the environment so the API started from here sees the same engine.
+    """
+    if gateway_engine.ENGINE_ENV not in os.environ and ENGINE_FILE.exists():
+        saved = ENGINE_FILE.read_text(encoding="utf-8").strip()
+        os.environ[gateway_engine.ENGINE_ENV] = saved or "vllm"
     return os.environ.get(gateway_engine.ENGINE_ENV, "vllm") == "litellm"
 
 

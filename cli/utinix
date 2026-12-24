@@ -209,6 +209,7 @@ models() {
 # dev secret (mode 600, never printed), shared with the API by cli/dev_chat.py. Turning the
 # switch on is separate: UTINIX_GATEWAY_ENGINE=litellm, then `utinix restart api`.
 LITELLM_URL="http://172.30.27.10:4000"
+LITELLM_ENGINE_FILE="${UTINIX_DEV_STATE:-$HOME/.local/state/utinix-dev}/gateway-engine"
 litellm_compose() {
   LITELLM_MASTER_KEY="$(uv --directory "$ROOT/backend" run --quiet python -c \
     'from utinix_synth.db import secret; print(secret("litellm-master-key"))')" \
@@ -219,8 +220,13 @@ litellm() {
   case "${1:-status}" in
     up|start) litellm_compose up -d --wait && echo "litellm up: $LITELLM_URL (internal network only)" ;;
     down|stop) litellm_compose down && echo "litellm stopped (the API falls back only if the switch is off)" ;;
+    on) litellm up && printf 'litellm\n' > "$LITELLM_ENGINE_FILE" && chat restart \
+          && echo "the API now sends answer generation through LiteLLM (\`utinix litellm off\` to undo)" ;;
+    off) printf 'vllm\n' > "$LITELLM_ENGINE_FILE" && chat restart \
+          && echo "the API calls vLLM directly again; the proxy keeps running (\`utinix litellm down\`)" ;;
     status) curl -sf -m 3 "$LITELLM_URL/health/readiness" >/dev/null \
-              && echo "litellm up: $LITELLM_URL" || echo "litellm down" ;;
+              && echo "litellm up: $LITELLM_URL" || echo "litellm down"
+            echo "API engine: $(cat "$LITELLM_ENGINE_FILE" 2>/dev/null || echo vllm) (saved; applies at the next API start)" ;;
     logs) docker logs --tail "${2:-100}" utinix-litellm ;;
     *) usage ;;
   esac
@@ -423,7 +429,9 @@ One service by NAME (a model, api, synth-live, dev-db, sources-db, pulse, keyclo
 Parts
   models up|down|restart|status|smoke|check|logs NAME [N]   (NAME: reason, embed, rerank)
   models start|stop NAME ...   one server, e.g. a candidate: gemma-e2b, gemma-e4b, granite-h-1b
-  litellm up|down|status|logs [N]   LiteLLM proxy, internal network (switch: UTINIX_GATEWAY_ENGINE=litellm)
+  litellm up|down|status|logs [N]   LiteLLM proxy, internal network only
+  litellm on|off        send the API's answer generation through LiteLLM, or straight to vLLM
+                        (saved; restarts the API; UTINIX_GATEWAY_ENGINE overrides it)
   pulse  up|down|status|check|alert-test|logs NAME [N]       (NAME: grafana, prometheus, ...)
   api    start|stop|restart|status|logs [N]
   console start|stop|restart|status|open|logs [N]            (http://127.0.0.1:13080)

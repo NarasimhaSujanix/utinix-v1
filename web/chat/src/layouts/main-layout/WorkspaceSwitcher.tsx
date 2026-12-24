@@ -23,7 +23,7 @@ const WorkspaceSwitcher = (): JSX.Element => {
         variant="outlined"
         size="small"
         aria-haspopup="menu"
-        aria-label="Switch workspace"
+        aria-label={`${current?.name ?? "Workspace"}, switch workspace`}
         onClick={(e) => {
           setAnchor(e.currentTarget);
         }}

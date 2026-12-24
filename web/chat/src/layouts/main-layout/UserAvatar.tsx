@@ -1,7 +1,8 @@
 import Avatar from "@mui/material/Avatar";
 import type { UserRef } from "services/api/types";
 
-const initials = (u: UserRef | null): string => {
+// Exported so a control showing the avatar can put the initials in its name (WCAG 2.5.3).
+export const initials = (u: UserRef | null): string => {
   if (u === null) return "U";
   if (u.short !== undefined) return u.short;
   return u.name

@@ -29,6 +29,8 @@ Checked against `docs/adr/0002-licence-policy.md`. Generated from each package's
 | `simplebar-react` | `^3.3.2` | MIT | dependencies |
 | `swr` | `^2.4.2` | MIT | dependencies |
 | `yup` | `^1.7.1` | MIT | dependencies |
+| `@axe-core/playwright` | `^4.14.1` | MPL-2.0 (with `axe-core`; dev and CI only, never in the bundle) | devDependencies |
+| `@playwright/test` | `^1.66.1` | Apache-2.0 | devDependencies |
 | `@types/node` | `^22.10.0` | MIT | devDependencies |
 | `msw` | `^3.0.11` | MIT | devDependencies |
 | `vite-tsconfig-paths` | `^6.1.1` | MIT | devDependencies |

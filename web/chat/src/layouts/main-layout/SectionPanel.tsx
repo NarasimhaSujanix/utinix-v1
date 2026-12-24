@@ -57,7 +57,7 @@ const PanelLink = ({ def }: { def: PanelLinkDef }): JSX.Element => {
         {def.label}
       </Box>
       {def.count !== undefined && (
-        <Box component="span" sx={{ fontSize: 12, color: "var(--color-text3)" }}>
+        <Box component="span" sx={{ fontSize: 12, color: "var(--color-text2)" }}>
           {def.count}
         </Box>
       )}
@@ -539,7 +539,8 @@ const UserCard = ({ onOpenMenu }: { onOpenMenu: (el: HTMLElement) => void }): JS
       <Box
         component="button"
         type="button"
-        aria-label="Account menu"
+        // No aria-label: the visible name and workspace are the button's name (WCAG 2.5.3).
+        aria-haspopup="menu"
         onClick={(e: React.MouseEvent<HTMLElement>) => {
           onOpenMenu(e.currentTarget);
         }}

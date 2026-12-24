@@ -63,10 +63,15 @@ leak: ## Cross-group permission leak suite (gate: zero leaks)
 	$(UV) run pytest -m leak
 
 .PHONY: web-ci
-web-ci: ## Web typecheck, lint and build
+web-ci: ## Web typecheck, lint, unit tests and build
 	$(PNPM) typecheck
 	$(PNPM) lint
+	$(PNPM) test
 	$(PNPM) build
+
+.PHONY: web-e2e
+web-e2e: ## Chat app in a browser, mock mode: I-3 storage check and axe (needs Playwright's Chromium)
+	$(PNPM) e2e
 
 # ------------------------------------------------------------------ forge (model servers)
 CATALOGUE := deploy/cortex/catalogue.yaml

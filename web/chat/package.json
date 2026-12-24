@@ -6,8 +6,9 @@
     "dev": "vite --port 5173 --strictPort",
     "build": "vite build && node scripts/check-no-mock.mjs",
     "preview": "vite preview --port 5173",
-    "typecheck": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json && tsc -p e2e/tsconfig.json",
     "test": "vitest run",
+    "e2e": "playwright test -c e2e",
     "lint": "eslint 'src/**/*.{ts,tsx}'"
   },
   "dependencies": {
@@ -38,6 +39,8 @@
     "yup": "^1.7.1"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.66.1",
     "@types/node": "^22.10.0",
     "msw": "^3.0.11",
     "vite-tsconfig-paths": "^6.1.1",

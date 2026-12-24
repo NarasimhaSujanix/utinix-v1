@@ -10,6 +10,7 @@
     "typecheck": "pnpm -r --parallel typecheck",
     "build": "pnpm -r build",
     "test": "pnpm -r --if-present test",
+    "e2e": "pnpm --filter @utinix/chat e2e",
     "dev:chat": "pnpm --filter @utinix/chat dev",
     "dev:admin": "pnpm --filter @utinix/admin dev"
   },

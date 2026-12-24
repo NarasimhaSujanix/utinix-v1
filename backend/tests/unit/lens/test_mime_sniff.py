@@ -9,6 +9,8 @@ from __future__ import annotations
 import io
 import zipfile
 
+import pytest
+
 from utinix.lens.internal.mime import (
     DOCX_MIME,
     JSON_MIME,
@@ -89,3 +91,22 @@ def test_verify_accepts_each_whitelisted_kind() -> None:
     assert verify(_minimal_docx(), DOCX_MIME) is True
     assert verify(b"plain text\n", TXT_MIME) is True
     assert verify(b'{"ok": true}', JSON_MIME) is True
+
+
+@pytest.mark.parametrize("offset", [0, 1, 2])
+def test_odia_text_over_the_peek_window_is_text_wherever_the_cut_falls(offset: int) -> None:
+    """#458: Odia characters are 3 bytes; the 1 MiB peek must not split one and fail."""
+    payload = b"a" * offset + "ଓଡ଼ିଆ ଭାଷା ".encode() * 80_000  # about 2.1 MB
+    assert len(payload) > 1024 * 1024
+    assert sniff(payload) == TXT_MIME
+
+
+def test_invalid_utf8_inside_the_peek_window_is_still_not_text() -> None:
+    payload = "ଓଡ଼ିଆ ".encode() * 1000 + b"\xff\xfe" + b"a" * (1024 * 1024)
+    assert sniff(payload) is None
+
+
+@pytest.mark.parametrize("control", ["\x7f", "\x85", "\x9f", "\x00", "\x07"])
+def test_c0_and_c1_control_characters_are_not_text(control: str) -> None:
+    """#458: the C1 range (0x7F-0x9F) was let through by the old condition."""
+    assert sniff(f"hello {control} world".encode()) is None

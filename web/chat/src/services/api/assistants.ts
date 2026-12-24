@@ -173,6 +173,9 @@ export const runTests = async (id: string): Promise<void> => {
 export const addQa = async (id: string, body: { q: string; a: string }): Promise<void> => {
   await axiosInstance.post(`/assistants/${id}/qa`, body);
 };
+export const linkCollection = async (id: string, collectionId: string): Promise<void> => {
+  await axiosInstance.post(`/assistants/${id}/collections`, { collectionId });
+};
 export const toggleCollection = async (id: string, collectionId: string, on: boolean): Promise<void> => {
   await axiosInstance.patch(`/assistants/${id}/collections/${collectionId}`, { on });
 };

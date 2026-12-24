@@ -1,4 +1,4 @@
-"""Migration 0021 on real Postgres: a held draft, and an owner's accept or reject (ADR 0027).
+"""Migration 0022 on real Postgres: a held draft, and an owner's accept or reject (ADR 0032).
 
 The worker login holds, the API login reads and decides. Row-level security and the two
 SECURITY DEFINER functions are the authority: the tests never pre-check a role in Python.
@@ -613,7 +613,7 @@ async def test_downgrade_turns_held_jobs_back_into_refusals(
         assert await review.accept(owner, taken) == "accepted"
         await admin.dispose()
 
-        _migrate(root, lambda config: command.downgrade(config, "0020_chunk_page_breadcrumb"))
+        _migrate(root, lambda config: command.downgrade(config, "0021_chunk_page_breadcrumb"))
 
         with root.begin() as conn:
             jobs = conn.execute(

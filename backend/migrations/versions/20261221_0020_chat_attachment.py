@@ -5,10 +5,14 @@ row ``pending`` after Vault's ObjectStore has stored the bytes; Lens advances th
 ingestion runs. One row per ``(chat_id, sha256)`` live in a chat so a retried upload does
 not double-ingest.
 
-RLS: each user sees only their own rows; even across their own chats, deleted chats behave
-as missing (same policy as ``conversation.chat``). Workers (``utinix_worker``) cannot read
-the table; they advance status through three SECURITY DEFINER functions that check the
-claim, so a stolen worker credential can neither read user text nor resurrect a tombstone.
+RLS: each user sees only their own rows (same policy as ``conversation.chat``); every read
+filters soft-deleted rows, so a deleted attachment behaves as missing. Workers
+(``utinix_worker``) cannot read the table; they advance status through three SECURITY
+DEFINER functions that check the claim, so a stolen worker credential can neither read
+user text nor resurrect a tombstone.
+The functions are owned by ``utinix_attachment_owner`` (NOLOGIN), whose only rights are
+SELECT and UPDATE of the status columns and one policy, the same pattern as
+``utinix_retrieval_owner`` (#457).
 
 See ``docs/playbook/madhan-weave-playbook.md`` for the full ADR 0023 build order.
 """
@@ -17,11 +21,12 @@ from __future__ import annotations
 
 from alembic import op
 
-revision: str = "0019_chat_attachment"
-down_revision: str | None = "0018_tool_policy"
+revision: str = "0020_chat_attachment"
+down_revision: str | None = "0019_weave_events"
 branch_labels: str | None = None
 depends_on: str | None = None
 
+FN_OWNER = "utinix_attachment_owner"  # owns the worker functions; nothing else
 MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024  # mirrors utinix.vault.ports.MAX_ATTACHMENT_BYTES
 
 STORAGE = """
@@ -86,9 +91,32 @@ OWN_CHAT = "chat_id IN (SELECT c.id FROM conversation.chat c)"
 
 POLICIES = f"""
 CREATE POLICY attachment_own ON conversation.attachment TO utinix_api
-    USING ({OWN} AND deleted_at IS NULL)
+    USING ({OWN})
     WITH CHECK ({OWN} AND {OWN_CHAT});
 """
+# No `deleted_at IS NULL` in USING: PostgreSQL checks the row after an UPDATE against the
+# SELECT policy too, so such a filter would refuse the soft delete itself. Every read in
+# vault/internal/attachments.py filters tombstones instead, as conversation.chat does.
+
+# The definer functions run as FN_OWNER, so FORCE ROW LEVEL SECURITY applies to it: it needs
+# its own policy (#457). It may only read and move status columns; the functions decide which
+# row and which transition.
+FN_OWNER_RIGHTS = f"""
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{FN_OWNER}')
+THEN CREATE ROLE {FN_OWNER} NOLOGIN; END IF; END $$;
+GRANT USAGE ON SCHEMA conversation TO {FN_OWNER};
+GRANT SELECT (id, status, deleted_at, locked_by),
+      UPDATE (status, chunk_count, error_code, locked_by, locked_at)
+    ON conversation.attachment TO {FN_OWNER};
+CREATE POLICY attachment_worker_functions ON conversation.attachment TO {FN_OWNER}
+    USING (true) WITH CHECK (true);
+"""  # noqa: S608 - constant role name
+
+FN_SIGNATURES = (
+    "conversation.claim_attachment(uuid, text)",
+    "conversation.finish_attachment(uuid, text, text, integer, text)",
+    "conversation.quarantine_attachment(uuid, text, text)",
+)
 
 FUNCTIONS = """
 -- Workers use these three functions and nothing else. Each checks the state machine; two of
@@ -96,7 +124,8 @@ FUNCTIONS = """
 -- without the worker role needing direct SELECT/UPDATE on the table.
 
 CREATE FUNCTION conversation.claim_attachment(p_id uuid, p_worker text)
-RETURNS boolean LANGUAGE plpgsql VOLATILE SET search_path = pg_catalog AS $$
+RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+    SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
     IF p_worker IS NULL OR p_worker !~ '^[A-Za-z0-9._:/-]{1,64}$' THEN
         RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'claim_attachment: bad worker id';
@@ -110,7 +139,8 @@ END $$;
 CREATE FUNCTION conversation.finish_attachment(
     p_id uuid, p_worker text, p_status text,
     p_chunk_count integer, p_error_code text
-) RETURNS boolean LANGUAGE plpgsql VOLATILE SET search_path = pg_catalog AS $$
+) RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+    SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
     IF p_status NOT IN ('ready', 'failed') THEN
         RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'finish_attachment: bad status';
@@ -132,7 +162,8 @@ END $$;
 
 CREATE FUNCTION conversation.quarantine_attachment(
     p_id uuid, p_worker text, p_error_code text
-) RETURNS boolean LANGUAGE plpgsql VOLATILE SET search_path = pg_catalog AS $$
+) RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+    SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
     IF p_worker IS NULL OR p_worker !~ '^[A-Za-z0-9._:/-]{1,64}$' THEN
         RAISE EXCEPTION USING ERRCODE = '22023',
@@ -153,6 +184,8 @@ REVOKE EXECUTE ON FUNCTION conversation.claim_attachment(uuid, text) FROM PUBLIC
 REVOKE EXECUTE ON FUNCTION conversation.finish_attachment(uuid, text, text, integer, text)
     FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION conversation.quarantine_attachment(uuid, text, text) FROM PUBLIC;
+-- USAGE lets the worker name these functions; it has no right on any conversation table.
+GRANT USAGE ON SCHEMA conversation TO utinix_worker;
 GRANT EXECUTE ON FUNCTION conversation.claim_attachment(uuid, text) TO utinix_worker;
 GRANT EXECUTE ON FUNCTION conversation.finish_attachment(uuid, text, text, integer, text)
     TO utinix_worker;
@@ -186,7 +219,10 @@ def upgrade() -> None:
     op.execute(TABLE)
     op.execute(GRANTS)
     op.execute(POLICIES)
+    op.execute(FN_OWNER_RIGHTS)
     op.execute(FUNCTIONS)
+    for signature in FN_SIGNATURES:
+        op.execute(f"ALTER FUNCTION {signature} OWNER TO {FN_OWNER}")
     for column, comment in COMMENTS.items():
         quoted = comment.replace("'", "''")
         op.execute(f"COMMENT ON COLUMN conversation.attachment.{column} IS '{quoted}'")
@@ -199,6 +235,7 @@ def downgrade() -> None:
         "DROP FUNCTION conversation.claim_attachment(uuid, text); "
         "DROP TABLE conversation.attachment;"
     )
+    op.execute(f"REVOKE USAGE ON SCHEMA conversation FROM {FN_OWNER}, utinix_worker")
     op.execute(
         "ALTER TABLE storage.stored_object DROP CONSTRAINT stored_object_owner_kind_check;"
         "ALTER TABLE storage.stored_object"

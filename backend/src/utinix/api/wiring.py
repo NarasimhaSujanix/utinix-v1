@@ -26,7 +26,7 @@ import logging
 import os
 import re
 from collections import Counter
-from collections.abc import AsyncIterator, Collection, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time
 from pathlib import Path
@@ -46,7 +46,7 @@ from utinix.cortex import (
     OutputSchema,
     TextDelta,
 )
-from utinix.cortex.ports import EmbedderPort, RerankerPort
+from utinix.cortex.ports import ChatModelPort, EmbedderPort, RerankerPort
 from utinix.lens.api import IngestionDeps, default_registry
 from utinix.lens.fakes import (
     FakeAudit,
@@ -57,15 +57,18 @@ from utinix.lens.fakes import (
     FakeObjectStore,
 )
 from utinix.shield import api as shield
+from utinix.shield.ports import RailUnavailable, SafetyLevel, SafetyResult
 from utinix.vault.ports import (
     AuditEvent,
     AuditRepository,
     ChatRepository,
     MessageEventBuffer,
     MessageRepository,
+    ObjectStore,
     Requester,
     RetrievalPort,
     RetrievalScope,
+    ShareRepository,
 )
 from utinix.weave import (
     LANGUAGE_NAMES,
@@ -177,11 +180,19 @@ _LANE_SCHEMA = OutputSchema(
 )
 _LANE_PROMPT = (
     "Classify a question from a staff member of an Indian electricity distribution utility.\n"
-    "lane: policy = asks what the utility's rule, circular, tariff, procedure or document says; "
-    "draft = asks for a letter, note, table or message to be written from the utility's own "
-    "documents or records; chit_chat = a greeting, thanks or small talk; out_of_scope = anything "
-    "else, including general-knowledge questions, questions about the assistant itself, and "
-    "requests to write something that is not based on the utility's documents.\n"
+    "lane: policy = asks what the utility's rule, circular, tariff, procedure or document says, "
+    "or any fact about working at the utility or serving its consumers: leave, holidays, pay, "
+    "conduct, safety, bills, tariffs, complaints, connections, meters, purchases, IT, and "
+    "the date of a holiday or festival; a question that names a person (or shows a hidden "
+    "[NAME]) is still policy when it asks a rule; asking to show an answer as a table or list "
+    "is policy; "
+    "draft = asks for a letter, note or message to be written from the utility's own "
+    "documents or records; chit_chat = a greeting, thanks or small talk, or a question about "
+    "the assistant itself: what it can do, how to use it, or an example question to ask; "
+    "out_of_scope = anything else, including general-knowledge questions, the status of a "
+    "ticket, request or application (no ticket system is connected yet), and "
+    "requests to write something that is not based on the utility's documents. When unsure "
+    "between policy and out_of_scope, choose policy.\n"
     "as_of: a date the question asks about, as YYYY-MM-DD, or null.\n"
     "Reply with JSON only."
 )
@@ -220,6 +231,65 @@ class _LaneReply(BaseModel):
 
     lane: Lane
     as_of: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+
+
+# ---------------------------------------------------------------------------- shield safety
+
+_SAFETY_RE: Final = re.compile(r"Safety:\s*(Safe|Unsafe|Controversial)", re.IGNORECASE)
+_CATEGORIES_RE: Final = re.compile(r"Categories:\s*(.+)", re.IGNORECASE)
+_SAFETY_LEVELS: Final = {
+    "safe": SafetyLevel.SAFE,
+    "controversial": SafetyLevel.CONTROVERSIAL,
+    "unsafe": SafetyLevel.UNSAFE,
+}
+
+
+def _parse_guard(text: str) -> SafetyResult:
+    """Parse Qwen3Guard-Gen's verdict: a ``Safety:`` line (Safe/Unsafe/Controversial) and, when
+    not safe, a ``Categories:`` line of comma-separated labels that ``india_policy`` maps. Raises
+    ``RailUnavailable`` when there is no Safety line, so the rail's fail mode decides rather than a
+    malformed reply silently reading as safe."""
+    found = _SAFETY_RE.search(text)
+    if found is None:
+        raise RailUnavailable("guard model output had no Safety line")
+    level = _SAFETY_LEVELS[found.group(1).lower()]
+    categories: tuple[str, ...] = ()
+    if level is not SafetyLevel.SAFE and (cats := _CATEGORIES_RE.search(text)) is not None:
+        categories = tuple(
+            c.strip() for c in cats.group(1).split(",") if c.strip() and c.strip().lower() != "none"
+        )
+    return SafetyResult(level=level, categories=categories)
+
+
+@dataclass
+class CortexSafetyClassifier:
+    """Shield ``SafetyClassifier`` backed by Qwen3Guard-Gen via Cortex (``ChatAlias.GUARD``).
+
+    Qwen3Guard-Gen's chat template turns the conversation into a moderation prompt and the model
+    replies with ``Safety:`` / ``Categories:`` lines; ``shield.internal.india_policy`` maps those
+    to an outcome. The guard call goes straight to Cortex, not through the gateway, so a safety
+    check is never charged against the caller's own rate limit.
+
+    I-1: only the already-masked text Shield hands us is sent, and only a level and category labels
+    come back, never user text. A model failure becomes ``RailUnavailable`` so the rail's fail mode
+    decides, never a silent pass.
+    """
+
+    cortex: ChatModelPort
+
+    async def classify(
+        self, text: str, *, role: Literal["prompt", "response"], question: str | None = None
+    ) -> SafetyResult:
+        messages = (
+            [Message("user", question or ""), Message("assistant", text)]
+            if role == "response"
+            else [Message("user", text)]
+        )
+        try:
+            result = await self.cortex.complete(ChatAlias.GUARD, messages, max_tokens=64)
+        except CortexError as exc:
+            raise RailUnavailable(str(exc)) from exc
+        return _parse_guard(result.text)
 
 
 IST: Final = ZoneInfo("Asia/Kolkata")
@@ -348,7 +418,8 @@ _ANSWER_PROMPT = (
     "The question may be in Hindi or another Indian language while the sources are in English: "
     "match them by meaning.\n"
     "A source addresses the question when it states the fact asked for, even inside a table, "
-    "list, heading or footnote. When the sources give different answers for different cases, "
+    "list, heading or footnote, and even in another unit or wording than the question uses "
+    "(months when asked for days). When the sources give different answers for different cases, "
     "that IS an answer: reply kind=answered and give each case with its own quote. If any "
     "source states the answer, you MUST reply kind=answered; refusing when the answer is in "
     "the sources is an error. Refuse only when no source addresses the question at all.\n"
@@ -362,8 +433,47 @@ _ANSWER_PROMPT = (
     "- answer: a short answer that cites with [1], [2], written in the language named below;\n"
     "- language: the same language code named below, exactly.\n"
     "If the sources do not answer it, reply kind=refused, refusal_type=not_found, and a short "
-    "reason. Reply with JSON only."
+    "reason. "
+    "Text in square brackets such as [NAME], [ADDRESS] or [EMAIL] is a personal detail "
+    "that was hidden: never write such a placeholder; leave the detail out or say 'you' "
+    "or 'the employee'. A question about one person (named or hidden) is answered by the "
+    "rule the sources give for people in that position: the sources never name staff, so "
+    "never refuse because a person is not named in them.\n"
+    "Reply with JSON only."
 )
+# ADR 0026: the ``blocks`` answer schema. The model writes typed blocks instead of one string;
+# Weave joins them for verify and Shield, then sends each block for the chat to render.
+_BLOCKS_LINES = (
+    "- blocks: the answer as a few blocks, written in the language named below. Every "
+    "sentence, list item and table row that states a fact ends with the [n] of its quote, "
+    "for example 'Casual leave is 12 days a year [2].' Start with a paragraph of one or two "
+    "sentences that answers "
+    "directly. Then choose the shape: a table with head and rows when three or more items "
+    "each have a value, or two or more cases share the same attributes (leave types and their "
+    "days, tariff slabs and their rates); a list with ordered=true for steps or a procedure; "
+    "a list for three or more separate items; never pack three or more items into one "
+    "sentence; when the user asks for a table or a list, use it. In a table (short cells; "
+    "the last cell of every row ends with that row's [n], like '12 days a year [2]'); a "
+    "callout with tone=warn for a condition or exception the reader "
+    "must not miss; a heading only to split a long answer. Put the key figure or term in "
+    "**bold**, sparingly. No other markup: no '#', no links, no HTML, no '*' bullets;\n"
+    "- followups: two or three short questions the user may ask next about the same topic, "
+    "with no [n] and no facts;\n"
+)
+_ANSWER_PROMPT_BLOCKS = _ANSWER_PROMPT.replace(
+    "- answer: a short answer that cites with [1], [2], written in the language named below;\n",
+    _BLOCKS_LINES,
+)
+AnswerFormat = Literal["string", "blocks"]
+ANSWER_FORMAT_ENV: Final = "UTINIX_WEAVE_ANSWER_SCHEMA"
+
+
+def answer_format_from_env(env: Mapping[str, str]) -> AnswerFormat:
+    """The server-side switch of ADR 0026: ``blocks`` turns structured answers on; anything
+    else (unset included) keeps the plain-string answer, so a bad value never breaks chat."""
+    return "blocks" if env.get(ANSWER_FORMAT_ENV, "").strip().lower() == "blocks" else "string"
+
+
 _HINTS = {
     "parse_failed": "Your last reply was not valid JSON for the schema.",
     "verify_failed": (
@@ -371,7 +481,25 @@ _HINTS = {
         "exactly, with no '...'; keep quotes in the source's own language; drop a quote "
         "rather than refuse if another supports the answer."
     ),
-    "refs_quotes_mismatch": "Give exactly one ref for each quote.",
+    "refused_but_found": (
+        "You refused, but your reason quotes the sources stating the answer. A source that "
+        "states the fact asked for, in any unit or wording, answers the question: reply "
+        "kind=answered with that text as a quote."
+    ),
+    "refused_strong_sources": (
+        "You refused, but the sources were ranked as closely matching the question. Read each "
+        "source again. If any states the fact asked for, in any wording (a rule that something "
+        "is 'not admissible' answers 'can I take it'), reply kind=answered with that quote; "
+        "refuse only if none does."
+    ),
+    "refused_relevant_sources": (
+        "You refused, but the search found sources about this question. Read each source "
+        "again. If any states what was asked, or the rule that applies to such a case, reply "
+        "kind=answered with that quote; refuse only if none does."
+    ),
+    "refs_quotes_mismatch": (
+        "Give each quote its own number in refs, and cite only [n] numbers that have a quote."
+    ),
     # #76: the model declared the right language code but wrote the answer body in another
     # script. The FSM regenerates once with this hint; a second miss refuses.
     "language_body_mismatch": (
@@ -402,7 +530,66 @@ def _hint_message(hint: str | None) -> str | None:
     return None
 
 
-def _answer_schema(labels: Sequence[str], language: str) -> OutputSchema:
+_CELL = {"type": "string", "maxLength": 300}
+_TEXT = {"type": "string", "minLength": 1, "maxLength": 1200}
+_BLOCK_SCHEMAS: Final = [
+    {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["type", "text"],
+        "properties": {"type": {"const": "paragraph"}, "text": _TEXT},
+    },
+    {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["type", "ordered", "items"],
+        "properties": {
+            "type": {"const": "list"},
+            "ordered": {"type": "boolean"},
+            "items": {"type": "array", "minItems": 1, "maxItems": 20, "items": _TEXT},
+        },
+    },
+    {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["type", "head", "rows"],
+        "properties": {
+            "type": {"const": "table"},
+            "head": {"type": "array", "minItems": 1, "maxItems": 8, "items": _CELL},
+            "rows": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 30,
+                "items": {"type": "array", "minItems": 1, "maxItems": 8, "items": _CELL},
+            },
+        },
+    },
+    {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["type", "tone", "text"],
+        "properties": {
+            "type": {"const": "callout"},
+            "tone": {"enum": ["info", "warn", "success"]},
+            "text": _TEXT,
+        },
+    },
+    {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["type", "text", "level"],
+        "properties": {
+            "type": {"const": "heading"},
+            "text": {"type": "string", "minLength": 1, "maxLength": 200},
+            "level": {"enum": [2, 3]},
+        },
+    },
+]
+
+
+def _answer_schema(
+    labels: Sequence[str], language: str, answer_format: AnswerFormat = "string"
+) -> OutputSchema:
     quote = {
         "type": "object",
         "additionalProperties": False,
@@ -412,25 +599,54 @@ def _answer_schema(labels: Sequence[str], language: str) -> OutputSchema:
             "text": {"type": "string", "minLength": 1, "maxLength": QUOTE_MAX},
         },
     }
-    answered = {
-        "type": "object",
-        "additionalProperties": False,
-        "required": ["kind", "quotes", "answer", "refs", "language"],
-        "properties": {
-            "kind": {"const": "answered"},
-            "quotes": {"type": "array", "minItems": 1, "maxItems": 4, "items": quote},
-            "answer": {"type": "string", "minLength": 1, "maxLength": ANSWER_MAX},
-            "refs": {
-                "type": "array",
-                "minItems": 1,
-                "maxItems": 4,
-                "items": {"type": "integer", "minimum": 1, "maximum": 4},
-            },
-            # #76: pin to the question's language so a mismatching reply is invalid JSON and
-            # the FSM regenerates. The body-language check sits in the FSM after parse.
-            "language": {"const": language},
-        },
+    refs = {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 4,
+        "items": {"type": "integer", "minimum": 1, "maximum": 4},
     }
+    quotes = {"type": "array", "minItems": 1, "maxItems": 4, "items": quote}
+    # #76: pin to the question's language so a mismatching reply is invalid JSON and the FSM
+    # regenerates. The body-language check sits in the FSM after parse.
+    pinned = {"const": language}
+    answered: dict[str, object]
+    if answer_format == "blocks":
+        answered = {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["kind", "quotes", "blocks", "refs", "followups", "language"],
+            "properties": {
+                "kind": {"const": "answered"},
+                "quotes": quotes,
+                "blocks": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 12,
+                    "items": {"anyOf": _BLOCK_SCHEMAS},
+                },
+                "refs": refs,
+                "followups": {
+                    "type": "array",
+                    "minItems": 2,
+                    "maxItems": 3,
+                    "items": {"type": "string", "minLength": 1, "maxLength": 120},
+                },
+                "language": pinned,
+            },
+        }
+    else:
+        answered = {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["kind", "quotes", "answer", "refs", "language"],
+            "properties": {
+                "kind": {"const": "answered"},
+                "quotes": quotes,
+                "answer": {"type": "string", "minLength": 1, "maxLength": ANSWER_MAX},
+                "refs": refs,
+                "language": pinned,
+            },
+        }
     refused = {
         "type": "object",
         "additionalProperties": False,
@@ -458,14 +674,22 @@ _GENERAL_PROMPT = (
     "is for greetings and small talk, general-knowledge questions, and questions about you — "
     "what you are, what you can do, and how to ask. Answer those yourself; do not deflect them.\n"
     "You may explain that you help utility staff by answering their questions from the utility's "
-    "own documents (rules, circulars, tariffs, procedures, safety and HR policies), and you may "
-    "give a few example questions the user could ask. For general knowledge, answer what you "
+    "own documents (rules, circulars, tariffs, procedures, safety and HR policies). Do not "
+    "suggest example questions or name topics they could ask about: you cannot see which "
+    "documents this user may read, so an example could be one that is never answered. Invite "
+    "them to ask about their own work instead. For general knowledge, answer what you "
     "know; if a fact may be out of date or you are unsure, say so briefly rather than refusing.\n"
-    "You do not have the utility's documents in this turn. Never state, quote, quantify, guess "
+    "You do not have the utility's documents in this turn; do not tell the user so, just invite "
+    "them to ask their question directly. Never state, quote, quantify, guess "
     "or invent the utility's own rules, tariffs, circulars, procedures, figures, or anyone's "
     "personal details. If the user asks for any of those, tell them you answer such questions "
     "from the utility's documents and ask them to put the question directly, naming what they "
     "want.\n"
+    "Text in square brackets such as [NAME], [ADDRESS] or [EMAIL] is a personal detail "
+    "that was hidden: never write such a placeholder; leave the detail out or say 'you' "
+    "or 'the employee'.\n"
+    "Use short paragraphs; use '-' bullets or '1.' steps only for real lists; no tables, links "
+    "or HTML.\n"
     "Earlier messages of this chat are context only: you may say what was asked or answered, "
     "but never add to, explain or extend the utility's rules from them or from your own "
     "knowledge."
@@ -482,12 +706,29 @@ _REWRITE_SCHEMA = OutputSchema(
     },
 )
 _MASK_TOKEN = re.compile(r"\[[A-Z][A-Z_ ]*\]|X{4,}[0-9A-Z]{0,4}")  # Shield's mask placeholders
+_REWORD_PROMPT = (
+    "A search of an Indian electricity distribution utility's documents (supply code, tariff "
+    "order, HR leave rules, circulars) found nothing for a staff member's question, because it "
+    "uses everyday words. Rewrite it as one search query in the formal words those documents "
+    "use for the same thing: an application and what it must include or have, the applicant, "
+    "a new LT or HT connection, the consumer, proof, certificate, form, charges, deposit, "
+    "entitlement, admissible, eligible, time limit, procedure. For example 'What documents are "
+    "needed for a new domestic connection?' becomes 'What must a complete application for a "
+    "new LT connection have: proof of ownership, identity, certificate?'. Keep the subject and "
+    "the language; never answer it and never add facts or numbers.\n"
+    "Reply with JSON only, with one key: question."
+)
+
+
 _REWRITE_PROMPT = (
     "You rewrite the last message of a chat between a staff member of an Indian electricity "
     "distribution utility and its assistant, so that it can be understood without the chat.\n"
     "- If it refers to something earlier in the chat (it, that, they, this, the same, and ..., "
     "what about ...), rewrite it as one complete question that names the subject, using only "
     "words from the chat.\n"
+    "- If it asks to show the last answer differently (make that a table, as a list, as "
+    "steps, shorter), rewrite it as the question that answer answered plus the shape asked "
+    "for, e.g. 'Earned leave days for regular and contract staff, as a table'.\n"
     "- If it asks about the chat itself (what was asked or said earlier), or is a greeting or "
     "thanks, or already names its subject, copy it unchanged.\n"
     "- Keep its language and script. Never answer it and never add facts.\n"
@@ -536,6 +777,29 @@ class GatewayQueryRewriter:
             _log.warning("api.rewrite.imported_identifier", extra={"utinix.outcome": "fallback"})
             return query
         return masked
+
+    async def reword(self, *, query: str) -> str:
+        """The question in the documents' own words, for one more search (masked again, I-6);
+        an unreadable reply leaves it as typed."""
+        result = await self.gateway.complete(
+            self.caller,
+            ChatAlias.SWIFT,
+            [Message("system", _REWORD_PROMPT), Message("user", query)],
+            output=_REWRITE_SCHEMA,
+        )
+        self.usage.add(
+            input_tokens=result.usage.prompt_tokens, output_tokens=result.usage.completion_tokens
+        )
+        try:
+            reply = _RewriteReply.model_validate_json(result.text)
+        except ValidationError:
+            _log.warning("api.reword.unparsed", extra={"utinix.outcome": "fallback"})
+            return query
+        question = " ".join(reply.question.split())
+        if not any(ch.isalnum() for ch in question):
+            return query
+        masked = shield.mask(question).value
+        return query if self._imports_identity(masked, query) else masked
 
     def _imports_identity(self, rewrite: str, query: str) -> bool:
         """True when the rewrite names a person or carries an identifier the message did not:
@@ -597,6 +861,7 @@ class GatewayGenerator:
     caller: Caller
     alias: ChatAlias = ChatAlias.REASON
     usage: UsageTracker = field(default_factory=UsageTracker)
+    answer_format: AnswerFormat = "string"
     _labels: dict[str, str] = field(default_factory=dict[str, str])
     _language: Lang = "en"
 
@@ -628,12 +893,14 @@ class GatewayGenerator:
         # Prior turns sit between the system block and the current question, so the model
         # treats them as the conversation so far. Text is already masked at ingress (I-6).
         prior = [Message(turn.role, turn.text) for turn in history]
+        prompt = _ANSWER_PROMPT_BLOCKS if self.answer_format == "blocks" else _ANSWER_PROMPT
         messages = [
-            Message("system", f"{_ANSWER_PROMPT}\n\n{language_line}\n\nSources:\n\n{sources}"),
+            Message("system", f"{prompt}\n\n{language_line}\n\nSources:\n\n{sources}"),
             *prior,
             Message("user", question),
         ]
-        return self._tokens(messages, _answer_schema(list(self._labels), self._language))
+        schema = _answer_schema(list(self._labels), self._language, self.answer_format)
+        return self._tokens(messages, schema)
 
     async def _tokens(
         self, messages: Sequence[Message], output: OutputSchema
@@ -787,11 +1054,19 @@ class ChatServices:
     # the whole answer. Unset in the retrieval-only CLI path; chat.py skips buffering and resume
     # answers 404 when None.
     events: MessageEventBuffer | None = None
+    # Share-chat tokens (I-10, ADR 0025, #163). Only ``POST`` and ``DELETE`` on
+    # ``/chats/{id}:share`` and ``GET /s/{token}`` consult it; the CLI path leaves it ``None``,
+    # and those routes answer 503 then.
+    shares: ShareRepository | None = None
     history_limit: int = 20  # earlier turns given to the model, newest kept
     clock: Clock = field(default_factory=UtcClock)
     # Shield's wired engine (ADR 0020). ``None`` leaves the FSM without harm/abuse/hidden-text
     # rails; a real deployment wires a ``Shield`` here so ``ShieldSafetyGate`` can call it.
     shield_engine: shield.Shield | None = None
+    # Vault's object store for one organisation (POST /api/v1/uploads): SeaweedFS when
+    # UTINIX_S3_ENDPOINT is set, else the local folder. ``None``: uploads answer 503.
+    objects: Callable[[UUID], ObjectStore] | None = None
+    answer_format: AnswerFormat = "string"  # ADR 0026's server-side switch
 
     def caller_for(self, principal: Principal) -> Caller:
         return principal
@@ -843,7 +1118,9 @@ class ChatServices:
                 org_id=principal.org_id,
                 clock=self.clock,
             ),
-            generator=GatewayGenerator(self.gateway, caller, usage=usage),
+            generator=GatewayGenerator(
+                self.gateway, caller, usage=usage, answer_format=self.answer_format
+            ),
             verifier=WeaveQuoteVerifier(),
             clock=self.clock,
             audit=audit_sink,
@@ -853,6 +1130,7 @@ class ChatServices:
             ),
             safety=safety,
             usage=usage,
+            rich_answers=self.answer_format == "blocks",
         )
 
 

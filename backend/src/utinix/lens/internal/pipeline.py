@@ -155,6 +155,7 @@ from utinix.lens.ports import (
     ObjectStorePort,
     StageObserver,
     StoredChunk,
+    WorkerMustStop,
 )
 from utinix.pulse import METRICS, span
 
@@ -866,6 +867,8 @@ async def ingest_object(deps: IngestionDeps, job: IngestionJob) -> IngestionJob:
                 retryable=not exhausted,
             ),
         )
+    except WorkerMustStop:
+        raise  # the worker's configuration, not the document: judge nothing (#442)
     except Exception as error:  # noqa: BLE001 - converts, does not swallow; see below
         # An ordinary bug in a handler used to escape here, skipping both the job update and
         # the audit row: the job sat in RUNNING forever and nothing recorded that the document

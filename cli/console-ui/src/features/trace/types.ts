@@ -99,9 +99,17 @@ export interface Answer {
 
 export type TraceStatus = "running" | "done" | "cancelled" | "failed";
 
+/** One earlier turn of the chat, sent with a follow-up so Weave sees the chat so far. */
+export interface Turn {
+  role: "user" | "assistant";
+  text: string;
+}
+
 export interface Trace {
   key: number;
   question: string;
+  /** The chat before this question: empty for a new chat, else the earlier answered turns. */
+  history: readonly Turn[];
   startedAt: number;
   status: TraceStatus;
   /** Why it failed: refused by the console, the stream's error frame, or the network. */

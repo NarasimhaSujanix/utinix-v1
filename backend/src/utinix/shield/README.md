@@ -66,6 +66,7 @@ leaks 0); identifier scan zero hits; every rail's shadow rate on a dashboard.
 | Retrieved passages and tool results | `internal/passage_scan.py` | shadow |
 | Seeded-identifier scan | `internal/seeded_scan.py` | run in the P0 gate |
 | The console's eleven checks, decision labels, reasons, overview counts, maturity | `internal/checks.py` | - |
+| Console rows for the Checks and Personal data tables (real modes, rule versions, hits, masked examples) | `internal/console.py`, `Shield.check_rows` | - |
 | Tool permission and approval (I-7, I-8) | `internal/tool_rails.py` | enforced |
 | Personal data actions per identifier for prompts, answers and logs | `internal/pii_policy.py` | on |
 | Names, emails, addresses; Presidio for names with no cue | `internal/personal.py`, `internal/entities.py` | on |

@@ -1,4 +1,4 @@
-# 0026. Docling parser stack: licences, pinned weights, one importer
+# 0031. Docling parser stack: licences, pinned weights, one importer
 
 - Status: Proposed (counsel review pending for the three LGPL rows)
 - Date: 2026-12-22

@@ -1,6 +1,6 @@
 """Postgres adapter for `ChunkRepository`: atomic version publishing (ADR 0006 point 6).
 
-Also `HeldVersions` (ADR 0027): the same write as a draft, which retrieval never returns.
+Also `HeldVersions` (ADR 0032): the same write as a draft, which retrieval never returns.
 
 Runs as `utinix_worker`; RLS limits it to `app.org_id`, which it sets per transaction.
 

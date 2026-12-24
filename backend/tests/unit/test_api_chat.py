@@ -847,7 +847,9 @@ def test_general_prompt_answers_meta_and_general_questions_but_guards_utility_ru
     directly, while still never stating or inventing the utility's own rules or PII."""
     prompt = _GENERAL_PROMPT.lower()
     assert "what you can do" in prompt  # may describe itself
-    assert "example question" in prompt  # may offer example questions
+    # no example questions: it cannot see which documents this user may read (24 Dec, it
+    # offered an outage procedure no document has and safety SOPs the user cannot see)
+    assert "do not suggest example questions" in prompt
     assert "do not deflect" in prompt
     # the guardrail survives: no utility rules/figures/PII, invented or otherwise
     assert "never state" in prompt

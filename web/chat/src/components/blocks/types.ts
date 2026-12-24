@@ -42,6 +42,18 @@ export interface ChartBlockData {
   items?: ChartItem[];
   target?: number;
   targetLabel?: string;
+  /** Source line under the chart. */
+  note?: string;
+  ymin?: number;
+  ymax?: number;
+  /** Donut centre text. */
+  center?: string;
+  centerSub?: string;
+  /** Highlighted item/label index or name. */
+  hl?: number[] | string | number;
+  muted?: unknown[];
+  mutedLabel?: string;
+  label?: number[] | string;
 }
 
 export interface KpiItem { label: string; value: string; delta?: string; direction?: "up" | "down" }
@@ -63,7 +75,7 @@ export interface EmailBlockData { type: "email"; to: string; cc?: string; subjec
 export interface DiffBlockData { type: "diff"; before: string; after: string }
 export interface MathBlockData { type: "math"; latex: string; where?: string }
 export interface DetailsBlockData { type: "details"; summary: string; blocks: Block[] }
-export interface RunBlockData { type: "run"; script: string; lang: string; stdout?: string }
+export interface RunBlockData { type: "run"; script: string; lang: string; stdout?: string; summary?: string; took?: string }
 export interface NoticeBlockData { type: "notice"; kind: "guard" | "error" | "memory" | "notfound" | "info"; text: string }
 export interface PhotoBlockData { type: "photo"; url?: string; caption: string }
 export interface FlowNode { label: string; kind?: "decision" | "end" }

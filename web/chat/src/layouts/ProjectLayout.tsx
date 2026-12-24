@@ -7,6 +7,7 @@ import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 import { Icon } from "@iconify/react";
 import { paths } from "routes/paths";
+import { btnNeutralSx } from "components/sections/projects/refStyles";
 import AvatarBubble from "components/common/AvatarBubble";
 import { colorToFg, colorToTone } from "components/sections/projects/ProjectCard";
 import type { Project, UserRef } from "services/api/types";
@@ -68,12 +69,8 @@ const ProjectLayout = ({
   children,
 }: ProjectLayoutProps): JSX.Element => (
   <Box sx={{ px: { xs: 2.5, md: 5 }, py: { xs: 3, md: 4 }, maxWidth: 1280, mx: "auto", width: "100%" }}>
-    <Stack
-      direction={{ xs: "column", md: "row" }}
-      spacing={2}
-      sx={{ alignItems: { xs: "flex-start", md: "flex-start" }, justifyContent: "space-between", mb: 3 }}
-    >
-      <Stack direction="row" spacing={2} sx={{ alignItems: "flex-start", minWidth: 0 }}>
+    <Box sx={{ display: "flex", flexWrap: "wrap", gap: 2, alignItems: "flex-end", justifyContent: "space-between", mb: 3 }}>
+      <Stack direction="row" spacing={1.75} sx={{ alignItems: "flex-start", minWidth: 0 }}>
         <Box
           sx={{
             width: 52, height: 52, borderRadius: 3.5, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center",
@@ -84,11 +81,11 @@ const ProjectLayout = ({
           <Icon icon="material-symbols:folder-outline-rounded" width={26} />
         </Box>
         <Box sx={{ minWidth: 0 }}>
-          <Typography variant="h3" sx={{ fontSize: 30, fontWeight: 700, lineHeight: 1.2 }}>
+          <Typography variant="h1" sx={{ fontSize: 30, fontWeight: 700, lineHeight: 1.2 }}>
             {project?.name ?? "Project"}
           </Typography>
           {project?.desc !== undefined && (
-            <Typography sx={{ mt: 0.75, color: "text.secondary" }}>{project.desc}</Typography>
+            <Typography sx={{ mt: 0.75, color: "var(--color-text2)" }}>{project.desc}</Typography>
           )}
         </Box>
       </Stack>
@@ -98,18 +95,18 @@ const ProjectLayout = ({
           aria-label={project?.starred === true ? "Unstar project" : "Star project"}
           aria-pressed={project?.starred === true}
           onClick={onToggleStar}
-          sx={{ color: project?.starred === true ? "var(--color-warn-t)" : "var(--color-text2)" }}
+          sx={{ width: 34, height: 34, borderRadius: "8px", color: project?.starred === true ? "var(--color-primary)" : "var(--color-text2)" }}
         >
-          <Icon icon={project?.starred === true ? "material-symbols:star-rounded" : "material-symbols:star-outline-rounded"} width={22} />
+          <Icon icon="material-symbols:star-outline-rounded" width={18} />
         </IconButton>
-        <Button variant="outlined" onClick={onShare} startIcon={<Icon icon="material-symbols:ios-share-rounded" width={18} />}>
+        <Button variant="outlined" sx={btnNeutralSx} onClick={onShare} startIcon={<Icon icon="material-symbols:ios-share-rounded" width={18} />}>
           Share
         </Button>
         <Button variant="contained" onClick={onNewChat} startIcon={<Icon icon="material-symbols:add-rounded" width={18} />}>
           New chat
         </Button>
       </Stack>
-    </Stack>
+    </Box>
 
     <Stack
       component="nav"

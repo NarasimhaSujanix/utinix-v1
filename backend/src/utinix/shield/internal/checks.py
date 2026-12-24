@@ -156,19 +156,22 @@ def explain(record: DecisionRecord) -> str:
 
 @dataclass(frozen=True, slots=True)
 class DecisionSummary:
-    """Overview counts: enforced decisions by label, enforced hits per check, and shadow hits
-    (what a check in Monitor mode would have done)."""
+    """Overview counts: enforced decisions by label, enforced hits per check, shadow hits
+    (what a check in Monitor mode would have done) and distinct requests checked."""
 
     decisions: Mapping[str, int]
     hits: Mapping[CheckId, int]
     shadow_hits: Mapping[CheckId, int]
+    requests: int
 
 
 def summarise(records: Iterable[DecisionRecord]) -> DecisionSummary:
     decisions: Counter[str] = Counter()
     hits: Counter[CheckId] = Counter()
     shadow: Counter[CheckId] = Counter()
+    requests: set[str] = set()
     for r in records:
+        requests.add(r.request_id)
         check = check_of(r.rail)
         if r.mode is RailMode.ENFORCE:
             decisions[DECISION_LABEL[r.outcome]] += 1
@@ -180,6 +183,7 @@ def summarise(records: Iterable[DecisionRecord]) -> DecisionSummary:
         MappingProxyType(dict(decisions)),
         MappingProxyType(dict(hits)),
         MappingProxyType(dict(shadow)),
+        len(requests),
     )
 
 

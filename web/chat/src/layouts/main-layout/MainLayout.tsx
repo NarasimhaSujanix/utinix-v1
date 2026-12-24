@@ -9,6 +9,7 @@ import Topbar from "./Topbar";
 import CommandPalette from "./CommandPalette";
 import ShortcutsDialog from "./ShortcutsDialog";
 import AvatarMenu from "./AvatarMenu";
+import NoticeBanner from "./NoticeBanner";
 
 const MainLayout = (): JSX.Element => {
   const { settings, update } = useSettings();
@@ -96,6 +97,7 @@ const MainLayout = (): JSX.Element => {
           }}
           onOpenAccount={setAccountAnchor}
         />
+        {!pathname.startsWith("/chat/") && <NoticeBanner />}
         <Box id="content" tabIndex={-1} sx={{ flex: 1, minHeight: 0, outline: "none" }}>
           <Outlet />
         </Box>

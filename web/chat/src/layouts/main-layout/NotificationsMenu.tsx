@@ -47,7 +47,7 @@ const NotificationsMenu = (): JSX.Element => {
         }}
         sx={{ width: 40, height: 40, bgcolor: "var(--color-bg3)", color: "var(--color-text2)", "&:hover": { color: "var(--color-text)", bgcolor: "var(--color-bg3)" } }}
       >
-        <Badge color="primary" badgeContent={unread} max={9} invisible={unread === 0}>
+        <Badge color="primary" variant="dot" invisible={unread === 0}>
           <Icon icon="material-symbols:notifications-outline-rounded" width={20} />
         </Badge>
       </IconButton>

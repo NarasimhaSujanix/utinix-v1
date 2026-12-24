@@ -7,13 +7,13 @@ sufficiency checks, typed refusals, and the top-level
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING, Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 if TYPE_CHECKING:
     from utinix.weave.internal.events import WeaveEvent
@@ -123,20 +123,122 @@ class Quote(BaseModel):
     char_offset: int | None = Field(default=None, ge=0)
 
 
+_BlockText = Annotated[str, StringConstraints(min_length=1, max_length=1200)]
+_CellText = Annotated[str, StringConstraints(max_length=300)]
+
+
+class ParagraphBlock(BaseModel):
+    """contracts/blocks/paragraph.schema.json: prose; may carry ``**bold**`` and ``[n]``."""
+
+    model_config = _StrictModel
+
+    type: Literal["paragraph"]
+    text: _BlockText
+
+
+class HeadingBlock(BaseModel):
+    """contracts/blocks/heading.schema.json: a section marker inside one answer."""
+
+    model_config = _StrictModel
+
+    type: Literal["heading"]
+    text: Annotated[str, StringConstraints(min_length=1, max_length=200)]
+    level: Literal[2, 3]
+
+
+class ListBlock(BaseModel):
+    """contracts/blocks/list.schema.json: bullets, or numbered steps when ``ordered``."""
+
+    model_config = _StrictModel
+
+    type: Literal["list"]
+    ordered: bool = False
+    items: Annotated[list[_BlockText], Field(min_length=1, max_length=20)]
+
+
+class TableBlock(BaseModel):
+    """contracts/blocks/table.schema.json: ``head`` and ``rows`` of short cells."""
+
+    model_config = _StrictModel
+
+    type: Literal["table"]
+    head: Annotated[list[_CellText], Field(min_length=1, max_length=8)]
+    rows: Annotated[
+        list[Annotated[list[_CellText], Field(min_length=1, max_length=8)]],
+        Field(min_length=1, max_length=30),
+    ]
+
+
+class CalloutBlock(BaseModel):
+    """contracts/blocks/callout.schema.json: one boxed fact or exception."""
+
+    model_config = _StrictModel
+
+    type: Literal["callout"]
+    tone: Literal["info", "warn", "success"]
+    text: _BlockText
+
+
+AnswerBlock = Annotated[
+    ParagraphBlock | HeadingBlock | ListBlock | TableBlock | CalloutBlock,
+    Field(discriminator="type"),
+]
+
+
+def blocks_text(blocks: Sequence[AnswerBlock]) -> str:
+    """The blocks as one plain body, in reading order (ADR 0026 section 4).
+
+    The FSM verifies citations, checks the language and runs Shield's output rails on this
+    text, so every ``[n]`` in any block is held to I-4 exactly as a string answer is. It is
+    also the ``text.delta`` fallback that the chat store keeps.
+    """
+    parts: list[str] = []
+    for block in blocks:
+        if isinstance(block, ListBlock):
+            parts.append(
+                "\n".join(
+                    f"{i}. {item}" if block.ordered else f"- {item}"
+                    for i, item in enumerate(block.items, start=1)
+                )
+            )
+        elif isinstance(block, TableBlock):
+            parts.append("\n".join(" | ".join(row) for row in [block.head, *block.rows]))
+        else:
+            parts.append(block.text)
+    return "\n\n".join(parts)
+
+
 class Answered(BaseModel):
-    """Positive verdict from the generator: answer + supporting quotes."""
+    """Positive verdict from the generator: answer + supporting quotes.
+
+    ``answer`` is the plain body. With ``blocks`` (ADR 0026, the ``blocks`` answer schema) the
+    model writes blocks instead, and ``answer`` is left empty for the FSM to fill with
+    ``blocks_text``; one of the two is always present.
+    """
 
     model_config = _StrictModel
 
     kind: Literal["answered"]
     quotes: Annotated[list[Quote], Field(min_length=1, max_length=8)]
-    answer: Annotated[str, StringConstraints(min_length=1, max_length=4000)]
+    answer: Annotated[str, StringConstraints(max_length=4000)] = ""
     refs: Annotated[list[int], Field(min_length=1)]
+    blocks: Annotated[list[AnswerBlock], Field(min_length=1, max_length=12)] | None = None
+    # Chips the user may click to ask next: prompts only, never verified facts (ADR 0026 s2).
+    followups: Annotated[
+        list[Annotated[str, StringConstraints(min_length=1, max_length=120)]],
+        Field(max_length=3),
+    ] = Field(default_factory=list)
     # The language the model declares the answer is in (#76). The adapter pins this to the
     # question's language via a JSON-schema ``const``, so a mismatching value is a parse
     # fail that the FSM regenerates. ``"en"`` is the default for the few existing fakes
     # that build an ``Answered`` directly in tests.
     language: Literal["hi", "ta", "te", "kn", "ml", "bn", "gu", "or", "pa", "en"] = "en"
+
+    @model_validator(mode="after")
+    def _has_a_body(self) -> Answered:
+        if not self.answer and not self.blocks:
+            raise ValueError("an answered verdict needs an answer or blocks")
+        return self
 
 
 class Refused(BaseModel):
@@ -168,20 +270,27 @@ class GateVerdict:
     """What a ``SafetyGate`` returns to the FSM.
 
     ``outcome`` is the effective verdict after the gate has consulted its rails and their
-    policy modes: ``block`` means the FSM must refuse (``not_permitted``); ``allow`` means
-    proceed. The gate itself resolves SHADOW vs ENFORCE from Shield policy, so the FSM sees
-    only the effective decision — a shadow BLOCK is recorded in the decision log by the gate
-    and returned here as ``allow`` (I-1: the gate never passes user text back to the FSM).
+    policy modes: ``block`` means the FSM must refuse (``not_permitted``); ``handover`` means
+    the FSM must stop and send Shield's ``refusal`` message instead of an answer (self-harm:
+    the Tele-MANAS helpline, ADR 0020; #419); ``allow`` means proceed. The gate itself
+    resolves SHADOW vs ENFORCE from Shield policy, so the FSM sees only the effective
+    decision — a shadow BLOCK is recorded in the decision log by the gate and returned here
+    as ``allow`` (I-1: the gate never passes user text back to the FSM).
 
     ``refusal`` is a short localized message the gate may hand back for the SSE ``error`` or
     the completed event's ``refusal_type`` — the FSM uses it only when ``outcome`` is
-    ``block``. ``reason`` is a stable rail-level code (``harm``, ``hidden_text``, ``abuse``),
-    never user text, suitable for logs and telemetry.
+    ``block`` or ``handover``. ``reason`` is a stable rail-level code (``harm``,
+    ``hidden_text``, ``abuse``), never user text, suitable for logs and telemetry.
+
+    ``text`` is set by ``check_response`` on ``allow``: the answer as Shield says to show it
+    (personal numbers masked, a required notice appended). The FSM sends it instead of the
+    model's text; ``None`` means show the answer as given.
     """
 
-    outcome: Literal["allow", "block"]
+    outcome: Literal["allow", "block", "handover"]
     reason: str = ""
     refusal: str | None = None
+    text: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -339,6 +448,8 @@ class WeavePorts:
     safety: SafetyGate | None = None
     # What the models consumed for this request (#80); the adapters share the one tracker.
     usage: UsageTracker = field(default_factory=UsageTracker)
+    # ADR 0026's server switch: free-text replies (general chat) go out as blocks too.
+    rich_answers: bool = False
 
 
 def verify_citations(

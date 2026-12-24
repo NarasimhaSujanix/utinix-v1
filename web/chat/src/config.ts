@@ -54,6 +54,12 @@ export const brand = {
 
 export const apiBase: string = (import.meta.env.VITE_API_URL as string | undefined) ?? "/api/v1";
 export const mockEnabled = import.meta.env.VITE_FEATURE_MOCK === "1";
+// A mock build starts MSW only on localhost unless it also opts in to a public demo (the Amplify
+// preview) with VITE_FEATURE_MOCK_PUBLIC=1 (issue #156, #54). See mocks/host.ts.
+export const mockPublic = import.meta.env.VITE_FEATURE_MOCK_PUBLIC === "1";
 // With VITE_REAL_CHAT=1 the mock API still answers everything except sending a message, which goes
 // through the dev proxy to a running Weave server (POST /api/v1/chats/{id}/messages).
 export const realChat = import.meta.env.VITE_REAL_CHAT === "1";
+// ADR 0026's client-side mirror: VITE_RICH_ANSWERS=0 renders Weave's plain text and ignores its
+// answer blocks (notice blocks still show). Weave's UTINIX_WEAVE_ANSWER_SCHEMA decides what is sent.
+export const richAnswers = import.meta.env.VITE_RICH_ANSWERS !== "0";

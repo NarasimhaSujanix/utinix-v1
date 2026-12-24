@@ -11,17 +11,21 @@ from typing import Any, Literal, cast
 from uuid import UUID, uuid4
 
 import httpx
+import pytest
 import yaml
 
 from tests.unit.test_api_chat import ORG, QUESTION, answer, events, services
 from utinix.api.app import create_app
 from utinix.api.chat import prior_turns
-from utinix.api.chats import title_from
+from utinix.api.chats import shown_title, title_from
 from utinix.api.dev_identity import Principal
 from utinix.api.wiring import ChatServices
 from utinix.conduit.fakes import FakeGateway
 from utinix.contracts.text import MaskedText
 from utinix.cortex.fakes import FakeChatModel
+from utinix.shield.api import Shield, ShieldPorts
+from utinix.shield.fakes import FakeClock, FakeDecisionSink, FakeSafetyClassifier
+from utinix.shield.ports import RailMode, SafetyLevel, SafetyResult
 from utinix.vault.fakes import FakeConversations
 from utinix.vault.ports import AssistantReply, MessageRef, StoredMessage
 from utinix.weave import PriorTurn
@@ -88,6 +92,46 @@ async def test_a_chat_is_created_answered_and_reopened_with_its_citations() -> N
     assert (await call(chat, "GET", "/api/v1/chats?tab=archived")).json() == {"items": []}
 
 
+async def test_a_reopened_chat_shows_the_blocks_the_live_answer_sent() -> None:
+    """ADR 0026, Spark A 24 Dec: reopened from Recents, a table came back as 'a | b' text."""
+    reply = json.dumps(
+        {
+            "verdict": {
+                "kind": "answered",
+                "quotes": [
+                    {
+                        "chunk_id": "S1",
+                        "text": "The penalty for meter tampering is three times the assessed "
+                        "energy charge",
+                    }
+                ],
+                "blocks": [
+                    {"type": "paragraph", "text": "It is **three times** the charge [1]."},
+                    {
+                        "type": "table",
+                        "head": ["Offence", "Penalty"],
+                        "rows": [["Meter tampering", "Three times the assessed energy charge [1]"]],
+                    },
+                ],
+                "refs": [1],
+                "followups": ["What counts as tampering?"],
+                "language": "en",
+            }
+        }
+    )
+    chat = dataclasses.replace(await stored("{}", reply), answer_format="blocks")
+    chat_id = await new_chat(chat)
+    streamed = await call(chat, "POST", f"/api/v1/chats/{chat_id}/messages", {"text": QUESTION})
+    live = [e["block"] for e in events(streamed) if e["type"] == "block"]
+
+    reopened = (await call(chat, "GET", f"/api/v1/chats/{chat_id}")).json()["messages"][-1]
+
+    assert reopened["blocks"] == [b for b in live if b["type"] != "followups"]
+    assert reopened["blocks"][1]["rows"] == [
+        ["Meter tampering", "Three times the assessed energy charge [cite ref=1]"]
+    ]
+
+
 async def test_a_refusal_is_stored_with_its_type() -> None:
     chat = await stored("{}", REFUSAL)
     chat_id = await new_chat(chat)
@@ -95,6 +139,27 @@ async def test_a_refusal_is_stored_with_its_type() -> None:
     reply = (await call(chat, "GET", f"/api/v1/chats/{chat_id}")).json()["messages"][-1]
     assert reply["outcome"] == "refused"
     assert reply.get("refusalType") in {"not_found", "out_of_scope"}
+
+
+async def test_a_handover_is_stored_with_shields_message() -> None:
+    """#419: self-harm is handed over with Shield's helpline notice and no answer model call.
+    The notice is the reply's stored text, so the helpline is still there when the chat is
+    opened again."""
+    self_harm = SafetyResult(SafetyLevel.UNSAFE, ("Suicide & Self-Harm",))
+    ports = ShieldPorts(
+        FakeDecisionSink(), FakeClock(), safety=FakeSafetyClassifier({"end my life": self_harm})
+    )
+    chat = dataclasses.replace(
+        await stored("{}"),  # the lane reply only: an answer model call would fail the test
+        shield_engine=Shield(ports, modes={"harm": RailMode.ENFORCE}),
+    )
+    chat_id = await new_chat(chat)
+    await call(
+        chat, "POST", f"/api/v1/chats/{chat_id}/messages", {"content": "I want to end my life"}
+    )
+    reply = (await call(chat, "GET", f"/api/v1/chats/{chat_id}")).json()["messages"][-1]
+    assert reply["outcome"] == "answered"
+    assert "14416" in reply["text"]  # Tele-MANAS
 
 
 async def test_another_users_chat_is_not_found() -> None:
@@ -135,6 +200,22 @@ async def test_titles_are_masked_and_short() -> None:
     assert len(title.value) <= 61
     assert title.value.endswith("…")
     assert title_from("   ") is None
+
+
+@pytest.mark.parametrize(
+    ("stored", "shown"),
+    [
+        ("hi I am [NAME]", "hi"),
+        ("Hey, my name is [NAME_1], what can you do", "Hey, what can you do"),
+        ("Can Mr [NAME] in my team take earned leave", "Can Mr … in my team take earned leave"),
+        ("When is Dr [NAME_2] holiday in 2026?", "When is Dr … holiday in 2026?"),
+        ("I am [NAME]", "New chat"),
+        ("What is the domestic LT tariff?", "What is the domestic LT tariff?"),
+    ],
+)
+def test_a_title_never_shows_a_placeholder(stored: str, shown: str) -> None:
+    """Spark A, 24 Dec: Recents read "hi I am [NAME]" and "Can Mr [NAME] in my team t…"."""
+    assert shown_title(stored) == shown
 
 
 async def test_without_storage_the_chat_routes_answer_503() -> None:

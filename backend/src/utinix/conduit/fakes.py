@@ -176,3 +176,8 @@ class FakeGateway:
         if finished is None:
             raise RuntimeError("fake stream ended without Finished")
         return ChatResult("".join(parts), finished.finish_reason, finished.usage, finished.model)
+
+
+# The tool-call gate's `ToolPolicyLookup` is a read slice of Vault's `ToolPolicyStore`; its fake
+# is `utinix.vault.fakes.FakeToolPolicyStore` (migration 0018 semantics). Conduit keeps none of
+# its own, so the gate is tested against the same effective-policy rules production uses.

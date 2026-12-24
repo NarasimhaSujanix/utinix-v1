@@ -13,9 +13,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import re
 import time
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Generator, Mapping, Sequence
 from typing import Any, Literal, cast
 
 import httpx
@@ -89,6 +90,34 @@ def _raise_for_status(response: httpx.Response, server: str) -> None:
     raise CortexError(f"{server} answered HTTP {response.status_code}")
 
 
+def _lost_upstream(error: object) -> bool:
+    """An in-band error from the LiteLLM proxy saying its connection to vLLM failed.
+
+    Measured on Spark A (LiteLLM 1.112.1): when vLLM drops mid-answer, the proxy sends
+    ``{"error": {"message": "litellm.APIConnectionError: ...", "code": "500"}}`` and then
+    ``[DONE]``, rather than breaking the connection the way vLLM does. Only the prefix is read.
+    """
+    message = cast(dict[str, object], error).get("message") if isinstance(error, dict) else None
+    return isinstance(message, str) and message.startswith("litellm.APIConnectionError")
+
+
+class _ProxyBearer(httpx.Auth):
+    """``Authorization: Bearer <key>`` on requests to one origin (scheme, host, port) only."""
+
+    def __init__(self, url: str, key: str) -> None:
+        self._origin = _origin(httpx.URL(url))
+        self._header = f"Bearer {key}"
+
+    def auth_flow(self, request: httpx.Request) -> Generator[httpx.Request, httpx.Response]:
+        if _origin(request.url) == self._origin:
+            request.headers["Authorization"] = self._header
+        yield request
+
+
+def _origin(url: httpx.URL) -> tuple[str, str, int | None]:
+    return (url.scheme, url.host, url.port or {"http": 80, "https": 443}.get(url.scheme))
+
+
 class VLLMCortex:
     """Implements ``ChatModelPort``, ``EmbedderPort`` and ``RerankerPort`` against Forge."""
 
@@ -98,12 +127,25 @@ class VLLMCortex:
         *,
         http: httpx.AsyncClient | None = None,
         observer: CallObserver | None = None,
+        proxy_auth: tuple[str, str] | None = None,
     ) -> None:
+        """``proxy_auth`` is ``(base URL, key)`` of the LiteLLM proxy (ADR 0027).
+
+        Requests to that origin carry ``Authorization: Bearer <key>``; no other server sees it.
+        """
         self._cat = catalogue
+        auth: httpx.Auth | None = None
+        if proxy_auth is not None:
+            url, key = proxy_auth
+            if not key:
+                raise ValueError("proxy_auth needs a non-empty key")
+            auth = _ProxyBearer(url, key)
         self._http = http or httpx.AsyncClient(
             timeout=_connect_timeout(),
             limits=httpx.Limits(max_connections=128, max_keepalive_connections=32),
         )
+        if auth is not None:
+            self._http.auth = auth
         self._owns_http = http is None
         self._observer = observer or PulseObserver()
 
@@ -273,14 +315,7 @@ class VLLMCortex:
                     {"model": name, "input": batch, "encoding_format": "float"},
                     cfg.total_timeout_s,
                 )
-                rows = sorted(
-                    cast(list[_Json], payload.get("data") or []), key=lambda r: int(r["index"])
-                )
-                if len(rows) != len(batch):
-                    raise InvalidModelOutput(f"{name}: {len(rows)} vectors for {len(batch)} texts")
-                vectors.extend(
-                    tuple(float(x) for x in cast(list[float], r["embedding"])) for r in rows
-                )
+                vectors.extend(_unit_vectors(name, payload.get("data"), len(batch), cfg.dimensions))
             outcome = "ok"
             return vectors
         except CortexError as exc:
@@ -417,6 +452,10 @@ class _StreamState:
             chunk = _parse_chunk(data, self.server)
             if "error" in chunk:
                 # vLLM reports mid-stream failures in-band; the detail may echo input, so drop it.
+                if _lost_upstream(chunk["error"]):
+                    # The LiteLLM proxy (ADR 0027) reports a lost vLLM connection in-band. On the
+                    # direct path the same cut is a transport error, so surface it the same way.
+                    raise ModelUnavailable(f"{self.server}: upstream lost mid-stream")
                 raise CortexError(f"{self.server}: generation failed mid-stream")
             yield chunk
 
@@ -440,6 +479,50 @@ class _StreamState:
             if choice.get("finish_reason"):
                 self.finish_reason = str(choice["finish_reason"])
         return texts
+
+
+def _unit_vectors(name: str, data: object, expected: int, dimensions: int | None) -> list[Vector]:
+    """The reply's vectors in input order, L2-normalised, or ``InvalidModelOutput``.
+
+    A broken vector must never reach the index, where it would mis-rank every later search.
+    ``bool`` is an ``int`` subclass, so ``index: true`` or a vector of booleans is refused by
+    exact type. Messages carry counts only, never input text (I-1).
+    """
+    if not isinstance(data, list):
+        raise InvalidModelOutput(f"{name}: embeddings reply has no data list")
+    rows = cast(list[object], data)
+    if len(rows) != expected:
+        raise InvalidModelOutput(f"{name}: {len(rows)} vectors for {expected} texts")
+    by_index: dict[int, Vector] = {}
+    for position, row in enumerate(rows):
+        item = cast(_Json, row) if isinstance(row, dict) else {}
+        index = item.get("index", position)
+        if type(index) is not int or not 0 <= index < expected or index in by_index:
+            raise InvalidModelOutput(f"{name}: embedding index missing, repeated or out of range")
+        values = item.get("embedding")
+        if not isinstance(values, list):
+            raise InvalidModelOutput(f"{name}: embedding has no dimensions list")
+        vector = cast(list[object], values)
+        if dimensions is not None and len(vector) != dimensions:
+            raise InvalidModelOutput(
+                f"{name}: embedding has {len(vector)} dimensions, expected {dimensions}"
+            )
+        by_index[index] = _unit(name, vector)
+    return [by_index[i] for i in range(expected)]
+
+
+def _unit(name: str, vector: list[object]) -> Vector:
+    numbers: list[float] = []
+    for value in vector:
+        if type(value) not in (int, float) or not math.isfinite(cast(float, value)):
+            raise InvalidModelOutput(f"{name}: embedding value is not a finite number")
+        numbers.append(float(cast(float, value)))
+    # hypot scales internally: huge finite values (1e200) cannot overflow the sum of squares to
+    # inf and collapse the vector to zeros; a norm past the float range is refused instead.
+    norm = math.hypot(*numbers)
+    if norm == 0 or not math.isfinite(norm):
+        raise InvalidModelOutput(f"{name}: embedding value is zero or too large to normalise")
+    return tuple(v / norm for v in numbers)
 
 
 def _parse_chunk(data: str, server: str) -> _Json:

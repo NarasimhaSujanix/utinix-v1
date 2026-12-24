@@ -1,7 +1,8 @@
 import { Box, Typography } from "@mui/material";
-import type { KvBlockData } from "./types";
+import Inline from "./Inline";
+import type { BlockCtx, KvBlockData } from "./types";
 
-const KvBlock = ({ block }: { block: KvBlockData }): JSX.Element => (
+const KvBlock = ({ block, ctx }: { block: KvBlockData; ctx?: BlockCtx }): JSX.Element => (
   <Box
     sx={{
       display: "grid",
@@ -15,7 +16,7 @@ const KvBlock = ({ block }: { block: KvBlockData }): JSX.Element => (
         {k}
       </Typography>,
       <Typography key={`v-${String(i)}`} variant="body2">
-        {v}
+        <Inline text={v} ctx={ctx} />
       </Typography>,
     ])}
   </Box>

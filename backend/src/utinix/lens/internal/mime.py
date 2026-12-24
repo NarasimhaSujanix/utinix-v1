@@ -12,6 +12,7 @@ reach an extractor via a plausible extension.
 
 from __future__ import annotations
 
+import codecs
 import json
 import zipfile
 from io import BytesIO
@@ -48,21 +49,28 @@ def _looks_like_docx(payload: bytes) -> bool:
     return "word/document.xml" in names and "[Content_Types].xml" in names
 
 
-def _try_decode_utf8(payload: bytes) -> str | None:
-    """UTF-8 strictly, honouring a BOM. Returns ``None`` on any decode error."""
+def _try_decode_utf8(payload: bytes, *, truncated: bool = False) -> str | None:
+    """UTF-8 strictly, honouring a BOM. Returns ``None`` on any decode error.
+
+    ``truncated``: ``payload`` is a prefix cut at an arbitrary byte, so an incomplete
+    multi-byte sequence at its very end is the cut, not an error (#458: Odia and Devanagari
+    characters are 3 bytes, so a 1 MiB cut lands inside one two times in three). Invalid bytes
+    anywhere else still fail.
+    """
     body = payload.removeprefix(b"\xef\xbb\xbf")
     try:
+        if truncated:
+            return codecs.getincrementaldecoder("utf-8")().decode(body, final=False)
         return body.decode("utf-8")
     except UnicodeDecodeError:
         return None
 
 
 def _is_text_safe(text: str) -> bool:
-    """Reject stray C0/C1 controls (NUL, bell, etc.); allow TAB/LF/CR."""
-    return all(
-        ord(ch) in _TEXT_CONTROL_WHITELIST or ord(ch) >= 0x20
-        for ch in text
-        if ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F  # C0 and C1 ranges
+    """Reject stray C0 controls (NUL, bell, etc.), DEL and C1 controls; allow TAB/LF/CR."""
+    return not any(
+        (code < 0x20 and code not in _TEXT_CONTROL_WHITELIST) or 0x7F <= code <= 0x9F
+        for code in map(ord, text)
     )
 
 
@@ -92,7 +100,7 @@ def _looks_like_text(payload: bytes) -> bool:
     if not payload:
         return False
     head = payload[:_TEXT_PEEK_BYTES]
-    text = _try_decode_utf8(head)
+    text = _try_decode_utf8(head, truncated=len(payload) > _TEXT_PEEK_BYTES)
     return text is not None and _is_text_safe(text)
 
 

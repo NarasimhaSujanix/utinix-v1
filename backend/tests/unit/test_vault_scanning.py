@@ -33,3 +33,12 @@ async def test_a_scanner_outage_judges_nothing() -> None:
     with pytest.raises(ScannerUnavailableError):
         await vault.scan_uploads(store, FakeVirusScanner(up=False))
     assert store.status[waiting] == "pending"
+
+
+async def test_a_personal_upload_with_no_owner_yet_is_a_users_file() -> None:
+    store = FakeObjectStore()
+    upload = await store.put(b"my notes", mime="text/plain", privacy_class="PER")
+    knowledge = await store.put(b"policy", mime="text/plain", privacy_class="ORG")
+    assert await vault.scan_uploads(store, FakeVirusScanner()) == (2, 0)
+    assert store.buckets[upload] == "ut-user-files"
+    assert store.buckets[knowledge] == "ut-documents"

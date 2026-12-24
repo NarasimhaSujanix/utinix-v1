@@ -78,7 +78,7 @@ paths:
       responses:
         "302": { description: To the identity provider; sets the short-lived login-state cookie }
         "400": { description: "Unknown app or level (code sign_in_option_unknown)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
-        "503": { description: Sign-in is not configured, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "503": { description: "Sign-in is not configured, or the identity provider cannot be reached (code sign_in_unavailable)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /auth/callback:
     get:
       tags: [auth]
@@ -103,7 +103,13 @@ paths:
       tags: [auth]
       operationId: signOut
       summary: End the session
-      security: [{ session: [], csrf: [] }]
+      description: |
+        Always clears the session and CSRF cookies. A live session must send X-CSRF-Token, so
+        another site cannot sign the user out; an expired or unknown session needs nothing.
+        logout_url, when present, is the identity provider's sign-out page with client_id and
+        post_logout_redirect_uri (the root of this origin); follow it to end the provider's
+        session too. It is absent when the provider cannot be reached.
+      security: [{ session: [], csrf: [] }, {}]
       responses:
         "200":
           description: Signed out; the cookies are cleared
@@ -113,8 +119,7 @@ paths:
                 type: object
                 properties:
                   logout_url: { type: string, description: The identity provider's sign-out page, if any }
-        "401": { description: No valid session, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
-        "403": { description: Missing or wrong X-CSRF-Token, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "403": { description: Missing or wrong X-CSRF-Token on a live session, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
 
   # ----- me --------------------------------------------------------------
   /api/v1/me:
@@ -353,6 +358,37 @@ paths:
       operationId: shareChat
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ShareRequest' } } } }
       responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/ShareResult' } } } } }
+    # P0 revoke: owner clears every live share-link for the chat (I-10, ADR 0025).
+    # Idempotent: a chat with no live shares answers 204 too.
+    delete:
+      tags: [chats]
+      operationId: revokeChatShares
+      responses:
+        "204": { description: every live share-link for this chat has been revoked }
+  # Public redemption endpoint for an I-10 share link (ADR 0025). Unauthenticated: the
+  # token *is* the authority. The caller sees the chat's masked messages and verified
+  # citation quotes; owner identity, other chats, and admin-only fields are never served.
+  # Unknown, revoked, and expired tokens all answer 404 so a scanner cannot distinguish
+  # a live chat id from a dead one.
+  /api/v1/s/{token}:
+    parameters:
+      - name: token
+        in: path
+        required: true
+        description: URL-safe base64 token returned by shareChat. Carries ≥128 bits of entropy (I-10).
+        schema: { type: string, minLength: 22, maxLength: 86, pattern: '^[A-Za-z0-9_-]+$' }
+    get:
+      tags: [chats]
+      operationId: redeemSharedChat
+      security: []  # unauthenticated; the token is the authority
+      responses:
+        "200":
+          description: masked chat view
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SharedChatView' }
+        "404": { description: "unknown, revoked or expired token" }
+        "429": { description: "too many redeems; rate-limited by token hash and source IP" }
   /api/v1/chats/{id}:export:
     parameters: [{ $ref: '#/components/parameters/IdPath' }]
     get:
@@ -1103,7 +1139,9 @@ components:
       name: X-CSRF-Token
       description: |
         Required on every POST, PUT, PATCH and DELETE made with a session: the value of the
-        __Host-utinix_csrf cookie. A mismatch is 403 with code csrf_failed.
+        __Host-utinix_csrf cookie. A mismatch is 403 with code csrf_failed. A browser Origin that
+        is not one of this API's own origins (the configured callbacks) is 403 with code
+        origin_not_allowed, whatever the token.
   parameters:
     IdPath:
       name: id
@@ -1205,21 +1243,62 @@ components:
         usage: { $ref: '#/components/schemas/Usage' }
         flags:
           type: object
-          additionalProperties: true
+          required: [groups, roles, app, level, permissions, withheld_roles]
+          additionalProperties: false
           description: |
-            From the session: groups and roles; app (workspace or console) and level (pwd, mfa
-            or phr), what the sign-in proved; permissions, what the roles allow (AD-US-17); and
-            withheld_roles, roles held but not in force until a stronger sign-in (admins need
-            level phr). Admin routes answer 403 console_sign_in_required to a workspace session.
+            From the session (I-2). All six fields are always present: a flag the backend
+            cannot answer for is an empty array, not a missing key. Admin routes answer
+            403 `console_sign_in_required` to a workspace session; closes #127 and #155.
+          properties:
+            groups:
+              type: array
+              items: { type: string }
+              description: Access groups this person's session asserts.
+            roles:
+              type: array
+              items: { type: string }
+              description: Roles in force for this session (withheld ones are not here).
+            app:
+              type: string
+              enum: [workspace, console]
+              description: |
+                Which app this session signed in to (ADR 0011). A workspace session cannot
+                reach the admin console; see `withheld_roles` for roles that need a stronger
+                sign-in to come into force.
+            level:
+              type: string
+              enum: [pwd, mfa, phr]
+              description: |
+                What the sign-in proved (AD-SH-01): pwd (password only), mfa (a second
+                factor), phr (phishing-resistant: passkey or security key).
+            permissions:
+              type: array
+              items: { type: string }
+              description: Permissions the roles above allow (AD-US-17).
+            withheld_roles:
+              type: array
+              items: { type: string }
+              description: |
+                Roles held but not in force until a stronger sign-in — admin roles need
+                `level: phr`. Empty for most people.
     Profile:
       type: object
       properties:
         nickname: { type: string }
-        dept: { type: string }
+        dept:
+          type: string
+          readOnly: true
+          description: From the organisation's directory through the session (I-2); never set by the user.
         lang: { type: string }
         context: { type: string }
     ProfilePatch:
-      $ref: '#/components/schemas/Profile'
+      type: object
+      additionalProperties: false
+      description: What the user may change. Department is identity and is not here (I-2).
+      properties:
+        nickname: { type: string }
+        lang: { type: string }
+        context: { type: string }
     Appearance:
       type: object
       properties:
@@ -1325,6 +1404,10 @@ components:
         updatedAt: { type: string, format: date-time }
         idleDays: { type: integer }
         assistantId: { type: string }
+        messageCount:
+          type: integer
+          minimum: 0
+          description: Number of turns in the chat; the list screens use it for the "N messages" badge (#240 chat-group parity).
         archived:
           type: object
           properties:
@@ -1371,6 +1454,23 @@ components:
         assistantId: { type: string }
         modelId: { type: string }
         styleId: { type: string }
+        styleName:
+          type: string
+          description: Human-readable name for `styleId`, so the SPA can render the style chip without a second lookup (#240 chat-group parity).
+        thinkingSecs:
+          type: integer
+          minimum: 0
+          description: |
+            Wall-clock seconds the model spent in thinking before the first text delta. Used by
+            the SPA to render the "thought for N seconds" affordance under the assistant reply.
+            Absent when the model does not emit thinking (`showThinking: false`, #240).
+        citations:
+          type: object
+          additionalProperties: { type: string }
+          description: |
+            Per-message citation map: inline `[N]` reference number to source id. Mirrors the
+            chat-level `Chat.citations` but scoped to this one reply, so a reopened chat can
+            renumber refs per-answer (fix #369 landed the server-side renumbering, #240).
         blocks: { type: array, items: { $ref: '#/components/schemas/Block' } }
         followups: { type: array, items: { type: string } }
         feedback: { type: string, enum: [up, down] }
@@ -1425,15 +1525,66 @@ components:
         submittedAt: { type: string, format: date-time }
     ShareRequest:
       type: object
+      description: |
+        P0 reality (I-10, ADR 0025): a share mints one hashed-token link for the chat;
+        `expiresAt` is the only field the backend consumes. The scaffold fields `scope`,
+        `invitees` and `permission` describe a later invited-share mode and are accepted
+        but ignored in P0; see #155 for the scaffold-marking plan.
       properties:
-        scope: { type: string, enum: [invited, workspace, org] }
-        invitees: { type: array, items: { $ref: '#/components/schemas/UserRef' } }
-        permission: { type: string, enum: [view, comment, edit] }
+        expiresAt:
+          type: string
+          format: date-time
+          description: optional ISO-8601 instant; after this, the link resolves as revoked.
+        scope: { type: string, enum: [invited, workspace, org], description: 'scaffold; ignored in P0' }
+        invitees: { type: array, items: { $ref: '#/components/schemas/UserRef' }, description: 'scaffold; ignored in P0' }
+        permission: { type: string, enum: [view, comment, edit], description: 'scaffold; ignored in P0' }
     ShareResult:
       type: object
+      required: [url]
+      description: |
+        The hashed-token URL (I-10, ADR 0025). Returned exactly once per create: the
+        server stores only `sha256(token)` and cannot regenerate it. `shareId` is a
+        scaffold field (the row's server-side key) and is omitted in P0.
       properties:
-        url: { type: string }
-        shareId: { type: string }
+        url: { type: string, format: uri, description: 'full share URL, token baked in' }
+        shareId: { type: string, description: 'scaffold; omitted in P0' }
+    SharedChatView:
+      type: object
+      description: |
+        Masked, read-only view of a chat served to the holder of a share token (I-10).
+        Owner identity, other chats, and admin-only fields are never served: `createdAt`
+        shows when the chat was shared, not who shared it. Messages carry only the
+        masked text and the verified citation quotes.
+      required: [createdAt, messages]
+      properties:
+        createdAt:
+          type: string
+          format: date-time
+          description: when the share link was minted (not when the chat was created).
+        expiresAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: when this link stops resolving; null for no expiry.
+        messages:
+          type: array
+          items: { $ref: '#/components/schemas/SharedMessage' }
+    SharedMessage:
+      type: object
+      required: [id, role, text]
+      properties:
+        id: { type: string }
+        role: { type: string, enum: [user, assistant] }
+        text: { type: string, description: 'masked at ingress (I-6); no unmask path exists' }
+        citations:
+          type: array
+          items: { $ref: '#/components/schemas/CitationQuote' }
+    CitationQuote:
+      type: object
+      required: [quote]
+      description: 'A verified document quote (I-4). The document itself is not linked here: the reader has no permission scope.'
+      properties:
+        quote: { type: string, description: 'document text, not user text' }
     ProjectSummary:
       type: object
       required: [id, name, color]
@@ -1865,6 +2016,12 @@ components:
         id: { type: string }
         title: { type: string }
         kind: { type: string, enum: [db-table, pdf-project, pdf-attached, sharepoint-doc, knowledge-article] }
+        kindLabel:
+          type: string
+          description: |
+            Human-readable label for `kind`: "Database table", "Project PDF", "Attached PDF",
+            "SharePoint document", "Knowledge article". The SPA uses it for the source
+            chip without mapping the enum itself (#240 chat-group parity).
         via: { type: string }
         excerpt: { type: string }
         accessOk: { type: boolean }

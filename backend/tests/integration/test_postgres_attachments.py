@@ -8,7 +8,7 @@
 
 from __future__ import annotations
 
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import Engine, text
@@ -48,11 +48,13 @@ def _seed_object(engine: Engine, org: UUID, sha: str) -> UUID:
             text(
                 "INSERT INTO storage.stored_object (org_id, bucket, object_key, sha256, "
                 "size_bytes, sniffed_mime, scan_status, scanned_at, scan_engine, "
-                "privacy_class, owner_kind) "
+                "privacy_class, owner_kind, owner_id) "
                 "VALUES (:o, 'ut-documents', :k, :s, 1234, 'application/pdf', 'clean', now(), "
-                "'clamav:1.4', 'PER', 'chat_attachment') RETURNING id"
+                "'clamav:1.4', 'PER', 'chat_attachment', :owner) RETURNING id"
             ),
-            {"o": org, "s": sha, "k": f"sha256/{sha[:2]}/{sha[2:4]}/{sha}"},
+            # an owner kind needs an owner id (storage CHECK); the attachment id is not known
+            # yet, so any id stands in for it here
+            {"o": org, "s": sha, "k": f"sha256/{sha[:2]}/{sha[2:4]}/{sha}", "owner": uuid4()},
         ).scalar_one()
 
 
@@ -181,17 +183,17 @@ async def test_check_constraints_refuse_bad_rows(migrated_engine: Engine) -> Non
     chat = _seed_chat(migrated_engine, org, alice_id)
     obj = _seed_object(migrated_engine, org, SHA_A)
 
-    with migrated_engine.begin() as c, pytest.raises(DBAPIError):
+    # kind docx vs application/pdf passes the DB (it only checks the MIME shape); the
+    # mismatch is caught by ``check_new_attachment`` in the port layer.
+    with migrated_engine.begin() as c:
         c.execute(
             text(
                 "INSERT INTO conversation.attachment "
                 "(org_id, user_id, chat_id, filename, kind, mime, size_bytes, sha256, object_id) "
                 "VALUES (:o, :u, :c, 'x', 'docx', 'application/pdf', 1, :s, :obj)"
-            ),  # kind docx vs application/pdf passes the DB (DB only checks MIME regex);
-            # the mismatch is caught by ``check_new_attachment`` in the port layer.
+            ),
             {"o": org, "u": alice_id, "c": chat, "s": SHA_A, "obj": obj},
         )
-        # Force the statement to see the constraint check (end of txn): roll back.
 
     # Oversize payload is caught by the CHECK.
     with migrated_engine.begin() as c, pytest.raises(DBAPIError, match="size_bytes"):
@@ -229,3 +231,32 @@ async def test_chat_total_bytes_sums_live_rows(
     assert await api.delete(alice, chat, a.id) is True
     assert await api.chat_total_bytes(alice, chat) == 2500
     assert {r.id for r in await api.list_for_chat(alice, chat)} == {b.id}
+
+
+def test_the_worker_moves_rows_only_through_definer_functions(migrated_engine: Engine) -> None:
+    """#457: the three functions run as their own NOLOGIN owner; the worker role itself can
+    neither read nor update the table."""
+    with migrated_engine.begin() as c:
+        rows = c.execute(
+            text(
+                "SELECT p.proname, p.prosecdef, pg_get_userbyid(p.proowner), p.proconfig "
+                "FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
+                "WHERE n.nspname = 'conversation' AND p.proname LIKE '%_attachment' "
+                "ORDER BY 1"
+            )
+        ).all()
+        assert [(r[0], r[1], r[2]) for r in rows] == [
+            ("claim_attachment", True, "utinix_attachment_owner"),
+            ("finish_attachment", True, "utinix_attachment_owner"),
+            ("quarantine_attachment", True, "utinix_attachment_owner"),
+        ]
+        assert all(r[3] == ["search_path=pg_catalog, pg_temp"] for r in rows)
+        c.execute(text("SET LOCAL ROLE utinix_worker"))
+        for statement in (
+            "SELECT count(*) FROM conversation.attachment",
+            "UPDATE conversation.attachment SET status = 'ready'",
+        ):
+            c.execute(text("SAVEPOINT probe"))
+            with pytest.raises(DBAPIError, match="permission denied"):
+                c.execute(text(statement))
+            c.execute(text("ROLLBACK TO SAVEPOINT probe"))

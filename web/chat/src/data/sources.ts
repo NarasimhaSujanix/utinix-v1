@@ -1,7 +1,8 @@
 import type { Source } from "services/api/types";
 import { hoursAgo } from "lib/time";
+import { refSources } from "data/refSources";
 
-export const sources: Source[] = [
+const baseSources: Source[] = [
   { id: "s1", title: "billing_db.monthly_reads", kind: "db-table", via: "Billing DB", excerpt: "consumer_no, division, read_at, units, ocr_confidence · 2,48,31,906 rows · filtered to read_month = 2026-11 and units = 0", accessOk: true, retrievedAt: hoursAgo(2) },
   { id: "s2", title: "Meter Reading SOP v3.pdf · p. 14", kind: "pdf-project", via: "Project knowledge", excerpt: "“Where three consecutive readings record zero consumption, the section office shall schedule a field verification visit within 7 days.”", accessOk: true, retrievedAt: hoursAgo(2) },
   { id: "s3", title: "HHD_Vendor_SLA_2026.pdf · p. 6", kind: "pdf-attached", via: "Upload", excerpt: "“The Service Provider shall ensure 99.5% availability of the synchronisation service measured monthly.”", accessOk: true, retrievedAt: hoursAgo(26) },
@@ -15,6 +16,8 @@ export const sources: Source[] = [
   { id: "s11", title: "Safety Manual 2023 · §7.2", kind: "knowledge-article", via: "Safety manuals and SOPs", excerpt: "“No work shall commence on any HT line unless a Permit to Work has been issued and the line has been isolated, tested dead and earthed at both ends.”", accessOk: true, retrievedAt: hoursAgo(3) },
   { id: "s12", title: "Tariff Order 2026-27 · Table 3", kind: "pdf-project", via: "Tariff orders and supply code", excerpt: "LT-D fixed charge: up to 2 kW ₹30/kW/month; 2–5 kW ₹40/kW/month; above 5 kW ₹60/kW/month on the full sanctioned load.", accessOk: true, retrievedAt: hoursAgo(4) },
 ];
+
+export const sources: Source[] = [...baseSources, ...refSources];
 
 export const sourceById = (id: string): Source | undefined =>
   sources.find((s) => s.id === id);

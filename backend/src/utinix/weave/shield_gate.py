@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from utinix.contracts.text import MaskedText
-from utinix.shield.ports import CheckContext, InputRequest, Outcome, OutputRequest
+from utinix.shield.ports import CheckContext, InputRequest, Outcome, OutputRequest, Verdict
 from utinix.weave.api import GateVerdict
 
 if TYPE_CHECKING:
@@ -45,10 +45,7 @@ class ShieldSafetyGate:
     async def check_prompt(self, *, query: str, request_id: str, assistant_id: str) -> GateVerdict:
         context = CheckContext(request_id=request_id, assistant_id=assistant_id)
         request = InputRequest(context=context, text=MaskedText(query))
-        verdict = await self.shield.check_input(request)
-        if verdict.outcome is Outcome.BLOCK:
-            return GateVerdict(outcome="block", reason="input_rails", refusal=verdict.refusal)
-        return GateVerdict(outcome="allow")
+        return _gate_verdict(await self.shield.check_input(request), "input_rails")
 
     async def check_response(
         self, *, question: str, answer: str, request_id: str, assistant_id: str
@@ -56,9 +53,24 @@ class ShieldSafetyGate:
         context = CheckContext(request_id=request_id, assistant_id=assistant_id)
         request = OutputRequest(context=context, question=MaskedText(question), answer=answer)
         verdict = await self.shield.check_output(request)
-        if verdict.outcome is Outcome.BLOCK:
-            return GateVerdict(outcome="block", reason="output_rails", refusal=verdict.refusal)
-        return GateVerdict(outcome="allow")
+        gate = _gate_verdict(verdict, "output_rails")
+        if gate.outcome == "allow" and verdict.text is not None:
+            # Shield's text is the answer to show: masked by pii_out, with any notice (REDACT).
+            return GateVerdict(outcome="allow", text=verdict.text)
+        return gate
+
+    def mask_quote(self, quote: str) -> str:
+        return self.shield.mask_answer(quote).value
+
+
+def _gate_verdict(verdict: Verdict, reason: str) -> GateVerdict:
+    """BLOCK refuses; HANDOVER stops with Shield's message, never an allow (#419). The other
+    enforced outcomes (FLAG, REDACT, RETRY, APPROVAL) do not stop a chat answer here."""
+    if verdict.outcome is Outcome.BLOCK:
+        return GateVerdict(outcome="block", reason=reason, refusal=verdict.refusal)
+    if verdict.outcome is Outcome.HANDOVER:
+        return GateVerdict(outcome="handover", reason=reason, refusal=verdict.refusal)
+    return GateVerdict(outcome="allow")
 
 
 __all__ = ["ShieldSafetyGate"]

@@ -28,6 +28,7 @@ from utinix.keystone.ports import KeystoneConfig
 LOGIN_STATE_SECONDS: Final = 600
 CLOCK_SKEW_SECONDS: Final = 60
 _GROUP: Final = re.compile(r"^[^,]{1,120}$")  # identity.user_group's name rule
+_EMAIL: Final = re.compile(r"^[^@\s]+@[^@\s]+$")  # identity.app_user's email CHECK
 
 
 class SignInError(Exception):
@@ -52,7 +53,14 @@ def new_secret() -> str:
 
 
 def digest(value: str) -> bytes:
-    return hashlib.sha256(value.encode("ascii")).digest()
+    """sha256 of the UTF-8 bytes: a non-ASCII cookie or header hashes to a value that matches
+    nothing, instead of raising (#82)."""
+    return hashlib.sha256(value.encode("utf-8")).digest()
+
+
+def same(a: str, b: str) -> bool:
+    """Constant-time equality for any text; `hmac.compare_digest` raises on non-ASCII `str`."""
+    return hmac.compare_digest(a.encode("utf-8"), b.encode("utf-8"))
 
 
 def pkce_challenge(verifier: str) -> str:
@@ -95,7 +103,7 @@ class LoginState:
     def open(cls, sealed: str, key: bytes, *, now: float | None = None) -> LoginState:
         body, _, mac = sealed.partition(".")
         expected = _b64(hmac.new(key, body.encode(), hashlib.sha256).digest())
-        if not mac or not hmac.compare_digest(mac, expected):
+        if not mac or not same(mac, expected):
             raise SignInError("login_state_invalid")
         try:
             state, nonce, verifier, return_to, issued_at, redirect_uri, app, level = json.loads(
@@ -176,7 +184,7 @@ def verify_id_token(
         (claims.get("iss") == config.issuer, "issuer_mismatch"),
         (config.client_id in audiences, "audience_mismatch"),
         (len(audiences) == 1 or claims.get("azp") == config.client_id, "azp_mismatch"),
-        (hmac.compare_digest(str(claims.get("nonce", "")), nonce), "nonce_mismatch"),
+        (same(str(claims.get("nonce", "")), nonce), "nonce_mismatch"),
     )
     for ok, code in checks:
         if not ok:
@@ -195,7 +203,8 @@ def verify_id_token(
     return Identity(
         subject=subject,
         display_name=str(name)[:200],
-        email=email if isinstance(email, str) and "@" in email else None,
+        # Only an email the database accepts; any other is dropped, not a failed sign-in (#82).
+        email=email if isinstance(email, str) and _EMAIL.fullmatch(email) else None,
         groups=_groups(claims.get(config.groups_claim)),
         acr=claims.get("acr"),
     )

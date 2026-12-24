@@ -15,7 +15,7 @@ import type { ReactNode } from "react";
 import { Link as RouterLink } from "react-router";
 import type { BreakdownItem, KeyValue, ListItem, MaturityLevel, Notice, PipelineStep, Series, Stat, TraceSpan } from "../api/types/common";
 import type { Tone } from "../theme";
-import { toneColors } from "../theme";
+import { swatches, toneColors } from "../theme";
 import { Icon } from "./Icon";
 import { Inline } from "./layout";
 import { statusTones } from "./statusTones";
@@ -72,18 +72,18 @@ export function StatGrid({ stats }: { stats: Stat[] | undefined }) {
   const theme = useTheme();
   if (!stats?.length) return null;
   return (
-    <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))" }}>
+    <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }}>
       {stats.map((k) => {
         const [bg, fg] = toneColors(theme.palette.mode, k.tone);
         return (
           <Card key={k.label}>
-            <CardContent sx={{ display: "flex", gap: 1.5, alignItems: "center", "&:last-child": { pb: 2 } }}>
-              <Box sx={{ width: 40, height: 40, borderRadius: "50%", bgcolor: bg, color: fg, display: "grid", placeItems: "center", flex: "none" }}>
-                <Icon name={statIcon[k.tone]} fontSize="small" />
+            <CardContent sx={{ display: "flex", gap: 1.75, alignItems: "center" }}>
+              <Box sx={{ width: 44, height: 44, borderRadius: "50%", bgcolor: bg, color: fg, display: "grid", placeItems: "center", flex: "none" }}>
+                <Icon name={statIcon[k.tone]} />
               </Box>
               <Box sx={{ minWidth: 0 }}>
-                <Typography sx={{ fontSize: 22, fontWeight: 700, lineHeight: 1.2 }}>{k.value}</Typography>
-                <Typography variant="body2" color="text.secondary">{k.label}</Typography>
+                <Typography sx={{ fontSize: 24, fontWeight: 700, lineHeight: 1.2 }}>{k.value}</Typography>
+                <Typography variant="caption" color="text.secondary" sx={{ display: "block", fontSize: 12.5 }}>{k.label}</Typography>
                 {k.note ? <Typography variant="caption" color="text.secondary">{k.note}</Typography> : null}
               </Box>
             </CardContent>
@@ -95,15 +95,17 @@ export function StatGrid({ stats }: { stats: Stat[] | undefined }) {
 }
 
 export function BarChart({ series }: { series: Series | undefined }) {
+  const theme = useTheme();
   if (!series) return null;
+  const c = swatches(theme.palette.mode);
   const { values, labels } = series;
   const max = Math.max(1, ...values);
   return (
     <Box role="img" aria-label={`Bar chart, ${String(values.length)} values, latest ${String(values.at(-1) ?? 0)}${series.unit ? ` ${series.unit}` : ""}`}>
-      <Box sx={{ display: "flex", alignItems: "flex-end", gap: 0.5, height: 160 }}>
+      <Box sx={{ display: "flex", alignItems: "flex-end", gap: 0.75, height: 180 }}>
         {values.map((v, i) => (
           <Tooltip key={i} title={`${labels[i] || `#${String(i + 1)}`}: ${String(v)}`}>
-            <Box sx={{ flex: 1, height: `${String((v / max) * 100)}%`, minHeight: 2, borderRadius: "4px 4px 0 0", bgcolor: i === values.length - 1 ? "primary.main" : "action.selected" }} />
+            <Box sx={{ flex: 1, height: `${String((v / max) * 100)}%`, minHeight: 2, borderRadius: "3px 3px 0 0", bgcolor: i === values.length - 1 ? c.pri : c.secM }} />
           </Tooltip>
         ))}
       </Box>
@@ -167,13 +169,23 @@ export function ItemList({ items }: { items: ListItem[] | undefined }) {
 
 export function Pipeline({ steps }: { steps: PipelineStep[] | undefined }) {
   return (
-    <Box sx={{ display: "grid", gap: 1, gridTemplateColumns: "repeat(auto-fit, minmax(110px, 1fr))" }}>
+    <Box component="ol" sx={{ display: "flex", flexWrap: "wrap", m: 0, p: 0, listStyle: "none" }}>
       {(steps ?? []).map((s) => (
-        <Paper key={s.label} variant="outlined" sx={{ p: 1.25, textAlign: "center" }}>
+        <Box
+          component="li"
+          key={s.label}
+          sx={{
+            flex: "1 1 110px", minWidth: 110, p: 1.5, display: "flex", flexDirection: "column", gap: 0.5,
+            bgcolor: "background.paper", border: 1, borderColor: "divider",
+            "& + &": { borderLeft: 0 },
+            "&:first-of-type": { borderRadius: "12px 0 0 12px" },
+            "&:last-of-type": { borderRadius: "0 12px 12px 0" },
+          }}
+        >
           <Typography variant="caption" color="text.secondary">{s.label}</Typography>
-          <Typography sx={{ fontWeight: 700, fontSize: 17 }}>{s.value}</Typography>
+          <Typography sx={{ fontWeight: 700, fontSize: 20, lineHeight: 1.2 }}>{s.value}</Typography>
           <Typography variant="caption" color="text.secondary">{s.note}</Typography>
-        </Paper>
+        </Box>
       ))}
     </Box>
   );

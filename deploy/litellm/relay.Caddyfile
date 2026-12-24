@@ -1,0 +1,23 @@
+# vllm-relay (ADR 0027, #521): the LiteLLM proxy's only route to vLLM.
+#
+# It listens on the internal network's gateway address only, never the LAN, and forwards only the
+# paths the proxy needs. It writes no access log (I-1: no content, no prompts).
+{
+	admin off
+	auto_https off
+	persist_config off
+}
+
+:{$RELAY_PORT} {
+	bind {$RELAY_BIND}
+
+	@chat path /v1/chat/completions /v1/models /health
+	handle @chat {
+		reverse_proxy {$RELAY_UPSTREAM} {
+			flush_interval -1   # stream tokens as they arrive
+		}
+	}
+	handle {
+		respond 404
+	}
+}

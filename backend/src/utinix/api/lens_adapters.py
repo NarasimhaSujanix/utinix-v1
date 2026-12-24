@@ -14,7 +14,7 @@ that is gone, and waiting will not bring it back (design 7.1).
 
 A document Lens read to the end but will not publish (two readers disagreed on a table's
 numbers) goes to `VaultHeldStore`: stored as a draft that search never sees, until a knowledge
-owner accepts or rejects it through Vault's `HeldReview` (ADR 0027).
+owner accepts or rejects it through Vault's `HeldReview` (ADR 0032).
 
 P0 gaps, on purpose:
 - Masking is Shield's document view (`ShieldMask`): identifiers masked, names kept.
@@ -34,8 +34,10 @@ import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
+from functools import wraps
 from pathlib import Path
-from typing import Final
+from types import CoroutineType
+from typing import Any, Final
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -71,6 +73,7 @@ from utinix.lens.api import (
     PageImage,
     PageRoute,
     StoredChunk,
+    WorkerMustStop,
     default_registry,
     document_family,
     parse_paddleocr_lines,
@@ -84,6 +87,7 @@ from utinix.vault.ports import (
     MAX_HELD_FINDINGS,
     ChunkRepository,
     ClaimLostError,
+    DatabaseConfigError,
     HeldFinding,
     HeldVersions,
     IngestionJobRow,
@@ -100,6 +104,23 @@ from utinix.vault.ports import (
 )
 
 _log = logging.getLogger("utinix.api.lens")
+
+
+def _stops_worker[**P, R](
+    call: Callable[P, CoroutineType[Any, Any, R]],
+) -> Callable[P, CoroutineType[Any, Any, R]]:
+    """Vault's `DatabaseConfigError` becomes Lens's `WorkerMustStop`: a refused login is the
+    worker's configuration, never the document's fault, so no document is quarantined (#442)."""
+
+    @wraps(call)
+    async def guarded(*args: P.args, **kwargs: P.kwargs) -> R:
+        try:
+            return await call(*args, **kwargs)
+        except DatabaseConfigError as error:
+            raise WorkerMustStop(error.kind) from error
+
+    return guarded
+
 
 IST: Final = ZoneInfo("Asia/Kolkata")
 
@@ -333,6 +354,7 @@ class VaultJobStore:
         row = await self._queue.find_by_key(idempotency_key)
         return None if row is None else to_job(row)
 
+    @_stops_worker
     async def claim_pending(self) -> IngestionJob | None:
         row = await self._queue.claim(self._worker)
         if row is None:
@@ -400,6 +422,7 @@ class VaultJobStore:
             # A heartbeat that failed only risks a reap; the outcome is still reported below.
             _log.warning("lens.job.heartbeat_failed", extra={"error.type": type(error).__name__})
 
+    @_stops_worker
     async def update(self, job: IngestionJob) -> None:
         await self._stop_beat(job.job_id)
         self._lost.discard(job.job_id)
@@ -600,6 +623,7 @@ class VaultChunkStore(_FamilyWriter):
         )
         self._chunks = chunks
 
+    @_stops_worker
     async def write(
         self,
         *,
@@ -629,6 +653,7 @@ class VaultChunkStore(_FamilyWriter):
             raise IngestionError(FailureReason.CORRUPT, "backdated_version") from error
         self._written(collection_id, doc_family_id, ready, version)
 
+    @_stops_worker
     async def has_content(
         self, *, collection_id: str, doc_family_id: str, content_sha256: str
     ) -> bool:
@@ -687,6 +712,7 @@ class VaultHeldStore(_FamilyWriter):
         )
         self._held = held
 
+    @_stops_worker
     async def write_held(  # noqa: PLR0913 - mirrors the port
         self,
         *,
@@ -803,6 +829,7 @@ class VaultObjects:
 
     store: ObjectStore
 
+    @_stops_worker
     async def fetch(self, object_ref: str) -> bytes:
         try:
             return await self.store.get(UUID(object_ref))

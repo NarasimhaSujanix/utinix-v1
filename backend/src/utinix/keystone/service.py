@@ -42,6 +42,7 @@ from utinix.keystone.internal.oidc import (
     new_secret,
     pkce_challenge,
     safe_return_to,
+    same,
     verify_id_token,
 )
 from utinix.keystone.ports import KeystoneConfig, OidcClient, Principal
@@ -140,7 +141,7 @@ class Keystone:
         if not login_cookie:
             raise SignInError("login_state_missing")
         login = LoginState.open(login_cookie, self.config.state_key, now=self._clock())
-        if not state or not hmac.compare_digest(state, login.state):
+        if not state or not same(state, login.state):
             raise SignInError("state_mismatch")
         if not code:
             raise SignInError("code_missing")
@@ -208,10 +209,33 @@ class Keystone:
             expires_at=found.expires_at,
         )
 
-    async def sign_out(self, session_token: str) -> str | None:
-        """End the session; return the provider's sign-out page, if it has one."""
-        await self._sessions.end(digest(session_token))
-        return await self._oidc.end_session_endpoint()
+    async def end_session(self, session_token: str | None) -> None:
+        """End a session if there is one; used when the same browser signs in again (#82)."""
+        if session_token and len(session_token) <= 256:
+            await self._sessions.end(digest(session_token))
+
+    async def sign_out(self, session_token: str | None, host: str | None = None) -> str | None:
+        """End the session; return the provider's sign-out page, if it can be reached.
+
+        The page names this client and where to come back to (the origin the browser used),
+        so the provider ends its own session too. The provider being down never stops the
+        Utinix session from ending (#82).
+        """
+        await self.end_session(session_token)
+        try:
+            endpoint = await self._oidc.end_session_endpoint()
+        except ConnectionError:
+            return None
+        if endpoint is None:
+            return None
+        parts = urllib.parse.urlsplit(self.config.redirect_for(host))
+        query = urllib.parse.urlencode(
+            {
+                "client_id": self.config.client_id,
+                "post_logout_redirect_uri": f"{parts.scheme}://{parts.netloc}/",
+            }
+        )
+        return f"{endpoint}?{query}"
 
 
 def _attributes(session_token: str) -> tuple[str, Level] | None:

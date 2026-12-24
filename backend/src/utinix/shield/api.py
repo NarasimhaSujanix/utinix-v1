@@ -6,7 +6,7 @@ Owner: Shield + Proof (Kartick).
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 
@@ -24,6 +24,14 @@ from utinix.shield.internal.checks import (
     maturity_level,
     summarise,
 )
+from utinix.shield.internal.console import (
+    MODE_LABEL,
+    PII_ACTION_LABEL,
+    CheckRow,
+    PiiRow,
+    pii_rows,
+)
+from utinix.shield.internal.console import check_rows as build_check_rows
 from utinix.shield.internal.custom_patterns import (
     INDIA_PII_PACK,
     CustomPattern,
@@ -35,7 +43,12 @@ from utinix.shield.internal.custom_patterns import (
     mask_all,
     validate,
 )
-from utinix.shield.internal.decision_log import DecisionLogRow, ingress_rows, to_log_row
+from utinix.shield.internal.decision_log import (
+    TIER0_VERSION,
+    DecisionLogRow,
+    ingress_rows,
+    to_log_row,
+)
 from utinix.shield.internal.dialog_rails import DisclaimerRail, HandoverRail, disclaimer, failed
 from utinix.shield.internal.document_mask import mask_blocks
 from utinix.shield.internal.engine import Rail, StageRun
@@ -75,6 +88,7 @@ from utinix.shield.internal.tier0 import mask_text
 from utinix.shield.internal.tool_rails import ToolPermissionRail
 from utinix.shield.internal.topic_rails import TopicRail, TopicRailRegistry
 from utinix.shield.internal.topic_seeds import TOPIC_RAIL_SEEDS, seed_topic_rails
+from utinix.shield.internal.upload_scan import scan_upload
 from utinix.shield.ports import (
     ClaimVerifier,
     Clock,
@@ -85,7 +99,9 @@ from utinix.shield.ports import (
     EntityDetector,
     IdentifierKind,
     InputRequest,
+    LanguageGuess,
     LanguageIdentifier,
+    MalwareScanner,
     MaskReport,
     OutputRequest,
     PassageScan,
@@ -97,6 +113,8 @@ from utinix.shield.ports import (
     ToolCall,
     ToolOutputRequest,
     TopicJudge,
+    UploadBlockReason,
+    UploadVerdict,
     Verdict,
 )
 
@@ -185,6 +203,114 @@ def try_masking(text: str, draft: CustomPatternSet | None = None) -> MaskPreview
     return MaskPreview(preview.text, preview.counts, tuple(errors))
 
 
+type LanguageCodeLookup = Callable[[str], Awaitable[str | LanguageGuess]]
+
+_LANGUAGE_CODES: Mapping[str, str] = MappingProxyType(
+    {
+        "as": "as",
+        "asm": "as",
+        "assamese": "as",
+        "bn": "bn",
+        "ben": "bn",
+        "bengali": "bn",
+        "bangla": "bn",
+        "brx": "brx",
+        "bodo": "brx",
+        "doi": "doi",
+        "dogri": "doi",
+        "gu": "gu",
+        "guj": "gu",
+        "gujarati": "gu",
+        "hi": "hi",
+        "hin": "hi",
+        "hindi": "hi",
+        "hinglish": "hi-Latn",
+        "roman-hindi": "hi-Latn",
+        "kn": "kn",
+        "kan": "kn",
+        "kannada": "kn",
+        "ks": "ks",
+        "kas": "ks",
+        "kashmiri": "ks",
+        "kok": "kok",
+        "konkani": "kok",
+        "mai": "mai",
+        "maithili": "mai",
+        "ml": "ml",
+        "mal": "ml",
+        "malayalam": "ml",
+        "mni": "mni",
+        "manipuri": "mni",
+        "meitei": "mni",
+        "mr": "mr",
+        "mar": "mr",
+        "marathi": "mr",
+        "ne": "ne",
+        "nep": "ne",
+        "nepali": "ne",
+        "or": "or",
+        "ori": "or",
+        "odia": "or",
+        "oriya": "or",
+        "pa": "pa",
+        "pan": "pa",
+        "punjabi": "pa",
+        "sa": "sa",
+        "san": "sa",
+        "sanskrit": "sa",
+        "sat": "sat",
+        "santali": "sat",
+        "sd": "sd",
+        "snd": "sd",
+        "sindhi": "sd",
+        "ta": "ta",
+        "tam": "ta",
+        "tamil": "ta",
+        "te": "te",
+        "tel": "te",
+        "telugu": "te",
+        "ur": "ur",
+        "urd": "ur",
+        "urdu": "ur",
+        "en": "en",
+        "eng": "en",
+        "english": "en",
+        "und": "und",
+        "unknown": "und",
+    }
+)
+_LATN_SUFFIXES = frozenset({"latn", "latin", "roman", "romanised", "romanized"})
+
+
+def normalise_language_code(code: str) -> str:
+    """Normalise a language identifier code to BCP 47, keeping Romanized script explicit."""
+    value = code.strip().lower().replace("_", "-").replace(" ", "-")
+    if value in _LANGUAGE_CODES:
+        return _LANGUAGE_CODES[value]
+    base, _, suffix = value.partition("-")
+    canonical = _LANGUAGE_CODES.get(base, "und")
+    if canonical.endswith("-Latn"):
+        return canonical
+    if suffix in _LATN_SUFFIXES:
+        return "und" if canonical == "und" else f"{canonical}-Latn"
+    return canonical
+
+
+@dataclass(frozen=True, slots=True)
+class LanguageIdentifierAdapter:
+    """Adapts an injected language-code function to Shield's LanguageIdentifier port."""
+
+    lookup: LanguageCodeLookup
+    confidence: float = 1.0
+    source: str = "indiclid"
+
+    async def identify(self, text: str) -> LanguageGuess:
+        guess = await self.lookup(text)
+        if isinstance(guess, LanguageGuess):
+            return replace(guess, code=normalise_language_code(guess.code))
+        return LanguageGuess(normalise_language_code(guess), self.confidence, self.source)
+
+
 @dataclass(frozen=True, slots=True)
 class ShieldPorts:
     """What Shield needs from other layers. A rail whose model port is missing is not run."""
@@ -207,6 +333,21 @@ class ShieldPorts:
     pii_policy: Mapping[IdentifierKind, PiiRule] = DEFAULT_POLICY  # edited only via I-9
 
 
+def _check_mode(check: CheckInfo, states: Mapping[str, tuple[RailMode, str]]) -> RailMode:
+    present = {states[r][0] for r in check.rails if r in states}
+    return max(present, key=list(RailMode).index, default=RailMode.OFF)
+
+
+def _running_versions(check: CheckInfo, states: Mapping[str, tuple[RailMode, str]]) -> list[str]:
+    """Versions of the check's rails that are not OFF; a switched-off rail shows no version."""
+    versions: list[str] = []
+    for rail in check.rails:
+        mode, version = states.get(rail, (RailMode.OFF, ""))
+        if mode is not RailMode.OFF and version:
+            versions.append(version)
+    return versions
+
+
 class Shield:
     """Checks around the model (plan 03, section 4.4). ``modes`` (from policy) overrides each
     rail's default mode by name."""
@@ -223,6 +364,11 @@ class Shield:
         ports = self._ports
         return PiiView(audience, ports.pii_policy, permitted, ports.internal_domains)
 
+    def mask_answer(self, text: str, *, permitted: bool = False) -> MaskedText:
+        """Text shown to the user (an answer's quote, say), masked by the answers policy, as
+        ``check_output`` masks the answer itself."""
+        return mask_text(text, self._view("answer", permitted=permitted)).text
+
     async def mask_message(self, text: str) -> MaskReport:
         """Ingress masking with the Tier-0 rules, then the entity detector when wired in. Use
         this where the caller can await; ``mask()`` is the rules alone. If the detector is
@@ -237,23 +383,32 @@ class Shield:
             return replace(report, complete=False)
         return apply_spans(report, spans, self._ports.entity_threshold)
 
-    def checks(self) -> list[tuple[CheckInfo, RailMode]]:
-        """The console's checks with their current mode: ENFORCE if any of the check's rails
-        enforces, SHADOW ("Monitor") if any records, OFF if none runs (e.g. no model wired)."""
+    def _rail_states(self) -> dict[str, tuple[RailMode, str]]:
+        """Each rail's current mode and version, by rail name. Tier-0 masking always enforces,
+        and answer masking (``pii_out``) enforces unless policy sets its mode."""
         rails = [
             *self.input_rails(),
             *self.output_rails(),
             *self.passage_rails(),
             *self.tool_rails(),
         ]
-        modes = {r.name: self._modes.get(r.name, r.default_mode) for r in rails}
-        modes |= {"tier0": RailMode.ENFORCE, "pii_out": modes.get("pii_out", RailMode.ENFORCE)}
-        out: list[tuple[CheckInfo, RailMode]] = []
-        for check in CHECKS:
-            present = {modes[r] for r in check.rails if r in modes}
-            mode = max(present, key=list(RailMode).index, default=RailMode.OFF)
-            out.append((check, mode))
-        return out
+        states = {r.name: (self._modes.get(r.name, r.default_mode), r.version) for r in rails}
+        states["tier0"] = (RailMode.ENFORCE, TIER0_VERSION)
+        states.setdefault("pii_out", (RailMode.ENFORCE, ""))
+        return states
+
+    def checks(self) -> list[tuple[CheckInfo, RailMode]]:
+        """The console's checks with their current mode: ENFORCE if any of the check's rails
+        enforces, SHADOW ("Monitor") if any records, OFF if none runs (e.g. no model wired)."""
+        states = self._rail_states()
+        return [(check, _check_mode(check, states)) for check in CHECKS]
+
+    def check_rows(self, summary: DecisionSummary | None = None) -> list[CheckRow]:
+        """The console's Checks table: wording, current mode (Enforce, Monitor or Off), the
+        highest version among the check's running rails, and hits from ``summary``."""
+        states = self._rail_states()
+        rows = ((c, _check_mode(c, states), _running_versions(c, states)) for c in CHECKS)
+        return build_check_rows(rows, summary)
 
     def input_rails(self) -> list[Rail[PreparedInput]]:
         """Rails run on every masked user message."""
@@ -348,9 +503,12 @@ __all__ = [
     "DEFAULT_POLICY",
     "MATURITY_CRITERIA",
     "MATURITY_LEVELS",
+    "MODE_LABEL",
+    "PII_ACTION_LABEL",
     "TOPIC_RAIL_SEEDS",
     "CheckId",
     "CheckInfo",
+    "CheckRow",
     "CustomPattern",
     "CustomPatternRegistry",
     "CustomPatternSet",
@@ -358,8 +516,11 @@ __all__ = [
     "DecisionSummary",
     "DetectorInfo",
     "FileTarget",
+    "LanguageIdentifierAdapter",
+    "MalwareScanner",
     "MaskPreview",
     "PiiAction",
+    "PiiRow",
     "PiiRule",
     "PiiView",
     "SeedSet",
@@ -367,6 +528,8 @@ __all__ = [
     "ShieldPorts",
     "TargetReport",
     "Tier0Masker",
+    "UploadBlockReason",
+    "UploadVerdict",
     "check_of",
     "explain",
     "india_pii_pack",
@@ -377,7 +540,10 @@ __all__ = [
     "mask_for_logs",
     "mask_with_report",
     "maturity_level",
+    "normalise_language_code",
+    "pii_rows",
     "scan_for_identifiers",
+    "scan_upload",
     "seed_topic_rails",
     "summarise",
     "to_log_row",

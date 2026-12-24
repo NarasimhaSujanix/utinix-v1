@@ -9,6 +9,7 @@ import { Icon } from "@iconify/react";
 import { useAuth } from "providers/AuthProvider";
 import { sectionForPathname, type SectionKey } from "routes/sitemap";
 import { externalLinks } from "routes/paths";
+import { categoryLabel, type ConnectorCardData } from "components/sections/connectors/ConnectorCard";
 import type { ChatPage } from "services/api/types";
 import UserAvatar from "./UserAvatar";
 
@@ -56,7 +57,7 @@ const PanelLink = ({ def }: { def: PanelLinkDef }): JSX.Element => {
         {def.label}
       </Box>
       {def.count !== undefined && (
-        <Box component="span" sx={{ fontSize: 12, color: "var(--color-text3)" }}>
+        <Box component="span" sx={{ fontSize: 12, color: "var(--color-text2)" }}>
           {def.count}
         </Box>
       )}
@@ -139,6 +140,12 @@ const Hint = ({ icon, text }: { icon: string; text: string }): JSX.Element => (
 );
 
 const PROJECT_DOT = ["var(--color-primary-t)", "var(--color-secondary-t)", "var(--color-ok-t)", "var(--color-warn-t)", "var(--color-err-t)"];
+
+type Listed<T> = { items: T[] } | undefined;
+const count = <T,>(d: Listed<T>, f?: (x: T) => boolean): number | undefined =>
+  d === undefined ? undefined : f === undefined ? d.items.length : d.items.filter(f).length;
+
+const STATUS_DOT = { on: "var(--color-ok-t)", off: "var(--color-text3)", warn: "var(--color-warn-t)" } as const;
 
 const ChatsPanel = ({ onSearch }: { onSearch: () => void }): JSX.Element => {
   const { data: active } = useSWR<ChatPage>("/chats?tab=active");
@@ -257,25 +264,29 @@ const SimplePanel = ({ def }: { def: SimpleDef }): JSX.Element => (
   </>
 );
 
+type ProjectItem = { id: string; name: string; starred?: boolean };
 const ProjectsPanel = (): JSX.Element => {
-  const { data } = useSWR<{ items: Array<{ id: string; name: string }> }>("/projects");
-  const items = data?.items ?? [];
+  const { data: mine } = useSWR<{ items: ProjectItem[] }>("/projects?tab=mine");
+  const { data: shared } = useSWR<{ items: ProjectItem[] }>("/projects?tab=shared");
+  const link = (p: ProjectItem, i: number): PanelLinkDef => ({
+    to: `/project/${p.id}/overview`,
+    label: p.name,
+    dot: PROJECT_DOT[i % PROJECT_DOT.length] ?? "var(--color-primary-t)",
+    match: startsWithPath(`/project/${p.id}`),
+  });
   return (
     <SimplePanel
       def={{
         title: "Projects",
         action: { to: "/projects", label: "Projects" },
         groups: [
-          { items: [{ to: "/projects", label: "All projects", icon: "material-symbols:grid-view-outline-rounded", count: items.length }] },
           {
-            label: "Your projects",
-            items: items.map((p, i) => ({
-              to: `/project/${p.id}/overview`,
-              label: p.name,
-              dot: PROJECT_DOT[i % PROJECT_DOT.length] ?? "var(--color-primary-t)",
-              match: startsWithPath(`/project/${p.id}`),
-            })),
+            items: [
+              { to: "/projects", label: "All projects", icon: "material-symbols:grid-view-outline-rounded", count: count(mine) },
+            ],
           },
+          { label: "Your projects", items: (mine?.items ?? []).map(link) },
+          ...((shared?.items.length ?? 0) > 0 ? [{ label: "Shared with you", items: (shared?.items ?? []).map(link) }] : []),
         ],
       }}
     />
@@ -283,7 +294,7 @@ const ProjectsPanel = (): JSX.Element => {
 };
 
 const ArtifactsPanel = (): JSX.Element => {
-  const { data } = useSWR<{ items: Array<{ id: string; title?: string; name?: string }> }>("/artifacts");
+  const { data } = useSWR<{ items: Array<{ id: string; title?: string; name?: string; type?: string }> }>("/artifacts");
   const items = data?.items ?? [];
   return (
     <SimplePanel
@@ -293,7 +304,7 @@ const ArtifactsPanel = (): JSX.Element => {
           {
             items: [
               { to: "/artifacts", label: "All artifacts", icon: "material-symbols:grid-view-outline-rounded", count: items.length },
-              ...ARTIFACT_TYPES.map(([t, icon]) => ({ to: `/artifacts/${t}`, label: `${t}s`, icon })),
+              ...ARTIFACT_TYPES.map(([t, icon]) => ({ to: `/artifacts/${t}`, label: `${t}s`, icon, count: count(data, (a) => a.type === t) })),
             ],
           },
           {
@@ -310,91 +321,201 @@ const ArtifactsPanel = (): JSX.Element => {
   );
 };
 
+type AsstItem = { id: string; name: string; dept: string; icon: string; status: string; ownedByMe?: boolean; madeByMe?: boolean; staffBuilt?: boolean };
+const AssistantsPanel = (): JSX.Element => {
+  const { data } = useSWR<{ items: AsstItem[] }>("/assistants?scope=all");
+  const { data: owned } = useSWR<{ items: AsstItem[] }>("/assistants?scope=owned");
+  const { data: mine } = useSWR<{ items: AsstItem[] }>("/assistants?scope=mine");
+  const items = data?.items ?? [];
+  const depts = [...new Set(items.map((a) => a.dept))];
+  // As in the mockup: official assistants plus your own; private ones and other staff's builds are left out.
+  const yours = items.filter((a) => a.status !== "private" && (a.staffBuilt !== true || a.madeByMe === true));
+  return (
+    <SimplePanel
+      def={{
+        title: "Assistants",
+        action: { to: "/assistants/mine", label: "Create assistant" },
+        groups: [
+          {
+            items: [
+              { to: "/assistants", label: "All assistants", icon: "material-symbols:grid-view-outline-rounded", count: count(data) },
+              { to: "/assistants/owned", label: "Owned by me", icon: "material-symbols:key-outline-rounded", count: count(owned) },
+              { to: "/assistants/mine", label: "Made by me", icon: "material-symbols:person-outline-rounded", count: count(mine) },
+            ],
+          },
+          {
+            label: "Departments",
+            items: depts.map((d) => ({ to: `/assistants/${encodeURIComponent(d)}`, label: d, count: items.filter((a) => a.dept === d).length })),
+          },
+          {
+            label: `Your assistants (${String(yours.length)})`,
+            items: yours.map((a) => ({ to: `/assistant/${a.id}/overview`, label: a.name, icon: a.icon, match: startsWithPath(`/assistant/${a.id}`) })),
+          },
+        ],
+      }}
+    />
+  );
+};
+
+type AgentItem = { id: string; name: string; status: "active" | "draft" | "paused" };
+type RunItem = { id: string; agentName: string; status: string };
+const AgentsPanel = (): JSX.Element => {
+  const { data: agents } = useSWR<{ items: AgentItem[] }>("/agents");
+  const { data: templates } = useSWR<{ items: unknown[] }>("/agents/templates");
+  const { data: runs } = useSWR<{ items: RunItem[] }>("/runs");
+  const waiting = (runs?.items ?? []).filter((r) => r.status === "waitingForYou");
+  return (
+    <SimplePanel
+      def={{
+        title: "Agents",
+        action: { to: "/agents/new", label: "New agent" },
+        groups: [
+          {
+            items: [
+              { to: "/agents/gallery", label: "My agents", icon: "material-symbols:smart-toy-outline-rounded", count: count(agents) },
+              { to: "/agents/templates", label: "Ready-made agents", icon: "material-symbols:grid-view-outline-rounded", count: count(templates) },
+              { to: "/agents/runs", label: "Runs", icon: "material-symbols:monitor-heart-outline-rounded", count: count(runs) },
+            ],
+          },
+          ...(waiting.length > 0
+            ? [{ label: "Needs you", items: waiting.map((r) => ({ to: `/run/${r.id}`, label: r.agentName, dot: STATUS_DOT.warn })) }]
+            : []),
+          {
+            label: "Your agents",
+            items: (agents?.items ?? []).map((a) => ({
+              to: `/agent/${a.id}/overview`,
+              label: a.name,
+              dot: a.status === "active" ? STATUS_DOT.on : STATUS_DOT.off,
+              match: startsWithPath(`/agent/${a.id}`),
+            })),
+          },
+        ],
+        hint: {
+          icon: "material-symbols:shield-outline-rounded",
+          text: "Agents run as you, inside limits IT sets. They never release payments, disconnect consumers or touch grid systems.",
+        },
+      }}
+    />
+  );
+};
+
+const TasksPanel = (): JSX.Element => {
+  const { data: todo } = useSWR<{ items: Array<{ id: string; title: string }> }>("/tasks?inbox=todo");
+  return (
+    <SimplePanel
+      def={{
+        title: "Tasks",
+        groups: [
+          {
+            items: [
+              { to: "/tasks/todo", label: "To do", icon: "material-symbols:check-circle-outline-rounded", count: count(todo), match: (p) => p === "/tasks" || p === "/tasks/todo" },
+              { to: "/tasks/started", label: "Started by me", icon: "material-symbols:account-tree-outline-rounded" },
+              { to: "/tasks/done", label: "Done", icon: "material-symbols:inventory-2-outline-rounded" },
+              { to: "/tasks/start", label: "Start something", icon: "material-symbols:add-rounded" },
+            ],
+          },
+          {
+            label: "Waiting on me",
+            items: (todo?.items ?? []).map((t) => ({ to: `/task/${t.id}`, label: t.title, dot: "var(--color-primary-t)", match: startsWithPath(`/task/${t.id}`) })),
+          },
+        ],
+        hint: { icon: "material-symbols:info-outline-rounded", text: "Tasks come from your organisation's workflows. The same tasks appear in the mobile app." },
+      }}
+    />
+  );
+};
+
+type KnowledgeListItem = { id: string; name: string; role: string; reviewCount: number; noAccess?: boolean };
+const KnowledgePanel = (): JSX.Element => {
+  const { data } = useSWR<{ items: KnowledgeListItem[] }>("/knowledge");
+  const items = data?.items ?? [];
+  const mine = items.filter((k) => k.role === "owner" || k.role === "editor");
+  const review = items.filter((k) => k.role === "owner").reduce((n, k) => n + k.reviewCount, 0);
+  return (
+    <SimplePanel
+      def={{
+        title: "Knowledge",
+        groups: [
+          {
+            items: [
+              { to: "/knowledge", label: "All collections", icon: "material-symbols:menu-book-outline-rounded", count: data === undefined ? undefined : items.filter((k) => k.noAccess !== true).length, match: (p) => p === "/knowledge" },
+              { to: "/knowledge/review", label: "Waiting for my review", icon: "material-symbols:check-rounded", count: data === undefined ? undefined : review },
+            ],
+          },
+          {
+            label: "Collections I look after",
+            items: mine.map((k, i) => ({ to: `/knowledge/${k.id}/documents`, label: k.name, dot: PROJECT_DOT[i % PROJECT_DOT.length] ?? "var(--color-primary-t)", match: startsWithPath(`/knowledge/${k.id}`) })),
+          },
+        ],
+        hint: { icon: "material-symbols:info-outline-rounded", text: "Collections are set up by IT. Owners and editors add documents here; anyone can suggest one." },
+      }}
+    />
+  );
+};
+
+type ScheduledItem = { id: string; name: string; on: boolean };
+const ScheduledPanel = (): JSX.Element => {
+  // The same keys ScheduledPage reads, so its changes show here too.
+  const { data: active } = useSWR<{ items: ScheduledItem[] }>("/scheduled?tab=active");
+  const { data: paused } = useSWR<{ items: ScheduledItem[] }>("/scheduled?tab=paused");
+  return (
+    <SimplePanel
+      def={{
+        title: "Scheduled",
+        action: { to: "/scheduled/active", label: "New task" },
+        groups: [
+          {
+            items: [
+              { to: "/scheduled/active", label: "Active", icon: "material-symbols:play-arrow-outline-rounded", count: count(active) },
+              { to: "/scheduled/paused", label: "Paused", icon: "material-symbols:pause-outline-rounded", count: count(paused) },
+            ],
+          },
+          {
+            label: "Tasks",
+            items: [...(active?.items ?? []), ...(paused?.items ?? [])].map((t) => ({
+              to: t.on ? "/scheduled/active" : "/scheduled/paused",
+              label: t.name,
+              dot: t.on ? STATUS_DOT.on : STATUS_DOT.off,
+              match: () => false,
+            })),
+          },
+        ],
+      }}
+    />
+  );
+};
+
+const ConnectorsPanel = (): JSX.Element => {
+  const { data } = useSWR<{ items: ConnectorCardData[] }>("/connectors");
+  const items = data?.items ?? [];
+  const cats = Object.keys(categoryLabel) as Array<ConnectorCardData["category"]>;
+  const expired = items.filter((c) => c.status === "expired");
+  return (
+    <SimplePanel
+      def={{
+        title: "Connectors",
+        action: { to: "/connectors", label: "Add custom connector" },
+        groups: [
+          {
+            items: [
+              { to: "/connectors", label: "Directory", icon: "material-symbols:power-outline-rounded", count: count(data), match: (p) => p === "/connectors" },
+              { to: "/connectors/connected", label: "Connected", icon: "material-symbols:check-rounded", count: count(data, (c) => c.status === "connected") },
+            ],
+          },
+          {
+            label: "Categories",
+            items: cats.map((c) => ({ to: `/connectors/${c}`, label: categoryLabel[c], count: items.filter((x) => x.category === c).length })),
+          },
+          ...(expired.length > 0
+            ? [{ label: "Needs attention", items: expired.map((c) => ({ to: `/connectors/${c.id}`, label: c.name, icon: "material-symbols:warning-outline-rounded" })) }]
+            : []),
+        ],
+      }}
+    />
+  );
+};
+
 const STATIC_PANELS: Partial<Record<SectionKey, SimpleDef>> = {
-  assistants: {
-    title: "Assistants",
-    groups: [
-      {
-        items: [
-          { to: "/assistants", label: "All assistants", icon: "material-symbols:grid-view-outline-rounded" },
-          { to: "/assistants/owned", label: "Owned by me", icon: "material-symbols:key-outline-rounded" },
-          { to: "/assistants/mine", label: "Made by me", icon: "material-symbols:person-outline-rounded" },
-        ],
-      },
-    ],
-  },
-  agents: {
-    title: "Agents",
-    action: { to: "/agents/new", label: "New agent" },
-    groups: [
-      {
-        items: [
-          { to: "/agents/gallery", label: "My agents", icon: "material-symbols:grid-view-outline-rounded" },
-          { to: "/agents/templates", label: "Ready-made", icon: "material-symbols:auto-awesome-outline-rounded" },
-          { to: "/agents/runs", label: "Runs", icon: "material-symbols:monitor-heart-outline-rounded" },
-        ],
-      },
-    ],
-    hint: {
-      icon: "material-symbols:shield-outline-rounded",
-      text: "Agents run as you, inside limits IT sets. They never release payments, disconnect consumers or touch grid systems.",
-    },
-  },
-  tasks: {
-    title: "Tasks",
-    groups: [
-      {
-        items: [
-          { to: "/tasks/todo", label: "To do", icon: "material-symbols:check-circle-outline-rounded" },
-          { to: "/tasks/started", label: "Started by me", icon: "material-symbols:account-tree-outline-rounded" },
-          { to: "/tasks/done", label: "Done", icon: "material-symbols:inventory-2-outline-rounded" },
-          { to: "/tasks/start", label: "Start something", icon: "material-symbols:add-rounded" },
-        ],
-      },
-    ],
-    hint: { icon: "material-symbols:info-outline-rounded", text: "Tasks come from your organisation's workflows. The same tasks appear in the mobile app." },
-  },
-  knowledge: {
-    title: "Knowledge",
-    groups: [
-      {
-        items: [
-          { to: "/knowledge", label: "All collections", icon: "material-symbols:menu-book-outline-rounded", match: (p) => p === "/knowledge" },
-          { to: "/knowledge/review", label: "Waiting for my review", icon: "material-symbols:check-circle-outline-rounded" },
-        ],
-      },
-    ],
-    hint: { icon: "material-symbols:info-outline-rounded", text: "Collections are set up by IT. Owners and editors add documents here; anyone can suggest one." },
-  },
-  scheduled: {
-    title: "Scheduled",
-    groups: [
-      {
-        items: [
-          { to: "/scheduled/active", label: "Active", icon: "material-symbols:play-arrow-outline-rounded" },
-          { to: "/scheduled/paused", label: "Paused", icon: "material-symbols:pause-outline-rounded" },
-        ],
-      },
-    ],
-  },
-  connectors: {
-    title: "Connectors",
-    groups: [
-      {
-        items: [
-          { to: "/connectors", label: "Directory", icon: "material-symbols:power-outline-rounded", match: (p) => p === "/connectors" },
-          { to: "/connectors/connected", label: "Connected", icon: "material-symbols:check-rounded" },
-        ],
-      },
-      {
-        label: "Categories",
-        items: ["Data", "Documents", "Communication", "Work tracking", "Custom MCP"].map((c) => ({
-          to: `/connectors/${encodeURIComponent(c)}`,
-          label: c,
-        })),
-      },
-    ],
-  },
   settings: {
     title: "Settings",
     groups: [
@@ -418,7 +539,8 @@ const UserCard = ({ onOpenMenu }: { onOpenMenu: (el: HTMLElement) => void }): JS
       <Box
         component="button"
         type="button"
-        aria-label="Account menu"
+        // No aria-label: the visible name and workspace are the button's name (WCAG 2.5.3).
+        aria-haspopup="menu"
         onClick={(e: React.MouseEvent<HTMLElement>) => {
           onOpenMenu(e.currentTarget);
         }}
@@ -471,6 +593,12 @@ const SectionPanel = ({
   let body: JSX.Element;
   if (section === "projects") body = <ProjectsPanel />;
   else if (section === "artifacts") body = <ArtifactsPanel />;
+  else if (section === "assistants") body = <AssistantsPanel />;
+  else if (section === "agents") body = <AgentsPanel />;
+  else if (section === "tasks") body = <TasksPanel />;
+  else if (section === "knowledge") body = <KnowledgePanel />;
+  else if (section === "scheduled") body = <ScheduledPanel />;
+  else if (section === "connectors") body = <ConnectorsPanel />;
   else if (section === "new" || section === "chats" || section === null) body = <ChatsPanel onSearch={onSearch} />;
   else {
     const def = STATIC_PANELS[section];

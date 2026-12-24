@@ -19,6 +19,11 @@ In dev, MSW intercepts `/api/*`. To proxy to the Prism mock of the OpenAPI contr
 instead, start Prism (`make mock-api` from the repo root) and set
 `VITE_FEATURE_MOCK=0` in `.env.development`.
 
+A mock build (`VITE_FEATURE_MOCK=1`) starts MSW only on `localhost`. Served from any other host it
+shows a message and does not start. The public Amplify demo is built with
+`VITE_FEATURE_MOCK_PUBLIC=1` as well, which allows any host. A build without `VITE_FEATURE_MOCK`
+contains no mock code at all (`scripts/check-no-mock.mjs` fails the build otherwise).
+
 ## Structure (follows Aurora Vite v2.3.0, adapted)
 
 ```
@@ -42,7 +47,7 @@ src/
   mocks/
     handlers/       # MSW route handlers mirroring OpenAPI
     seed/           # per-area seed fixtures (ported from utinix-mockups/utinix-chat)
-    start.ts        # loads worker only when VITE_FEATURE_MOCK=1
+    start.ts        # loads worker only when VITE_FEATURE_MOCK=1, on localhost (host.ts)
   data/             # shared seed data (users, workspaces, models, styles)
   theme/            # MUI theme factory + per-component overrides + utinix palette
   lib/              # pure helpers (date, text, highlight, …)

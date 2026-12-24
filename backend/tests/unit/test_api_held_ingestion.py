@@ -1,4 +1,4 @@
-"""Held ingestions on fakes: the worker holds, an owner accepts or rejects (ADR 0027).
+"""Held ingestions on fakes: the worker holds, an owner accepts or rejects (ADR 0032).
 
 The Lens worker runs with Vault's fakes behind the real adapters, so a table whose numbers two
 readers disagree on travels the whole way: held in Vault, out of search, then decided through

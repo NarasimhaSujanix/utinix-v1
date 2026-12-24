@@ -3,7 +3,5 @@ packages:
   - admin
   - shared
   - design
-minimumReleaseAgeExclude:
-  - msw@3.0.11
 allowBuilds:
   esbuild: true

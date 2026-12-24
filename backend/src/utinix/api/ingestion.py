@@ -9,7 +9,7 @@ Identity is not a parameter here. `collection_id` says where a document goes; wh
 comes from the verified session, never from a body or a query (invariant I-2), which is why
 `IngestionRequest` forbids extra fields outright rather than ignoring them.
 
-Held documents (ADR 0027): a document whose table numbers two OCR readers disagreed on is
+Held documents (ADR 0032): a document whose table numbers two OCR readers disagreed on is
 stored but not searchable until a knowledge owner accepts or rejects it. The list and the
 findings carry places and counts only (I-1). Accept and reject take no body at all: the
 decider is the session's user, and Vault checks the role again in SQL (I-5).

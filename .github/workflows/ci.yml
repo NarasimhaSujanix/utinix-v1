@@ -47,7 +47,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     env:
-      # Docling weights (ADR 0026): fetched and checksum-checked by `make docling-weights`.
+      # Docling weights (ADR 0031): fetched and checksum-checked by `make docling-weights`.
       UTINIX_DOCLING_ARTIFACTS: /home/runner/.cache/utinix/docling
     steps:
       - uses: actions/checkout@v4
@@ -64,6 +64,25 @@ jobs:
           key: docling-weights-${{ hashFiles('deploy/lens/docling-weights.sha256') }}
       - run: make docling-weights
       - run: make lint typecheck walls test
+
+  # Integration tests and the leak gate on real Postgres (Testcontainers; the hosted runner has
+  # Docker). This gates I-5, I-9 and I-11, whose tests need the database (#96).
+  backend-db:
+    name: backend-db
+    needs: trust
+    if: needs.trust.outputs.trusted == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          working-directory: backend
+          enable-cache: true
+      - run: uv --directory backend sync --locked
+      - run: make test-integration leak
 
   web:
     name: web
@@ -86,11 +105,35 @@ jobs:
       - run: pnpm --dir web install --frozen-lockfile --allow-build=esbuild
       - run: make web-ci
 
+  # The chat app in Chromium, mock mode (#96): no token in storage or document.cookie (I-3), and
+  # zero serious axe violations on the P0 routes.
+  web-e2e:
+    name: web-e2e
+    needs: trust
+    if: needs.trust.outputs.trusted == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm --dir web install --frozen-lockfile --allow-build=esbuild
+      - run: pnpm --dir web/chat exec playwright install --with-deps chromium
+      - run: make web-e2e
+
   # The single required status check. Add new jobs to `needs` instead of editing the ruleset.
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [backend, web]
+    needs: [backend, backend-db, web, web-e2e]
     runs-on: ubuntu-latest
     steps:
       - env:

@@ -17,6 +17,7 @@ from __future__ import annotations
 import contextlib
 import stat
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -66,8 +67,10 @@ def _patch_vault(monkeypatch: pytest.MonkeyPatch, *, audit: object | None = None
     def fake_cortex(_catalogue: object) -> object:
         return object()
 
-    def fake_load_catalogue(_path: object) -> dict[str, object]:
-        return {}
+    def fake_load_catalogue(_path: object) -> object:
+        # Shaped enough for _build_shield's `"guard" in catalogue.aliases` check; no guard here,
+        # so the chat FSM's Shield gate stays a no-op in this audit-focused test.
+        return SimpleNamespace(aliases={})
 
     def fake_gateway(*_a: object, **_kw: object) -> object:
         return object()

@@ -16,17 +16,16 @@ status and validity filters are untouched. The function gains two result columns
 cannot do with `CREATE OR REPLACE`, so it is dropped and re-created exactly as in 0002 with its
 owner and grants re-applied.
 
-Revision number: `0019_chat_attachment` is claimed by an open branch (ADR 0023), so this takes
-0020 and chains from the current head, `0019_weave_events`. Whichever lands second re-points
-its `down_revision`.
+Revision number: chains from `0020_chat_attachment` (ADR 0023 step 2), the head on `main` when
+this was merged.
 """
 
 from __future__ import annotations
 
 from alembic import op
 
-revision: str = "0020_chunk_page_breadcrumb"
-down_revision: str | None = "0019_weave_events"
+revision: str = "0021_chunk_page_breadcrumb"
+down_revision: str | None = "0020_chat_attachment"
 
 SIGNATURE = "retrieval.search_chunks(uuid, text[], text, vector, timestamptz, integer)"
 

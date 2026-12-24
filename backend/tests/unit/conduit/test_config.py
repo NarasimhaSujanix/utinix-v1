@@ -26,7 +26,13 @@ CATALOGUE = Path(__file__).resolve().parents[4] / "deploy" / "cortex" / "catalog
 def test_defaults_are_the_p0_gateway() -> None:
     cfg = GatewayConfig(hmac_key=KEY)
 
-    assert cfg.route == Route("general", frozenset(ChatAlias))
+    # The gateway routes the generation aliases; the guard safety alias is Cortex-direct.
+    assert cfg.route == Route(
+        "general", frozenset({ChatAlias.REASON, ChatAlias.DRAFT, ChatAlias.SWIFT})
+    )
+    # Safety models are never gatewayed: guard stays out of the route by construction, and this
+    # survives any future loosening of the equality assert above (Conduit review on #376).
+    assert ChatAlias.GUARD not in cfg.route.aliases
     assert cfg.max_concurrent_generations == 32
     assert cfg.overload_retry_after_s == 2
     assert cfg.sovereign_mode is True

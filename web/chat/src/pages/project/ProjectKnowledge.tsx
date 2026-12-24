@@ -63,6 +63,17 @@ const SP_FOLDERS = [
 
 type Modal = "text" | "sharepoint" | null;
 
+interface RowKey {
+  key: string;
+  target: EventTarget;
+  currentTarget: EventTarget;
+}
+
+/** Enter or Space on the row itself opens the file. Keys from a control inside the row
+ *  (the Remove button) bubble up here too; those belong to the control, so they are ignored. */
+export const rowKeyOpensFile = (e: RowKey): boolean =>
+  e.target === e.currentTarget && (e.key === "Enter" || e.key === " ");
+
 const ProjectKnowledge = ({
   files,
   capacityPct,
@@ -139,7 +150,7 @@ const ProjectKnowledge = ({
             </TableHead>
             <TableBody>
               {files.map((f) => (
-                <TableRow key={f.id} hover onClick={() => { onOpenFile(f); }} tabIndex={0} role="link" onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpenFile(f); } }} sx={{ cursor: "pointer" }}>
+                <TableRow key={f.id} hover onClick={() => { onOpenFile(f); }} tabIndex={0} role="link" onKeyDown={(e) => { if (rowKeyOpensFile(e)) { e.preventDefault(); onOpenFile(f); } }} sx={{ cursor: "pointer" }}>
                   <TableCell>
                     <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
                       <FileBox type={f.type} />

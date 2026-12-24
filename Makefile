@@ -10,12 +10,24 @@ WEB     := web
 UV      := uv --directory $(BACKEND)
 PNPM    := pnpm --dir $(WEB)
 
+# pnpm not on PATH (CI has it there): use the newest pnpm corepack has unpacked, the same lookup
+# as `cli/utinix`, or UTINIX_PNPM=/path/to/pnpm/<version>/bin/pnpm.mjs. Its folder goes first on
+# PATH, so the `pnpm -r` in web/package.json finds it too, with Node 22 from ~/.local/node22 when
+# that exists. Neither found: run `corepack prepare pnpm@12.29.0` (or `corepack enable`).
+ifeq ($(shell command -v pnpm),)
+UTINIX_PNPM ?= $(shell ls -d $(HOME)/.cache/node/corepack/v1/pnpm/*/bin/pnpm.mjs 2>/dev/null \
+                 | sort -V | tail -1)
+ifneq ($(UTINIX_PNPM),)
+export PATH := $(abspath $(dir $(UTINIX_PNPM))..):$(if $(wildcard $(HOME)/.local/node22/bin/node),$(HOME)/.local/node22/bin:)$(PATH)
+endif
+endif
+
 .PHONY: help
 help: ## List targets
 	@awk 'BEGIN {FS = ":.*##"} /^[a-zA-Z_-]+:.*##/ {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 # ------------------------------------------------------------------ setup
-# The backend venv gets the `parsers` extra (Docling, ADR 0026), as the CI job does: pyright
+# The backend venv gets the `parsers` extra (Docling, ADR 0031), as the CI job does: pyright
 # strict cannot resolve the Docling imports without it, so a lighter venv fails `make ci`.
 # It adds about 1.3 GiB.
 .PHONY: setup
@@ -54,10 +66,15 @@ leak: ## Cross-group permission leak suite (gate: zero leaks)
 	$(UV) run pytest -m leak
 
 .PHONY: web-ci
-web-ci: ## Web typecheck, lint and build
+web-ci: ## Web typecheck, lint, unit tests and build
 	$(PNPM) typecheck
 	$(PNPM) lint
+	$(PNPM) test
 	$(PNPM) build
+
+.PHONY: web-e2e
+web-e2e: ## Chat app in a browser, mock mode: I-3 storage check and axe (needs Playwright's Chromium)
+	$(PNPM) e2e
 
 # ------------------------------------------------------------------ forge (model servers)
 CATALOGUE := deploy/cortex/catalogue.yaml
@@ -88,7 +105,7 @@ forge-smoke: ## Smoke + latency check against running model servers; reports to 
 	  $(UV) run python -m utinix.cortex.bench ../$(CATALOGUE)
 
 # ------------------------------------------------------------------ lens (Docling weights)
-# ADR 0026: the weights are fetched here, once, and checked against pinned checksums. Docling
+# ADR 0031: the weights are fetched here, once, and checked against pinned checksums. Docling
 # runs with HF_HUB_OFFLINE=1 and never downloads at runtime. Weights never enter the repo.
 export UTINIX_DOCLING_ARTIFACTS ?= $(HOME)/.cache/utinix/docling
 DOCLING_DIR  := $(abspath $(UTINIX_DOCLING_ARTIFACTS))

@@ -25,7 +25,9 @@ budget:
     staging:       {gib: 6,  owner: "Bedrock: staging namespace quota"}
     observability: {gib: 4,  owner: "Pulse: Prometheus, Loki, Tempo, Grafana, OTel"}
     ci_runner:     {gib: 8,  owner: "Bedrock: runner slice MemoryMax"}
-    shield:        {gib: 13, gpu_fraction: 0.095, owner: "Shield (Kartick): guards, reserved"}
+    litellm:       {gib: 1.5, owner: "Conduit: LiteLLM proxy (ADR 0027), mem_limit in deploy/litellm"}
+    # The Shield guard reservation is now the real `guard` server below (Qwen3Guard-Gen-0.6B).
+    # Injection (Prompt Guard 2) and abuse (MuRIL) re-budget here when they are served.
 
 servers:
   reason:
@@ -83,6 +85,21 @@ servers:
     # No --chat-template: Cortex builds the Qwen3 prompt itself (client.py), so vLLM's start-up
     # hint to add one must be ignored, or the template is applied twice and scores degrade.
     args: [--runner, pooling, --shutdown-timeout, "60"]
+
+  guard:  # Shield safety moderation (Qwen3Guard-Gen-0.6B): judges the question and the answer
+    kind: chat
+    model: Qwen/Qwen3Guard-Gen-0.6B
+    revision: fada3b2f655b89601929198343c94cd2f64d93cc
+    licence: apache-2.0
+    port: 8006
+    gpu_memory_utilization: 0.03   # weights ~1.2 GiB (BF16, 0.6B) + KV; within the old shield reserve
+    memory_limit_gib: 6
+    max_model_len: 8192            # the masked question + answer fit well under this
+    max_num_seqs: 16
+    kv_cache_gib: 1.0
+    # Cortex calls /v1/chat/completions, so vLLM applies the model's own chat template, which
+    # frames the conversation as a moderation request; the reply is the Safety/Categories verdict.
+    args: [--shutdown-timeout, "60"]
 
   # ---- candidates: evaluation only (catalogue.py `candidate`). No alias may use them, forge-up
   # and the manifests skip them, and they are outside the budget above. Start one by name:
@@ -155,8 +172,16 @@ aliases:
     total_timeout_s: 15
   embed:
     server: embed
+    dimensions: 1024   # knowledge.chunk.embedding is vector(1024)
     total_timeout_s: 10
   rerank:
     server: rerank
     rerank_format: qwen3
     total_timeout_s: 10
+  guard:    # Shield safety moderation: a short verdict Shield reads, never shown to the user
+    server: guard
+    thinking: false
+    max_tokens: 64
+    temperature: 0.0
+    first_token_timeout_s: 10
+    total_timeout_s: 20

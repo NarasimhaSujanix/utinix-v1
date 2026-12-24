@@ -20,6 +20,9 @@ from utinix.lens.internal.detect import (
     PDF_MEDIA_TYPE,
     PPTX_MEDIA_TYPE,
     XLSX_MEDIA_TYPE,
+    DetectedType,
+    detect_type,
+    refine_container,
 )
 from utinix.lens.internal.docir import (
     DOCIR_VERSION,
@@ -139,6 +142,7 @@ from utinix.lens.ports import (
     PictureReadPort,
     StageObserver,
     StoredChunk,
+    WorkerMustStop,
 )
 
 
@@ -249,7 +253,7 @@ def docling_extractor(artifacts_path: str) -> ExtractorPort:
     """The Docling extractor for PDF, DOCX and PPTX, with its models already loaded.
 
     For the worker's parser child only. Docling and torch are imported here, inside the call,
-    so importing this module never loads them into the API process (ADR 0026).
+    so importing this module never loads them into the API process (ADR 0031).
     """
     from utinix.lens.internal.extractors.docling import (  # noqa: PLC0415 - keeps Docling out of the API process
         DoclingExtractor,
@@ -284,6 +288,7 @@ __all__ = [
     "Chunk",
     "ChunkStorePort",
     "ClaimLost",
+    "DetectedType",
     "DocBlock",
     "DocIR",
     "DocKind",
@@ -340,6 +345,7 @@ __all__ = [
     "TabularExtractor",
     "TextExtractor",
     "WireError",
+    "WorkerMustStop",
     "XmlExtractor",
     "admit",
     "blocks_from_docir",
@@ -349,6 +355,7 @@ __all__ = [
     "cross_check_tables",
     "default_registry",
     "default_settings",
+    "detect_type",
     "docir_blocks",
     "docir_from_parsed",
     "docir_from_wire",
@@ -375,6 +382,7 @@ __all__ = [
     "pptx_extractor",
     "read_attachment",
     "read_pages",
+    "refine_container",
     "run_pending_job",
     "xlsx_extractor",
 ]

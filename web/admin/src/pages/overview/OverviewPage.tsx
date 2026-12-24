@@ -42,6 +42,7 @@ export default function OverviewPage() {
             />
             <StatGrid stats={d.stats} />
             <Panel
+              outlined
               title={"Every request, today"}
               aside={
                 <>
@@ -67,6 +68,7 @@ export default function OverviewPage() {
               </Section>
               <Section dense>
                 <Panel
+                  outlined
                   title={"Needs attention"}
                   aside={
                     <>

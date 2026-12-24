@@ -55,6 +55,7 @@ from utinix.lens.api import (
     ObjectNotReady,
     Span,
     StoredChunk,
+    WorkerMustStop,
     document_family,
     pdfium_extractor,
     run_pending_job,
@@ -73,6 +74,7 @@ from utinix.vault.ports import (
     SCAN_TIMEOUT,
     ClaimLostError,
     CollectionRef,
+    DatabaseConfigError,
     IngestionJobRow,
     JobCompletion,
     ManagedObjectStore,
@@ -82,6 +84,7 @@ from utinix.vault.ports import (
     ScannerStore,
     ScanPending,
 )
+from utinix_server import lens_worker
 
 ORG = uuid.uuid4()
 SAFETY = CollectionRef(uuid.uuid4(), "Safety", "ORG", frozenset({"field-staff"}))
@@ -410,6 +413,26 @@ def test_effective_from_is_start_of_day_ist_not_utc(world: World) -> None:
     offset = start.utcoffset()
     assert offset is not None
     assert offset == timedelta(hours=5, minutes=30)
+
+
+async def test_a_refused_database_login_stops_the_worker_and_quarantines_nothing(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    queued = await world.submit()
+
+    async def refused(object_id: uuid.UUID) -> bytes:
+        raise DatabaseConfigError("authentication")
+
+    monkeypatch.setattr(world.objects, "get", refused)
+    with pytest.raises(WorkerMustStop, match="authentication"):
+        await run_pending_job(world.deps)
+    row = world.queue.jobs[uuid.UUID(queued.job_id)]
+    assert row.status == "running", "left for the reaper, never judged a bad document (#442)"
+    second = await world.submit()
+    async with asyncio.timeout(5):  # the worker stops instead of backing off and retrying
+        with pytest.raises(WorkerMustStop):
+            await lens_worker.work(world.deps, world.queue, asyncio.Event())
+    assert world.queue.jobs[uuid.UUID(second.job_id)].status == "running"
 
 
 class RaisingEmbedder:

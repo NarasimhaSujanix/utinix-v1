@@ -12,11 +12,12 @@ Owner: Keystone (Rajesh).
 
 from __future__ import annotations
 
+import ipaddress
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
-from typing import Protocol
-from urllib.parse import urlsplit
+from typing import Final, Protocol
+from urllib.parse import SplitResult, urlsplit
 from uuid import UUID
 
 from utinix.keystone.access import (
@@ -87,10 +88,25 @@ class KeystoneConfig:
                     return uri
         return self.redirect_uri
 
+    @property
+    def allowed_origins(self) -> frozenset[str]:
+        """The web origins this API serves: the scheme and host of each configured callback.
+
+        Written as a browser writes `Origin`: lower case, and without the scheme's default
+        port, so a callback configured as `https://host:443/...` still matches.
+        """
+        return frozenset(
+            _origin(parts) for parts in map(urlsplit, (self.redirect_uri, *self.redirect_uris))
+        )
+
     def allows_redirect(self, uri: str) -> bool:
         return uri in (self.redirect_uri, *self.redirect_uris)
 
     def __post_init__(self) -> None:
+        if not _trusted_issuer(self.issuer):
+            # The ID token's signature is not checked (ADR 0011 decision 2): only a channel the
+            # API can trust may carry it. Plain http is allowed on loopback only (#81).
+            raise ValueError("the issuer must be https, or http on loopback only")
         if len(self.state_key) < 32:
             raise ValueError("state_key must be at least 32 random bytes")
         if WORKSPACE not in self.apps:
@@ -101,6 +117,19 @@ class KeystoneConfig:
         console = self.apps.get(CONSOLE)
         if console is not None and console.min_level < Level.MFA:
             raise ValueError("the admin console needs at least a second factor (AD-SH-01)")
+
+
+_DEFAULT_PORTS: Final = {"http": 80, "https": 443}
+
+
+def _origin(parts: SplitResult) -> str:
+    scheme = parts.scheme.lower()
+    host = (parts.hostname or "").lower()
+    if ":" in host:
+        host = f"[{host}]"  # IPv6
+    port = parts.port
+    keep = port is not None and port != _DEFAULT_PORTS.get(scheme)
+    return f"{scheme}://{host}:{port}" if keep else f"{scheme}://{host}"
 
 
 class OidcClient(Protocol):
@@ -118,3 +147,17 @@ class OidcClient(Protocol):
         ...
 
     async def end_session_endpoint(self) -> str | None: ...
+
+
+def _trusted_issuer(issuer: str) -> bool:
+    parts = urlsplit(issuer)
+    if parts.scheme == "https":
+        return bool(parts.hostname)
+    if parts.scheme != "http" or not parts.hostname:
+        return False
+    if parts.hostname == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(parts.hostname).is_loopback
+    except ValueError:
+        return False

@@ -1,6 +1,7 @@
 import { Icon } from "@iconify/react";
 import { Box, CircularProgress, Collapse, Stack, Typography } from "@mui/material";
 import { useState } from "react";
+import Inline from "components/blocks/Inline";
 import type { Message } from "components/blocks/types";
 
 interface Props {
@@ -8,11 +9,19 @@ interface Props {
   defaultOpen?: boolean;
 }
 
-function iconFor(tool: string): string {
-  if (tool.includes("db")) return "material-symbols:database-outline-rounded";
-  if (tool.includes("file")) return "material-symbols:description-outline-rounded";
-  if (tool.includes("search") || tool.includes("globe")) return "material-symbols:search-rounded";
-  return "material-symbols:extension-outline-rounded";
+const TONE: Record<string, [string, string]> = {
+  sec: ["var(--color-secondary-l)", "var(--color-secondary-t)"],
+  ok: ["var(--color-ok-l)", "var(--color-ok-t)"],
+  pri: ["var(--color-primary-l)", "var(--color-primary-t)"],
+  mut: ["var(--color-bg3)", "var(--color-text2)"],
+};
+
+function iconFor(tool: string): { icon: string; tone: [string, string] } {
+  if (tool.includes("db")) return { icon: "material-symbols:database-outline-rounded", tone: TONE.sec as [string, string] };
+  if (tool.includes("file")) return { icon: "material-symbols:description-outline-rounded", tone: TONE.ok as [string, string] };
+  if (tool.includes("search")) return { icon: "material-symbols:search-rounded", tone: TONE.pri as [string, string] };
+  if (tool.includes("globe")) return { icon: "material-symbols:public", tone: TONE.mut as [string, string] };
+  return { icon: "material-symbols:extension-outline-rounded", tone: TONE.mut as [string, string] };
 }
 
 const MessageSteps = ({ message, defaultOpen }: Props): JSX.Element | null => {
@@ -30,9 +39,9 @@ const MessageSteps = ({ message, defaultOpen }: Props): JSX.Element | null => {
       : thinking
         ? "Thinking…"
         : "Working…"
-    : `${thinking ? "Thought briefly" : "Worked"}${tools.length > 0 ? ` · used ${String(tools.length)} tool${tools.length > 1 ? "s" : ""}` : ""}`;
+    : `${thinking ? (message.thinkingSecs !== undefined ? `Thought for ${String(message.thinkingSecs)}s` : "Thought briefly") : "Worked"}${tools.length > 0 ? ` · used ${String(tools.length)} tool${tools.length > 1 ? "s" : ""}` : ""}`;
   return (
-    <Box sx={{ border: "1px solid var(--color-line)", borderRadius: 2, background: "var(--color-surface)" }}>
+    <Box sx={{ border: "1px solid var(--color-line)", borderRadius: "12px", background: "var(--color-surface)" }}>
       <button
         type="button"
         onClick={() => {
@@ -62,35 +71,45 @@ const MessageSteps = ({ message, defaultOpen }: Props): JSX.Element | null => {
         <Icon icon={open ? "material-symbols:expand-less-rounded" : "material-symbols:expand-more-rounded"} width={18} />
       </button>
       <Collapse in={open} unmountOnExit>
-        <Stack spacing={1} sx={{ px: 1.75, py: 1.25, borderTop: "1px solid var(--color-line)", fontSize: 13 }}>
+        <Stack spacing="9px" sx={{ px: "14px", py: "10px", borderTop: "1px solid var(--color-line)", fontSize: 13 }}>
           {thinking ? (
-            <Typography variant="body2" sx={{ color: "var(--color-text2)", fontStyle: "italic", whiteSpace: "pre-wrap" }}>
+            <Typography variant="body2" sx={{ color: "var(--color-text2)", fontStyle: "italic", whiteSpace: "pre-wrap", fontSize: 13.5 }}>
               {thinking}
             </Typography>
           ) : null}
-          {tools.map((t) => (
-            <Stack key={t.callId} direction="row" spacing={1} sx={{ alignItems: "center" }}>
-              <Box
-                sx={{
-                  width: 22,
-                  height: 22,
-                  borderRadius: 1,
-                  background: "var(--color-bg2)",
-                  color: "var(--color-text2)",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-              >
-                <Icon icon={iconFor(t.tool)} width={14} />
-              </Box>
-              <Typography variant="body2" sx={{ flex: 1 }}>
-                {t.label}
-                {t.status === "denied" ? " · denied" : t.status === "failed" ? " · failed" : ""}
-              </Typography>
-              {t.status === undefined ? <CircularProgress size={12} thickness={5} /> : null}
-            </Stack>
-          ))}
+          {tools.map((t) => {
+            const ic = iconFor(t.tool);
+            return (
+              <Stack key={t.callId} direction="row" spacing={1.25} sx={{ alignItems: "center" }}>
+                <Box
+                  sx={{
+                    width: 24,
+                    height: 24,
+                    borderRadius: "6px",
+                    background: ic.tone[0],
+                    color: ic.tone[1],
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    flex: "none",
+                  }}
+                >
+                  <Icon icon={ic.icon} width={14} />
+                </Box>
+                <Typography variant="body2" sx={{ flex: 1, fontSize: 13 }}>
+                  <Inline text={t.label} />
+                  {t.status === "denied" ? " · denied" : t.status === "failed" ? " · failed" : ""}
+                </Typography>
+                {t.status === undefined ? (
+                  <CircularProgress size={12} thickness={5} />
+                ) : t.detail ? (
+                  <Box component="span" sx={{ fontFamily: "ui-monospace, monospace", fontSize: 12, color: "var(--color-text3)" }}>
+                    {t.detail}
+                  </Box>
+                ) : null}
+              </Stack>
+            );
+          })}
         </Stack>
       </Collapse>
     </Box>

@@ -32,12 +32,12 @@ const allRailItems: SitemapItem[] = [
   { key: "new", label: "New chat", icon: "material-symbols:add-rounded", path: "/", group: "pin" },
   { key: "chats", label: "Chats", icon: "material-symbols:chat-bubble-outline-rounded", path: "/chats", group: "pin" },
   { key: "assistants", label: "Assistants", icon: "material-symbols:grid-view-outline-rounded", path: "/assistants", group: "build" },
-  { key: "tasks", label: "Tasks", icon: "material-symbols:account-tree-outline-rounded", path: "/tasks/started", group: "pin" },
-  { key: "agents", label: "Agents", icon: "material-symbols:smart-toy-outline-rounded", path: "/agents/gallery", group: "build" },
-  { key: "knowledge", label: "Knowledge", icon: "material-symbols:menu-book-outline-rounded", path: "/knowledge", group: "data" },
   { key: "projects", label: "Projects", icon: "material-symbols:folder-open-outline-rounded", path: "/projects", group: "work" },
+  { key: "knowledge", label: "Knowledge", icon: "material-symbols:menu-book-outline-rounded", path: "/knowledge", group: "data" },
   { key: "artifacts", label: "Artifacts", icon: "material-symbols:layers-outline-rounded", path: "/artifacts", group: "work" },
-  { key: "scheduled", label: "Scheduled", icon: "material-symbols:schedule-outline-rounded", path: "/scheduled/active", group: "build" },
+  { key: "tasks", label: "Tasks", icon: "material-symbols:account-tree-outline-rounded", path: "/tasks/todo", group: "pin" },
+  { key: "agents", label: "Agents", icon: "material-symbols:smart-toy-outline-rounded", path: "/agents", group: "build" },
+  { key: "scheduled", label: "Scheduled", icon: "material-symbols:schedule-outline-rounded", path: "/scheduled", group: "build" },
   { key: "connectors", label: "Connectors", icon: "material-symbols:power-outline-rounded", path: "/connectors", group: "data" },
 ];
 
@@ -70,7 +70,7 @@ export interface SitemapMatch {
 
 const SECTION_PATTERNS: Array<[RegExp, SectionKey]> = [
   [/^\/$/, "new"],
-  [/^\/(chats|chat)(\/|$)/, "chats"],
+  [/^\/(chats|chat|usecases)(\/|$)/, "chats"],
   [/^\/assistants?(\/|$)/, "assistants"],
   [/^\/(tasks?|start)(\/|$)/, "tasks"],
   [/^\/(agents?|run)(\/|$)/, "agents"],

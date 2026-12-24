@@ -124,7 +124,7 @@ class PostgresAttachmentRepository:
             result = await conn.execute(
                 sql(
                     f"SELECT {_SELECT} FROM conversation.attachment "  # noqa: S608
-                    f"WHERE id = :id AND chat_id = :c"
+                    f"WHERE id = :id AND chat_id = :c AND deleted_at IS NULL"
                 ),
                 {"id": attachment_id, "c": chat_id},
             )
@@ -136,7 +136,7 @@ class PostgresAttachmentRepository:
             result = await conn.execute(
                 sql(
                     f"SELECT {_SELECT} FROM conversation.attachment "  # noqa: S608
-                    f"WHERE chat_id = :c ORDER BY created_at, id"
+                    f"WHERE chat_id = :c AND deleted_at IS NULL ORDER BY created_at, id"
                 ),
                 {"c": chat_id},
             )
@@ -147,7 +147,7 @@ class PostgresAttachmentRepository:
             result = await conn.execute(
                 sql(
                     "SELECT COALESCE(SUM(size_bytes), 0)::bigint "
-                    "FROM conversation.attachment WHERE chat_id = :c"
+                    "FROM conversation.attachment WHERE chat_id = :c AND deleted_at IS NULL"
                 ),
                 {"c": chat_id},
             )

@@ -10,8 +10,9 @@ import binascii
 import uuid
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import cast
+from typing import Final, cast
 
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from utinix.vault.internal.attachments import PostgresAttachmentRepository
@@ -58,10 +59,34 @@ from utinix.vault.ports import (
     WorkflowStepLog,
 )
 
+LOCK_TIMEOUT_MS: Final = 5_000  # a row or DDL lock is waited for this long, never forever
+STATEMENT_TIMEOUT_MS: Final = 120_000  # per statement; retrieval sets its own, shorter one
 
-def create_engine(database_url: str) -> AsyncEngine:
-    """An async engine for the `utinix` database, as a user in `utinix_api` or `utinix_worker`."""
-    return create_async_engine(database_url, pool_pre_ping=True, pool_size=10, max_overflow=5)
+
+def create_engine(
+    database_url: str,
+    *,
+    lock_timeout_ms: int = LOCK_TIMEOUT_MS,
+    statement_timeout_ms: int = STATEMENT_TIMEOUT_MS,
+) -> AsyncEngine:
+    """An async engine for the `utinix` database, as a user in `utinix_api` or `utinix_worker`.
+
+    Every session carries `lock_timeout` and `statement_timeout` (#88): nothing waits forever.
+    """
+    limits = {"lock_timeout": lock_timeout_ms, "statement_timeout": statement_timeout_ms}
+    for name, value in limits.items():
+        if type(value) is not int or value < 0:
+            raise ValueError(f"{name} must be a whole number of milliseconds, 0 or more")
+    given = make_url(database_url).query.get("options", ())
+    options = [given] if isinstance(given, str) else list(given)
+    options += [f"-c {name}={value}" for name, value in limits.items()]  # libpq: last one wins
+    return create_async_engine(
+        database_url,
+        pool_pre_ping=True,
+        pool_size=10,
+        max_overflow=5,
+        connect_args={"options": " ".join(options)},
+    )
 
 
 def create_retrieval(engine: AsyncEngine) -> RetrievalPort:
@@ -74,13 +99,13 @@ def create_chunk_repository(engine: AsyncEngine) -> ChunkRepository:
 
 
 def create_held_versions(engine: AsyncEngine) -> HeldVersions:
-    """Where the Lens worker keeps a document it must not publish (ADR 0027). The engine's
+    """Where the Lens worker keeps a document it must not publish (ADR 0032). The engine's
     user must be in `utinix_worker`."""
     return PostgresChunkRepository(engine)
 
 
 def create_held_review(engine: AsyncEngine) -> HeldReview:
-    """Held ingestions for the people who decide them (ADR 0027). The engine's user must be
+    """Held ingestions for the people who decide them (ADR 0032). The engine's user must be
     in `utinix_api`; each call takes the verified caller, and the database checks the roles."""
     return PostgresHeldReview(engine)
 

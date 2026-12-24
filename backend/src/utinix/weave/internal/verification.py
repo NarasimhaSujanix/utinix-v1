@@ -42,6 +42,10 @@ _DASH_MAP = str.maketrans(
 _MARKDOWN_MAP = str.maketrans({"*": "", "_": "", "|": " ", "~": ""})
 # Markers that start a list item on a line. Stripped per-line before the whitespace collapse.
 _LIST_MARKER_RE = re.compile(r"^\s*(?:[-*+]|\d+\.)\s+")
+# A bullet the model kept after joining a list onto one line ("Energy charge: - First 50"),
+# and a markdown table's separator cells ("|---|:---:|"), whose count the model gets wrong.
+_INLINE_BULLET_RE = re.compile(r"(?:(?<=\s)|^)[-+](?=\s)")
+_TABLE_RULE_RE = re.compile(r"(?:(?<=\s)|^):?-{3,}:?(?=\s|$)")
 # Devanagari danda (॥, ।) is a sentence terminator; policy quotes often paraphrase it as ``.``.
 _DANDA_MAP = str.maketrans({"\u0964": ".", "\u0965": "."})
 # Characters the verifier removes before matching: zero-width joiners (ZWJ, ZWNJ, ZWSP), the
@@ -85,7 +89,9 @@ def normalize_for_verify(s: str) -> str:
        matching without warning.
     3. Strip markdown emphasis (``**``, ``_``, ``~``) and table pipes, and the list marker
        at the start of each line, so a chunker that left formatting in the body does not
-       stop a correct quote from matching.
+       stop a correct quote from matching. After the dash fold, a lone ``-`` or ``+`` bullet
+       inside a line and a table separator cell (``---``) go too: the model joins a list onto
+       one line and miscounts separator cells, and both refused answers on Spark A.
     4. Curly quote fold to ASCII ``"`` and ``'``.
     5. Dash fold (en-dash, em-dash, minus) to ASCII hyphen.
     6. Fold Devanagari danda ``।`` and double danda ``॥`` to ``.``.
@@ -102,6 +108,7 @@ def normalize_for_verify(s: str) -> str:
     lines = [_LIST_MARKER_RE.sub("", line) for line in out.splitlines()]
     out = "\n".join(lines).translate(_MARKDOWN_MAP)
     out = out.translate(_QUOTE_MAP).translate(_DASH_MAP).translate(_DANDA_MAP)
+    out = _INLINE_BULLET_RE.sub(" ", _TABLE_RULE_RE.sub(" ", out))
     out = " ".join(out.split()).strip(_TRAILING_PUNCT).strip()
     return out.casefold()
 

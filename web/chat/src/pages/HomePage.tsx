@@ -1,6 +1,5 @@
 import { Icon } from "@iconify/react";
-import { Box, Button, Chip, IconButton, Stack, Typography } from "@mui/material";
-import { useState } from "react";
+import { Box, Button, Chip, Stack, Typography } from "@mui/material";
 import { Link as RouterLink, useNavigate } from "react-router";
 import useSWR from "swr";
 import Composer from "components/sections/chat/Composer";
@@ -41,7 +40,6 @@ const HomePage = (): JSX.Element => {
   const { user, activeWorkspaceId } = useAuth();
   const { openSourceId, closeSource, startNewChat } = useChat();
   const navigate = useNavigate();
-  const [dismissed, setDismissed] = useState<string[]>([]);
   const { data: suggestions } = useSWR<Suggestions>(
     activeWorkspaceId ? `/workspaces/${activeWorkspaceId}/suggestions` : null,
   );
@@ -55,52 +53,11 @@ const HomePage = (): JSX.Element => {
   };
 
   const first = (user?.name ?? "").split(" ")[0] ?? "";
-  const live = (banners ?? []).filter((b) => !dismissed.includes(b.id));
-  const notices = live.filter((b) => b.actionHref === undefined);
-  const callouts = live.filter((b) => b.actionHref !== undefined);
+  const callouts = (banners ?? []).filter((b) => b.actionHref !== undefined);
   const today = new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 
   return (
     <Box>
-      {notices.map((b) => (
-        <Stack
-          key={b.id}
-          role="status"
-          direction="row"
-          spacing={1.25}
-          sx={{
-            alignItems: "center",
-            px: 3,
-            py: 1.25,
-            fontSize: 13.5,
-            bgcolor: b.tone === "info" ? "var(--color-warn-l)" : "var(--color-info-l)",
-            color: b.tone === "info" ? "var(--color-warn-t)" : "var(--color-info-t)",
-          }}
-        >
-          <Icon icon="material-symbols:info-outline-rounded" width={18} />
-          <Box sx={{ flex: 1 }}>
-            {b.text.includes(":") ? (
-              <>
-                <b>{b.text.slice(0, b.text.indexOf(":"))}:</b>
-                {b.text.slice(b.text.indexOf(":") + 1)}
-              </>
-            ) : (
-              b.text
-            )}
-          </Box>
-          <IconButton
-            size="small"
-            aria-label="Dismiss"
-            sx={{ color: "inherit" }}
-            onClick={() => {
-              setDismissed((d) => [...d, b.id]);
-            }}
-          >
-            <Icon icon="material-symbols:close-rounded" width={18} />
-          </IconButton>
-        </Stack>
-      ))}
-
       <Box sx={{ maxWidth: 820, mx: "auto", px: 3, pt: 7, pb: 5, display: "flex", flexDirection: "column", gap: 3 }}>
         <Box>
           <Typography sx={{ fontSize: 14, color: "var(--color-text2)" }}>{today}</Typography>

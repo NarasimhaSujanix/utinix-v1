@@ -17,4 +17,4 @@ worker reads it once, at start-up; any other value stops it. See
 in a sandboxed child process. Turning it on also needs `UTINIX_DOCLING_ARTIFACTS`, the folder of
 model weights. The worker reads both once, at start-up; any value other than `on` or `off`
 stops it. See `backend/src/utinix_server/parser_registry.py` and
-[ADR 0026](adr/0026-docling-parser-licences.md).
+[ADR 0031](adr/0031-docling-parser-licences.md).

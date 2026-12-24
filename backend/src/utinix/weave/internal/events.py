@@ -161,6 +161,28 @@ class EventEmitter:
         seq, ts = self._next()
         return ThinkingDelta(seq=seq, message_id=self.message_id, ts=ts, summary=summary)
 
+    def notice(self, *, kind: Literal["guard", "info"], text: str) -> BlockEvent:
+        """A ``notice`` block (contracts/blocks/notice.schema.json); ``guard`` is Shield's."""
+        seq, ts = self._next()
+        return BlockEvent(
+            seq=seq,
+            message_id=self.message_id,
+            ts=ts,
+            block_type="notice",
+            block={"type": "notice", "kind": kind, "text": text},
+        )
+
+    def block(self, block: dict[str, object]) -> BlockEvent:
+        """One answer block (contracts/blocks/<type>.schema.json), already verified and masked."""
+        seq, ts = self._next()
+        return BlockEvent(
+            seq=seq,
+            message_id=self.message_id,
+            ts=ts,
+            block_type=str(block["type"]),
+            block=block,
+        )
+
     def text_delta(self, text: str) -> TextDelta:
         seq, ts = self._next()
         return TextDelta(seq=seq, message_id=self.message_id, ts=ts, text=text)

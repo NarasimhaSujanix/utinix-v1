@@ -1,4 +1,4 @@
-import { Chip, Stack } from "@mui/material";
+import { Box, ButtonBase } from "@mui/material";
 import { useChat } from "providers/ChatProvider";
 
 interface Props {
@@ -8,22 +8,30 @@ interface Props {
 const FollowupsRow = ({ items }: Props): JSX.Element => {
   const { sendMessage } = useChat();
   return (
-    <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap" }}>
+    <Box sx={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
       {items.map((it, i) => (
-        <Chip
+        <ButtonBase
           key={i}
-          label={it}
-          onClick={() => { sendMessage(it); }}
-          sx={{
-            borderRadius: 999,
-            background: "var(--color-surface)",
-            border: "1px solid var(--color-line)",
-            color: "var(--color-text)",
-            "&:hover": { background: "var(--color-bg2)" },
+          onClick={() => {
+            sendMessage(it);
           }}
-        />
+          sx={{
+            height: 30,
+            px: "12px",
+            borderRadius: "18px",
+            border: "1px solid var(--color-line)",
+            bgcolor: "var(--color-bg)",
+            color: "var(--color-text)",
+            fontSize: 13,
+            fontFamily: "inherit",
+            whiteSpace: "nowrap",
+            "&:hover": { bgcolor: "var(--color-bg2)" },
+          }}
+        >
+          {it}
+        </ButtonBase>
       ))}
-    </Stack>
+    </Box>
   );
 };
 

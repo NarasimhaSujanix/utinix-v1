@@ -23,6 +23,41 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Health"
+  /admin/v1/directory:
+    get:
+      operationId: getDirectorySettings
+      summary: The identity provider and sign-in policy (AD-US-28), read-only
+      description: |
+        P0 has one organisation signing in through one OIDC provider (Keycloak, brokering the
+        utility's directory), set in the server's configuration. Changing it later goes through
+        a four-eyes ChangeRequest (I-9). Never returns a secret. Needs a console session whose
+        roles allow manage-platform (ADR 0011 decision 10).
+      security: [{ session: [] }]
+      responses:
+        "200":
+          description: The settings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DirectorySettings"
+        "401":
+          description: No valid session
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: "Not a console session (console_sign_in_required) or not allowed (forbidden)"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: Sign-in is not configured (sign_in_unavailable)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
   /admin/v1/uploads:
     post:
       operationId: uploadKnowledgeFile
@@ -470,6 +505,55 @@ components:
           type: string
           description: Found from the bytes, not from the name or the request.
         size_bytes: { type: integer, minimum: 1 }
+    DirectorySettings:
+      type: object
+      additionalProperties: false
+      required: [provider, sign_in, editable]
+      properties:
+        provider:
+          type: object
+          additionalProperties: false
+          required: [protocol, issuer, client_id, scopes, subject_claim, groups_claim, redirect_uris]
+          properties:
+            protocol: { type: string, enum: [oidc] }
+            issuer: { type: string }
+            client_id: { type: string }
+            scopes: { type: array, items: { type: string } }
+            subject_claim:
+              type: string
+              description: The claim that names the user (the employee id), matched to the directory sync.
+            groups_claim: { type: string }
+            redirect_uris:
+              type: array
+              items: { type: string }
+              description: The callbacks the provider must allow; the first is the default.
+        sign_in:
+          type: object
+          additionalProperties: false
+          required: [session_hours, apps, role_levels]
+          properties:
+            session_hours: { type: number, description: Absolute session lifetime }
+            apps:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required: [app, idle_minutes, min_level]
+                properties:
+                  app: { type: string, enum: [workspace, console] }
+                  idle_minutes: { type: integer, minimum: 1 }
+                  min_level: { $ref: "#/components/schemas/SignInLevel" }
+            role_levels:
+              type: object
+              description: Roles that hold only after a sign-in this strong.
+              additionalProperties: { $ref: "#/components/schemas/SignInLevel" }
+        editable:
+          type: boolean
+          description: False in P0; the settings come from the server's configuration.
+    SignInLevel:
+      type: string
+      enum: [pwd, mfa, phr]
+      description: Password; password and an authenticator code; a security key (AD-SH-01).
     IngestionRequest:
       type: object
       additionalProperties: false

@@ -1,7 +1,7 @@
 """PDF, DOCX and PPTX through Docling, OCR off.
 
 This module loads torch and the layout and TableFormer models, so it runs only in the worker's
-sandboxed parser child (ADR 0026); the API process never imports it. The weights are read from
+sandboxed parser child (ADR 0031); the API process never imports it. The weights are read from
 `artifacts_path` and never downloaded: OCR is switched off explicitly, because Docling turns it
 on by default and its OCR engine fetches models on first use.
 

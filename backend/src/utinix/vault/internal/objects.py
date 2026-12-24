@@ -348,13 +348,15 @@ class _RecordedObjectStore:
         async with _scoped(self._engine, self._org, self._roles) as conn:
             rows = await conn.execute(
                 sql(
-                    "SELECT id, owner_kind, size_bytes FROM storage.stored_object "
+                    "SELECT id, owner_kind, size_bytes, privacy_class FROM storage.stored_object "
                     "WHERE org_id = :o AND scan_status = 'pending' AND deleted_at IS NULL "
                     "ORDER BY created_at, id LIMIT :n"
                 ),
                 {"o": self._org, "n": limit},
             )
-            return [PendingObject(r.id, r.owner_kind, int(r.size_bytes)) for r in rows]
+            return [
+                PendingObject(r.id, r.owner_kind, int(r.size_bytes), r.privacy_class) for r in rows
+            ]
 
     async def set_legal_hold(self, object_id: uuid.UUID, held: bool) -> None:
         async with _scoped(self._engine, self._org, self._roles) as conn:

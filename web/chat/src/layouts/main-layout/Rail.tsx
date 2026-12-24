@@ -9,6 +9,7 @@ import MenuItem from "@mui/material/MenuItem";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import { Icon } from "@iconify/react";
+import UtinixMark from "./UtinixMark";
 import { railItems, sectionForPathname } from "routes/sitemap";
 import { externalLinks } from "routes/paths";
 
@@ -72,15 +73,11 @@ const Rail = ({
           height: 40,
           flexShrink: 0,
           borderRadius: "12px",
-          bgcolor: "var(--color-primary)",
-          color: "var(--color-on-primary)",
           display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
           mb: "14px",
         }}
       >
-        <Icon icon="material-symbols:bolt-rounded" width={22} />
+        <UtinixMark size={40} />
       </Box>
       {railItems.map((item) => {
         const active = section === item.key;

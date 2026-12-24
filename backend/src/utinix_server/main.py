@@ -16,7 +16,7 @@ import os
 import secrets
 import stat
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import timedelta
 from pathlib import Path
 
@@ -24,10 +24,16 @@ from utinix import __version__
 from utinix.api.app import create_app
 from utinix.api.dev_identity import dev_principal_from_env
 from utinix.api.lens_adapters import VaultJobStore, build_api_deps
-from utinix.api.wiring import ChatServices, ManifestSources
+from utinix.api.wiring import (
+    ChatServices,
+    CortexSafetyClassifier,
+    ManifestSources,
+    UtcClock,
+    answer_format_from_env,
+)
 from utinix.conduit.api import Gateway
 from utinix.conduit.config import GatewayConfig
-from utinix.cortex.catalogue import load_catalogue
+from utinix.cortex.catalogue import Catalogue, load_catalogue
 from utinix.cortex.client import VLLMCortex
 from utinix.keystone import (
     ADMIN_ROLES,
@@ -42,8 +48,11 @@ from utinix.keystone import (
 from utinix.lens.api import IngestionDeps, JobStorePort
 from utinix.pulse import PulseSettings, configure
 from utinix.relay.oidc import HttpOidcClient
+from utinix.shield import api as shield
+from utinix.shield.ports import DecisionRecord, RailMode
 from utinix.vault import api as vault
 from utinix.vault.ports import AuditRepository, HeldReview, ObjectStore
+from utinix_server.gateway_engine import apply_gateway_engine, proxy_auth
 from utinix_server.lens_worker import default_object_root
 
 _log = logging.getLogger("utinix.server")
@@ -229,6 +238,33 @@ def _org_id(env: Mapping[str, str], principal: Principal | None) -> uuid.UUID | 
     return principal.org_id if principal is not None else None
 
 
+class _NullDecisionSink:
+    """Drops Shield decision records. Content-free by construction (I-1); persisting them to
+    Vault's ``shield_decision`` log (AD-SF-11, I-11) is a follow-up."""
+
+    async def record(self, records: Sequence[DecisionRecord]) -> None:
+        return None
+
+
+def _build_shield(cortex: VLLMCortex, catalogue: Catalogue) -> shield.Shield | None:
+    """A Shield whose only wired model is the Qwen3Guard-Gen safety classifier, served through
+    Cortex's ``guard`` alias. Returns ``None`` when the catalogue has no ``guard`` alias, so the
+    chat FSM's gate stays a no-op until the guard model is served (the #358 seam).
+
+    The input harm rail enforces — a genuinely unsafe question is refused before any model call.
+    The output harm rail keeps its shadow default (log-only in P0, plan 03 s.10.4); Weave's own
+    grounding and quote verification already constrain answers (I-4). Injection (Prompt Guard 2)
+    and abuse (MuRIL) stay unwired until those models are served."""
+    if "guard" not in catalogue.aliases:
+        return None
+    ports = shield.ShieldPorts(
+        sink=_NullDecisionSink(),
+        clock=UtcClock(),
+        safety=CortexSafetyClassifier(cortex),
+    )
+    return shield.Shield(ports, modes={"harm": RailMode.ENFORCE})
+
+
 def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
     """Real adapters for the chat path, or ``None`` when ``UTINIX_DATABASE_URL`` is not set.
 
@@ -250,7 +286,10 @@ def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
     sources = Path(env.get("UTINIX_DEV_SOURCES", str(runtime / "sources.json")))
 
     engine = vault.create_engine(database_url)
-    cortex = VLLMCortex(load_catalogue(catalogue))
+    cat = load_catalogue(catalogue)
+    auth = proxy_auth(env)  # ADR 0027: Cortex sends the proxy key, to the proxy only
+    apply_gateway_engine(env)  # ADR 0027: optionally route the reason server via the LiteLLM proxy
+    cortex = VLLMCortex(cat) if auth is None else VLLMCortex(cat, proxy_auth=auth)
     hmac_key = load_hmac_key(env)
     audit_repo = audit_repository_from_env(env)
     sink = vault.create_gateway_request_repository(engine, org_id) if org_id is not None else None
@@ -271,7 +310,26 @@ def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
         audit=audit_repo,
         chats=vault.create_chat_repository(engine),
         messages=vault.create_message_repository(engine),
+        shield_engine=_build_shield(cortex, cat),
+        objects=object_stores_from_env(engine, env),
+        answer_format=answer_format_from_env(env),
     )
+
+
+def object_stores_from_env(
+    engine: vault.AsyncEngine, env: Mapping[str, str]
+) -> Callable[[uuid.UUID], ObjectStore]:
+    """Vault's object store for an organisation, for POST /api/v1/uploads: SeaweedFS when
+    ``UTINIX_S3_ENDPOINT`` is set (with its access key and secret), otherwise the local folder
+    (``UTINIX_OBJECT_ROOT``). The workers use the same settings, so they read what the API
+    stored. A half-set S3 configuration stops start-up here, not at the first upload."""
+    root = default_object_root(env)
+    vault.create_object_store_from_env(engine, uuid.UUID(int=0), env, root)  # validate once
+
+    def for_org(org_id: uuid.UUID) -> ObjectStore:
+        return vault.create_object_store_from_env(engine, org_id, env, root)
+
+    return for_org
 
 
 def ingestion_from_env(
@@ -306,7 +364,7 @@ def ingestion_from_env(
 
 
 def held_review_from_env(env: Mapping[str, str]) -> HeldReview | None:
-    """Vault's held documents, for the routes that list, accept and reject them (ADR 0027), or
+    """Vault's held documents, for the routes that list, accept and reject them (ADR 0032), or
     None with no database. Every call takes the verified caller, and the database checks the
     organisation and the role again, so one store serves every request."""
     database_url = env.get("UTINIX_DATABASE_URL")

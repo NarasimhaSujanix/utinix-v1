@@ -7,7 +7,7 @@ the paths tests want and no more.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Literal
@@ -174,9 +174,16 @@ class FakeQueryRewriter:
         default_factory=list[tuple[str, tuple[PriorTurn, ...]]]
     )
 
+    rewordings: Mapping[str, str] = field(default_factory=dict[str, str])
+    reworded: list[str] = field(default_factory=list[str])
+
     async def standalone(self, *, query: str, history: Sequence[PriorTurn]) -> str:
         self.calls.append((query, tuple(history)))
         return self.rewrites.get(query, query)
+
+    async def reword(self, *, query: str) -> str:
+        self.reworded.append(query)
+        return self.rewordings.get(query, query)
 
 
 @dataclass(slots=True)
@@ -277,7 +284,10 @@ class FakeSafetyGate:
 
     prompt_blocks: tuple[str, ...] = ()
     response_blocks: tuple[str, ...] = ()
+    prompt_handovers: tuple[str, ...] = ()  # phrases that hand over instead (#419)
+    response_handovers: tuple[str, ...] = ()
     refusal: str | None = None
+    answer_mask: Callable[[str], str] | None = None  # Shield's answer masking (REDACT)
     prompt_calls: list[str] = field(default_factory=list[str])
     response_calls: list[tuple[str, str]] = field(default_factory=list[tuple[str, str]])
 
@@ -287,6 +297,8 @@ class FakeSafetyGate:
         folded = query.casefold()
         if any(p.casefold() in folded for p in self.prompt_blocks):
             return GateVerdict(outcome="block", reason="harm", refusal=self.refusal)
+        if any(p.casefold() in folded for p in self.prompt_handovers):
+            return GateVerdict(outcome="handover", reason="harm", refusal=self.refusal)
         return GateVerdict(outcome="allow")
 
     async def check_response(
@@ -297,7 +309,13 @@ class FakeSafetyGate:
         folded = answer.casefold()
         if any(p.casefold() in folded for p in self.response_blocks):
             return GateVerdict(outcome="block", reason="output_safety", refusal=self.refusal)
-        return GateVerdict(outcome="allow")
+        if any(p.casefold() in folded for p in self.response_handovers):
+            return GateVerdict(outcome="handover", reason="output_safety", refusal=self.refusal)
+        shown = self.answer_mask(answer) if self.answer_mask else None
+        return GateVerdict(outcome="allow", text=shown)
+
+    def mask_quote(self, quote: str) -> str:
+        return self.answer_mask(quote) if self.answer_mask else quote
 
 
 @dataclass(slots=True)

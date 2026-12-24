@@ -1,8 +1,8 @@
-"""Postgres adapter for `HeldReview`: an owner's decision on a held ingestion (ADR 0027).
+"""Postgres adapter for `HeldReview`: an owner's decision on a held ingestion (ADR 0032).
 
 Runs as `utinix_api`. Every call opens its own transaction under the caller's request context
 (organisation, user and roles from the verified session), so row-level security decides what is
-visible and migration 0021's functions decide who may accept or reject. Nothing here checks a
+visible and migration 0022's functions decide who may accept or reject. Nothing here checks a
 role in Python: the database is the authority (I-5).
 
 Owner: Vault (Indra).

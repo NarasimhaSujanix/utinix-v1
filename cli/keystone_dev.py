@@ -219,6 +219,11 @@ def _realm(admin: Admin) -> None:
     admin.http.put(f"/{REALM}/users/profile", json=profile).raise_for_status()
 
 
+def _origins_root() -> set[str]:
+    """The root of each origin a callback is on: where sign-out may return to."""
+    return {f"{u.scheme}://{u.netloc}/" for u in map(urlparse, REDIRECT_URIS)}
+
+
 def _client(admin: Admin) -> None:
     mappers = [
         {
@@ -252,9 +257,15 @@ def _client(admin: Admin) -> None:
         "attributes": {
             "pkce.code.challenge.method": "S256",
             "post.logout.redirect.uris": "+",  # the same list as redirectUris
+            # Keystone asks for these names (acr_values) and reads them back from `acr`.
+            "acr.loa.map": '{"pwd":"1","mfa":"2","phr":"3"}',
         },
         "protocolMappers": mappers,
     }
+
+    # Keystone's sign-out sends the browser back to the root of the origin it used (#82).
+    attributes: dict[str, str] = client["attributes"]  # pyright: ignore[reportAssignmentType] - the literal above
+    attributes["post.logout.redirect.uris"] = "##".join(sorted(_origins_root()))
     found = admin.http.get(f"/{REALM}/clients", params={"clientId": CLIENT_ID}).json()
     if found:
         client_id = found[0]["id"]
@@ -273,6 +284,71 @@ def _client(admin: Admin) -> None:
                 ).raise_for_status()
     else:
         admin.http.post(f"/{REALM}/clients", json=client).raise_for_status()
+
+
+BROWSER_FLOW = "utinix browser"
+# Sign-in levels (AD-SH-01, ADR 0011 decision 10): each level adds a step to the ones below it.
+# Level 3 asks for the security key at every sign-in (max age 0).
+LEVELS = (
+    (1, "auth-username-password-form", "36000"),
+    (2, "auth-otp-form", "36000"),
+    (3, "webauthn-authenticator", "0"),
+)
+
+
+def _levels_flow(admin: Admin) -> None:
+    """A browser flow that signs in at the level the client asks for (Keycloak step-up)."""
+    base = f"/{REALM}/authentication"
+    admin.http.put(f"/{REALM}", json={"browserFlow": "browser"}).raise_for_status()
+    for flow in admin.http.get(f"{base}/flows").json():
+        if flow["alias"] == BROWSER_FLOW:  # rebuild: the steps always match this file
+            admin.http.delete(f"{base}/flows/{flow['id']}").raise_for_status()
+    admin.http.post(
+        f"{base}/flows",
+        json={"alias": BROWSER_FLOW, "providerId": "basic-flow", "topLevel": True,
+              "builtIn": False, "description": "Cookie, else sign in at the level asked for"},
+    ).raise_for_status()  # fmt: skip
+
+    def add(parent: str, provider: str | None = None, subflow: str | None = None) -> None:
+        if subflow is None:
+            body: dict[str, object] = {"provider": provider}
+            path = f"{base}/flows/{parent}/executions/execution"
+        else:
+            body = {"alias": subflow, "type": "basic-flow", "provider": "registration-page-form"}
+            path = f"{base}/flows/{parent}/executions/flow"
+        admin.http.post(path, json=body).raise_for_status()
+
+    add(BROWSER_FLOW, "auth-cookie")
+    add(BROWSER_FLOW, subflow="utinix levels")
+    for level, authenticator, _ in LEVELS:
+        add("utinix levels", subflow=f"utinix level {level}")
+        add(f"utinix level {level}", "conditional-level-of-authentication")
+        add(f"utinix level {level}", authenticator)
+
+    level_of: dict[str, int] = {}
+    for step in admin.http.get(f"{base}/flows/{BROWSER_FLOW}/executions").json():
+        name = step.get("displayName", "")
+        if step.get("authenticationFlow"):
+            requirement = "CONDITIONAL" if name.startswith("utinix level ") else "ALTERNATIVE"
+            if name.startswith("utinix level "):
+                level_of["current"] = int(name.rsplit(" ", 1)[1])
+        elif step.get("providerId") == "auth-cookie":
+            requirement = "ALTERNATIVE"
+        else:
+            requirement = "REQUIRED"
+        if step.get("providerId") == "conditional-level-of-authentication":
+            level = level_of["current"]
+            admin.http.post(
+                f"{base}/executions/{step['id']}/config",
+                json={"alias": f"utinix loa {level}",
+                      "config": {"loa-condition-level": str(level),
+                                 "loa-max-age": LEVELS[level - 1][2]}},
+            ).raise_for_status()  # fmt: skip
+        admin.http.put(
+            f"{base}/flows/{BROWSER_FLOW}/executions",
+            json={**step, "requirement": requirement},
+        ).raise_for_status()
+    admin.http.put(f"/{REALM}", json={"browserFlow": BROWSER_FLOW}).raise_for_status()
 
 
 def _groups(admin: Admin, names: list[str]) -> None:
@@ -315,6 +391,7 @@ def cmd_up() -> None:
     admin = Admin()
     _realm(admin)
     _client(admin)
+    _levels_flow(admin)
     _groups(admin, _directory_groups())
     _users(admin)
     sys.stdout.write(

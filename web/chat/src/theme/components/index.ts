@@ -10,6 +10,12 @@ export const buildComponents = (): Components<Theme> => ({
   MuiTextField,
   MuiOutlinedInput,
   MuiChip,
+  // WCAG 2.5.8: a small icon button stays a 28 px target even before its icon has loaded.
+  MuiIconButton: {
+    styleOverrides: {
+      sizeSmall: { minWidth: 28, minHeight: 28 },
+    },
+  },
   MuiCssBaseline: {
     styleOverrides: {
       "html, body, #root": {

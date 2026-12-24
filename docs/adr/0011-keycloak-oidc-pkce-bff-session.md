@@ -28,9 +28,9 @@ Keycloak brokers sign-in; the API is a backend-for-frontend.
    from the token endpoint over TLS or, in P0, on the same host.
 3. **Session.** A random 256-bit session id goes to the browser in `__Host-utinix_session`
    (HttpOnly, Secure, SameSite=Strict, Path=/). Vault keeps only its sha256 in `identity.session`
-   (migration 0014) with an absolute expiry (8 h) and an idle timeout (30 min). The API login
-   has no grant on the table; it calls three SECURITY DEFINER functions owned by a NOLOGIN role,
-   under row-level security.
+   (migration 0014) with an absolute expiry (8 h) and an idle timeout set per app (decision 12).
+   The API login has no grant on the table; it calls three SECURITY DEFINER functions owned by a
+   NOLOGIN role, under row-level security.
 4. **Identity on each request.** `identity.resolve_session` returns the user, the directory
    groups and the live role grants. Groups come only from the directory claim; names Utinix does
    not know map to nothing, and local groups are never set from a claim. The subject is the
@@ -43,6 +43,48 @@ Keycloak brokers sign-in; the API is a backend-for-frontend.
    a 302, so that the next request is a same-site navigation and the Strict cookie goes with it.
 7. **Walls.** Keystone (domain) imports no HTTP client: the OIDC client lives in `relay`
    (`relay/oidc.py`) and is injected by the composition root.
+8. **Groups by their full directory path (#83, I-5).** Keystone keeps each group claim as its
+   full path (`/north/billing`), and `identity.sign_in` matches it against
+   `user_group.external_id`, which the directory sync fills with the same path. `user_group.name`
+   stays the label retrieval audiences use and is unique per organisation, so the sync gives
+   `/north/billing` and `/south/billing` distinct names. Two branches' groups with the same leaf
+   are never one group. Rollout: a Vault migration matches full paths and still accepts bare
+   leaf names; Keystone then sends full paths; a later Vault migration drops the leaf names.
+9. **Revocation reaches the next request (#83).** `identity.resolve_session` re-reads the
+   user's memberships and status on every request, so a change to those rows applies at once.
+   A Keystone directory sync job writes them from Keycloak between sign-ins, through a Vault
+   SECURITY DEFINER function, so a user removed from a group, or marked left or suspended,
+   loses access within one sync interval. Until that job runs, the rows change only at sign-in.
+10. **Sign-in levels (AD-SH-01).** A sign-in proves one of three levels: `pwd` (password), `mfa`
+    (password and an authenticator code) or `phr` (a security key or passkey). `/auth/login`
+    asks the provider for the level the app needs (`acr_values`; `max_age=0` for `phr`, so the
+    key is proved at every sign-in) and the callback checks the ID token's `acr` claim. A sign-in
+    weaker than asked, or with no `acr`, is refused with `stronger_sign_in_required` (401); an
+    app whose minimum is `pwd` accepts any.
+11. **Step-up.** `level` on `/auth/login` asks for more than the app's minimum and never for
+    less; the console uses it to reach `phr` (decision 13).
+12. **One session per app, each with its own idle sign-out.** `/auth/login?app=` names the app:
+
+    | App | Idle sign-out | Weakest sign-in |
+    |---|---|---|
+    | `workspace` (the chat) | 8 h | `mfa` |
+    | `console` (the admin console) | 30 min | `mfa`; `pwd` is refused at start-up |
+
+    Both end at the absolute 8 h. This departs from plan 03's single 30-minute idle timeout:
+    staff keep the chat open through a shift, while the console, where policy and access change,
+    keeps 30 minutes (Rajesh, 2026-12-17). The idle timeout already travels with each sign-in to
+    `identity.sign_in`, so there is no migration. The session id ends in `~<app>~<level>`; Vault
+    keeps the hash of the whole id, so neither part can be changed without losing the session.
+    Settings: `UTINIX_{WORKSPACE,CONSOLE}_IDLE_MINUTES` and `_MIN_LEVEL`.
+13. **Roles and permissions (AD-US-17).** The six roles of migration 0004 allow the admin
+    console prototype's seven permissions (`utinix.keystone.access.ROLE_PERMISSIONS`; members
+    hold no role, and platform admins do not read the audit log). `platform_admin` and
+    `security_admin` hold only after a `phr` sign-in (`UTINIX_ADMIN_MIN_LEVEL`); below it they
+    are withheld, not lost, and `/api/v1/me` lists them in `flags.withheld_roles` so the console
+    can offer the step-up. Admin routes use `require_permission`, which also needs a `console`
+    session (403 `console_sign_in_required` otherwise).
+14. **Mobile.** The utility's staff mobile app is out of scope for P0; when it comes it signs in
+    through the same BFF, as a third app with its own policy.
 
 ## Alternatives considered
 
@@ -53,6 +95,12 @@ Keycloak brokers sign-in; the API is a backend-for-frontend.
 | Verify the ID token signature with JWKS now | Adds key fetching and rotation handling for a channel the API already authenticates. It is the next step once the token endpoint is reached across a network. |
 | Authelia / Zitadel / Ory | Keycloak is what the plan names, brokers AD/LDAP directly and has an Operator for k3s later; licence (Apache-2.0) passes ADR 0002. |
 | A session table the API reads directly | The API login could then list every live session; the functions return only the caller's. |
+| Trust Keycloak to enforce MFA, without checking `acr` | A realm change or a reused cookie would open an admin session silently; the check costs one claim. |
+| Match groups on the last path segment (today's P0 code) | `/north/billing` and `/south/billing` become one group, so each branch reads the other's documents (I-5). |
+| Re-read the directory from Keycloak on every request | A network call on every request, and Keycloak down would stop every page; the sync job and `resolve_session` give the same result within one interval. |
+| One idle timeout for every app (plan 03: 30 min) | Signs chat users out mid-shift; the console keeps the short one. |
+| App and level in new `identity.session` columns | Needs a migration and new function arguments for values the hashed session id already carries unforgeably. |
+| Drop admin roles below a security key | The console could not tell "not an admin" from "an admin who must step up". |
 
 ## Switch trigger
 
@@ -77,5 +125,13 @@ Keycloak brokers sign-in; the API is a backend-for-frontend.
   cookie and repeats it in the code exchange. Keycloak's browser-facing address is the LAN
   proxy; the API reaches it there over TLS on the same host, trusting the proxy's local CA.
 - Dev Keycloak (`cli/utinix keystone up`) is a disposable container: `up` rebuilds the realm,
-  client and test users every time. MFA and FIDO2 for admins (AD-SH-01) are Keycloak realm
-  policy, to be set when the utility's directory is connected.
+  client, sign-in levels flow (decision 10) and test users every time. The dev API runs with
+  `UTINIX_WORKSPACE_MIN_LEVEL=pwd` and `UTINIX_ADMIN_MIN_LEVEL=pwd`, so the CLI's password
+  sign-in keeps working; production keeps the defaults (`mfa`, `phr`).
+- The admin console signs in with `app=console`, shows pages by `flags.permissions` and offers
+  `level=phr` when `flags.withheld_roles` is not empty. The chat signs in with `app=workspace`
+  (the default).
+- Admins need a security key registered in Keycloak before their admin roles hold.
+- Until the directory sync job runs (decision 9), a user removed in the directory keeps
+  access until their session ends: up to the 8 h absolute expiry. A shorter workspace
+  session (2 h) is proposed in #83 as a stopgap and needs the leads' agreement.

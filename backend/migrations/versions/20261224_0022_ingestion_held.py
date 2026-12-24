@@ -1,4 +1,4 @@
-"""Held ingestions: a draft version an owner accepts or rejects (KN-06, ADR 0027)
+"""Held ingestions: a draft version an owner accepts or rejects (KN-06, ADR 0032)
 
 Lens reads a scanned table twice, with a vision model and with line OCR, and compares the
 digits. Until now a mismatch refused the whole document. Now the document is read to the end,
@@ -31,8 +31,8 @@ from __future__ import annotations
 
 from alembic import op
 
-revision: str = "0021_ingestion_held"
-down_revision: str | None = "0020_chunk_page_breadcrumb"
+revision: str = "0022_ingestion_held"
+down_revision: str | None = "0021_chunk_page_breadcrumb"
 branch_labels: str | None = None
 depends_on: str | None = None
 

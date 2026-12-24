@@ -104,3 +104,97 @@ async def test_answers_keep_names_and_emails_from_documents() -> None:
     request = OutputRequest(CheckContext("r", "billing"), mask("whom to contact?"), answer)
     verdict = await shield.check_output(request)
     assert verdict.text == "Contact Shri A. K. Das at helpdesk@example.in or XXXXXX3210."
+
+
+@pytest.mark.parametrize(
+    "cue",
+    [
+        "my address is",
+        "मेरा पता",
+        "আমার ঠিকানা",
+        "எனது முகவரி",
+        "నా చిరునామా",
+        "ನನ್ನ ವಿಳಾಸ",
+        "എന്റെ വിലാസം",
+        "ਮੇਰਾ ਪਤਾ",
+        "મારું સરનામું",
+        "ମୋ ଠିକଣା",
+        "মোৰ ঠিকনা",
+        "माझा पत्ता",
+        "मेरो ठेगाना",
+        "मम आवासः",
+        "منهنجو پتو",
+        "میرا پتہ",
+        "मांय पत्तो",
+        "हमार पता",
+        "অইথিবা ঠিকানা",
+        "ᱤᱧᱟᱜ ᱴᱷᱤᱠᱟᱱᱟ",
+    ],
+)
+def test_address_cues_with_english_numbers(cue: str) -> None:
+    report = mask_with_report(f"send to {cue} 12 Lake Road, Testcity phone 9876543210")
+    assert report.text.value == f"send to {cue} [ADDRESS] phone XXXXXX3210"
+    assert dict(report.counts) == {K.ADDRESS: 1, K.PHONE: 1}
+
+
+@pytest.mark.parametrize(
+    "cue",
+    [
+        "mera pata",
+        "amar thikana",
+        "en mukavari",
+        "nanna vilasa",
+        "ente vilasam",
+        "maru sarname",
+        "mero thegana",
+    ],
+)
+def test_romanized_address_cues_with_english_numbers(cue: str) -> None:
+    report = mask_with_report(f"send to {cue} 12 Lake Road, Testcity phone 9876543210")
+    assert report.text.value == f"send to {cue} [ADDRESS] phone XXXXXX3210"
+    assert dict(report.counts) == {K.ADDRESS: 1, K.PHONE: 1}
+
+
+@pytest.mark.parametrize(
+    ("text", "masked"),
+    [
+        ("I am Ramesh, my meter is faulty", "I am [NAME], my meter is faulty"),
+        ("I'm Sunita Devi from Jajpur", "I'm [NAME] from Jajpur"),
+        ("Hello, this is Ramesh Patnaik speaking", "Hello, this is [NAME] speaking"),
+        ("ମୋ ନାମ ସୁନିତା ଦେବୀ", "ମୋ ନାମ [NAME]"),
+        ("ମୋର ନାମ ରମେଶ ଅଟେ", "ମୋର ନାମ [NAME] ଅଟେ"),
+        ("mo naam Ramesh", "mo naam [NAME]"),
+        ("amar naam Rabi Das", "amar naam [NAME]"),
+        ("என் பெயர் ரமேஷ்", "என் பெயர் [NAME]"),
+        ("నా పేరు రమేష్", "నా పేరు [NAME]"),
+    ],
+)
+def test_more_self_introductions_mask_the_name(text: str, masked: str) -> None:
+    assert mask(text).value == masked
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I am facing a power cut since morning",
+        "I am not getting my bill",
+        "I am Unable to pay online",
+        "This is urgent, the line is down",
+        "This is My second complaint",
+        "I'm very upset about the bill",
+    ],
+)
+def test_ordinary_i_am_sentences_are_not_masked(text: str) -> None:
+    assert mask(text).value == text
+
+
+@pytest.mark.parametrize(
+    ("text", "masked"),
+    [
+        ("Vill: Rampur, PO Jajpur, PIN 755001", "Vill: [ADDRESS], PO [ADDRESS], PIN [ADDRESS]"),
+        ("P.O. Kendrapara, Pin code 754211", "P.O. [ADDRESS], Pin code [ADDRESS]"),
+        ("PIN: 751 001", "PIN: [ADDRESS]"),
+    ],
+)
+def test_post_office_and_pin_without_a_colon_are_masked(text: str, masked: str) -> None:
+    assert mask(text).value == masked

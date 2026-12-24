@@ -139,7 +139,7 @@ class JobHold:
 
 class HeldVersions(Protocol):
     """Where Lens keeps a document it read to the end but must not publish (runs as
-    `utinix_worker`, migration 0021).
+    `utinix_worker`, migration 0022).
 
     `hold_version` writes the version, its clauses and its chunks exactly as `publish_version`
     would, but as drafts: retrieval and `KnowledgeIntake.has_content` never see a draft, and
@@ -482,6 +482,62 @@ class MessageRepository(Protocol):
     ) -> None: ...
 
 
+# Share-chat tokens (I-10, ADR 0025). The owner creates one, anyone with the token
+# can read the masked chat, the owner can revoke. The server stores only the hash.
+
+
+@dataclass(frozen=True, slots=True)
+class ShareView:
+    """A redeemed share. `chat_id` lets the caller load messages via the chat read path;
+    `created_by` is the owner's `user_id`, never their name or email (I-1). `owner_org_id`
+    is kept so the redeem path can build a `Requester` that matches the chat's RLS row
+    without naming the owner — the token *is* the authority (ADR 0025)."""
+
+    chat_id: UUID
+    created_by: UUID
+    owner_org_id: UUID
+    created_at: datetime
+
+
+class ShareRepository(Protocol):
+    """Share-chat tokens keyed by `sha256(token)` (I-10, ADR 0025).
+
+    Runs as `utinix_api`; RLS keeps `create` and `revoke` to the owner's chats. `resolve`
+    runs unauthenticated: the token *is* the authority. The repository never returns the
+    plain token — it is given back once by `create`, kept only in the response body.
+    """
+
+    async def create(
+        self,
+        who: Requester,
+        chat_id: UUID,
+        *,
+        expires_at: datetime | None = None,
+    ) -> str:
+        """Open a new share for a chat the caller owns. Returns the plain token (43 chars,
+        256 bits of entropy from `secrets.token_urlsafe`). The stored row carries only the
+        sha256 hash. Raises `LookupError` if the chat is not the caller's or does not exist
+        (RLS collapses both to the same 404-shape error).
+        """
+        ...
+
+    async def resolve(self, token: str) -> ShareView | None:
+        """Look the token up by its sha256 hash. Returns `None` for unknown, revoked, or
+        expired tokens — the three failures look the same to a caller, so a scanner cannot
+        tell a live chat id from a dead one. Never raises for a bad token: a wrong-length
+        or non-urlsafe string is simply not a match.
+        """
+        ...
+
+    async def revoke(self, who: Requester, chat_id: UUID) -> int:
+        """Revoke every live share on a chat the caller owns. Returns the number of rows
+        marked revoked (0 is fine; it means nothing was live). Idempotent: a second call
+        returns 0. Rows are kept for the CERT-In 180-day audit window (I-11); only
+        `revoked_at` is set, the hash is not cleared.
+        """
+        ...
+
+
 # Ingestion for Lens: the job queue, uploaded objects and knowledge intake.
 
 IngestionStatus = Literal[
@@ -518,7 +574,7 @@ class NewIngestionJob:
 
 
 HeldDecision = Literal["accepted", "rejected"]
-MAX_HELD_FINDINGS = 500  # migration 0021's bound; more doubtful tables than this is a refusal
+MAX_HELD_FINDINGS = 500  # migration 0022's bound; more doubtful tables than this is a refusal
 _COUNT_MAX = 999_999_999
 _PAGE_MAX = 999_999
 
@@ -727,6 +783,7 @@ class PendingObject:
     id: UUID
     owner_kind: OwnerKind | None
     size_bytes: int
+    privacy_class: PrivacyClass = "ORG"
 
 
 @dataclass(frozen=True, slots=True)
@@ -784,6 +841,16 @@ class ScanResult:
     clean: bool
     engine: str  # scanner and signature version, e.g. clamav:1.4.1/27512
     reason: BlockReason | None = None
+
+
+class DatabaseConfigError(RuntimeError):
+    """The database answered and refused us, or a connection option is wrong. Retrying cannot
+    fix it, so it is deliberately not a `ConnectionError`. The message is the kind only: the
+    server's text names the user, the database and the host."""
+
+    def __init__(self, kind: str) -> None:
+        super().__init__(f"database connection refused ({kind})")
+        self.kind = kind
 
 
 class ScannerUnavailableError(ConnectionError):
@@ -898,7 +965,7 @@ def check_new_job(job: NewIngestionJob) -> None:
         raise ValueError("max_attempts must be 1 to 20")
 
 
-# Held ingestions: an owner's decision on a document Lens would not publish (ADR 0027).
+# Held ingestions: an owner's decision on a document Lens would not publish (ADR 0032).
 
 DECIDERS: frozenset[str] = frozenset({"knowledge_owner"})
 HELD_READERS: frozenset[str] = frozenset({"knowledge_owner", "platform_admin", "auditor"})

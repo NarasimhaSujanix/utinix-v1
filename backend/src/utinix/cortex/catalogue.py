@@ -101,6 +101,8 @@ class Alias(_Strict):
     thinking_budget: int | None = Field(default=None, gt=0)
     # embedding
     query_instruction: str | None = None
+    # The vector size the index stores; a reply of any other size is refused.
+    dimensions: int | None = Field(default=None, gt=0)
     # reranking
     rerank_format: Literal["plain", "qwen3"] = "plain"
     rerank_instruction: str | None = None

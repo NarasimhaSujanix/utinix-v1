@@ -1,4 +1,4 @@
-# 0027. Held ingestions: a draft version an owner accepts or rejects
+# 0032. Held ingestions: a draft version an owner accepts or rejects
 
 - Status: Proposed
 - Date: 2026-12-24
@@ -32,7 +32,7 @@ Forces:
 A document with a digit mismatch is **held**: it is read to the end, masked, chunked and embedded,
 and stored as a **draft version** that search and the dedup check cannot see. A knowledge owner
 then **accepts** it, which promotes exactly what was stored without reading anything again, or
-**rejects** it, which discards it. Migration `0021_ingestion_held` and `utinix.vault` hold the
+**rejects** it, which discards it. Migration `0022_ingestion_held` and `utinix.vault` hold the
 rules; Lens and the API only carry them.
 
 - **Storage.** The version, its clauses and its chunks are written with status `draft` (a value
@@ -109,7 +109,7 @@ than two working days on median (owners need a notification or a second decider 
   leaves the held one to be rejected.
 - The audit row is in the outbox; the relay that copies outbox rows to `utinix_audit` is not
   built yet (as for change requests).
-- Downgrading 0021 turns held and rejected jobs back into quarantined refusals and removes their
+- Downgrading 0022 turns held and rejected jobs back into quarantined refusals and removes their
   drafts.
 
 Left to do:

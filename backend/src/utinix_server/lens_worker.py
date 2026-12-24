@@ -48,10 +48,10 @@ from utinix.api.lens_adapters import CortexOcr, build_worker_deps
 from utinix.cortex.catalogue import load_catalogue
 from utinix.cortex.client import VLLMCortex
 from utinix.cortex.ocr import HttpOcrReader
-from utinix.lens.api import IngestionDeps, run_pending_job
+from utinix.lens.api import IngestionDeps, WorkerMustStop, run_pending_job
 from utinix.pulse import PulseSettings, configure
 from utinix.vault import api as vault
-from utinix.vault.ports import IngestionQueue
+from utinix.vault.ports import DatabaseConfigError, IngestionQueue
 from utinix_server.parser_registry import ocr_service_url, worker_ocr, worker_parsers
 from utinix_server.parser_sandbox import SandboxLimits
 
@@ -108,6 +108,11 @@ async def work(deps: IngestionDeps, queue: IngestionQueue, stop: asyncio.Event) 
                     _log.warning("lens.worker.reaped", extra={"utinix.items": reaped})
                 last_reap = time.monotonic()
             job = await run_pending_job(deps)
+        except (WorkerMustStop, DatabaseConfigError) as error:
+            # No retry fixes a refused login, and a document must not pay for it (#442): stop
+            # the process so the supervisor shows it failed. The message is the kind only.
+            _log.critical("lens.worker.config_error", extra={"error.type": type(error).__name__})
+            raise
         except Exception as error:  # noqa: BLE001 - logged and retried, see below
             # The type only: a database error's message can carry statement parameters, which
             # here are chunk text (I-1). The loop backs off and tries again; the job, if one
@@ -152,7 +157,7 @@ async def run(env: Mapping[str, str]) -> None:
         registry=parsers.registry,
         ocr=None if ocr is None else ocr.deps,
         # A document whose table numbers two readers disagree on is kept as a draft for a
-        # knowledge owner to accept or reject, and is not refused outright (ADR 0027).
+        # knowledge owner to accept or reject, and is not refused outright (ADR 0032).
         held=vault.create_held_versions(engine),
     )
     try:
@@ -185,4 +190,7 @@ async def run(env: Mapping[str, str]) -> None:
 
 def main() -> None:
     configure(PulseSettings.from_env("utinix-lens-worker", __version__))
-    asyncio.run(run(os.environ))
+    try:
+        asyncio.run(run(os.environ))
+    except (WorkerMustStop, DatabaseConfigError) as error:
+        raise SystemExit(f"lens worker stopped: {error}") from error

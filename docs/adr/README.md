@@ -37,3 +37,4 @@ Every switch away from a default in plan 03 section 3 needs an ADR.
 | [0026](0026-structured-answers.md) | Structured answers: P0 block set, inline marks, capability flag | Proposed | Weave (Madhan); Converse chat (Ajith) |
 | [0027](0027-conduit-gateway-on-litellm.md) | Conduit's gateway engine: adopt LiteLLM as a Docker proxy (supersedes 0012) | Accepted | Conduit (Dasharatha) + Cortex/Forge (Lourdu Raju) |
 | [0029](0029-artifacts-behind-a-capability-flag.md) | Artifacts: Document and Code, behind a capability flag | Proposed | Vault + Weave + Converse chat (lead sign-off) |
+| [0030](0030-claude-interim-via-litellm.md) | Claude as an interim chat model, through the LiteLLM proxy | Proposed | Cortex/Forge (Lourdu Raju) + Conduit (Dasharatha) |

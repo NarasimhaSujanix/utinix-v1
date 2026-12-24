@@ -37,6 +37,7 @@ _ACTION: dict[Outcome, Action] = {
     Outcome.BLOCK: "block",
 }
 _MODE: dict[RailMode, LogMode] = {RailMode.SHADOW: "shadow", RailMode.ENFORCE: "enforce"}
+TIER0_VERSION = "v1.0"  # the rule version of ingress masking rows
 LOG_ONLY_RAILS = frozenset({"output_safety"})  # answer harm check: log-only in P0
 
 
@@ -76,6 +77,8 @@ def ingress_rows(report: MaskReport, request_id: str, at: datetime) -> list[Deci
     """One ``mask`` row per identifier kind masked at ingress (CH-33); counts are not stored."""
     kinds: list[IdentifierKind] = sorted(report.counts)
     return [
-        DecisionLogRow(at, request_id, "ingress", f"tier0.{k}", "mask", "enforce", None, "v1")
+        DecisionLogRow(
+            at, request_id, "ingress", f"tier0.{k}", "mask", "enforce", None, TIER0_VERSION
+        )
         for k in kinds
     ]

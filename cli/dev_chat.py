@@ -38,10 +38,11 @@ import yaml
 from sqlalchemy import create_engine as create_sync_engine
 from sqlalchemy import text
 
-from utinix.cortex.catalogue import load_catalogue
+from utinix.cortex.catalogue import Catalogue, load_catalogue
 from utinix.cortex.client import VLLMCortex
 from utinix.vault.api import create_chunk_repository, create_engine, create_object_store
 from utinix.vault.ports import NewChunk
+from utinix_server import gateway_engine
 from utinix_synth.db import RUNTIME, ensure_runtime, secret
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -99,14 +100,36 @@ SAMPLES = [
 ]
 
 
+def litellm_on() -> bool:
+    """True when ``UTINIX_GATEWAY_ENGINE=litellm`` (ADR 0027): generation goes via the proxy."""
+    return os.environ.get(gateway_engine.ENGINE_ENV, "vllm") == "litellm"
+
+
 def local_cortex() -> None:
-    """Point Cortex at the Forge servers on this machine, as ``cli/console.py`` does."""
+    """Point Cortex at the Forge servers on this machine, as ``cli/console.py`` does.
+
+    With the LiteLLM switch on, the ``reason`` server is left to the gateway engine, which points
+    it at the proxy, and the proxy key comes from the dev state (``litellm-master-key``, mode 600)
+    unless set: ``cli/utinix litellm up`` starts the proxy with the same key.
+    """
     raw = yaml.safe_load((ROOT / "deploy/cortex/catalogue.yaml").read_text(encoding="utf-8"))
+    if litellm_on():
+        os.environ.setdefault(gateway_engine.KEY_ENV, secret("litellm-master-key"))
     for name, spec in raw["servers"].items():
+        if name == "reason" and litellm_on():
+            continue
         os.environ.setdefault(
             f"UTINIX_CORTEX_URL_{name.upper().replace('-', '_')}",
             f"http://127.0.0.1:{int(spec['port']) + FORGE_PORT_OFFSET}",
         )
+
+
+def dev_cortex(catalogue: Catalogue) -> VLLMCortex:
+    """Cortex as the API builds it (``utinix_server.main``): via the LiteLLM proxy, with its
+    key, when the switch is on; straight to vLLM otherwise. Call ``local_cortex`` first."""
+    auth = gateway_engine.proxy_auth(os.environ)
+    gateway_engine.apply_gateway_engine(os.environ)
+    return VLLMCortex(catalogue) if auth is None else VLLMCortex(catalogue, proxy_auth=auth)
 
 
 def db_url(user: str, password: str, database: str = "utinix") -> str:
@@ -188,7 +211,7 @@ def cmd_db() -> None:
 async def _seed() -> None:
     local_cortex()
     engine = create_engine(db_url("postgres", secret("db-admin-password")))
-    cortex = VLLMCortex(load_catalogue(ROOT / "deploy/cortex/catalogue.yaml"))
+    cortex = dev_cortex(load_catalogue(ROOT / "deploy/cortex/catalogue.yaml"))
     repo = create_chunk_repository(engine)
     collection = uuid.uuid5(DEV, "collection")
     manifest_path = RUNTIME / "sources.json"

@@ -71,15 +71,17 @@ _PULSE_WHAT = {
 
 
 # ------------------------------------------------------------------ probes
-def check(port: int, probe: str, timeout: float) -> tuple[bool, str, float]:
+def check(
+    port: int, probe: str, timeout: float, host: str = "127.0.0.1"
+) -> tuple[bool, str, float]:
     """(up, detail, milliseconds) for one port. probe: an HTTP path, or "tcp"."""
     start = time.perf_counter()
     try:
         if probe == "tcp":
-            with socket.create_connection(("127.0.0.1", port), timeout=timeout):
+            with socket.create_connection((host, port), timeout=timeout):
                 code = 0
         else:
-            req = urllib.request.Request(f"http://127.0.0.1:{port}{probe}")
+            req = urllib.request.Request(f"http://{host}:{port}{probe}")
             with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - fixed local URL
                 code = resp.status
         up, detail = True, ("open" if code == 0 else f"HTTP {code}")
@@ -308,6 +310,7 @@ class ServiceDef:
     model: str | None = None  # Forge server name: its pid file names the process
     container: str | None = None
     pattern: str | None = None  # command line of a process that has no port
+    host: str = "127.0.0.1"  # a container on an internal Docker network has no host port
 
 
 def model_pid(name: str) -> int | None:
@@ -404,6 +407,16 @@ def definitions() -> list[ServiceDef]:
             pattern="-m utinix_synth live",
         ),
     ]  # fmt: skip
+    fixed.append(
+        ServiceDef(
+            "conduit.litellm", "conduit", "LiteLLM proxy (ADR 0027)",
+            "Carries answer generation to the reason model when UTINIX_GATEWAY_ENGINE=litellm; "
+            "internal network only, no internet, no host port",
+            "compose", "Dasharatha", 4000, "/health/readiness", None,
+            False, "litellm up", control="litellm", container="utinix-litellm",
+            host="172.30.27.10",
+        )
+    )  # fmt: skip
     pulse = [
         ServiceDef(
             f"pulse.{key}", "pulse", name, _PULSE_WHAT[key], "compose", "Lourdu Raju, Indra",
@@ -555,7 +568,7 @@ def _snapshot() -> list[dict[str, Any]]:
             return None
         if svc.id == "bedrock.console":
             return True, 0.0  # this process is answering the request
-        up, _, ms = check(svc.port, svc.probe, PROBE_TIMEOUT_S)
+        up, _, ms = check(svc.port, svc.probe, PROBE_TIMEOUT_S, svc.host)
         return up, ms
 
     probes = list(_POOL.map(probe, zip(defs, found, strict=True)))

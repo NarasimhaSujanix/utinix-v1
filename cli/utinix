@@ -205,6 +205,27 @@ models() {
   esac
 }
 
+# The LiteLLM proxy (ADR 0027) on its internal network: no host port, no internet. Its key is a
+# dev secret (mode 600, never printed), shared with the API by cli/dev_chat.py. Turning the
+# switch on is separate: UTINIX_GATEWAY_ENGINE=litellm, then `utinix restart api`.
+LITELLM_URL="http://172.30.27.10:4000"
+litellm_compose() {
+  LITELLM_MASTER_KEY="$(uv --directory "$ROOT/backend" run --quiet python -c \
+    'from utinix_synth.db import secret; print(secret("litellm-master-key"))')" \
+    docker compose -f "$ROOT/deploy/litellm/docker-compose.yaml" "$@"
+}
+
+litellm() {
+  case "${1:-status}" in
+    up|start) litellm_compose up -d --wait && echo "litellm up: $LITELLM_URL (internal network only)" ;;
+    down|stop) litellm_compose down && echo "litellm stopped (the API falls back only if the switch is off)" ;;
+    status) curl -sf -m 3 "$LITELLM_URL/health/readiness" >/dev/null \
+              && echo "litellm up: $LITELLM_URL" || echo "litellm down" ;;
+    logs) docker logs --tail "${2:-100}" utinix-litellm ;;
+    *) usage ;;
+  esac
+}
+
 pulse() {
   case "${1:-status}" in
     up|start) make -s pulse-up ;;
@@ -270,6 +291,7 @@ containers_of() {
     dev-db) echo "$DEV_DB" ;;
     sources-db) echo "$SOURCES_DB" ;;
     keycloak) echo utinix-keycloak ;;
+    litellm) printf '%s\n' utinix-litellm utinix-litellm-relay ;;
     pulse) docker ps -a --filter "label=com.docker.compose.project=utinix-pulse" --format '{{.Names}}' ;;
   esac
 }
@@ -288,7 +310,7 @@ docker_each() {
 
 check_name() {
   case "$1" in
-    api|lens-worker|synth-live|dev-db|sources-db|pulse|console|keycloak) return 0 ;;
+    api|lens-worker|synth-live|dev-db|sources-db|pulse|console|keycloak|litellm) return 0 ;;
     *) is_model "$1" || { echo "unknown name: $1 (a model, api, synth-live, dev-db, sources-db, pulse)" >&2; return 2; } ;;
   esac
 }
@@ -298,7 +320,7 @@ pause() {
   check_name "$name"
   case "$name" in
     console) echo "the console cannot be paused: nothing could resume it from the page" >&2; return 2 ;;
-    dev-db|sources-db|pulse|keycloak) docker_each pause running "$name" ;;
+    dev-db|sources-db|pulse|keycloak|litellm) docker_each pause running "$name" ;;
     *) signal_groups "$name" STOP ;;
   esac
   echo "$name paused (it keeps its memory and its port; \`utinix resume $name\` continues it)"
@@ -309,7 +331,7 @@ resume() {
   check_name "$name"
   case "$name" in
     console) echo "the console is not paused" >&2; return 2 ;;
-    dev-db|sources-db|pulse|keycloak) docker_each unpause paused "$name" ;;
+    dev-db|sources-db|pulse|keycloak|litellm) docker_each unpause paused "$name" ;;
     *) signal_groups "$name" CONT ;;
   esac
   echo "$name resumed"
@@ -331,6 +353,7 @@ start_named() {
       fi ;;
     pulse) pulse up ;;
     keycloak) keystone up ;;
+    litellm) litellm up ;;
     console) console start ;;
     *) models start "$name" ;;
   esac
@@ -346,6 +369,7 @@ stop_named() {
     dev-db|sources-db) docker_each stop running "$name" && echo "$name stopped (its data is kept)" ;;
     keycloak) docker_each stop running "$name" && echo "keycloak stopped" ;;
     pulse) pulse down ;;
+    litellm) litellm down ;;
     console) console stop ;;
     *) models stop "$name" ;;
   esac
@@ -370,6 +394,7 @@ logs() {
     api|console) "$what" logs "${2:-100}" ;;
     lens-worker) lens logs "${2:-100}" ;;
     keycloak) keystone logs "${2:-100}" ;;
+    litellm) litellm logs "${2:-100}" ;;
     reason|embed|rerank) models logs "$what" "${2:-100}" ;;
     *) pulse logs "$what" "${2:-100}" ;;
   esac
@@ -398,6 +423,7 @@ One service by NAME (a model, api, synth-live, dev-db, sources-db, pulse, keyclo
 Parts
   models up|down|restart|status|smoke|check|logs NAME [N]   (NAME: reason, embed, rerank)
   models start|stop NAME ...   one server, e.g. a candidate: gemma-e2b, gemma-e4b, granite-h-1b
+  litellm up|down|status|logs [N]   LiteLLM proxy, internal network (switch: UTINIX_GATEWAY_ENGINE=litellm)
   pulse  up|down|status|check|alert-test|logs NAME [N]       (NAME: grafana, prometheus, ...)
   api    start|stop|restart|status|logs [N]
   console start|stop|restart|status|open|logs [N]            (http://127.0.0.1:13080)
@@ -455,7 +481,7 @@ case "$cmd" in
   compare) console_py compare "$@" ;;
   urls) console_py urls ;;
   check) make -s lint typecheck walls test forge-check pulse-check ;;
-  models|pulse|api|chat|lan|lens|synth|console|keystone|logs|pause|resume) "$cmd" "$@" ;;
+  models|pulse|api|chat|lan|lens|synth|console|keystone|litellm|logs|pause|resume) "$cmd" "$@" ;;
   start|stop|restart) "${cmd}_named" "$@" ;;
   help|-h|--help) usage ;;
   *) echo "unknown command: $cmd" >&2; usage >&2; exit 2 ;;

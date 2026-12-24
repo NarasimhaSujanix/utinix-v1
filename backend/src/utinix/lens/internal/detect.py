@@ -224,8 +224,9 @@ def _read_names(payload: bytes) -> list[zipfile.ZipInfo] | None:
     try:
         with zipfile.ZipFile(io.BytesIO(payload)) as archive:
             infos = archive.infolist()
-    except (zipfile.BadZipFile, ValueError, EOFError):
-        # ValueError covers a UTF-8-flagged name that is not UTF-8. Either way it is just a ZIP.
+    except (zipfile.BadZipFile, ValueError, EOFError, NotImplementedError):
+        # ValueError covers a UTF-8-flagged name that is not UTF-8, NotImplementedError an
+        # entry that asks for a newer ZIP version. Either way it is just a ZIP.
         return None
     return infos if len(infos) <= _MAX_ZIP_ENTRIES else None
 
@@ -252,6 +253,15 @@ def refine_container(payload: bytes, detected: DetectedType) -> DetectedType:
     if _OPC_CONTENT_TYPES in names:
         return DetectedType(media_type=OPC_PACKAGE_MEDIA_TYPE, source="content")
     return detected
+
+
+def zip_infos(payload: bytes) -> list[zipfile.ZipInfo] | None:
+    """The central directory's entries (nothing decompressed), or None if not a bounded ZIP.
+
+    For the intake gate, which reads each entry's declared sizes, flags and name before any
+    parser expands the package.
+    """
+    return _read_names(payload)
 
 
 def declared_unpacked_size(payload: bytes) -> int | None:
@@ -309,6 +319,15 @@ def check_office_container(payload: bytes, media_type: str) -> None:
         raise IngestionError(FailureReason.UNSUPPORTED_TYPE, "ooxml_variant")
     if media_type == OLE_MEDIA_TYPE and is_encrypted_office(payload):
         raise IngestionError(FailureReason.ENCRYPTED, "office_encrypted")
+
+
+def looks_textual(window: bytes) -> bool:
+    """Whether `window`, the start of a file, really decodes as text (see `_looks_textual`).
+
+    The intake gate calls this on a far larger window than the routing sniff, so a binary tail
+    behind a prose preamble is refused before any extractor sees it.
+    """
+    return _looks_textual(window)
 
 
 def _looks_textual(head: bytes) -> bool:

@@ -1,9 +1,12 @@
-"""PDF text layer through PDFium: paragraphs per page, plus per-page facts.
+"""PDF text layer through PDFium: paragraphs and ruled tables per page, plus per-page facts.
 
 This reads the text layer only. PDFium reports a page's text as lines (one rect each); lines
 that sit close below one another join into a paragraph, so a citation names a readable unit and
-not one physical line. Page facts come from `pdf_facts`, so `check_text_layer` can tell a
-scanned page from a text page whichever extractor produced the text.
+not one physical line. Text that lies inside a ruled grid becomes TABLE blocks, one per row with
+each value beside its header (`pdf_tables`); everything else on the page is read as before, and
+so is the whole page whenever a grid is in any doubt. Page facts come from `pdf_facts`, so
+`check_text_layer` can tell a scanned page from a text page whichever extractor produced the
+text.
 
 Payloads are untrusted. Every PDFium handle is closed deterministically, every failure is an
 `IngestionError` whose message never carries the document or PDFium's own text (invariant I-1),
@@ -23,6 +26,15 @@ import pypdfium2 as pdfium
 
 from utinix.lens.internal.boxes import pdf_box
 from utinix.lens.internal.extractors.pdf_facts import pdf_page_facts
+from utinix.lens.internal.extractors.pdf_tables import (
+    FINDER_ERRORS,
+    Mark,
+    MarkedLine,
+    Table,
+    lay_out,
+    page_grids,
+    table_blocks,
+)
 from utinix.lens.internal.failures import FailureReason, IngestionError
 from utinix.lens.internal.model import Block, BlockKind, Box, DocumentMeta, ParsedDocument
 
@@ -51,9 +63,9 @@ def _union(boxes: list[_Rect]) -> _Rect | None:
     )
 
 
-def _lines(page: pdfium.PdfPage) -> list[_Line]:
-    """The page's text lines in reading order, each with the union of its character boxes, or None
-    when none of its characters has a box (never a guess such as the page).
+def _marked_lines(page: pdfium.PdfPage) -> list[MarkedLine]:
+    """The page's text lines as PDFium orders them, each with the boxes of its characters and
+    where in the line each one is. A character with no box has no entry (never a guess).
 
     One pass: the text is read once and split at PDFium's line breaks, and each character's box
     is read once, so the cost is linear in the page's characters (a hostile page cannot make it
@@ -65,17 +77,17 @@ def _lines(page: pdfium.PdfPage) -> list[_Line]:
         if count > _MAX_PAGE_CHARS:
             raise IngestionError(FailureReason.TOO_LARGE, "pdf_page_text_too_large")
         text = textpage.get_text_range()
-        lines: list[_Line] = []
-        boxes: list[_Rect] = []
+        lines: list[MarkedLine] = []
+        marks: list[Mark] = []
         current: list[str] = []
 
         def flush() -> None:
+            nonlocal marks
             line = "".join(current)
             current.clear()
-            union = _union(boxes)
-            boxes.clear()
             if line.strip():
-                lines.append((line, union))
+                lines.append((line, marks))
+            marks = []
 
         # `get_text_range` yields one string character per PDFium character, with "\r\n" for a
         # line break; the box of a character is read by its index in that same stream.
@@ -88,11 +100,18 @@ def _lines(page: pdfium.PdfPage) -> list[_Line]:
             if not char.isspace():
                 left, bottom, right, top = textpage.get_charbox(index)
                 if right > left or top > bottom:
-                    boxes.append((left, bottom, right, top))
+                    marks.append((len(current) - 1, (left, bottom, right, top)))
         flush()
         return lines
     finally:
         textpage.close()
+
+
+def _line(line: MarkedLine) -> _Line:
+    """A line's text with the union of its character boxes, or None when none of its characters
+    has a box."""
+    text, marks = line
+    return text, _union([rect for _, rect in marks])
 
 
 def reading_order(lines: Sequence[_Line], rotation: int) -> list[_Line]:
@@ -105,17 +124,22 @@ def reading_order(lines: Sequence[_Line], rotation: int) -> list[_Line]:
     wider than tall is reordered: text drawn turned in the stream, or an upright page, already
     comes in the right order.
     """
+    return [lines[index] for index in _reading_indexes(lines, rotation)]
+
+
+def _reading_indexes(lines: Sequence[_Line], rotation: int) -> list[int]:
+    """`reading_order` as the order to take the lines in."""
     if rotation % 360 not in (90, 270) or len(lines) < 2:
-        return list(lines)
-    placed = [(text, rect) for text, rect in lines if rect is not None]
+        return list(range(len(lines)))
+    placed = [(index, rect) for index, (_, rect) in enumerate(lines) if rect is not None]
     if len(placed) != len(lines):
-        return list(lines)  # a line with no position cannot be placed: keep PDFium's order
+        return list(range(len(lines)))  # a line with no position cannot be placed
     wide = sum(1 for _, r in placed if r[2] - r[0] >= r[3] - r[1])
     if wide * 2 <= len(placed):
-        return list(lines)
+        return list(range(len(lines)))
     by_top = sorted(placed, key=lambda line: -line[1][3])
-    ordered: list[tuple[str, _Rect]] = []
-    band: list[tuple[str, _Rect]] = []
+    ordered: list[tuple[int, _Rect]] = []
+    band: list[tuple[int, _Rect]] = []
     for line in by_top:
         if band:
             head = band[0][1]
@@ -124,7 +148,7 @@ def reading_order(lines: Sequence[_Line], rotation: int) -> list[_Line]:
                 band = []
         band.append(line)
     ordered.extend(sorted(band, key=lambda item: item[1][0]))
-    return [(text, rect) for text, rect in ordered]
+    return [index for index, _ in ordered]
 
 
 def _group(lines: Sequence[_Line]) -> list[_Line]:
@@ -178,19 +202,74 @@ def _visible_box(page: pdfium.PdfPage) -> _Rect:
     )
 
 
-def _page_blocks(page: pdfium.PdfPage, number: int) -> list[Block]:
-    """One page's paragraphs, each with its 0-1 box in the orientation the page is shown in."""
-    rotation, page_box = page.get_rotation(), _visible_box(page)
+def _paragraphs(lines: Sequence[_Line], number: int, page_box: _Rect, rotation: int) -> list[Block]:
+    """Lines joined into paragraphs, each with its 0-1 box in the orientation the page is
+    shown in."""
     blocks: list[Block] = []
-    for text, rect in _group(reading_order(_lines(page), rotation)):
+    for text, rect in _group(lines):
         box = None if rect is None else pdf_box(number, rect, page_box, rotation)
         boxes: tuple[Box, ...] = () if box is None else (box,)
         blocks.append(Block(BlockKind.PARAGRAPH, text, number, boxes=boxes))
     return blocks
 
 
+def _cell_text(lines: Sequence[_Line]) -> str:
+    """The lines of one table cell as its text, joined as the lines of a paragraph are."""
+    return "\n".join(text for text, _ in _group(lines))
+
+
+def _with_tables(
+    page: pdfium.PdfPage,
+    number: int,
+    lines: Sequence[MarkedLine],
+    page_box: _Rect,
+    rotation: int,
+) -> list[Block] | None:
+    """The page's blocks with each ruled table as TABLE rows where its text was, or None when
+    the page has no table to keep and is read flat. Anything that goes wrong inside the table
+    finder means the same: a table is never a reason to fail a document."""
+    try:
+        grids = page_grids(page)
+        if not grids:
+            return None
+        layout = lay_out(grids, lines, rotation, _cell_text)
+        if layout is None:
+            return None
+        tables = [item for item in layout if isinstance(item, Table)]
+        rendered = iter(table_blocks(tables, number, page_box, rotation))
+    except FINDER_ERRORS:
+        return None
+    blocks: list[Block] = []
+    for item in layout:
+        if isinstance(item, Table):
+            blocks.extend(next(rendered))
+        else:
+            blocks.extend(_paragraphs(item, number, page_box, rotation))
+    return blocks
+
+
+def _page_blocks(page: pdfium.PdfPage, number: int, *, tables: bool = True) -> list[Block]:
+    """One page's paragraphs and table rows, each with its 0-1 box in the orientation the page
+    is shown in. Without `tables` the page is read flat, as it is when it has no ruled table."""
+    rotation, page_box = page.get_rotation(), _visible_box(page)
+    marked = _marked_lines(page)
+    lines = [_line(line) for line in marked]
+    order = _reading_indexes(lines, rotation)
+    if tables:
+        tabled = _with_tables(page, number, [marked[index] for index in order], page_box, rotation)
+        if tabled is not None:
+            return tabled
+    return _paragraphs([lines[index] for index in order], number, page_box, rotation)
+
+
 class PdfiumTextExtractor:
-    """Handles ``application/pdf`` via PDFium's text layer. No OCR."""
+    """Handles ``application/pdf`` via PDFium's text layer. No OCR.
+
+    `tables=False` turns the ruled-table finder off: every page is read as flat paragraphs.
+    """
+
+    def __init__(self, *, tables: bool = True) -> None:
+        self._tables = tables
 
     @property
     def media_types(self) -> frozenset[str]:
@@ -209,7 +288,7 @@ class PdfiumTextExtractor:
             for index in range(len(document)):
                 page = document[index]
                 try:
-                    blocks.extend(_page_blocks(page, index + 1))
+                    blocks.extend(_page_blocks(page, index + 1, tables=self._tables))
                 finally:
                     page.close()
         except pdfium.PdfiumError:

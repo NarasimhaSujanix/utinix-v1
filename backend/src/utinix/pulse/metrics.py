@@ -13,7 +13,7 @@ from prometheus_client.openmetrics import exposition
 from utinix.pulse.attributes import label
 from utinix.pulse.tracing import current_ids
 
-ALIASES = frozenset({"reason", "draft", "swift", "embed", "rerank"})
+ALIASES = frozenset({"reason", "draft", "swift", "embed", "rerank", "ocr", "ocr_lite"})
 OUTCOMES = frozenset(
     {"ok", "timeout", "overloaded", "unavailable", "bad_output", "cancelled", "error"}
 )
@@ -32,6 +32,12 @@ QUALITY_FINDINGS = frozenset(
         "low_ocr_confidence",
         "ocr_page_read",
         "ocr_page_empty",
+        "digit_mismatch_held",
+        "picture_read",
+        "picture_without_text",
+        "picture_unread",
+        "picture_skipped",
+        "picture_not_sent",
         "short_chunk",
         "long_chunk",
         "dropped_element",

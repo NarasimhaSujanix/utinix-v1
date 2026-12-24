@@ -5,6 +5,15 @@ Owner: **Narashimha** · Team: `@SujanixPvtLtd/lens`
 Turns PDFs and Word files into citable clauses, and turns 150 retrieval candidates into the ≤4k-token
 context the model sees. Parsing quality caps retrieval quality, so Lens is measured by recall@20.
 
+## Two lanes, one pipeline
+
+Chat and Knowledge run the same stages; a job's `profile` only chooses settings
+(`internal/profiles.py`). The intake gate (`internal/intake.py`, OWASP file upload rules) runs
+before any parser, and pages with no text layer go through the OCR ladder (`internal/ladder.py`)
+when the worker's `UTINIX_LENS_OCR` flag is on ([deploy/lens](../../../../deploy/lens/README.md)).
+A chat attachment is read with one call, `lens.api.read_attachment`. What is built, what is not and who each gap waits on:
+[docs/lens/two-lane-ingestion.md](../../../../docs/lens/two-lane-ingestion.md).
+
 ## Where you work
 
 - `lens/`: parser adapters, clause tree, breadcrumbs, contextual chunk headers, reranking, packing.

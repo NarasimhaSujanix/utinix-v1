@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import cast
 
 from utinix.lens.internal.chunks import Chunk, chunk_document
+from utinix.lens.internal.crosscheck import TableCheck, cross_check_tables, numbers_in
 from utinix.lens.internal.detect import (
     DOCLING_MEDIA_TYPES,
     DOCX_MEDIA_TYPE,
@@ -20,27 +21,84 @@ from utinix.lens.internal.detect import (
     PPTX_MEDIA_TYPE,
     XLSX_MEDIA_TYPE,
 )
+from utinix.lens.internal.docir import (
+    DOCIR_VERSION,
+    DocBlock,
+    DocIR,
+    DocKind,
+    DocPage,
+    DocTable,
+    ExtractorRun,
+    blocks_from_docir,
+    docir_from_parsed,
+    docir_from_wire,
+    docir_to_wire,
+)
 from utinix.lens.internal.extractors.docx import DocxExtractor
 from utinix.lens.internal.extractors.jsondoc import JsonExtractor
+from utinix.lens.internal.extractors.office_pictures import (
+    MAX_PICTURE_BYTES,
+    MAX_PICTURE_PIXELS,
+    OfficePictureReader,
+    media_part_names,
+)
 from utinix.lens.internal.extractors.pdf import PdfExtractor
 from utinix.lens.internal.extractors.tabular import TabularExtractor
 from utinix.lens.internal.extractors.text import TextExtractor
 from utinix.lens.internal.extractors.xml import XmlExtractor
-from utinix.lens.internal.failures import FailureReason, FailureRecord, IngestionError
+from utinix.lens.internal.failures import (
+    RETRYABLE_REASONS,
+    FailureReason,
+    FailureRecord,
+    IngestionError,
+)
+from utinix.lens.internal.filename import CheckedName, check_filename, generated_name
+from utinix.lens.internal.intake import (
+    IntakePolicy,
+    IntakeReport,
+    admit,
+    check_page_limit,
+    jpeg_size,
+)
+from utinix.lens.internal.ladder import LadderResult, OcrDeps, read_pages
 from utinix.lens.internal.model import (
     Block,
     BlockKind,
     DocumentMeta,
     MaskedDocument,
     PageFacts,
+    PageRoute,
     ParsedDocument,
+    PictureFormat,
+    PictureRef,
     Span,
 )
+from utinix.lens.internal.ocr import (
+    OcrReplyError,
+    docir_blocks,
+    parse_html_table,
+    parse_paddleocr_lines,
+    parse_paddleocr_vl,
+)
+from utinix.lens.internal.ocr_quality import OcrVerdict, judge_page
 from utinix.lens.internal.pipeline import (
+    Attachment,
+    AttachmentDeps,
+    AttachmentUnavailable,
     IngestionDeps,
     document_family,
     ingest_object,
+    read_attachment,
     run_pending_job,
+)
+from utinix.lens.internal.profiles import (
+    CHAT,
+    KNOWLEDGE,
+    PIPELINE_VERSION,
+    Profile,
+    ProfileSettings,
+    default_settings,
+    idempotency_key,
 )
 from utinix.lens.internal.registry import ExtractorRegistry
 from utinix.lens.internal.wire import (
@@ -52,6 +110,7 @@ from utinix.lens.internal.wire import (
 )
 from utinix.lens.ports import (
     MAX_ATTEMPTS,
+    MAX_PICTURES_PER_READ,
     SCAN_PENDING,
     AuditEntry,
     AuditPort,
@@ -61,6 +120,8 @@ from utinix.lens.ports import (
     EmbedPort,
     ExtractorPort,
     ExtractorUnavailable,
+    HeldStorePort,
+    HeldTable,
     IngestionJob,
     JobState,
     JobStorePort,
@@ -68,7 +129,14 @@ from utinix.lens.ports import (
     MaskPort,
     ObjectNotReady,
     ObjectStorePort,
+    OcrPage,
+    OcrPort,
+    OcrRegion,
+    OcrUnavailable,
     PageCounter,
+    PageImage,
+    PageRenderPort,
+    PictureReadPort,
     StageObserver,
     StoredChunk,
 )
@@ -100,6 +168,20 @@ def pdfium_extractor() -> ExtractorPort:
     )
 
     return PdfiumTextExtractor()
+
+
+def pdf_page_renderer() -> PageRenderPort:
+    """The PDFium page renderer, for the parser child; pypdfium2 loads here, not at import."""
+    from utinix.lens.internal.extractors.pdf_render import (  # noqa: PLC0415 - optional native library
+        PdfiumPageRenderer,
+    )
+
+    return PdfiumPageRenderer()
+
+
+def office_picture_reader() -> OfficePictureReader:
+    """The reader of pictures embedded in PPTX and DOCX files, for the parser child."""
+    return OfficePictureReader()
 
 
 def xlsx_extractor() -> ExtractorPort:
@@ -179,57 +261,120 @@ def docling_extractor(artifacts_path: str) -> ExtractorPort:
 
 
 __all__ = [
+    "CHAT",
+    "DOCIR_VERSION",
     "DOCLING_MEDIA_TYPES",
+    "KNOWLEDGE",
     "MAX_ATTEMPTS",
+    "MAX_PICTURES_PER_READ",
+    "MAX_PICTURE_BYTES",
+    "MAX_PICTURE_PIXELS",
+    "PIPELINE_VERSION",
+    "RETRYABLE_REASONS",
     "ROUTED_PARSERS",
     "SCAN_PENDING",
+    "Attachment",
+    "AttachmentDeps",
+    "AttachmentUnavailable",
     "AuditEntry",
     "AuditPort",
     "Block",
     "BlockKind",
+    "CheckedName",
     "Chunk",
     "ChunkStorePort",
     "ClaimLost",
+    "DocBlock",
+    "DocIR",
+    "DocKind",
+    "DocPage",
+    "DocTable",
     "DocumentMeta",
     "EmbedPort",
     "Embedding",
     "ExtractorPort",
     "ExtractorRegistry",
+    "ExtractorRun",
     "ExtractorUnavailable",
     "FailureReason",
     "FailureRecord",
+    "HeldStorePort",
+    "HeldTable",
     "IngestionDeps",
     "IngestionError",
     "IngestionJob",
+    "IntakePolicy",
+    "IntakeReport",
     "JobState",
     "JobStorePort",
+    "LadderResult",
     "MaskBlock",
     "MaskPort",
     "MaskedDocument",
     "ObjectNotReady",
     "ObjectStorePort",
+    "OcrDeps",
+    "OcrPage",
+    "OcrPort",
+    "OcrRegion",
+    "OcrReplyError",
+    "OcrUnavailable",
+    "OcrVerdict",
+    "OfficePictureReader",
     "PageCounter",
     "PageFacts",
+    "PageImage",
+    "PageRenderPort",
+    "PageRoute",
     "ParsedDocument",
+    "PictureFormat",
+    "PictureReadPort",
+    "PictureRef",
+    "Profile",
+    "ProfileSettings",
     "RoutedParser",
     "Span",
     "StageObserver",
     "StoredChunk",
+    "TableCheck",
     "TabularExtractor",
     "TextExtractor",
     "WireError",
     "XmlExtractor",
+    "admit",
+    "blocks_from_docir",
+    "check_filename",
+    "check_page_limit",
     "chunk_document",
+    "cross_check_tables",
     "default_registry",
+    "default_settings",
+    "docir_blocks",
+    "docir_from_parsed",
+    "docir_from_wire",
+    "docir_to_wire",
     "docling_extractor",
     "document_family",
     "document_from_wire",
     "document_to_wire",
     "failure_from_wire",
     "failure_to_wire",
+    "generated_name",
+    "idempotency_key",
     "ingest_object",
+    "jpeg_size",
+    "judge_page",
+    "media_part_names",
+    "numbers_in",
+    "office_picture_reader",
+    "parse_html_table",
+    "parse_paddleocr_lines",
+    "parse_paddleocr_vl",
+    "pdf_page_renderer",
     "pdfium_extractor",
     "pptx_extractor",
+    "read_attachment",
+    "read_pages",
     "run_pending_job",
     "xlsx_extractor",
 ]

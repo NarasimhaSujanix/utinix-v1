@@ -86,7 +86,9 @@ SINGLE_LETTER_UNIT = re.compile(
 _MAX_NUMBER_PARTS = 3  # "10.2.3" is a clause; "192.168.0.127" is an address
 
 # Sources whose text has no structure of its own: plain text and the PDF text layer.
-FLAT_TEXT_MEDIA = frozenset({"text/plain", "application/pdf"})
+# Formats whose extractors give text with no marks. A scanned image read by OCR is one of
+# them: its blocks arrive flat, like a PDF page's, so both get the same clause structure.
+FLAT_TEXT_MEDIA = frozenset({"text/plain", "application/pdf", "image/png", "image/jpeg"})
 SUB_ITEM = re.compile(r"\s*\((?:[a-z]{1,2}|[ivxl]{1,5})\)", re.IGNORECASE)
 _WRAP_MARKS = "-\u2010\u00ad\x02"
 _SENTENCE_END = (".", ":", ";", ":-", "/-", "\u0964")

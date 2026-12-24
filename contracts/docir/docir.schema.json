@@ -1,0 +1,110 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.utinix.ai/docir/docir.schema.json",
+  "title": "DocIR document",
+  "description": "The one intermediate format every Lens reader (native parser, line OCR, vision model) is expressed in, so readers can be swapped or compared without touching the stages after them. Saved as the output of the extract stage. It holds document text BEFORE masking (invariant I-6): it lives only in the worker's stage storage, is never returned by an API and is never logged. Reading order is explicit (order), every block on a page that has a size carries a page box, tables keep their rows, and running headers and footers are labelled rather than deleted.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["v", "doc_id", "sha256", "mime", "page_count", "language_hints", "extractor_runs", "pages", "blocks"],
+  "properties": {
+    "v": { "const": 1, "description": "Format version. A reader refuses a version it does not know." },
+    "doc_id": { "$ref": "#/$defs/slug" },
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Of the original file's bytes." },
+    "mime": { "type": "string", "pattern": "^[a-z0-9][a-z0-9.+-]{0,63}/[a-z0-9][a-z0-9.+-]{0,127}$" },
+    "page_count": { "type": "integer", "minimum": 0, "description": "0 for a format with no pages (text, a sheet)." },
+    "language_hints": {
+      "type": "array",
+      "maxItems": 8,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[a-z]{2,3}$" }
+    },
+    "extractor_runs": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/extractor_run" }
+    },
+    "pages": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/page" }
+    },
+    "blocks": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/block" }
+    }
+  },
+  "$defs": {
+    "slug": { "type": "string", "pattern": "^[A-Za-z0-9_.:-]{1,64}$" },
+    "route": {
+      "enum": ["native", "ocr_lite", "ocr_vlm"],
+      "description": "How a page was read: its own text layer, line OCR, or the page-level vision model."
+    },
+    "extractor_run": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["extractor", "version", "route", "pages"],
+      "properties": {
+        "extractor": { "$ref": "#/$defs/slug" },
+        "version": { "type": "string", "pattern": "^[A-Za-z0-9_.:+-]{0,64}$" },
+        "route": { "$ref": "#/$defs/route" },
+        "pages": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "integer", "minimum": 1 },
+          "description": "The pages this run read; empty means the whole document."
+        }
+      }
+    },
+    "page": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["index", "width", "height", "route", "quality_score"],
+      "properties": {
+        "index": { "type": "integer", "minimum": 1, "description": "1-based page number." },
+        "width": { "type": "number", "minimum": 0, "description": "In the reader's own units (pixels for OCR); 0 when unknown. Boxes are 0-1, so this is only the aspect ratio." },
+        "height": { "type": "number", "minimum": 0 },
+        "route": { "$ref": "#/$defs/route" },
+        "quality_score": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
+    "bbox": {
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 4,
+      "items": { "type": "number", "minimum": 0, "maximum": 1 },
+      "description": "[x0, y0, x1, y1] as fractions of the displayed page, origin at the top left."
+    },
+    "table": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rows", "header_rows"],
+      "properties": {
+        "rows": {
+          "type": "array",
+          "items": { "type": "array", "items": { "type": "string" } },
+          "description": "Cells with spans already expanded, so every row has the table's width."
+        },
+        "header_rows": { "type": "integer", "minimum": 0, "description": "How many leading rows are the header." }
+      }
+    },
+    "block": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "page", "order", "kind", "text", "bbox", "confidence", "source_extractor"],
+      "properties": {
+        "id": { "$ref": "#/$defs/slug" },
+        "page": { "type": ["integer", "null"], "minimum": 1, "description": "null for a format with no pages." },
+        "order": { "type": "integer", "minimum": 0, "description": "Reading order across the document; strictly increasing through blocks." },
+        "kind": { "enum": ["title", "heading", "paragraph", "table", "list", "figure", "header", "footer"] },
+        "text": { "type": "string" },
+        "bbox": { "oneOf": [{ "$ref": "#/$defs/bbox" }, { "type": "null" }] },
+        "confidence": { "type": ["number", "null"], "minimum": 0, "maximum": 1, "description": "The reader's own confidence; null when it reports none (a text layer)." },
+        "source_extractor": { "$ref": "#/$defs/slug" },
+        "path": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Breadcrumb from a reader that knows the document's structure (DOCX styles, Docling). Absent for flat readers; the structure stage builds it."
+        },
+        "table": { "$ref": "#/$defs/table" }
+      }
+    }
+  }
+}

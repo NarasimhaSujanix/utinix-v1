@@ -17,14 +17,21 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 
-from utinix.lens.internal.model import DocumentMeta
+from utinix.lens.internal.failures import FailureReason, IngestionError
+from utinix.lens.internal.model import DocumentMeta, PageRoute
 from utinix.lens.ports import (
     MAX_ATTEMPTS,
+    MAX_PICTURES_PER_READ,
     AuditEntry,
     Embedding,
+    HeldTable,
     IngestionJob,
     JobState,
     MaskBlock,
+    OcrPage,
+    OcrRegion,
+    OcrUnavailable,
+    PageImage,
     StoredChunk,
 )
 
@@ -217,6 +224,45 @@ class FakeChunkStore:
         return tuple(chunk for write in self.writes for chunk in write.chunks)
 
 
+@dataclass(frozen=True, slots=True)
+class HeldWrite:
+    """One accepted `write_held` call: the document as written, and why it is held."""
+
+    write: ChunkWrite
+    findings: tuple[HeldTable, ...]
+
+
+class FakeHeldStore:
+    """Keeps held documents apart from published ones, as Vault does: nothing written here is
+    in a `FakeChunkStore`, so a test can assert a held document never reached search."""
+
+    def __init__(self) -> None:
+        self.writes: list[HeldWrite] = []
+
+    async def write_held(  # noqa: PLR0913 - mirrors the port
+        self,
+        *,
+        collection_id: str,
+        doc_family_id: str,
+        meta: DocumentMeta,
+        chunks: Sequence[StoredChunk],
+        content_sha256: str,
+        findings: Sequence[HeldTable],
+    ) -> None:
+        self.writes.append(
+            HeldWrite(
+                ChunkWrite(
+                    collection_id=collection_id,
+                    doc_family_id=doc_family_id,
+                    meta=meta,
+                    chunks=tuple(chunks),
+                    content_sha256=content_sha256,
+                ),
+                tuple(findings),
+            )
+        )
+
+
 def _is_claimable(job: IngestionJob) -> bool:
     """A job a worker may pick up now.
 
@@ -296,3 +342,108 @@ class FakeAudit:
 
     async def record(self, entry: AuditEntry) -> None:
         self.events.append(entry)
+
+
+class FakeOcr:
+    """OCR readers that answer from a script, keyed by (route, page).
+
+    A page with no scripted answer reads as empty, the way a reader answers for a blank page.
+    A scripted `Exception` is raised: an `OcrUnavailable` to play an outage, a `ValueError` to
+    play a reply the adapter could not understand. Every call is recorded, so a test can
+    assert which routes were tried, in what order, and that no route was tried twice.
+    """
+
+    def __init__(
+        self,
+        pages: Mapping[tuple[PageRoute, int], Sequence[OcrRegion] | Exception] | None = None,
+        *,
+        routes: frozenset[PageRoute] = frozenset({PageRoute.OCR_LITE, PageRoute.OCR_VLM}),
+    ) -> None:
+        self._pages = dict(pages or {})
+        self._routes = routes
+        self.calls: list[tuple[PageRoute, int]] = []
+        self.hints: list[tuple[str, ...]] = []
+
+    @property
+    def routes(self) -> frozenset[PageRoute]:
+        return self._routes
+
+    async def read_page(
+        self, image: PageImage, *, route: PageRoute, language_hints: Sequence[str]
+    ) -> OcrPage:
+        if route not in self._routes:
+            raise OcrUnavailable(route.value)
+        self.calls.append((route, image.page))
+        self.hints.append(tuple(language_hints))
+        answer = self._pages.get((route, image.page), ())
+        if isinstance(answer, Exception):
+            raise answer
+        return OcrPage(
+            page=image.page,
+            width=image.width,
+            height=image.height,
+            regions=tuple(answer),
+            engine=f"fake-{route.value}",
+        )
+
+
+class FakePageRenderer:
+    """Renders any page as a fixed-size placeholder picture and records what was asked.
+
+    The bytes are not a real image: no fake reader looks at them. `page_count` bounds the
+    pages that exist, like a real document does.
+    """
+
+    def __init__(self, *, width: int = 1000, height: int = 1400, page_count: int = 10_000) -> None:
+        self._size = (width, height)
+        self._page_count = page_count
+        self.calls: list[tuple[tuple[int, ...], int]] = []
+
+    def render(self, payload: bytes, pages: Sequence[int], *, dpi: int) -> tuple[PageImage, ...]:
+        del payload
+        self.calls.append((tuple(pages), dpi))
+        if any(not 1 <= page <= self._page_count for page in pages):
+            msg = "page out of range"
+            raise ValueError(msg)
+        width, height = self._size
+        return tuple(PageImage(page, b"fake-page-image", width, height) for page in pages)
+
+
+class FakePictureReader:
+    """Hands back a fixed-size placeholder for any embedded picture and records what was asked.
+
+    The bytes are not a real image: no fake reader looks at them. Like the real reader it
+    refuses more than `MAX_PICTURES_PER_READ` ids in one call and an id the file does not have
+    (`picture_count` bounds the ids that exist). `failing` scripts an error for one id: an
+    `IngestionError` to play a picture the reader refuses, anything else to play a broken reader.
+    """
+
+    def __init__(
+        self,
+        *,
+        width: int = 640,
+        height: int = 480,
+        picture_count: int = 10_000,
+        media_type: str = "image/png",
+        failing: Mapping[int, Exception] | None = None,
+    ) -> None:
+        self._size = (width, height)
+        self._picture_count = picture_count
+        self._media_type = media_type
+        self._failing = dict(failing or {})
+        self.calls: list[tuple[int, ...]] = []
+
+    async def read(self, payload: bytes, ids: Sequence[int]) -> tuple[PageImage, ...]:
+        del payload
+        self.calls.append(tuple(ids))
+        if len(ids) > MAX_PICTURES_PER_READ:
+            raise IngestionError(FailureReason.TOO_LARGE, "picture_count_cap")
+        if any(not 1 <= media <= self._picture_count for media in ids):
+            raise IngestionError(FailureReason.EXTRACTION_FAILED, "picture_missing")
+        for media in ids:
+            if media in self._failing:
+                raise self._failing[media]
+        width, height = self._size
+        return tuple(
+            PageImage(media, b"fake-picture", width, height, self._media_type) for media in ids
+        )

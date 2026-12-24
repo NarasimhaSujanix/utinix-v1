@@ -239,8 +239,21 @@ def _ancestor_run_start(held: list[_Placed], path: tuple[str, ...]) -> int:
     return start
 
 
-def _regions(placed: list[_Placed], target_chars: int, overlap_chars: int) -> list[_Region]:
+def _first_body_page(items: list[_Placed]) -> int | None:
+    """The page a joined region is cited to: where its text starts, not its carried headings."""
+    body = (i.block.page for i in items if i.block.kind is not BlockKind.HEADING)
+    return next(body, items[-1].block.page)
+
+
+def _regions(
+    placed: list[_Placed], target_chars: int, overlap_chars: int, *, join_pages: bool = False
+) -> list[_Region]:
     """Group placed blocks into chunk-sized regions.
+
+    With `join_pages`, prose of one clause (the same non-empty breadcrumb) is kept together
+    across a page break: a clause that starts at the foot of page 4 and ends on page 5 is one
+    chunk, cited to the page it starts on, with boxes on both. Table rows and text with no
+    breadcrumb stay page-bounded: a page number is the only place they have.
 
     Table rows pack with other table rows (same breadcrumb and page) up to the target, never
     with prose, and are never overlapped: a repeated row would be retrieved and cited twice. A
@@ -262,7 +275,7 @@ def _regions(placed: list[_Placed], target_chars: int, overlap_chars: int) -> li
             start=items[0].start,
             end=items[-1].end,
             breadcrumb=items[-1].block.path,
-            page=items[-1].block.page,
+            page=_first_body_page(items) if join_pages else items[-1].block.page,
         )
 
     def flush() -> None:
@@ -311,10 +324,11 @@ def _regions(placed: list[_Placed], target_chars: int, overlap_chars: int) -> li
             continue
 
         tail = pending[-1] if pending else None
+        same_clause = join_pages and not is_table and bool(item.block.path)
         incompatible = tail is not None and (
             (tail.block.kind is BlockKind.TABLE) != is_table
             or tail.block.path != item.block.path
-            or tail.block.page != item.block.page
+            or (tail.block.page != item.block.page and not same_clause)
         )
         too_long = pending and (item.end - pending[0].start) > target_chars
         if incompatible or too_long:
@@ -363,8 +377,13 @@ def chunk_document(
     *,
     target_chars: int = DEFAULT_TARGET_CHARS,
     overlap_chars: int = DEFAULT_OVERLAP_CHARS,
+    join_pages: bool = False,
 ) -> tuple[Chunk, ...]:
-    """Chunk an already-masked document, preserving structure and exact provenance."""
+    """Chunk an already-masked document, preserving structure and exact provenance.
+
+    `join_pages` keeps a clause together across a page break (the Knowledge profile); without
+    it every chunk sits on one page (the Chat profile, and the behaviour before profiles).
+    """
     if target_chars < 1:
         msg = f"target_chars must be at least 1, got {target_chars}"
         raise ValueError(msg)
@@ -376,7 +395,7 @@ def chunk_document(
     # at the call site, not a hang in a worker.
     text = document.text()
     placed = _place(document)
-    regions = _regions(placed, target_chars, overlap_chars)
+    regions = _regions(placed, target_chars, overlap_chars, join_pages=join_pages)
     ends = [item.end for item in placed]
     chunks = [
         Chunk(

@@ -2,8 +2,24 @@
 
 Stage order:
 
-    fetch -> detect -> route -> extract -> text-layer check -> normalize -> reject-if-empty
-          -> dates -> screen -> mask -> chunk -> dedup -> embed -> claim check -> store -> audit
+    fetch -> intake gate -> route -> extract -> page limit -> OCR ladder -> text-layer check
+          -> normalize -> reject-if-empty -> dates -> screen -> mask -> chunk -> dedup -> embed
+          -> claim check -> store -> audit
+
+One pipeline, two profiles. A job runs in the Chat or the Knowledge lane (`IngestionJob.profile`)
+and the lane only chooses settings (`profiles.py`): what the intake gate admits, the deadline
+and what its expiry means, which parsers and OCR routes are tried and in which order, and
+whether a clause may be chunked across a page break. No stage has a second implementation.
+
+**The intake gate runs before any parser** (`intake.admit`): size, filename, type by
+signature, archive and bomb limits, encryption and active content, all from bounded reads of
+the bytes. It fails closed with a typed reason, so a file a parser never should have opened
+is refused in the worker without one being started.
+
+**OCR is per page, and before the text-layer check.** Pages with no usable text layer are read
+by the OCR ladder (`ladder.py`) and merged back among the pages that had one. The check that
+used to refuse a scan then sees a document whose scanned pages have text. With no OCR port the
+ladder does nothing and that check refuses as it always did.
 
 Four orderings here are deliberate and differ from the design document.
 
@@ -85,23 +101,36 @@ from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import date, datetime
+from functools import partial
+from typing import Final
 from zoneinfo import ZoneInfo
 
 from utinix.lens.internal.chunks import Chunk, chunk_document
-from utinix.lens.internal.detect import check_office_container, detect_type, refine_container
+from utinix.lens.internal.crosscheck import TableCheck
 from utinix.lens.internal.effective import effective_dates, resolve_window
 from utinix.lens.internal.failures import FailureReason, FailureRecord, IngestionError
 from utinix.lens.internal.injection import scan_for_injection, screen_chunks
+from utinix.lens.internal.intake import IMAGE_MEDIA_TYPES, admit, check_page_limit
+from utinix.lens.internal.ladder import OcrDeps, read_pages
 from utinix.lens.internal.model import (
     BlockKind,
     DocumentMeta,
     MaskedDocument,
+    PageFacts,
     ParsedDocument,
     as_masked,
     collapse_block_separators,
 )
 from utinix.lens.internal.normalize import normalize_document
-from utinix.lens.internal.quality import check_text_layer, check_token_floor
+from utinix.lens.internal.pictures import read_pictures, readable_pictures
+from utinix.lens.internal.profiles import (
+    CHAT,
+    PIPELINE_VERSION,
+    Profile,
+    ProfileSettings,
+    default_settings,
+)
+from utinix.lens.internal.quality import check_text_layer, check_token_floor, ocr_reasons
 from utinix.lens.internal.registry import ExtractorRegistry
 from utinix.lens.ports import (
     MAX_ATTEMPTS,
@@ -110,9 +139,12 @@ from utinix.lens.ports import (
     AuditPort,
     ChunkStorePort,
     ClaimLost,
+    Embedding,
     EmbedPort,
     ExtractorPort,
     ExtractorUnavailable,
+    HeldStorePort,
+    HeldTable,
     IngestionJob,
     JobState,
     JobStorePort,
@@ -162,9 +194,8 @@ _TRANSIENT_ERRORS: tuple[type[Exception], ...] = (ConnectionError, TimeoutError,
 # tolerated there.
 _FETCH_ERRORS: tuple[type[Exception], ...] = (*_TRANSIENT_ERRORS, KeyError)
 
-# Matches the window `detect_type` scans for a junk-prefixed PDF signature. A smaller slice
-# would make that scan dead code.
-_SNIFF_BYTES = 1024
+IMAGE_PARSER = "image"
+"""The parser name recorded for a picture: no parser reads it, OCR does."""
 
 _IST = ZoneInfo("Asia/Kolkata")
 
@@ -186,16 +217,60 @@ class IngestionDeps:
     audit: AuditPort
     registry: ExtractorRegistry
     job_deadline_seconds: float = 900.0
+    """The longest a job may run, OCR aside. A profile's own deadline applies when it is
+    shorter; the profile's allowance per page read by OCR (`ocr_seconds_per_page`) is added."""
     today: Callable[[], date] = _today_in_ist
+    ocr: OcrDeps | None = None
+    """The OCR readers and the page renderer. None (no model server deployed) keeps the
+    behaviour from before OCR: a scanned document is refused as needing it."""
+    profiles: Callable[[Profile], ProfileSettings] = default_settings
+    """The settings of each lane. A deployment that needs other limits passes its own."""
     observer: StageObserver | None = None
     """Dev tooling only (see `StageObserver`); None in the worker, so production pays nothing."""
+    held_store: HeldStorePort | None = None
+    """Where a document with a digit mismatch is kept for an owner to decide. None (Vault has no
+    held store yet) keeps the behaviour from before: such a document is refused."""
+
+
+@dataclass(frozen=True, slots=True)
+class AttachmentDeps:
+    """What reading a chat attachment needs: no job queue, no collection, no chunk store."""
+
+    mask: MaskPort
+    embedder: EmbedPort
+    registry: ExtractorRegistry
+    ocr: OcrDeps | None = None
+    settings: ProfileSettings = CHAT
+
+
+@dataclass(frozen=True, slots=True)
+class Attachment:
+    """A chat attachment read, masked, chunked and embedded. Everything in it is masked (I-6)."""
+
+    chunks: tuple[StoredChunk, ...]
+    title: str
+    page_count: int | None
+    redaction_count: int
+    content_sha256: str
+    """Of the masked text, as in the Knowledge lane: never a hash of the original."""
+
+
+class AttachmentUnavailable(Exception):
+    """A service this read needs (a parser child, OCR, the masker, the embedder) is down.
+
+    The file is not at fault, so the caller may offer to try again. `stage` is a fixed code.
+    """
+
+    def __init__(self, stage: str) -> None:
+        super().__init__(stage)
+        self.stage = stage
 
 
 class _Lap:
     """Times the stretch since the last mark and reports it to the observer, if there is one."""
 
-    def __init__(self, deps: IngestionDeps) -> None:
-        self._observer = deps.observer
+    def __init__(self, observer: StageObserver | None) -> None:
+        self._observer = observer
         self._last = time.perf_counter()
 
     def mark(self, name: str, artefact: object) -> None:
@@ -258,6 +333,14 @@ def _seed_meta(media_type: str) -> DocumentMeta:
     from the document's own first heading after extraction, and is masked with everything else.
     """
     return DocumentMeta(title="", media_type=media_type)
+
+
+def _image_document(media_type: str) -> ParsedDocument:
+    """A picture as a document: one page, fully covered by an image, no text."""
+    return ParsedDocument(
+        meta=DocumentMeta(title="", media_type=media_type, page_count=1),
+        pages=(PageFacts(page=1, text_chars=0, image_coverage=1.0),),
+    )
 
 
 def _parser_of(extractor: ExtractorPort) -> str:
@@ -388,26 +471,10 @@ async def _mask_document(mask: MaskPort, document: ParsedDocument) -> MaskedDocu
     )
 
 
-async def _embed_and_store(
-    deps: IngestionDeps,
-    job: IngestionJob,
-    document: MaskedDocument,
-    chunks: tuple[Chunk, ...],
-    content_sha256: str,
-) -> None:
-    """One batched embedding call for the whole document, then one write."""
-    # The header goes into the embedding only; what is stored (and cited) is the raw span.
-    title = document.meta.title
-    lap = _Lap(deps)
-    embeddings = await deps.embedder.embed([chunk.embed_text(title) for chunk in chunks])
-    lap.mark("embed", embeddings)
-    # Right before the write, after the slowest stage: a job reaped and handed to a second
-    # worker must not publish a second copy of the document.
-    with _dependency("claim_check"):
-        held = await deps.jobs.still_held(job)
-    if not held:
-        raise ClaimLost
-    stored = tuple(
+def _stored(
+    chunks: tuple[Chunk, ...], embeddings: tuple[Embedding, ...]
+) -> tuple[StoredChunk, ...]:
+    return tuple(
         StoredChunk(
             ordinal=chunk.ordinal,
             text=chunk.text,
@@ -420,47 +487,248 @@ async def _embed_and_store(
         )
         for chunk, embedding in zip(chunks, embeddings, strict=True)
     )
+
+
+async def _embed_and_store(  # noqa: PLR0913 - one document's write and why it may be held
+    deps: IngestionDeps,
+    job: IngestionJob,
+    document: MaskedDocument,
+    chunks: tuple[Chunk, ...],
+    content_sha256: str,
+    *,
+    findings: tuple[HeldTable, ...] = (),
+) -> None:
+    """One batched embedding call for the whole document, then one write.
+
+    With `findings` the write goes to the held store, where search does not see it, and never
+    to the chunk store: a document whose numbers are in doubt is not published by this path.
+    """
+    # The header goes into the embedding only; what is stored (and cited) is the raw span.
+    title = document.meta.title
+    lap = _Lap(deps.observer)
+    embeddings = await deps.embedder.embed([chunk.embed_text(title) for chunk in chunks])
+    lap.mark("embed", embeddings)
+    # Right before the write, after the slowest stage: a job reaped and handed to a second
+    # worker must not publish a second copy of the document.
+    with _dependency("claim_check"):
+        claimed = await deps.jobs.still_held(job)
+    if not claimed:
+        raise ClaimLost
     effective_from, effective_to = resolve_window(
         job.effective_from, job.effective_to, document.meta
     )
-    await deps.chunks.write(
-        collection_id=job.collection_id,
-        doc_family_id=document_family(job),
-        meta=replace(document.meta, effective_from=effective_from, effective_to=effective_to),
-        chunks=stored,
-        content_sha256=content_sha256,
-    )
+    meta = replace(document.meta, effective_from=effective_from, effective_to=effective_to)
+    if not findings:
+        await deps.chunks.write(
+            collection_id=job.collection_id,
+            doc_family_id=document_family(job),
+            meta=meta,
+            chunks=_stored(chunks, embeddings),
+            content_sha256=content_sha256,
+        )
+    elif deps.held_store is None:
+        # `_pipeline` asks the ladder to hold only when there is a held store, so this is a
+        # wiring fault. Refuse; the other branch would publish numbers nobody agreed on.
+        raise IngestionError(
+            FailureReason.LOW_QUALITY, "digit_mismatch", pages=_held_pages(findings)
+        )
+    else:
+        await deps.held_store.write_held(
+            collection_id=job.collection_id,
+            doc_family_id=document_family(job),
+            meta=meta,
+            chunks=_stored(chunks, embeddings),
+            content_sha256=content_sha256,
+            findings=findings,
+        )
     lap.mark("store", None)
 
 
-async def _pipeline(deps: IngestionDeps, job: IngestionJob) -> _Outcome:
-    """Run the stages. Raises `IngestionError` or `_DependencyDown` on any failure."""
-    with _dependency("object_fetch", errors=_FETCH_ERRORS):
-        payload = await deps.objects.fetch(job.object_ref)
-    lap = _Lap(deps)
+def _held_pages(findings: tuple[HeldTable, ...]) -> tuple[int, ...]:
+    return tuple(sorted({finding.page for finding in findings}))
 
-    detected = await asyncio.to_thread(
-        refine_container, payload, detect_type(payload[:_SNIFF_BYTES], job.filename)
+
+def _findings(checks: tuple[TableCheck, ...]) -> tuple[HeldTable, ...]:
+    """What Vault stores about each held table: its place and counts, in page order."""
+    return tuple(
+        HeldTable(
+            page=check.page,
+            bbox=check.bbox,
+            numbers=check.numbers,
+            missing=check.missing,
+            extra=check.extra,
+            substitutions=check.substitutions,
+            unfinished=check.unfinished,
+        )
+        for check in sorted(checks, key=lambda check: (check.page, check.bbox))
     )
-    check_office_container(payload, detected.media_type)  # before any expansion of the package
-    lap.mark("detect", detected)
-    candidates = deps.registry.resolve(detected.media_type)
-    if not candidates:
-        raise IngestionError(FailureReason.UNSUPPORTED_TYPE, detected.media_type.replace("/", "_"))
 
-    with _dependency("extract", errors=(ExtractorUnavailable,)):
-        document, parser = await _extract(candidates, payload, _seed_meta(detected.media_type))
+
+def _no_extension(seconds: float) -> None:
+    """For a caller that keeps no deadline."""
+
+
+async def _read_document(  # noqa: PLR0913 - what one file is read with, all but four keywords
+    deps: IngestionDeps | AttachmentDeps,
+    payload: bytes,
+    settings: ProfileSettings,
+    lap: _Lap,
+    *,
+    filename: str | None,
+    declared_media_type: str | None,
+    extend: Callable[[float], None] = _no_extension,
+) -> tuple[ParsedDocument, tuple[TableCheck, ...]]:
+    """Gate, route, extract, OCR and the text-layer check: bytes in, a readable document out.
+
+    The second value is the tables the ladder held (`LadderResult.held`): empty unless the
+    settings hold digit mismatches, and then the caller must not publish the document.
+    """
+    # The gate: a hash and a scan of the whole payload, so off the event loop. Nothing has
+    # been parsed yet, and nothing will be unless this returns.
+    report = await asyncio.to_thread(
+        admit,
+        payload,
+        filename,
+        settings.intake,
+        declared_media_type=declared_media_type,
+    )
+    lap.mark("detect", report)
+
+    if report.media_type in IMAGE_MEDIA_TYPES:
+        # A picture is one page with no text layer: nothing to parse, everything to OCR.
+        document, parser = _image_document(report.media_type), IMAGE_PARSER
+    else:
+        candidates = tuple(
+            extractor
+            for extractor in deps.registry.resolve(report.media_type)
+            if _parser_of(extractor) not in settings.excluded_parsers
+        )
+        if not candidates:
+            raise IngestionError(
+                FailureReason.UNSUPPORTED_TYPE, report.media_type.replace("/", "_")
+            )
+        with _dependency("extract", errors=(ExtractorUnavailable,)):
+            document, parser = await _extract(candidates, payload, _seed_meta(report.media_type))
     lap.mark("extract", (document, parser))
+    check_page_limit(document.meta.page_count or len(document.pages) or None, settings.intake)
+
+    engines: tuple[str, ...] = ()
+    held: tuple[TableCheck, ...] = ()
     if document.pages:
+        if deps.ocr is not None and settings.ocr_seconds_per_page:
+            extend(settings.ocr_seconds_per_page * len(ocr_reasons(document)))
+        with _dependency("ocr"):
+            read = await read_pages(
+                document, payload, settings, deps.ocr, image_size=report.image_size
+            )
+        if read.routes:
+            document, engines, held = read.document, read.engines, read.held
+            lap.mark("ocr", read)
+        elif report.media_type in IMAGE_MEDIA_TYPES:
+            raise IngestionError(FailureReason.EXTRACTION_FAILED, "needs_ocr")
         check_text_layer(document)
+    if document.pictures:
+        document, engines = await _with_pictures(
+            deps, payload, settings, document, engines, extend=extend
+        )
+        lap.mark("pictures", document)
+    document = replace(
+        document,
+        meta=replace(
+            document.meta, pipeline_version=PIPELINE_VERSION, extractors=(parser, *engines)
+        ),
+    )
     lap.mark("quality", document)
-    # After the quality check, which reads the raw text for garbling; before the empty check,
-    # so a document that is only controls or running lines is rejected as empty.
+    return document, held
+
+
+async def _with_pictures(  # noqa: PLR0913 - one read step's inputs; see `_read_document`
+    deps: IngestionDeps | AttachmentDeps,
+    payload: bytes,
+    settings: ProfileSettings,
+    document: ParsedDocument,
+    engines: tuple[str, ...],
+    *,
+    extend: Callable[[float], None],
+) -> tuple[ParsedDocument, tuple[str, ...]]:
+    """The pictures inside a slide deck or a Word file, read by OCR and put in place.
+
+    A picture never refuses a document that has text of its own. A document that is only
+    pictures is another matter: with none of them read there is nothing to index, and the
+    refusal says why (no OCR deployed, or pictures OCR could not read) instead of "empty".
+    """
+    if deps.ocr is not None and settings.ocr_seconds_per_page:
+        extend(settings.ocr_seconds_per_page * len(readable_pictures(document)))
+    with _dependency("ocr", errors=(*_TRANSIENT_ERRORS, ExtractorUnavailable)):
+        pictures = await read_pictures(document, payload, settings, deps.ocr)
+    if pictures.document.is_empty() and pictures.lost:
+        if pictures.needs_ocr:
+            raise IngestionError(FailureReason.EXTRACTION_FAILED, "needs_ocr")
+        raise IngestionError(FailureReason.LOW_QUALITY, "picture_quality")
+    return pictures.document, tuple(dict.fromkeys((*engines, *pictures.engines)))
+
+
+def _normalized(document: ParsedDocument, lap: _Lap) -> ParsedDocument:
+    """Clean text, or a typed refusal when nothing worth indexing is left.
+
+    After the quality check, which reads the raw text for garbling; before the empty check, so
+    a document that is only controls or running lines is rejected as empty.
+    """
     document, _dropped = normalize_document(document)
     lap.mark("normalize", document)
     if document.is_empty():
         raise IngestionError(FailureReason.EMPTY_DOCUMENT, "no_extractable_text")
     check_token_floor(document)  # every type, on what normalisation left
+    return document
+
+
+async def _masked_chunks(
+    mask: MaskPort, document: ParsedDocument, settings: ProfileSettings, lap: _Lap
+) -> tuple[MaskedDocument, tuple[Chunk, ...], str]:
+    """Screen, mask and chunk: the masked document, its chunks and the hash of its text."""
+    detector = scan_for_injection(document)
+    lap.mark("injection", detector)
+    if detector is not None:
+        raise IngestionError(FailureReason.INJECTION_SUSPECTED, detector)
+
+    with _dependency("mask"):
+        masked = await _mask_document(mask, document)
+    lap.mark("mask", masked)
+
+    content_sha256 = hashlib.sha256(masked.text().encode("utf-8")).hexdigest()
+    chunks = chunk_document(masked, join_pages=settings.join_pages)
+    if not chunks:
+        raise IngestionError(FailureReason.EMPTY_DOCUMENT, "no_chunks")
+    chunks = screen_chunks(chunks)
+    lap.mark("chunk", chunks)
+    for chunk in chunks:
+        for flag in chunk.flags or ():
+            METRICS.lens_injection_flag(flag)
+    return masked, chunks, content_sha256
+
+
+async def _pipeline(
+    deps: IngestionDeps, job: IngestionJob, extend: Callable[[float], None]
+) -> _Outcome:
+    """Run the stages. Raises `IngestionError` or `_DependencyDown` on any failure."""
+    with _dependency("object_fetch", errors=_FETCH_ERRORS):
+        payload = await deps.objects.fetch(job.object_ref)
+    lap = _Lap(deps.observer)
+    settings = deps.profiles(job.profile)
+    if deps.held_store is None and settings.hold_on_digit_mismatch:
+        # Nowhere to keep a held document, so a digit mismatch stays a refusal.
+        settings = replace(settings, hold_on_digit_mismatch=False)
+    document, held = await _read_document(
+        deps,
+        payload,
+        settings,
+        lap,
+        filename=job.filename,
+        declared_media_type=job.declared_media_type,
+        extend=extend,
+    )
+    findings = _findings(held)
+    document = _normalized(document, lap)
 
     found_from, found_to = effective_dates(document)
     document = replace(
@@ -478,24 +746,7 @@ async def _pipeline(deps: IngestionDeps, job: IngestionJob) -> _Outcome:
             # text-derived end gets here; `effective_to` is inclusive, so today is still in force.
             raise IngestionError(FailureReason.CORRUPT, "expired_in_text")
 
-    detector = scan_for_injection(document)
-    lap.mark("injection", detector)
-    if detector is not None:
-        raise IngestionError(FailureReason.INJECTION_SUSPECTED, detector)
-
-    with _dependency("mask"):
-        masked = await _mask_document(deps.mask, document)
-    lap.mark("mask", masked)
-
-    content_sha256 = hashlib.sha256(masked.text().encode("utf-8")).hexdigest()
-    chunks = chunk_document(masked)
-    if not chunks:
-        raise IngestionError(FailureReason.EMPTY_DOCUMENT, "no_chunks")
-    chunks = screen_chunks(chunks)
-    lap.mark("chunk", chunks)
-    for chunk in chunks:
-        for flag in chunk.flags or ():
-            METRICS.lens_injection_flag(flag)
+    masked, chunks, content_sha256 = await _masked_chunks(deps.mask, document, settings, lap)
 
     with _dependency("dedup_lookup"):
         already_known = await deps.chunks.has_content(
@@ -513,13 +764,33 @@ async def _pipeline(deps: IngestionDeps, job: IngestionJob) -> _Outcome:
         )
 
     with _dependency("embed_or_store"):
-        await _embed_and_store(deps, job, masked, chunks, content_sha256)
+        await _embed_and_store(deps, job, masked, chunks, content_sha256, findings=findings)
 
+    if findings:
+        # Read, masked and stored, but not published. The outcome names the reason and the
+        # pages, so the owner who decides sees the same thing a refusal would have said.
+        return _Outcome(
+            state=JobState.HELD,
+            chunk_count=len(chunks),
+            redaction_count=masked.redaction_count,
+            failure=FailureRecord(
+                reason=FailureReason.LOW_QUALITY,
+                detail_code="digit_mismatch",
+                retryable=False,
+                pages=_held_pages(findings),
+            ),
+        )
     return _Outcome(
         state=JobState.SUCCEEDED,
         chunk_count=len(chunks),
         redaction_count=masked.redaction_count,
     )
+
+
+_AUDIT_EVENTS: Final = {
+    JobState.SUCCEEDED: "document_ingested",
+    JobState.HELD: "document_held",
+}
 
 
 async def _finish(deps: IngestionDeps, job: IngestionJob, outcome: _Outcome) -> IngestionJob:
@@ -531,9 +802,7 @@ async def _finish(deps: IngestionDeps, job: IngestionJob, outcome: _Outcome) -> 
     with _dependency("audit"):
         await deps.audit.record(
             AuditEntry(
-                event="document_ingested"
-                if outcome.state is JobState.SUCCEEDED
-                else "document_rejected",
+                event=_AUDIT_EVENTS.get(outcome.state, "document_rejected"),
                 collection_id=job.collection_id,
                 doc_family_id=document_family(job),
                 chunk_count=outcome.chunk_count,
@@ -544,18 +813,30 @@ async def _finish(deps: IngestionDeps, job: IngestionJob, outcome: _Outcome) -> 
     return finished
 
 
+def _extend(deadline: asyncio.Timeout, seconds: float) -> None:
+    """Move a running deadline `seconds` later."""
+    when = deadline.when()
+    if when is not None and not deadline.expired():
+        deadline.reschedule(when + seconds)
+
+
 async def ingest_object(deps: IngestionDeps, job: IngestionJob) -> IngestionJob:
     """Run one job to completion. Never raises for a bad document; returns a typed outcome."""
     try:
-        deadline = asyncio.timeout(deps.job_deadline_seconds)
+        settings = deps.profiles(job.profile)
+        deadline = asyncio.timeout(min(deps.job_deadline_seconds, settings.deadline_seconds))
         try:
             async with deadline:
-                outcome = await _pipeline(deps, job)
+                outcome = await _pipeline(deps, job, partial(_extend, deadline))
         except TimeoutError as error:
             if not deadline.expired():
                 raise
             # The deadline cancels the running task, which `_dependency` does not catch; the
             # `TimeoutError` only appears here, at the `asyncio.timeout` exit.
+            if settings.deadline_is_terminal:
+                # Chat: someone is waiting for this file. Trying again would make them wait
+                # the same minute for the same result, so the answer is a typed refusal.
+                raise IngestionError(FailureReason.TIMEOUT, "job_deadline") from error
             raise _DependencyDown("job_deadline") from error
     except ClaimLost:
         _log.warning("lens.job.claim_lost")
@@ -601,6 +882,64 @@ async def ingest_object(deps: IngestionDeps, job: IngestionJob) -> IngestionJob:
             ),
         )
     return await _finish(deps, job, outcome)
+
+
+async def read_attachment(
+    deps: AttachmentDeps,
+    payload: bytes,
+    *,
+    filename: str | None,
+    declared_media_type: str | None = None,
+) -> Attachment:
+    """Read one chat attachment: the Chat lane, for the worker that stores its chunks.
+
+    The same stages as a Knowledge ingestion, from the intake gate to the embeddings, with the
+    Chat settings. What it leaves out belongs to a collection: versions, dates in force (an old
+    circular may be attached and asked about), dedup, the claim and the store. The caller scopes
+    what it stores to one chat and its owner (I-5).
+
+    Raises `IngestionError` when the file is refused, time running out included: a typed reason
+    to show, and trying again gives the same answer. Raises `AttachmentUnavailable` when a
+    service is down.
+    """
+    settings, lap = deps.settings, _Lap(None)
+    deadline = asyncio.timeout(settings.deadline_seconds)
+    try:
+        async with deadline:
+            document, held = await _read_document(
+                deps,
+                payload,
+                settings,
+                lap,
+                filename=filename,
+                declared_media_type=declared_media_type,
+            )
+            if held:
+                # A chat has no owner to hold a file for. Settings that hold here are a
+                # mistake; the answer is the refusal the mismatch would have been.
+                raise IngestionError(
+                    FailureReason.LOW_QUALITY,
+                    "digit_mismatch",
+                    pages=tuple(sorted({check.page for check in held})),
+                )
+            document = _normalized(document, lap)
+            masked, chunks, sha256 = await _masked_chunks(deps.mask, document, settings, lap)
+            title = masked.meta.title
+            with _dependency("embed"):
+                embeddings = await deps.embedder.embed([c.embed_text(title) for c in chunks])
+    except _DependencyDown as error:
+        raise AttachmentUnavailable(error.stage) from error
+    except TimeoutError as error:
+        if not deadline.expired():
+            raise
+        raise IngestionError(FailureReason.TIMEOUT, "job_deadline") from error
+    return Attachment(
+        chunks=_stored(chunks, embeddings),
+        title=title,
+        page_count=masked.meta.page_count,
+        redaction_count=masked.redaction_count,
+        content_sha256=sha256,
+    )
 
 
 async def run_pending_job(deps: IngestionDeps) -> IngestionJob | None:

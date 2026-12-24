@@ -19,7 +19,8 @@ from enum import StrEnum
 from typing import Protocol, runtime_checkable
 
 from utinix.lens.internal.failures import FailureRecord
-from utinix.lens.internal.model import Box, DocumentMeta, ParsedDocument, Span
+from utinix.lens.internal.model import Box, DocumentMeta, PageRoute, ParsedDocument, Span
+from utinix.lens.internal.profiles import Profile
 
 MAX_ATTEMPTS = 3
 """How many retryable failures a job may accumulate before it is quarantined as visible.
@@ -93,6 +94,10 @@ class JobState(StrEnum):
 
     `FAILED` is retryable (a dependency was down); `QUARANTINED` is terminal and waits for a
     human. Keeping them apart is what stops a model-server outage from burying good documents.
+
+    `HELD` is a document read to the end whose table numbers the two OCR readers did not agree
+    on. Its chunks are stored where search does not see them, and an owner accepts or rejects
+    it. Nothing is read again on accept.
     """
 
     PENDING = "pending"
@@ -100,6 +105,7 @@ class JobState(StrEnum):
     SUCCEEDED = "succeeded"
     FAILED = "failed"
     QUARANTINED = "quarantined"
+    HELD = "held"
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,6 +130,12 @@ class IngestionJob:
     effective_to: date | None = None
     request_fingerprint: str | None = None
     attempts: int = 0
+    profile: Profile = Profile.KNOWLEDGE
+    """Which lane the job runs in. Knowledge is the default, so a job made before lanes existed
+    (and every operator upload) keeps the behaviour it had."""
+    declared_media_type: str | None = None
+    """The Content-Type the client sent, if any. Never trusted: it can only add a refusal
+    (`declared_type_mismatch`), never admit a file the bytes do not support."""
 
 
 @runtime_checkable
@@ -191,6 +203,50 @@ class ChunkStorePort(Protocol):
         the job reported success.
         """
         ...
+
+
+@dataclass(frozen=True, slots=True)
+class HeldTable:
+    """One table whose numbers the two OCR readers did not agree on.
+
+    A place and counts, never a value: there is no field a digit or a cell could travel in
+    (I-1). The owner looks at the page itself to decide.
+    """
+
+    page: int
+    bbox: tuple[float, float, float, float]
+    """Where the table is on the page: left, top, right, bottom, each a fraction of the page."""
+    numbers: int
+    """Distinct numbers in the table as the vision model read it."""
+    missing: int
+    """Of those, how many line OCR did not find in the same place."""
+    extra: int
+    """Numbers line OCR found there that the table does not have."""
+    substitutions: int = 0
+    """Missing numbers that differ from an extra one by a digit or two: a likely misread."""
+    unfinished: bool = False
+    """True when the page held more numbers than one check compares."""
+
+
+@runtime_checkable
+class HeldStorePort(Protocol):
+    """Vault's store for a document held for an owner's decision.
+
+    One transaction, like `ChunkStorePort.write`, with two differences: the version is written
+    where search and dedup do not see it, and `findings` is stored beside it. Accepting it (it
+    becomes the version in force, as written) or rejecting it is the owner's act, outside Lens.
+    """
+
+    async def write_held(  # noqa: PLR0913 - one document's write, every argument a keyword
+        self,
+        *,
+        collection_id: str,
+        doc_family_id: str,
+        meta: DocumentMeta,
+        chunks: Sequence[StoredChunk],
+        content_sha256: str,
+        findings: Sequence[HeldTable],
+    ) -> None: ...
 
 
 @runtime_checkable
@@ -305,3 +361,131 @@ class NamedExtractor(Protocol):
 
     @property
     def parser_name(self) -> str: ...
+
+
+MAX_OCR_REGIONS = 5_000
+"""Most regions one page may hold. A dense gazette page has a few hundred lines; a reply with
+more is a broken or hostile reader, and is refused before anything is built from it."""
+
+
+@dataclass(frozen=True, slots=True)
+class PageImage:
+    """One page as a picture, for an OCR reader. `data` is an encoded PNG or JPEG.
+
+    Pre-mask content (I-6): it goes to the OCR port and nowhere else, and is kept out of reprs.
+    """
+
+    page: int
+    data: bytes = field(repr=False)
+    width: int
+    height: int
+    media_type: str = "image/png"
+
+    def __post_init__(self) -> None:
+        if self.page < 1 or self.width < 1 or self.height < 1 or not self.data:
+            msg = "invalid page image"
+            raise ValueError(msg)
+
+
+@dataclass(frozen=True, slots=True)
+class OcrRegion:
+    """One thing an OCR reader found on a page.
+
+    `label` is the reader's own layout label folded to a slug (``text``, ``table``, ``header``,
+    ``line`` ...). `bbox` is in pixels of the image that was read. `content` is the text, or
+    for a ``table`` the reader's HTML. `confidence` is None when the reader reports none.
+    """
+
+    label: str
+    content: str = field(repr=False)
+    bbox: tuple[float, float, float, float] | None = None
+    confidence: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class OcrPage:
+    """What an OCR reader returned for one page: its regions in reading order."""
+
+    page: int
+    width: int
+    height: int
+    regions: tuple[OcrRegion, ...]
+    engine: str
+    """The reader's name and version as a slug (``paddleocr-vl-1.8``): a code identifier."""
+
+    def __post_init__(self) -> None:
+        if self.page < 1 or self.width < 1 or self.height < 1:
+            msg = "invalid OCR page"
+            raise ValueError(msg)
+        if len(self.regions) > MAX_OCR_REGIONS:
+            msg = "OCR page: too many regions"
+            raise ValueError(msg)
+
+
+class OcrUnavailable(ConnectionError):
+    """The OCR reader could not be reached or did not answer in time: an outage, retried."""
+
+
+@runtime_checkable
+class OcrPort(Protocol):
+    """Cortex's OCR readers: line OCR (`PageRoute.OCR_LITE`) and the page-level vision model
+    (`PageRoute.OCR_VLM`).
+
+    `routes` says which are deployed, so the ladder never plans a route that does not exist.
+    `read_page` raises `OcrUnavailable` (or another transport error) for an outage, and
+    `ValueError` for a reply it cannot make sense of; the ladder treats the second as that
+    route failing on that page and tries the next one. `OverflowError` and `RecursionError`
+    (a number too large, a reply nested too deep) are taken the same way.
+    """
+
+    @property
+    def routes(self) -> frozenset[PageRoute]: ...
+
+    async def read_page(
+        self, image: PageImage, *, route: PageRoute, language_hints: Sequence[str]
+    ) -> OcrPage:
+        """Read one page by `route`.
+
+        An implementation must honour cancellation promptly and must not swallow
+        `asyncio.CancelledError`. When one page hits an outage the ladder cancels the reads
+        of the other pages and waits for every one of them to finish before it reports the
+        outage, so that no request outlives the job. That wait has no time limit: a read that
+        ignores cancellation holds the job, and its retry, for as long as the read takes.
+        """
+        ...
+
+
+@runtime_checkable
+class PageRenderPort(Protocol):
+    """Turns PDF pages into pictures for OCR.
+
+    Synchronous like `ExtractorPort.parse`, and for the same reason run in a thread by the
+    pipeline and inside the parser sandbox by the worker: rendering is a parser reading a
+    hostile file. Raises `IngestionError` for a file it cannot render.
+    """
+
+    def render(
+        self, payload: bytes, pages: Sequence[int], *, dpi: int
+    ) -> tuple[PageImage, ...]: ...
+
+
+MAX_PICTURES_PER_READ = 16
+"""Most pictures one `PictureReadPort.read` call may ask for; a caller with more asks again."""
+
+
+@runtime_checkable
+class PictureReadPort(Protocol):
+    """Fetches pictures embedded in a PPTX or DOCX file, for OCR.
+
+    `ids` are `PictureRef.media` numbers from the document the same payload was parsed into.
+    The answer is one `PageImage` per id, in the order asked, with `page` set to the id and
+    `media_type` ``image/png`` or ``image/jpeg``; the bytes are the file's own, not re-encoded.
+    Raises `IngestionError` for an id the file does not have, a picture that is neither PNG nor
+    JPEG or is over the size caps, or more than `MAX_PICTURES_PER_READ` ids: so ask only for
+    references whose `format`, `size_bytes` and pixel size make them readable.
+
+    Asynchronous, unlike `PageRenderPort`: the worker's adapter runs the read in a sandboxed
+    child and waits for it off the event loop itself. Pre-mask content (I-6), like a page image.
+    """
+
+    async def read(self, payload: bytes, ids: Sequence[int]) -> tuple[PageImage, ...]: ...

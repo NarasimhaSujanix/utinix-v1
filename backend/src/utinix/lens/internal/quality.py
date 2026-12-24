@@ -18,7 +18,7 @@ import unicodedata
 from typing import Final
 
 from utinix.lens.internal.failures import FailureReason, IngestionError
-from utinix.lens.internal.model import ParsedDocument
+from utinix.lens.internal.model import PageRoute, ParsedDocument
 from utinix.pulse import METRICS
 
 MIN_TEXT_CHARS: Final = 30
@@ -120,11 +120,18 @@ def _page_text(document: ParsedDocument) -> dict[int, str]:
 
 
 def ocr_reasons(document: ParsedDocument) -> dict[int, str]:
-    """Pages to read by OCR, with why. A blank page needs none. Reason codes only, no text."""
+    """Pages to read by OCR, with why. A blank page needs none. Reason codes only, no text.
+
+    A page OCR has already read (its route is no longer NATIVE) is never listed again: its
+    text is judged by the OCR quality gate, and asking for the missing text layer a second
+    time would refuse every scan the ladder had just read.
+    """
     garbled = _garbled_pages(document)
     texts = _page_text(document)
     reasons: dict[int, str] = {}
     for facts in document.pages:
+        if facts.route is not PageRoute.NATIVE:
+            continue
         if facts.text_chars < MIN_TEXT_CHARS and facts.image_coverage > MIN_IMAGE_COVERAGE:
             reasons[facts.page] = SCANNED
         elif facts.image_coverage >= STAMPED_COVERAGE and facts.text_chars < THIN_LAYER_CHARS:

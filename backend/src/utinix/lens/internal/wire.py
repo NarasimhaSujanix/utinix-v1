@@ -15,10 +15,10 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import replace
-from typing import cast
+from typing import Final, cast
 
 from utinix.lens.internal.boxes import MAX_BOXES_PER_CHUNK
-from utinix.lens.internal.failures import FailureReason, IngestionError
+from utinix.lens.internal.failures import RETRYABLE_REASONS, FailureReason, IngestionError
 from utinix.lens.internal.model import (
     Block,
     BlockKind,
@@ -26,6 +26,8 @@ from utinix.lens.internal.model import (
     DocumentMeta,
     PageFacts,
     ParsedDocument,
+    PictureFormat,
+    PictureRef,
 )
 from utinix.pulse import METRICS
 
@@ -37,6 +39,27 @@ _BLOCK_KEYS = frozenset({"kind", "text", "page", "path"})
 _BOX_KEY = "boxes"  # optional: only a block that has boxes carries it
 _PAGE_KEYS = frozenset({"page", "text_chars", "image_coverage", "path_segments", "legacy_font"})
 _FAILURE_KEYS = frozenset({"reason", "detail_code"})
+_PICTURES_KEY = "pictures"  # optional: only a document that has pictures carries it
+_PICTURE_KEYS = frozenset(
+    {
+        "media",
+        "after",
+        "page",
+        "width",
+        "height",
+        "size_bytes",
+        "format",
+        "box",
+        "extent",
+        "uses",
+    }
+)
+_PICTURE_FORMATS: Final[dict[object, PictureFormat]] = {
+    "png": "png",
+    "jpeg": "jpeg",
+    "other": "other",
+}
+MAX_WIRE_PICTURES: Final = 5_000
 
 
 class WireError(ValueError):
@@ -45,6 +68,29 @@ class WireError(ValueError):
 
 def document_to_wire(document: ParsedDocument) -> dict[str, object]:
     """Encode a parsed document. The title and dates are deliberately not sent."""
+    wire = _document_to_wire(document)
+    if document.pictures:
+        wire[_PICTURES_KEY] = [_picture_to_wire(p) for p in document.pictures]
+    return wire
+
+
+def _picture_to_wire(picture: PictureRef) -> dict[str, object]:
+    box = picture.box
+    return {
+        "media": picture.media,
+        "after": picture.after,
+        "page": picture.page,
+        "width": picture.width,
+        "height": picture.height,
+        "size_bytes": picture.size_bytes,
+        "format": picture.format,
+        "box": None if box is None else [box.page, box.x0, box.y0, box.x1, box.y1],
+        "extent": None if picture.extent is None else list(picture.extent),
+        "uses": picture.uses,
+    }
+
+
+def _document_to_wire(document: ParsedDocument) -> dict[str, object]:
     return {
         "v": WIRE_VERSION,
         "page_count": document.meta.page_count,
@@ -177,9 +223,69 @@ def _page(obj: object, page_max: int) -> PageFacts:
         raise WireError(msg) from error
 
 
+def _picture(obj: object, page_max: int) -> PictureRef:
+    """One picture reference from the child. Unlike a block's boxes nothing here is dropped: a
+    reference names bytes the parent will later ask for, so a bad one refuses the reply."""
+    raw = _mapping(obj, _PICTURE_KEYS, "picture")
+    page, box, extent = raw["page"], raw["box"], raw["extent"]
+    slide = None if page is None else _int(page, "picture page", minimum=1, maximum=page_max)
+    placed = None if box is None or slide is None else _box(box, slide)
+    sides = cast("list[object]", extent) if isinstance(extent, list) else []
+    kind = _PICTURE_FORMATS.get(raw["format"]) if isinstance(raw["format"], str) else None
+    if (
+        (box is not None and (placed is None or placed.page != slide))
+        or (extent is not None and len(sides) != 2)
+        or kind is None
+    ):
+        msg = "wire picture: bad box, extent or format"
+        raise WireError(msg)
+    try:
+        return PictureRef(
+            media=_int(raw["media"], "picture media", minimum=1),
+            after=_int(raw["after"], "picture after", minimum=0),
+            page=slide,
+            width=_int(raw["width"], "picture width", minimum=0),
+            height=_int(raw["height"], "picture height", minimum=0),
+            # A zip directory states a size in up to eight bytes, and the hint is passed on as is.
+            size_bytes=_int(raw["size_bytes"], "picture size", minimum=0, maximum=2**64 - 1),
+            format=kind,
+            box=placed,
+            extent=None
+            if extent is None
+            else (
+                _int(sides[0], "picture extent", minimum=1, maximum=2**63 - 1),
+                _int(sides[1], "picture extent", minimum=1, maximum=2**63 - 1),
+            ),
+            uses=_int(raw["uses"], "picture uses", minimum=1),
+        )
+    except ValueError as error:
+        msg = "wire picture: out of range"
+        raise WireError(msg) from error
+
+
+def _pictures(obj: object, page_max: int, block_count: int) -> tuple[PictureRef, ...]:
+    """The optional picture list: at most 5,000, each media part once, in reading order."""
+    rows = cast("list[object]", obj) if isinstance(obj, list) else None
+    if rows is None or len(rows) > MAX_WIRE_PICTURES:
+        msg = "wire pictures: not a list, or too many"
+        raise WireError(msg)
+    pictures = tuple(_picture(row, page_max) for row in rows)
+    places = [picture.after for picture in pictures]
+    if (
+        places != sorted(places)
+        or any(place > block_count for place in places)
+        or len({picture.media for picture in pictures}) != len(pictures)
+    ):
+        msg = "wire pictures: out of order, past the last block, or repeated"
+        raise WireError(msg)
+    return pictures
+
+
 def document_from_wire(obj: object, seed: DocumentMeta) -> ParsedDocument:
     """Decode and validate a child's result; `meta` always derives from `seed`."""
-    raw = _mapping(obj, _DOCUMENT_KEYS, "document")
+    has_pictures = isinstance(obj, dict) and _PICTURES_KEY in cast("dict[str, object]", obj)
+    keys = frozenset({*_DOCUMENT_KEYS, _PICTURES_KEY}) if has_pictures else _DOCUMENT_KEYS
+    raw = _mapping(cast("object", obj), keys, "document")
     if type(raw["v"]) is not int or raw["v"] != WIRE_VERSION:
         msg = "wire document: unsupported version"
         raise WireError(msg)
@@ -190,10 +296,12 @@ def document_from_wire(obj: object, seed: DocumentMeta) -> ParsedDocument:
         raise WireError(msg)
     count = None if page_count is None else _int(page_count, "page_count", minimum=0)
     page_max = INT4_MAX if count is None else count
+    decoded = tuple(_block(b, page_max) for b in cast("list[object]", blocks))
     return ParsedDocument(
         meta=replace(seed, page_count=count),
-        blocks=tuple(_block(b, page_max) for b in cast("list[object]", blocks)),
+        blocks=decoded,
         pages=tuple(_page(p, page_max) for p in cast("list[object]", pages)),
+        pictures=_pictures(raw[_PICTURES_KEY], page_max, len(decoded)) if has_pictures else (),
     )
 
 
@@ -210,7 +318,7 @@ def failure_from_wire(obj: object) -> IngestionError:
         failure_reason = FailureReason(reason) if isinstance(reason, str) else None
     except ValueError:
         failure_reason = None
-    if failure_reason is None or failure_reason is FailureReason.DEPENDENCY_UNAVAILABLE:
+    if failure_reason is None or failure_reason in RETRYABLE_REASONS:
         msg = "wire failure: reason not allowed"
         raise WireError(msg)
     if not isinstance(detail, str) or _DETAIL_CODE.fullmatch(detail) is None:

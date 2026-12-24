@@ -12,6 +12,11 @@ citation. The numbers reach both the block text and the breadcrumbs.
 Header and footer parts are not in the body and are never read: running page furniture would
 repeat in every chunk. Known gap: a number or date that lives only there is not indexed. Nothing
 here logs: text is document content (I-1).
+
+Pictures are not read here, only located: each `a:blip r:embed` inside a `w:drawing` (inline or
+anchored) is reported in `DocxReader.pictures` by its relationship id, placed after the block of
+the paragraph that anchors it (after the whole table when that paragraph is in a cell). Legacy
+VML pictures (`w:pict`) and linked pictures (`r:link`) are not reported.
 """
 
 from __future__ import annotations
@@ -33,6 +38,9 @@ from utinix.lens.internal.model import Block, BlockKind
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 _MC = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
+_A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+_R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+_WP = "{http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing}"
 
 # Subtrees whose text is not the paragraph's: deleted and moved-away text, field codes, text
 # boxes (their own paragraphs), the Fallback copy of an AlternateContent and properties.
@@ -41,6 +49,10 @@ _NOT_TEXT = frozenset(
 ) | {_MC + "Fallback", W + "fldData"}
 _WRAPPERS = frozenset(W + name for name in ("sdt", "sdtContent", "customXml", "smartTag"))
 _P, _TBL, _TR, _TC = W + "p", W + "tbl", W + "tr", W + "tc"
+_DRAWING, _TEXT_BOX = W + "drawing", W + "txbxContent"
+# Not what Word shows: a tracked deletion or move-away, and the VML copy of a drawing.
+_NOT_SHOWN = frozenset({W + "del", W + "moveFrom", _MC + "Fallback"})
+_EMU_DIGITS = 12  # a page is at most 20,116,800 EMU a side; longer is not a measure
 _MAX_SPAN = 64  # a crafted gridSpan cannot make a row millions of cells wide
 _MAX_SPAN_DIGITS = 4
 _MAX_NESTING = 16  # tables and text boxes together
@@ -143,6 +155,38 @@ def _text_boxes(paragraph: Element) -> Iterator[Element]:
     )
 
 
+def _emu(raw: str | None) -> int | None:
+    if raw is None or not (raw.isascii() and raw.isdigit()) or len(raw) > _EMU_DIGITS:
+        return None
+    return int(raw)
+
+
+def _drawing_extent(drawing: Element) -> tuple[int, int] | None:
+    """The size a drawing is shown at (`wp:extent` of its inline or anchor frame), in EMU."""
+    for frame in drawing:
+        size = frame.find(_WP + "extent")
+        if size is not None:
+            across, down = _emu(size.get("cx")), _emu(size.get("cy"))
+            return (across, down) if across and down else None
+    return None
+
+
+def drawing_pictures(paragraph: Element) -> Iterator[tuple[str, tuple[int, int] | None]]:
+    """The relationship id of each picture embedded in the paragraph's own drawings, in order,
+    with the size the drawing is shown at when it holds that one picture alone. Text boxes are
+    not entered: their paragraphs are read in their own right."""
+    for node in _preorder(paragraph, _NOT_SHOWN, frozenset({_DRAWING, _TEXT_BOX})):
+        if node.tag != _DRAWING:
+            continue
+        inside = _preorder(node, _NOT_SHOWN, frozenset({_TEXT_BOX}))
+        found = [
+            rid for part in inside if part.tag == _A + "blip" and (rid := part.get(_R + "embed"))
+        ]
+        extent = _drawing_extent(node) if len(found) == 1 else None
+        for rid in found:
+            yield rid, extent
+
+
 def _deleted(ppr: Element | None) -> bool:
     """A paragraph Word's final view removes: its paragraph mark is a tracked deletion or
     move-away (it merges into the next one). Deleted runs under a kept mark leave an empty
@@ -189,6 +233,9 @@ class DocxReader:
         self._depth = 0  # table and text-box nesting
         self._remaining = limit  # output characters left for the whole document
         self.blocks: list[Block] = []
+        # (relationship id, blocks before it, shown size in EMU) of each embedded picture.
+        self.pictures: list[tuple[str, int, tuple[int, int] | None]] = []
+        self._in_table: list[tuple[str, tuple[int, int] | None]] = []  # placed after the table
 
     def read(self, body: Element) -> list[Block]:
         self._body(body)
@@ -246,6 +293,15 @@ class DocxReader:
     def _add(self, kind: BlockKind, text: str) -> None:
         self.blocks.append(Block(kind=kind, text=text, path=self._path))
 
+    def _drawings(self, paragraph: Element) -> list[tuple[str, tuple[int, int] | None]]:
+        """The paragraph's pictures; none for a paragraph Word's final view removes."""
+        if _deleted(paragraph.find(W + "pPr")):
+            return []
+        return list(drawing_pictures(paragraph))
+
+    def _place(self, found: list[tuple[str, tuple[int, int] | None]]) -> None:
+        self.pictures += [(rid, len(self.blocks), extent) for rid, extent in found]
+
     def _body(self, container: Element) -> None:
         for element in _items(container, frozenset({_P, _TBL})):
             if element.tag == _TBL:
@@ -258,6 +314,7 @@ class DocxReader:
                 self._heading(text, level)
             elif text:
                 self._add(BlockKind.LIST_ITEM if listed else BlockKind.PARAGRAPH, text)
+            self._place(self._drawings(element))
             for box in _text_boxes(element):
                 with self._nested():
                     self._body(box)
@@ -281,12 +338,15 @@ class DocxReader:
     def _table_blocks(self, table: Element) -> None:
         for line in self._table_lines(table):
             self._add(BlockKind.TABLE, line)
+        self._place(self._in_table)
+        self._in_table = []
 
     def _cell_text(self, cell: Element) -> str:
         parts: list[str] = []
         for element in _items(cell, frozenset({_P, _TBL})):
             if element.tag == _P:
                 parts.append(self._text(element)[0])
+                self._in_table += self._drawings(element)
                 for box in _text_boxes(element):
                     with self._nested():
                         parts.append(self._cell_text(box))

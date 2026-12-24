@@ -394,7 +394,8 @@ async def test_every_outcome_is_persisted_to_the_job_store(state: JobState) -> N
 
 
 async def test_pipeline_routes_docx_by_content() -> None:
-    """A DOCX arrives as a ZIP by signature and by filename; its parts decide the handler."""
+    """A DOCX is a ZIP by signature; its parts decide the handler. Named `.zip` it is refused
+    at the gate before any handler runs: the name must agree with what the bytes are."""
     calls: list[str] = []
 
     class _Docx:
@@ -413,7 +414,12 @@ async def test_pipeline_routes_docx_by_content() -> None:
     with zipfile.ZipFile(buffer, "w") as archive:
         archive.writestr("word/document.xml", b"<w/>")
     deps = _deps(payload=buffer.getvalue(), registry=ExtractorRegistry((_Docx(),)))
-    job = _job(filename="upload.zip")
+    misnamed = await ingest_object(deps, _job("j-zip", filename="upload.zip"))
+    assert misnamed.failure is not None
+    assert misnamed.failure.reason is FailureReason.TYPE_NOT_ALLOWED
+    assert misnamed.failure.detail_code == "extension_not_allowed"
+    assert calls == []
+    job = _job(filename="upload.docx")
     await deps.jobs.create(job, idempotency_key="k-docx")
     result = await ingest_object(deps, job)
     assert calls == [DOCX_MEDIA_TYPE]
@@ -673,7 +679,8 @@ async def test_failed_and_unnamed_parsers_are_counted(
 async def test_an_unavailable_parser_is_counted() -> None:
     registry = ExtractorRegistry((_Parser("docling", ExtractorUnavailable("parser_unavailable")),))
     before = _parse_count("docling", "unavailable")
-    result = await ingest_object(_deps(payload=b"%PDF-1.7 x", registry=registry), _job())
+    job = _job(filename="doc.pdf")  # the name must agree with the bytes to pass the gate
+    result = await ingest_object(_deps(payload=b"%PDF-1.7 x", registry=registry), job)
     assert result.state is not JobState.SUCCEEDED
     assert _parse_count("docling", "unavailable") == before + 1
 

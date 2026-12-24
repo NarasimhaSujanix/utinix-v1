@@ -132,7 +132,7 @@ def _deps(payload: bytes, registry: ExtractorRegistry) -> IngestionDeps:
     )
 
 
-async def _run(deps: IngestionDeps, filename: str) -> IngestionJob:
+async def _run(deps: IngestionDeps, filename: str | None) -> IngestionJob:
     job = IngestionJob(
         job_id="j1",
         collection_id="c1",
@@ -166,7 +166,20 @@ async def test_an_unknown_opc_package_is_refused_and_never_expanded() -> None:
     result = await _run(deps, "report.pbix")
     assert result.state is JobState.QUARANTINED
     assert result.failure is not None
-    assert result.failure.reason is FailureReason.UNSUPPORTED_TYPE
+    assert result.failure.reason is FailureReason.TYPE_NOT_ALLOWED
+    assert result.failure.detail_code == "extension_not_allowed"  # the name alone refuses it
+    assert stub.calls == 0
+
+
+async def test_an_unknown_opc_package_with_no_name_is_refused_by_its_content() -> None:
+    stub = _Stub("application/zip", _doc("application/zip", Block(BlockKind.PARAGRAPH, LONG)))
+    deps = _deps(
+        _zip(**{"[Content_Types].xml": b"<Types/>", "Model": b"x"}), ExtractorRegistry((stub,))
+    )
+    result = await _run(deps, None)
+    assert result.state is JobState.QUARANTINED
+    assert result.failure is not None
+    assert result.failure.reason is FailureReason.TYPE_NOT_ALLOWED
     assert result.failure.detail_code == "ooxml_variant"
     assert stub.calls == 0
 

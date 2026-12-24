@@ -1,34 +1,58 @@
-# LiteLLM proxy — local/dev Docker service (ADR 0027). DRAFT for Bedrock/Forge infra review.
+# LiteLLM proxy (ADR 0027): local Docker service, hardened per #521.
 #
-# Runs the LiteLLM proxy sovereign: local vLLM only, telemetry off, local model-cost map, content
-# logging off. Conduit (the policy brain) sits in front and stays authoritative; this container
-# only dispatches + applies a backstop concurrency cap. Pin `image` to a digest before this leaves
-# draft. The config is GENERATED: `uv run python -m utinix_server.litellm_config`.
+# The proxy dispatches chat generation to local vLLM. Conduit sits in front and stays
+# authoritative; this container only dispatches and applies a backstop concurrency cap. The config
+# is GENERATED: `uv run python -m utinix_server.litellm_config`.
+#
+# Network layout (no sudo or host firewall needed):
+#   - `litellm` sits on an internal-only Docker network. It has no route out, so it can't reach the
+#     internet, the LAN or a model provider. Docker can't publish ports from an internal network,
+#     so the API calls the proxy at its fixed address, 172.30.27.10:4000. Only this host can reach
+#     that address.
+#   - vLLM listens on 127.0.0.1 only, which a container can't reach. `vllm-relay` (Caddy, in the
+#     host's network) listens on the internal network's gateway address, 172.30.27.1:18000, and
+#     forwards a few chat paths to vLLM. That is the proxy's only way to vLLM, and it isn't on the
+#     LAN.
+name: utinix-litellm
+
+networks:
+  litellm:
+    name: utinix-litellm
+    internal: true   # no route out: egress blocked (sovereign mode)
+    ipam:
+      config:
+        - subnet: 172.30.27.0/24
+          gateway: 172.30.27.1
+
 services:
   litellm:
     container_name: utinix-litellm
-    # TODO(ADR-0027, Bedrock): pin by digest, e.g. ghcr.io/berriai/litellm@sha256:... (no `enterprise`).
-    image: ghcr.io/berriai/litellm:main-stable
+    # LiteLLM 1.112.1, pinned by digest (verified on Spark A, 24 Dec 2026). Mirror it into our
+    # registry before production (#521); never a floating tag.
+    image: ghcr.io/berriai/litellm@sha256:2a7674629d3fe9307c7906a2d72488de6a875e27228fbe0332756753ec4d24b2
     # --num_workers 1 is REQUIRED: max_parallel_requests is in-memory, so N workers = N x 32.
     command: ["--config", "/etc/litellm/config.yaml", "--port", "4000", "--num_workers", "1"]
-    ports:
-      - "127.0.0.1:4000:4000"   # LAN/local only; never bind 0.0.0.0 in prod
+    networks:
+      litellm:
+        ipv4_address: 172.30.27.10
     environment:
-      # Sovereign posture (ADR 0027):
-      LITELLM_LOCAL_MODEL_COST_MAP: "True"   # do NOT fetch the cost map from GitHub at import
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"   # no GitHub cost-map fetch at import
       LITELLM_DONT_SHOW_FEEDBACK_BOX: "True"
-      # Must include /v1 (the config's os.environ/ reference cannot concatenate).
-      FORGE_REASON_BASE: "${FORGE_REASON_BASE:-http://host.docker.internal:18000/v1}"
-      # No LITELLM_DATABASE_URL: DB-less (we don't use its keys/budgets/spend).
-      # REQUIRED: current LiteLLM refuses to start without a master key (verified, Task 1).
-      # Supplied from deploy/litellm/.env (gitignored) or a k8s secret — never committed.
-      # The API passes it to Cortex (UTINIX_LITELLM_KEY), which sends it to this proxy only.
-      LITELLM_MASTER_KEY: "${LITELLM_MASTER_KEY:?set LITELLM_MASTER_KEY in deploy/litellm/.env}"
+      # Through the relay below. Must end in /v1.
+      FORGE_REASON_BASE: "http://172.30.27.1:18000/v1"
+      # No DATABASE_URL: DB-less (ADR 0027). The master key is required; it comes from the shell
+      # or a gitignored .env, never the repo. The API sends it as UTINIX_LITELLM_KEY.
+      LITELLM_MASTER_KEY: "${LITELLM_MASTER_KEY:?set LITELLM_MASTER_KEY}"
     volumes:
       - ./litellm-config.yaml:/etc/litellm/config.yaml:ro
-    # host.docker.internal exists only on Docker Desktop; this maps it on Linux (Spark A) too.
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+    user: "65532:65532"   # the image's own non-root user
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1536m   # budgeted as tenants.litellm in deploy/cortex/catalogue.yaml
+    pids_limit: 256
     healthcheck:
       # The image has no curl; Python is present.
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4000/health/readiness', timeout=4)"]
@@ -36,7 +60,27 @@ services:
       timeout: 5s
       retries: 3
     restart: unless-stopped
-    # Budgeted in deploy/cortex/catalogue.yaml (tenants.litellm: 1.5 GiB); ~0.85 GiB measured idle.
-    mem_limit: 1536m
-    # No outbound internet is required at runtime; block egress at the network layer so a
-    # regression cannot phone home (sovereign mode / I-1).
+
+  vllm-relay:
+    container_name: utinix-litellm-relay
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    network_mode: host   # to reach vLLM on 127.0.0.1; it listens on 172.30.27.1 only
+    command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
+    environment:
+      RELAY_BIND: "172.30.27.1"
+      RELAY_PORT: "18000"
+      RELAY_UPSTREAM: "127.0.0.1:${FORGE_REASON_HOST_PORT:-18000}"   # vLLM reason on this host
+      XDG_DATA_HOME: /tmp
+      XDG_CONFIG_HOME: /tmp
+    volumes:
+      - ./relay.Caddyfile:/etc/caddy/Caddyfile:ro
+    user: "65532:65532"
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    pids_limit: 64
+    depends_on: [litellm]   # the network (and so 172.30.27.1) exists first
+    restart: unless-stopped

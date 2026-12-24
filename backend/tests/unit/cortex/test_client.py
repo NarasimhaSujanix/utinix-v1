@@ -158,6 +158,36 @@ async def test_mid_stream_error_is_raised_not_swallowed(catalogue: Catalogue) ->
     assert SECRET not in str(info.value)
 
 
+async def test_proxy_lost_upstream_mid_stream_is_unavailable(
+    catalogue: Catalogue, recorder: Recorder
+) -> None:
+    """Via the LiteLLM proxy, a vLLM cut arrives in-band; it must match the direct path's error."""
+    lost = {
+        "error": {
+            "message": f"litellm.APIConnectionError: payload not completed {SECRET}",
+            "type": "internal_server_error",
+            "code": "500",
+        }
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return stream_response(sse(chunk("par"), lost))
+
+    with pytest.raises(ModelUnavailable, match="mid-stream") as info:
+        await make(catalogue, handler, recorder).complete(ChatAlias.REASON, MSGS)
+    assert SECRET not in str(info.value)
+    assert recorder.calls[0].outcome == "unavailable"
+
+
+async def test_other_in_band_errors_stay_generic(catalogue: Catalogue) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return stream_response(sse(chunk("par"), {"error": {"message": "litellm.BadRequestError"}}))
+
+    with pytest.raises(CortexError) as info:
+        await make(catalogue, handler).complete(ChatAlias.REASON, MSGS)
+    assert not isinstance(info.value, ModelUnavailable)
+
+
 async def test_connection_refused_is_unavailable(catalogue: Catalogue, recorder: Recorder) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("refused", request=request)

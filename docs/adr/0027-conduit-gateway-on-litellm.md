@@ -75,8 +75,8 @@ LiteLLM hooks for no behavioural gain — explicitly not done.
 
 Conduit's controls only mean something if the chat model is reachable only through it:
 
-1. The proxy listens on **localhost / an internal Docker network only** (`127.0.0.1:4000`), never
-   the LAN.
+1. The proxy listens on **an internal Docker network only** (`172.30.27.10:4000`; it has no host
+   port), never the LAN.
 2. It **requires a `master_key`** (LiteLLM refuses to start without one). The key is stored like our
    other secrets (a gitignored `.env` locally, a secret in deployment), never in the repo. Cortex
    sends it as `Authorization: Bearer` to the proxy's origin only (`VLLMCortex(proxy_auth=...)`,
@@ -109,14 +109,17 @@ Set in `deploy/litellm/` (config + container env) and checked by smoke tests:
 
 Before the switch is turned on (Bedrock/Forge, #521):
 
-- **Image provenance.** Pulling from `ghcr.io/berriai` at deploy time is egress. The pinned digest
-  is **mirrored into our own registry** and deployed from there; scanned on every bump.
-- **Egress blocked**, in a way that works under ADR 0003 (vLLM as local processes, no k3s, no
-  NetworkPolicies) — e.g. an `internal: true` Docker network with only the vLLM chat port
-  reachable, or host firewall rules on the container's bridge. A smoke test makes an outbound call
-  from the container and **expects it to fail**.
-- **Read-only root filesystem and a non-root user**, with writable `tmpfs` only where LiteLLM
-  needs it (to be verified against the image).
+- **Image provenance.** Pulling from `ghcr.io/berriai` at deploy time is egress. The image is
+  **pinned by digest** (LiteLLM 1.112.1, done). Still open: **mirror it into our own registry**,
+  deploy from there, and scan it on every bump.
+- **Egress blocked** (done, verified on Spark A, 24 Dec 2026). The proxy sits on an
+  `internal: true` Docker network with no route out. Outbound calls to the internet, DNS, the
+  model providers and the LAN all fail, so it works under ADR 0003 with no host firewall and no
+  sudo. vLLM listens on 127.0.0.1 only. A locked-down relay (Caddy, read-only, non-root, no access
+  log) listens on the network's gateway address and forwards only the chat paths. That relay is
+  the proxy's only route to vLLM, and it isn't on the LAN.
+- **Read-only root filesystem and a non-root user** (done): both containers run as 65532 with a
+  read-only root, `tmpfs` for `/tmp` only, all capabilities dropped and `no-new-privileges`.
 
 ## Licence (ADR 0002 rule 5)
 
@@ -204,10 +207,14 @@ Reversal is forced immediately if an audit finds request content in a log or any
    - a client hang-up aborts the vLLM generation — **verified** (stub);
    - no prompt text in proxy logs, on the happy path and on an upstream-error path; a call without
      the key gets `401` — **verified**;
-   - a stream cut mid-way surfaces as the same error to Conduit — on Spark (#521);
-   - reasoning/thinking tokens pass through (#264) — on real vLLM (#521);
-   - TTFT with and without the proxy, against the P0 target of **p50 < 3 s at 10 concurrent** — on
-     Spark (#521).
+   - a stream cut mid-way surfaces as the same error to Conduit — **verified** on Spark A after a
+     Cortex fix. The proxy reports a lost vLLM connection in-band, as `litellm.APIConnectionError`.
+     Cortex now maps that to `ModelUnavailable`, the error a direct cut raises;
+   - reasoning/thinking tokens pass through (#264) — **verified** on real vLLM (identical);
+   - TTFT with and without the proxy, against the P0 target of **p50 < 3 s at 10 concurrent** —
+     **verified** on Spark A: p50 about 135 ms direct and 200–225 ms through the proxy;
+   - on real vLLM, also verified: usage identical (forced output), a client hang-up frees the vLLM
+     slot, and the 32 backstop holds on 1.112.1. `deploy/litellm/parity_spark.py` runs them all.
 5. Live Spark A re-run (happy path, 32-concurrency shed, auth/CSRF) with the extra hop inside the
    latency budget. Conduit's concurrency permit **stays authoritative**; the proxy's cap is a
    backstop. Revisit only if the API ever runs multi-process.

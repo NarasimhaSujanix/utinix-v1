@@ -39,7 +39,8 @@ _GENERAL_SETTINGS: dict[str, object] = {
     "health_check_interval": 300,
 }
 # Backstop concurrency cap per deployment (Conduit's 32-permit stays authoritative and sheds
-# first). Verified on LiteLLM 1.115: the per-deployment `max_parallel_requests` caps in-flight
+# first). Verified on LiteLLM 1.115 and on the pinned 1.112.1 (Spark A: 40 sent, 32 at vLLM, 8 got
+# 429): the per-deployment `max_parallel_requests` caps in-flight
 # requests at vLLM (queues briefly, then 429); `general_settings.global_max_parallel_requests` and
 # `general_settings.max_parallel_requests` are ignored. In-memory, so --num_workers 1.
 _MAX_PARALLEL_PER_DEPLOYMENT = 32

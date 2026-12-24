@@ -24,12 +24,34 @@ cd backend && uv run python -m utinix_server.litellm_config > ../deploy/litellm/
 | Variable | Meaning |
 | --- | --- |
 | `UTINIX_GATEWAY_ENGINE` | `vllm` (default, direct) or `litellm`. Anything else fails start-up. |
-| `UTINIX_LITELLM_PROXY_URL` | Proxy URL, default `http://127.0.0.1:4000` |
+| `UTINIX_LITELLM_PROXY_URL` | Proxy URL, default `http://172.30.27.10:4000` (its fixed internal address) |
 | `UTINIX_LITELLM_KEY` | Required with `litellm`; same value as the proxy's `LITELLM_MASTER_KEY` |
 
 With `litellm`, only the `reason` server is pointed at the proxy, and Cortex sends the key to the
 proxy's origin only (`VLLMCortex(proxy_auth=...)`). Start-up fails if the key is missing, or if an
-operator already set `UTINIX_CORTEX_URL_REASON` to something else. Rollback: unset the engine.
+operator already set `UTINIX_CORTEX_URL_REASON` to something else. `cli/utinix` sets it to
+`127.0.0.1:18000` today, so drop that line when turning the switch on. Rollback: unset the engine.
+
+## Network (egress blocked, no sudo needed)
+
+```text
+utinix-api (host) ──► 172.30.27.10:4000  litellm      internal-only Docker network: no route out
+                                         │
+                                         ▼
+                      172.30.27.1:18000  vllm-relay   Caddy in the host's network, on the gateway IP only
+                                         │
+                                         ▼
+                      127.0.0.1:18000    vLLM reason  unchanged, localhost only
+```
+
+- `litellm` sits on an `internal: true` network. Calls to the internet, DNS, model providers
+  and the LAN all fail. Docker can't publish ports from an internal network, so the proxy has no
+  host port. Only this host reaches it, at `172.30.27.10:4000`.
+- `vllm-relay` (Caddy, digest-pinned, read-only, non-root, no access log) is the proxy's only
+  route to vLLM. It forwards `/v1/chat/completions`, `/v1/models` and `/health` only; anything
+  else gets 404. It is not on the LAN.
+- Both containers run as 65532 with a read-only root, `tmpfs` for `/tmp` only, all capabilities
+  dropped and `no-new-privileges`.
 
 ## Run (local)
 
@@ -37,31 +59,49 @@ operator already set `UTINIX_CORTEX_URL_REASON` to something else. Rollback: uns
 cd deploy/litellm
 cp .env.example .env          # set LITELLM_MASTER_KEY; gitignored, never commit
 docker compose up -d
-curl -H "Authorization: Bearer $LITELLM_MASTER_KEY" http://127.0.0.1:4000/v1/models   # -> reason
+curl -H "Authorization: Bearer $LITELLM_MASTER_KEY" http://172.30.27.10:4000/v1/models   # -> reason
 ```
-
-## Sovereign settings (in this directory)
-
-- `telemetry: false`, `turn_off_message_logging: true`, empty callbacks; `LITELLM_LOCAL_MODEL_COST_MAP=True`.
-- `model_list` is the local vLLM only; no provider keys. **No database.**
-- Port bound to `127.0.0.1`; master key required; `--num_workers 1` (limits are in memory).
-- `mem_limit: 1536m`, budgeted as `tenants.litellm` in the catalogue.
-- No `litellm` import anywhere (import-linter `no-litellm-import`, which also covers `utinix_server`).
 
 ## Gates before the switch goes on
 
-ADR 0027 accepted by the leads, then the items in #521: image mirrored and digest-pinned, egress
-blocked, read-only root and non-root user, vLLM's chat port reachable from the proxy only, and the
-Spark parity runs (stream cut, reasoning tokens, TTFT).
+ADR 0027 is accepted. From #521, these are done and verified on Spark A (24 Dec 2026):
+- the image is pinned by digest;
+- egress is blocked;
+- read-only root and non-root user;
+- the proxy reaches vLLM only through the relay;
+- the parity run passes (`parity_spark.py`, 7/7).
 
-## Smoke
+Still open:
+- mirror the image into our registry and scan it;
+- drop `UTINIX_CORTEX_URL_REASON` from `cli/utinix`, then set the switch.
 
-Against a recording vLLM stub (`stub_openai_server.py`); results are in PR #522.
+## Parity on the real model (Spark A)
+
+Light load: short answers, at most 10 at once. All 7 checks pass on 1.112.1:
+- usage identical;
+- reasoning tokens pass through (#264);
+- strict JSON works;
+- a client hang-up frees the vLLM slot;
+- `VLLMCortex(proxy_auth)` answers swift, reason and draft;
+- a cut stream raises `ModelUnavailable` on both paths;
+- TTFT p50 is about 135 ms direct and 200–225 ms through the proxy (target under 3 s).
 
 ```sh
 cd backend
-uv run uvicorn --app-dir ../deploy/litellm stub_openai_server:app --port 18000 &
+LITELLM_MASTER_KEY=... uv run python ../deploy/litellm/parity_spark.py
+```
+
+## Smoke (recording stub)
+
+Against a recording vLLM stub (`stub_openai_server.py`); results are in PR #522. Start the stub on a
+free port and bring the proxy up with `FORGE_REASON_HOST_PORT` set to that port.
+
+```sh
+cd backend
+uv run uvicorn --app-dir ../deploy/litellm stub_openai_server:app --port 18100 &
+(cd ../deploy/litellm && FORGE_REASON_HOST_PORT=18100 docker compose up -d --force-recreate vllm-relay)
 set -a; . ../deploy/litellm/.env; set +a
+export STUB=http://127.0.0.1:18100
 uv run python ../deploy/litellm/smoke.py              # pass-through, usage, logs, key, error path
 uv run python ../deploy/litellm/smoke.py concurrency  # stub started with SLEEP_S=3
 uv run python ../deploy/litellm/smoke.py disconnect   # stub started with CHUNK_SLEEP_S=2

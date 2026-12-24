@@ -17,7 +17,7 @@ from typing import Any
 
 import httpx
 
-PROXY = os.environ.get("PROXY", "http://127.0.0.1:4000")
+PROXY = os.environ.get("PROXY", "http://172.30.27.10:4000")
 STUB = os.environ.get("STUB", "http://127.0.0.1:18000")
 KEY = os.environ.get("LITELLM_MASTER_KEY", "")
 AUTH = {"Authorization": f"Bearer {KEY}"}

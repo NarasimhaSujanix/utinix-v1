@@ -90,6 +90,17 @@ def _raise_for_status(response: httpx.Response, server: str) -> None:
     raise CortexError(f"{server} answered HTTP {response.status_code}")
 
 
+def _lost_upstream(error: object) -> bool:
+    """An in-band error from the LiteLLM proxy saying its connection to vLLM failed.
+
+    Measured on Spark A (LiteLLM 1.112.1): when vLLM drops mid-answer, the proxy sends
+    ``{"error": {"message": "litellm.APIConnectionError: ...", "code": "500"}}`` and then
+    ``[DONE]``, rather than breaking the connection the way vLLM does. Only the prefix is read.
+    """
+    message = cast(dict[str, object], error).get("message") if isinstance(error, dict) else None
+    return isinstance(message, str) and message.startswith("litellm.APIConnectionError")
+
+
 class _ProxyBearer(httpx.Auth):
     """``Authorization: Bearer <key>`` on requests to one origin (scheme, host, port) only."""
 
@@ -441,6 +452,10 @@ class _StreamState:
             chunk = _parse_chunk(data, self.server)
             if "error" in chunk:
                 # vLLM reports mid-stream failures in-band; the detail may echo input, so drop it.
+                if _lost_upstream(chunk["error"]):
+                    # The LiteLLM proxy (ADR 0027) reports a lost vLLM connection in-band. On the
+                    # direct path the same cut is a transport error, so surface it the same way.
+                    raise ModelUnavailable(f"{self.server}: upstream lost mid-stream")
                 raise CortexError(f"{self.server}: generation failed mid-stream")
             yield chunk
 

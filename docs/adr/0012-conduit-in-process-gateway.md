@@ -1,6 +1,6 @@
 # 0012. Conduit as an in-process gateway module (no LiteLLM)
 
-- Status: Proposed
+- Status: Superseded by [0027](0027-conduit-gateway-on-litellm.md) (2026-12-24)
 - Date: 2026-12-15
 - Owner: Conduit (Dasharatha)
 - Reviewers: leads, cortex-forge, weave, shield-proof

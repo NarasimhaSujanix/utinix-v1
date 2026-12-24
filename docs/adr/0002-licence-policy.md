@@ -1,7 +1,7 @@
 # 0002. Licence policy for a resold product
 
 - Status: Accepted (counsel review pending for items marked "counsel")
-- Date: 2026-12-15
+- Date: 2026-12-15 (amended 2026-12-24 by [0027](0027-conduit-gateway-on-litellm.md): LiteLLM)
 - Owner: leads
 - Reviewers: all layer teams
 
@@ -32,5 +32,15 @@ Counsel rules against an accepted class, or a customer contract forbids one.
 
 ## Consequences
 
-Excluded by default: Open WebUI, LobeHub, Dify, LiteLLM, Airbyte, Phoenix, jina v3/v4, MinerU,
+Excluded by default: Open WebUI, LobeHub, Dify, Airbyte, Phoenix, jina v3/v4, MinerU,
 Marker/Surya weights, PyMuPDF (unless licensed), HashiCorp Vault, immudb.
+
+**Exception: LiteLLM** ([0027](0027-conduit-gateway-on-litellm.md), 2026-12-24, MD and leads). It
+was excluded after two 2026 supply-chain compromises. It is now allowed only as its official Docker
+image, run as a proxy, and only under these conditions:
+- never imported into our code (import-linter `no-litellm-import`, which covers `utinix_server`
+  too);
+- MIT parts only: no `LITELLM_LICENSE` and no `enterprise/` features;
+- the image is mirrored into our registry, pinned by digest, and scanned (vulnerabilities and
+  licence) on every bump, with a named CVE owner;
+- egress is blocked, telemetry is off, and no prompt content is logged.

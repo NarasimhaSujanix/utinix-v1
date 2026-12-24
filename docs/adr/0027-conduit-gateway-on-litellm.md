@@ -1,14 +1,14 @@
 # 0027. Conduit's gateway engine: adopt LiteLLM (as a Docker proxy)
 
-- Status: Proposed
-- Date: 2026-12-23 (revised 2026-12-24 after review)
+- Status: Accepted
+- Date: 2026-12-23 (revised 2026-12-24 after review; accepted 2026-12-24)
 - Owner: Conduit (Dasharatha) + Cortex/Forge (Lourdu Raju) — co-owned. The container and network
   setup in `deploy/litellm/` is Bedrock/Forge's.
 - Reviewers: leads, cortex-forge, weave, shield-proof
-- Supersedes (on acceptance): [0012](0012-conduit-in-process-gateway.md). Until this is Accepted,
-  0012 stays in force and unchanged.
-- Relaxes (on acceptance): [0002](0002-licence-policy.md) and the `litellm` rule in
-  `renovate.json`; also the LiteLLM exclusions in plans 01, 02 and 03 (see "Plans overridden").
+- Supersedes: [0012](0012-conduit-in-process-gateway.md).
+- Relaxes: [0002](0002-licence-policy.md) (the LiteLLM exception is recorded there) and the
+  `litellm` rule in `renovate.json`; also the LiteLLM exclusions in plans 01, 02 and 03 (see "Plans
+  overridden"; the plan PDFs are not regenerated, this ADR is the override).
 - Implementation: PR #522 (`deploy/litellm/`, config generator, engine switch; off by default).
   Cortex and container follow-ups: #521.
 
@@ -22,8 +22,9 @@ Leadership has since decided to adopt **LiteLLM** as the product's AI gateway en
 
 > **Decision record.** Decided at a leadership meeting on **23 Dec 2026**, held **offline (in
 > person)**; attendees: the **MD, leads and the ML team**. No written minutes (offline). This ADR
-> is the written form of that decision. The *direction* is decided; this document stays
-> **Proposed** until leads sign off here, per ADR process.
+> is the written form of that decision. **Accepted on 24 Dec 2026** by the lead (Lourdu Raju) on
+> the MD's final decision. The MD's written confirmation (email or Teams) is to be linked here by
+> the owner.
 
 This is a leadership-level acceptance of the supply-chain risk 0002/0012 avoided. It is **not** an
 acceptance of dropping the controls Conduit enforces (I-1 content-free logging, sovereign no-egress,
@@ -104,7 +105,7 @@ Set in `deploy/litellm/` (config + container env) and checked by smoke tests:
 2. `LITELLM_LOCAL_MODEL_COST_MAP=True` — no GitHub cost-map fetch at import.
 3. `turn_off_message_logging: true`, empty callbacks — no prompt/response ever stored.
 4. `model_list` is local vLLM only; no provider keys. Serving an external model (e.g. Claude as an
-   interim) is a separate decision with different risk, for its own ADR (0029), not this one.
+   interim) is a separate decision with different risk, for its own ADR (the next free number; 0029 is taken by artifacts), not this one.
 
 Before the switch is turned on (Bedrock/Forge, #521):
 
@@ -182,8 +183,9 @@ Reversal is forced immediately if an audit finds request content in a log or any
 
 ## Migration (`GatewayPort` and `ChatModelPort` held stable)
 
-0. This ADR Accepted; `renovate.json` + ADR 0002 + plans updated; image mirrored, digest-pinned and
-   scanned.
+0. This ADR Accepted, ADR 0002 and `renovate.json` updated: **done 24 Dec 2026**. Plans 01–03 are
+   overridden by this ADR at the anchors above. Still open (#521): the image mirrored,
+   digest-pinned and scanned.
 1. Stand up the LiteLLM proxy container from `deploy/litellm/` (PR #522) in the testing env, beside
    the vLLM servers: `--num_workers 1`, master key from a secret, no database. The proxy's `litellm-config.yaml` is **generated from `deploy/cortex/catalogue.yaml`**
    (with a drift test) and lists one model, `reason`. Cortex sends the server name `reason` for

@@ -21,7 +21,7 @@ Every switch away from a default in plan 03 section 3 needs an ADR.
 | [0010](0010-langfuse-off-the-serving-box.md) | Langfuse off the serving box, and not before masking | Accepted | Pulse (Lourdu Raju, Indra) |
 | 0011 | Identity: Keycloak, OIDC + PKCE, BFF session cookie | Due P0 | Keystone (Rajesh) |
 | [0011](0011-keycloak-oidc-pkce-bff-session.md) | Keycloak, OIDC code + PKCE, server-side BFF session | Proposed | Keystone (Rajesh) |
-| [0012](0012-conduit-in-process-gateway.md) | Conduit as an in-process module (no LiteLLM) | Proposed | Conduit (Dasharatha) |
+| [0012](0012-conduit-in-process-gateway.md) | Conduit as an in-process module (no LiteLLM) | Superseded by 0027 | Conduit (Dasharatha) |
 | [0013](0013-databases-schemas-and-roles.md) | Databases, schemas and roles | Proposed | Vault (Indra) |
 | [0014](0014-object-storage-for-files-and-artifacts.md) | Object storage for uploaded files and artifacts | Proposed | Vault (Indra) + Bedrock |
 | [0015](0015-sujanix-fleet-console.md) | Sujanix fleet console (super-admin portal) | Proposed (new scope) | Pulse (Lourdu Raju, Indra) |
@@ -35,5 +35,5 @@ Every switch away from a default in plan 03 section 3 needs an ADR.
 | [0025](0025-connector-token-storage.md) | Connector token storage and revocation | Proposed | Conduit (Dasharatha) |
 | [0025](0025-share-chat-via-hashed-token.md) | Share a chat via a hashed token (**number taken twice**; one of the two 0025s needs renumbering) | Proposed | Weave (Madhan); Vault (Indra) |
 | [0026](0026-structured-answers.md) | Structured answers: P0 block set, inline marks, capability flag | Proposed | Weave (Madhan); Converse chat (Ajith) |
-| [0027](0027-conduit-gateway-on-litellm.md) | Conduit's gateway engine: adopt LiteLLM (supersedes 0012 when accepted) | Proposed | Conduit (Dasharatha) + Cortex/Forge (Lourdu Raju) |
+| [0027](0027-conduit-gateway-on-litellm.md) | Conduit's gateway engine: adopt LiteLLM as a Docker proxy (supersedes 0012) | Accepted | Conduit (Dasharatha) + Cortex/Forge (Lourdu Raju) |
 | [0029](0029-artifacts-behind-a-capability-flag.md) | Artifacts: Document and Code, behind a capability flag | Proposed | Vault + Weave + Converse chat (lead sign-off) |

@@ -21,8 +21,8 @@
       "allowedVersions": "<7"
     },
     {
-      "description": "Never auto-adopt LiteLLM (two 2026 supply-chain compromises; plan section Conduit)",
-      "matchPackageNames": ["litellm"],
+      "description": "LiteLLM (ADR 0027): the Python package is never imported, and the Docker image is bumped by hand only (mirrored, digest-pinned, scanned, CVE owner). No automatic updates for either",
+      "matchPackageNames": ["litellm", "ghcr.io/berriai/litellm"],
       "enabled": false
     }
   ]

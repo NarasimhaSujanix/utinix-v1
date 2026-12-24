@@ -1,4 +1,5 @@
 import { Box, Typography } from "@mui/material";
+import SourceText from "./SourceText";
 import type { QuoteBlockData } from "./types";
 
 const QuoteBlock = ({ block }: { block: QuoteBlockData }): JSX.Element => (
@@ -10,9 +11,9 @@ const QuoteBlock = ({ block }: { block: QuoteBlockData }): JSX.Element => (
       color: "var(--color-text2)",
     }}
   >
-    <Typography variant="body2" sx={{ fontStyle: "italic" }}>
-      {block.text}
-    </Typography>
+    <Box sx={{ fontStyle: "italic" }}>
+      <SourceText text={block.text} />
+    </Box>
     <Typography variant="caption" color="text.secondary" sx={{ mt: 0.5, display: "block" }}>
       — {block.cite}
     </Typography>

@@ -60,3 +60,6 @@ export const mockPublic = import.meta.env.VITE_FEATURE_MOCK_PUBLIC === "1";
 // With VITE_REAL_CHAT=1 the mock API still answers everything except sending a message, which goes
 // through the dev proxy to a running Weave server (POST /api/v1/chats/{id}/messages).
 export const realChat = import.meta.env.VITE_REAL_CHAT === "1";
+// ADR 0026's client-side mirror: VITE_RICH_ANSWERS=0 renders Weave's plain text and ignores its
+// answer blocks (notice blocks still show). Weave's UTINIX_WEAVE_ANSWER_SCHEMA decides what is sent.
+export const richAnswers = import.meta.env.VITE_RICH_ANSWERS !== "0";

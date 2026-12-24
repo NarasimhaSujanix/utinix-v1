@@ -174,9 +174,16 @@ class FakeQueryRewriter:
         default_factory=list[tuple[str, tuple[PriorTurn, ...]]]
     )
 
+    rewordings: Mapping[str, str] = field(default_factory=dict[str, str])
+    reworded: list[str] = field(default_factory=list[str])
+
     async def standalone(self, *, query: str, history: Sequence[PriorTurn]) -> str:
         self.calls.append((query, tuple(history)))
         return self.rewrites.get(query, query)
+
+    async def reword(self, *, query: str) -> str:
+        self.reworded.append(query)
+        return self.rewordings.get(query, query)
 
 
 @dataclass(slots=True)

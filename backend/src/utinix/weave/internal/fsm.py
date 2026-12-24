@@ -32,6 +32,7 @@ from collections.abc import AsyncIterator, Sequence
 from pydantic import ValidationError
 
 from utinix.weave.api import (
+    AnswerBlock,
     Answered,
     ChatAnswerRequest,
     Citation,
@@ -39,10 +40,15 @@ from utinix.weave.api import (
     GateVerdict,
     Lane,
     LaneDecision,
+    ListBlock,
+    PriorTurn,
     RefusalType,
     Refused,
+    TableBlock,
     WeavePorts,
+    blocks_text,
 )
+from utinix.weave.internal.blocks import blocks_markdown, text_blocks, without_placeholders
 from utinix.weave.internal.events import EventEmitter, WeaveEvent
 from utinix.weave.internal.followup import refers_back
 from utinix.weave.internal.language import detect_language
@@ -112,11 +118,20 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                         ):
                             yield event
                         return
-                    if response_gate.text is not None:  # Shield's masked text (REDACT)
-                        yield emitter.text_delta(response_gate.text)
-                    else:
-                        for part in reply:
-                            yield emitter.text_delta(part)
+                    # Shield's masked text (REDACT) when it changed the reply; never a placeholder.
+                    said = without_placeholders(
+                        response_gate.text if response_gate.text is not None else "".join(reply)
+                    )
+                    general_blocks = text_blocks(said) if ports.rich_answers else []
+                    if general_blocks:
+                        # ADR 0026: the chat renders blocks, so the model's markdown ("*"
+                        # bullets, "1." steps) becomes list and paragraph blocks; the stored
+                        # text keeps no marks.
+                        for block in general_blocks:
+                            yield emitter.block(block)
+                        yield emitter.text_delta(blocks_markdown(general_blocks))
+                    elif said:
+                        yield emitter.text_delta(said)
                     await ports.audit.record_answered(
                         chat_id=request.chat_id,
                         message_id=request.message_id,
@@ -160,6 +175,14 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                 return
 
             if not _retrieval_is_sufficient(evidence, request.sufficiency_threshold):
+                # The question may use other words than the documents ("documents needed" for
+                # "a complete application has"): search once more in their words. The gate and
+                # verify are unchanged; the answer is still to the question as asked.
+                evidence = await _reworded_search(
+                    request=request, ports=ports, query=query, lane=lane, as_of=as_of,
+                    first=evidence,
+                )  # fmt: skip
+            if not _retrieval_is_sufficient(evidence, request.sufficiency_threshold):
                 await _record_refused(request, ports, RefusalType.NOT_FOUND)
                 yield emitter.message_completed(
                     outcome="refused",
@@ -194,8 +217,20 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                     continue
 
                 verdict = output.verdict
+                if isinstance(verdict, Answered) and verdict.blocks and not verdict.answer:
+                    # ADR 0026: every check below reads one body, so the blocks are joined
+                    # in reading order and held to I-4 exactly like a string answer.
+                    verdict = verdict.model_copy(update={"answer": blocks_text(verdict.blocks)})
 
                 if isinstance(verdict, Refused):
+                    retry = _second_look(verdict.reason, evidence)
+                    if retry is not None and regenerate_hint not in _SECOND_LOOK_HINTS:
+                        # The model refused while quoting the answer ("they only state it
+                        # must be taken 'Within 6 months of the birth'"), or with sources the
+                        # reranker found plainly relevant. One more attempt, told so; a second
+                        # refusal stands.
+                        regenerate_hint = retry
+                        continue
                     refusal = RefusalType(verdict.refusal_type)
                     await _record_refused(request, ports, refusal)
                     yield emitter.message_completed(
@@ -213,13 +248,14 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                     regenerate_hint = "language_body_mismatch"
                     continue
 
-                resolved = _citations_from(verdict)
+                verdict = _without_unbacked_claims(verdict, evidence)
+                resolved = _citations_from(verdict, evidence)
                 if resolved is None:
                     # A body marker with no quote behind it, or duplicate refs: a failed
                     # verify, never a footnote without a source (I-4).
                     regenerate_hint = "refs_quotes_mismatch"
                     continue
-                citations, answer_text = resolved
+                citations, answer_text, remap = resolved
 
                 verify_result = await ports.verifier.verify(citations, evidence)
                 if not verify_result.ok:
@@ -263,8 +299,31 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
 
                 # Shield's text when it changed the answer (masked numbers, a notice: REDACT).
                 shown = response_gate.text if response_gate.text is not None else answer_text
-                if shown:
-                    yield emitter.text_delta(shown)
+                # Blocks go out only when Shield changed nothing beyond masking, which each
+                # block field gets on its own below; a notice or redaction ships as plain text.
+                rich = verdict.blocks is not None and (
+                    response_gate.text is None
+                    or response_gate.text == _shown_quote(ports, answer_text)
+                )
+                if rich:
+                    # The steps trace under the answer (#488 step 3): what Weave did, as the
+                    # two tool calls the chat's "Worked" disclosure lists. Labels carry counts
+                    # only, never content (I-1).
+                    for call_id, tool, label in (
+                        ("search", "search_documents", f"Searched {len(evidence)} passages"),
+                        ("verify", "verify_quotes", f"Checked {len(citations)} quotes"),
+                    ):
+                        yield emitter.tool_started(call_id=call_id, tool=tool, label=label)
+                        yield emitter.tool_finished(call_id=call_id, status="ok")
+                if rich and verdict.blocks is not None:
+                    # Blocks first, so the chat never shows the text before them; the text is
+                    # their markdown, which the store keeps and reads back for a reopened chat.
+                    body = _shown_blocks(verdict.blocks, remap, citations, ports)
+                    for block in body:
+                        yield emitter.block(block)
+                    yield emitter.text_delta(blocks_markdown(body))
+                elif shown:
+                    yield emitter.text_delta(without_placeholders(shown))
                 for citation, chunk in cited:
                     if chunk is None:  # narrowed above; keeps the type checker honest
                         continue
@@ -277,6 +336,9 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                         quote=_shown_quote(ports, original_span(chunk.text, citation.quote)),
                         chunk_id=chunk.chunk_id,
                     )
+                followups = _shown_followups(verdict.followups, ports) if rich else []
+                if followups:
+                    yield emitter.block({"type": "followups", "items": followups})
                 await ports.audit.record_answered(
                     chat_id=request.chat_id,
                     message_id=request.message_id,
@@ -424,6 +486,59 @@ async def _resolve_lane(
     return decision.lane, as_of
 
 
+async def _reworded_search(  # noqa: PLR0913 - the retrieve call's own arguments
+    *,
+    request: ChatAnswerRequest,
+    ports: WeavePorts,
+    query: str,
+    lane: Lane,
+    as_of: str | None,
+    first: tuple[EvidenceChunk, ...],
+) -> tuple[EvidenceChunk, ...]:
+    """One more search when the first found nothing relevant; the best evidence wins.
+
+    - The question in the documents' words (the rewriter's ``reword``).
+    - For a follow-up ("Make that a table."), the previous question and answer: the answer
+      holds the facts being asked about again, so the search finds the clauses it cited.
+    """
+    tries: list[str] = []
+    if ports.rewriter is not None:
+        reworded = " ".join((await ports.rewriter.reword(query=query)).split())
+        if reworded and reworded.casefold() != query.casefold():
+            tries.append(reworded)
+    if request.history and refers_back(request.query):
+        tries.append(_previous_exchange(request.history))
+    best = first
+    for attempt in tries:
+        found = tuple(
+            await ports.retriever.retrieve(
+                query=attempt,
+                lane=lane,
+                as_of=as_of,
+                user_hash=request.user_hash,
+                groups=request.groups,
+                collections=request.collections,
+            )
+        )
+        if _top_score(found) > _top_score(best):
+            best = found
+    return best
+
+
+def _top_score(evidence: Sequence[EvidenceChunk]) -> float:
+    return max((chunk.score or 0.0 for chunk in evidence), default=0.0)
+
+
+_PREVIOUS_ANSWER_CHARS = 400
+
+
+def _previous_exchange(history: Sequence[PriorTurn]) -> str:
+    """The last question and the start of its answer, as one search query."""
+    question = next((t.text for t in reversed(history) if t.role == "user"), "")
+    answer = next((t.text for t in reversed(history) if t.role == "assistant"), "")
+    return " ".join(f"{question} {answer[:_PREVIOUS_ANSWER_CHARS]}".split())
+
+
 def _retrieval_is_sufficient(evidence: Sequence[EvidenceChunk], threshold: float) -> bool:
     """Fail-closed POL-KN-04 gate.
 
@@ -443,11 +558,105 @@ def _retrieval_is_sufficient(evidence: Sequence[EvidenceChunk], threshold: float
 _MARKER_RE = re.compile(r"\[(\d+)\]")
 
 
-def _citations_from(verdict: Answered) -> tuple[tuple[Citation, ...], str] | None:
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\u0900-\u0DFF])")
+
+
+def _backed_markers(verdict: Answered, evidence: Sequence[EvidenceChunk]) -> set[int]:
+    """The ``[n]`` a quote stands behind: a paired ref, or a source label (``evidence[n-1]``)
+    that one of the quotes was copied from (see ``_citations_from``)."""
+    quoted = {quote.chunk_id for quote in verdict.quotes}
+    backed = set(verdict.refs[: len(verdict.quotes)])
+    backed |= {n for n, chunk in enumerate(evidence, start=1) if chunk.chunk_id in quoted}
+    return backed
+
+
+# Markers side by side at one spot ("[2][6]", "[2], [6]") cite one claim together.
+_MARKER_RUN = re.compile(r"\[\d+\](?:[\s,]*\[\d+\])*")
+
+
+class _CannotPrune(Exception):
+    """A claim only an unquoted source backs sits inside a cited sentence or row."""
+
+
+def _kept_markers(text: str, backed: set[int]) -> str:
+    return _MARKER_RE.sub(lambda m: m.group(0) if int(m.group(1)) in backed else "", text)
+
+
+def _pruned(text: str, backed: set[int]) -> str:
+    """``text`` without the claims no quote backs.
+
+    A sentence that cites only unquoted sources goes. An unquoted marker standing next to a
+    quoted one ("...qualify [2][6].") goes, since the quoted source backs that claim. An
+    unquoted marker on its own spot inside a cited sentence ("maternity [1] and sabbatical
+    [3]") backs a claim nothing else does: ``_CannotPrune``, and the answer regenerates.
+    """
+    kept: list[str] = []
+    for sentence in _SENTENCE_END.split(text):
+        markers = {int(m) for m in _MARKER_RE.findall(sentence)}
+        if markers and not markers & backed:
+            continue
+        for run in _MARKER_RUN.findall(sentence):
+            if not {int(m) for m in _MARKER_RE.findall(run)} & backed:
+                raise _CannotPrune
+        kept.append(_kept_markers(sentence, backed))
+    return " ".join(kept).strip()
+
+
+def _pruned_block(block: AnswerBlock, backed: set[int]) -> AnswerBlock | None:
+    """``block`` with ``_pruned`` applied to each sentence, list item and table row, or
+    ``None`` when nothing is left."""
+    if isinstance(block, ListBlock):
+        items = [kept for item in block.items if (kept := _pruned(item, backed))]
+        return block.model_copy(update={"items": items}) if items else None
+    if isinstance(block, TableBlock):
+        rows: list[list[str]] = []
+        for row in block.rows:
+            markers = {int(m) for cell in row for m in _MARKER_RE.findall(cell)}
+            if markers and not markers & backed:
+                continue  # a row only an unquoted source stands behind
+            if markers - backed:
+                raise _CannotPrune  # a quoted and an unquoted source in one row
+            rows.append(list(row))
+        return block.model_copy(update={"rows": rows}) if rows else None
+    text = _pruned(block.text, backed)
+    return block.model_copy(update={"text": text}) if text else None
+
+
+def _without_unbacked_claims(verdict: Answered, evidence: Sequence[EvidenceChunk]) -> Answered:
+    """The verdict without claims that cite a source the model never quoted.
+
+    On Spark A (24 Dec) the model quoted sources 1, 2, 3 and 5 and then cited [6] as well, for
+    a fact it had not quoted; that footnote has no source, so every attempt regenerated and the
+    question was refused. Here a sentence (list item, table row) that only unquoted sources
+    back is dropped, and an unquoted marker beside a quoted one is dropped. What ships is only
+    what verified quotes stand behind (I-4). When that cannot be done safely, or nothing would
+    be left, the verdict comes back as it was and the usual checks regenerate or refuse.
+    Duplicate refs are left alone: ``_citations_from`` regenerates on those.
+    """
+    if len(set(verdict.refs)) != len(verdict.refs):
+        return verdict
+    backed = _backed_markers(verdict, evidence)
+    if {int(m) for m in _MARKER_RE.findall(verdict.answer)} <= backed:
+        return verdict
+    try:
+        if verdict.blocks is None:
+            pruned = verdict.model_copy(update={"answer": _pruned(verdict.answer, backed)})
+        else:
+            blocks = [kept for b in verdict.blocks if (kept := _pruned_block(b, backed))]
+            pruned = verdict.model_copy(update={"blocks": blocks, "answer": blocks_text(blocks)})
+    except _CannotPrune:
+        return verdict
+    return pruned if _MARKER_RE.search(pruned.answer) else verdict
+
+
+def _citations_from(
+    verdict: Answered, evidence: Sequence[EvidenceChunk] = ()
+) -> tuple[tuple[Citation, ...], str, dict[int, int]] | None:
     """Build Citations and the answer with its ``[n]`` markers renumbered to ``1..n``.
 
-    Returns ``(citations, answer)`` or ``None`` when the verdict would ship a footnote with no
-    source behind it (#78, I-4); the FSM treats ``None`` as a failed verify and regenerates.
+    Returns ``(citations, answer, remap)`` or ``None`` when the verdict would ship a footnote
+    with no source behind it (#78, I-4); the FSM treats ``None`` as a failed verify and
+    regenerates. ``remap`` maps the model's numbers to the new ones, for the blocks.
 
     ``refs[i]`` is the citation number of ``quotes[i]`` (the prompt says so). The rules:
 
@@ -462,21 +671,126 @@ def _citations_from(verdict: Answered) -> tuple[tuple[Citation, ...], str] | Non
 
     The model also numbers refs by source label (``[2], [3]``) rather than ``1..n``, so the
     paired refs are renumbered to ``1..n`` in quote order and the body's markers rewritten.
+    It sometimes does the same with a marker alone: refs ``[1..4]`` but ``[6]`` in the body,
+    meaning source S6. A marker that is not a ref but names a source (``evidence[n-1]``) that
+    one of the quotes was taken from cites that quote; on Spark A this refused EX-02 in blocks
+    mode. Any other marker without a quote still returns ``None``.
     """
     refs, quotes = verdict.refs, verdict.quotes
     if len(set(refs)) != len(refs):
         return None
     paired = refs[: len(quotes)]
-    markers_in_text = {int(m) for m in _MARKER_RE.findall(verdict.answer)}
-    if not markers_in_text.issubset(set(paired)):
-        return None
     remap = {old: new for new, old in enumerate(paired, start=1)}
-    answer = _MARKER_RE.sub(lambda m: f"[{remap[int(m.group(1))]}]", verdict.answer)
+    for marker in {int(m) for m in _MARKER_RE.findall(verdict.answer)} - set(paired):
+        if not 1 <= marker <= len(evidence):
+            return None
+        source = evidence[marker - 1].chunk_id
+        from_source = [i for i, quote in enumerate(quotes, start=1) if quote.chunk_id == source]
+        if not from_source:
+            return None
+        remap[marker] = from_source[0]
     citations = tuple(
         Citation(ref=new, chunk_id=quote.chunk_id, quote=quote.text)
         for new, quote in enumerate(quotes, start=1)
     )
-    return citations, answer
+    return citations, _renumbered(verdict.answer, remap), remap
+
+
+_REASON_QUOTE_RE = re.compile(r"[\"'\u2018\u201c]([^\"'\u2019\u201d]{12,})[\"'\u2019\u201d]")
+
+
+# A reranker score this high means the chunk is about the question; on Spark A a not_found
+# refusal with such a chunk was wrong in the HR and commercial runs (HR-02, 1 run in 5).
+_STRONG_EVIDENCE = 0.9
+_SECOND_LOOK_HINTS = frozenset({"refused_but_found", "refused_strong_sources"})
+
+
+def _second_look(reason: str, evidence: Sequence[EvidenceChunk]) -> str | None:
+    """The regenerate hint for a refusal worth a second attempt, or ``None`` to let it stand."""
+    if _reason_quotes_evidence(reason, evidence):
+        return "refused_but_found"
+    if any((chunk.score or 0.0) >= _STRONG_EVIDENCE for chunk in evidence):
+        return "refused_strong_sources"
+    return None
+
+
+def _reason_quotes_evidence(reason: str, evidence: Sequence[EvidenceChunk]) -> bool:
+    """True when a refusal's reason quotes, in quote marks, at least 12 characters that one of
+    the retrieved chunks contains: the model found the answer and refused anyway."""
+    chunks = [normalize_for_verify(chunk.text) for chunk in evidence]
+    for span in _REASON_QUOTE_RE.findall(reason):
+        needle = normalize_for_verify(span)
+        if len(needle) >= 12 and any(needle in chunk for chunk in chunks):
+            return True
+    return False
+
+
+def _renumbered(text: str, remap: dict[int, int]) -> str:
+    """``text`` with each ``[n]`` rewritten to its new number; every marker is in ``remap``
+    because ``_citations_from`` checked the whole body, which holds every block's text."""
+    return _MARKER_RE.sub(lambda m: f"[{remap[int(m.group(1))]}]", text)
+
+
+def _shown_blocks(
+    blocks: Sequence[AnswerBlock],
+    remap: dict[int, int],
+    citations: Sequence[Citation],
+    ports: WeavePorts,
+) -> list[dict[str, object]]:
+    """The blocks as they go on the wire (ADR 0026 section 4).
+
+    Markers are renumbered and written as the block contract's ``[cite ref=N]`` token, and
+    every text field is masked on its own (I-6), so masking never runs across a field
+    boundary. A table row the model left uncited gets the ``[n]`` of the verified quote that
+    holds all its numbers (``_cited_row``).
+    """
+
+    def wire_text(text: str) -> str:
+        return _MARKER_RE.sub(r"[cite ref=\1]", without_placeholders(_shown_quote(ports, text)))
+
+    def shown(text: str) -> str:
+        return wire_text(_renumbered(text, remap))
+
+    out: list[dict[str, object]] = []
+    for block in blocks:
+        wire = block.model_dump()
+        if isinstance(block, ListBlock):
+            wire["items"] = [shown(item) for item in block.items]
+        elif isinstance(block, TableBlock):
+            wire["head"] = [shown(cell) for cell in block.head]
+            rows = [
+                _cited_row([_renumbered(c, remap) for c in row], citations) for row in block.rows
+            ]
+            wire["rows"] = [[wire_text(cell) for cell in row] for row in rows]
+        else:
+            wire["text"] = shown(block.text)
+        out.append(wire)
+    return out
+
+
+_NUMBER_RE = re.compile(r"\d+(?:[.,]\d+)*")
+
+
+def _cited_row(row: list[str], citations: Sequence[Citation]) -> list[str]:
+    """``row`` with a ``[n]`` on its last cell when it has none and exactly one kind of proof
+    exists: a verified quote that contains every number in the row. Never a guess: a row with
+    no numbers, or numbers no quote holds, stays as the model wrote it."""
+    if any(_MARKER_RE.search(cell) for cell in row):
+        return row
+    numbers = _NUMBER_RE.findall(" ".join(row))
+    if not numbers:
+        return row
+    for citation in citations:
+        held = set(_NUMBER_RE.findall(citation.quote))
+        if all(number in held for number in numbers):
+            return [*row[:-1], f"{row[-1]} [{citation.ref}]"]
+    return row
+
+
+def _shown_followups(followups: Sequence[str], ports: WeavePorts) -> list[str]:
+    """Follow-up chips are prompts, not facts: no ``[n]`` and no marks, masked like answers."""
+    plain = (_MARKER_RE.sub("", f).replace("**", "").strip() for f in followups)
+    return [without_placeholders(_shown_quote(ports, chip)) for chip in plain if chip]
 
 
 def original_span(chunk_text: str, quote: str) -> str:
@@ -507,9 +821,38 @@ def original_span(chunk_text: str, quote: str) -> str:
         for sub in folded.casefold():
             chars.append(sub)
             index.append(i)
+    chars, index = _without_dropped_tokens(chars, index)
     normalised = "".join(chars)
     start = normalised.find(target)
     end = start + len(target) - 1
     if start < 0 or end >= len(index):
         return quote
     return chunk_text[index[start] : index[end] + 1]
+
+
+# The whole-token folds of ``normalize_for_verify``: a lone ``-``/``+`` bullet and a markdown
+# table rule (``---``). A pipe folds to a space, so a table row can also leave a double space.
+_DROPPED_TOKEN_RE = re.compile(r"[-+]|:?-{3,}:?")
+
+
+def _without_dropped_tokens(chars: list[str], index: list[int]) -> tuple[list[str], list[int]]:
+    """``chars`` (with ``index``) as ``normalize_for_verify`` would leave it: single spaces, and
+    no token it drops, so a quote verified after those folds still maps back to its span."""
+    out_chars: list[str] = []
+    out_index: list[int] = []
+    j, n = 0, len(chars)
+    while j < n:
+        if chars[j] == " ":
+            if out_chars and out_chars[-1] != " ":
+                out_chars.append(" ")
+                out_index.append(index[j])
+            j += 1
+            continue
+        k = j
+        while k < n and chars[k] != " ":
+            k += 1
+        if not _DROPPED_TOKEN_RE.fullmatch("".join(chars[j:k])):
+            out_chars.extend(chars[j:k])
+            out_index.extend(index[j:k])
+        j = k
+    return out_chars, out_index

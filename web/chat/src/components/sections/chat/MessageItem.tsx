@@ -58,6 +58,9 @@ const copy = (text: string): void => {
   });
 };
 
+// The block types a grounded answer is written in (ADR 0026 section 1).
+const ANSWER_BLOCKS = new Set(["paragraph", "list", "table", "heading", "callout", "code"]);
+
 const MessageItem = ({ message, citationsById, isLast = false }: Props): JSX.Element => {
   const { retryMessage, openFeedbackModal, editMessage, isStreaming, citationsById: sources, openSource } = useChat();
   const [editing, setEditing] = useState<string | null>(null);
@@ -196,6 +199,12 @@ const MessageItem = ({ message, citationsById, isLast = false }: Props): JSX.Ele
     citationsById: { ...citationsById, ...ownRefs, ...(message.citations ?? {}) },
   };
   const followupBlocks = (message.blocks ?? []).some((b) => b.type === "followups");
+  // ADR 0026: when Weave sends the answer as blocks, its text.delta is only the fallback the
+  // chat store keeps, so the blocks replace it; sources follow the answer, chips come last.
+  const blocks = message.blocks ?? [];
+  const bodyBlocks = blocks.filter((b) => b.type !== "followups");
+  const chipBlocks = blocks.filter((b) => b.type === "followups");
+  const answeredAsBlocks = bodyBlocks.some((b) => ANSWER_BLOCKS.has(b.type));
   return (
     <Stack direction="row" spacing="14px" sx={{ alignItems: "flex-start" }}>
       <UtinixMark size={30} />
@@ -211,7 +220,7 @@ const MessageItem = ({ message, citationsById, isLast = false }: Props): JSX.Ele
         ) : null}
         {message.research_ ? <ResearchCard message={message} /> : null}
         <MessageSteps message={message} />
-        {message.text ? (
+        {message.text && !answeredAsBlocks ? (
           <Typography component="p" sx={{ m: 0, lineHeight: 1.65, color: "var(--color-text)", whiteSpace: "pre-wrap" }}>
             {hasOwnRefs ? renderWithCites(message.text, ctx, PLAIN_REF) : message.text}
             {streaming ? (
@@ -229,9 +238,12 @@ const MessageItem = ({ message, citationsById, isLast = false }: Props): JSX.Ele
             ) : null}
           </Typography>
         ) : null}
-        {hasOwnRefs && !streaming ? <SourcesRow refs={ownRefs} sources={sources} onOpen={openSource} /> : null}
-        {(message.blocks ?? []).map((b, i) => (
+        {bodyBlocks.map((b, i) => (
           <BlockRenderer key={`${message.id}-${String(i)}`} block={b} ctx={ctx} index={i} />
+        ))}
+        {hasOwnRefs && !streaming ? <SourcesRow refs={ownRefs} sources={sources} onOpen={openSource} /> : null}
+        {chipBlocks.map((b, i) => (
+          <BlockRenderer key={`${message.id}-chips-${String(i)}`} block={b} ctx={ctx} index={bodyBlocks.length + i} />
         ))}
         {message.outcome === "stopped" ? (
           <Typography variant="caption" color="text.secondary">

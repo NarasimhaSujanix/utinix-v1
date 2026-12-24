@@ -1,6 +1,7 @@
 import { Icon } from "@iconify/react";
 import { Box, Button, Chip, Drawer, IconButton, Stack, Typography } from "@mui/material";
 import useSWR from "swr";
+import SourceText from "components/blocks/SourceText";
 import { useChat } from "providers/ChatProvider";
 import type { Source } from "services/api/types";
 
@@ -61,9 +62,7 @@ const SourceDrawer = ({ openId, onClose }: Props): JSX.Element => {
                 color: "var(--color-text2)",
               }}
             >
-              <Typography variant="body2" sx={{ whiteSpace: "pre-wrap" }}>
-                {data.excerpt}
-              </Typography>
+              <SourceText text={data.excerpt} />
             </Box>
 
             <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>

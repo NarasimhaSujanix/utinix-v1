@@ -328,9 +328,14 @@ def _stored_citation(event: CitationEvent) -> NewCitation:
 def reply_from(
     completed: MessageCompleted, text: str, citations: list[NewCitation]
 ) -> AssistantReply:
-    """The stored form of one answer. The text is masked like every stored text (I-6)."""
+    """The stored form of one answer, masked like every stored text (I-6).
+
+    An answer is written from the utility's documents, so it is masked as one: identifiers
+    (Aadhaar, phone, consumer numbers) go, a document's names stay ("Dr B R Ambedkar Jayanti",
+    an officer). The user's own text was masked at ingress, so no name of theirs reaches it.
+    """
     if completed.outcome != "refused":
-        body = shield.mask(text) if text else None
+        body = shield.mask_document(text).text if text else None
         return AssistantReply("answered", body, citations=citations)
     reason = _REASONS.get(completed.refusal_type or "")
     if reason is None:  # refused with no type: the stream failed (an ``error`` event)

@@ -101,12 +101,16 @@ the client flag only decides what the SPA will render when blocks arrive.
   concatenated `text.delta` for one release as the fallback).
 - The switch is wired per Weave process at P0, lifted to a per-tenant
   governance value after the Proof goldens pass on the structured path.
-- **Client-side mirror: `VITE_RICH_ANSWERS`.** Default `"0"`. When `"0"`,
+- **Client-side mirror: `VITE_RICH_ANSWERS`.** Default on; `"0"` turns it off
+  (amended in #488 step 2: the server switch already defaults to `"string"`, so a
+  client default of off would only hide blocks a lead chose to send). When `"0"`,
   the SPA renders `text.delta` as today and ignores every `block` event
   whose `block_type` is not `notice`. `notice` keeps working for Shield's
   helpline (`#419` fix in `#478`) so distress replies are unaffected.
-  When `"1"`, the SPA renders `block` events through `BlockRenderer` and
+  Otherwise the SPA renders `block` events through `BlockRenderer` and
   treats `text.delta` as the one-release fallback.
+- The server switch is the environment variable `UTINIX_WEAVE_ANSWER_SCHEMA`
+  (`blocks` or unset), read once at start-up into `ChatServices.answer_format`.
 - Both flags are removed in the release after the goldens are green
   (owner: me, deadline: one release after merge of the FSM change).
 
@@ -141,9 +145,11 @@ the client flag only decides what the SPA will render when blocks arrive.
 After `message.started` and before `message.completed`, the FSM emits:
 
 1. Any `thinking.delta` (if `showThinking`), as today.
-2. `research.step` events as the FSM transitions (step 3 of #488):
-   `"Searched HR rules and circulars"`, `"Checked latest version"`,
-   `"Verified 2 quotes"`.
+2. The steps trace (step 3 of #488), as `tool.started` / `tool.finished`
+   pairs: `search_documents` ("Searched 6 passages") and `verify_quotes`
+   ("Checked 4 quotes"). Amended from `research.step`: the SPA draws
+   `research.step` as the Research-mode progress card, while the "Worked"
+   disclosure under an answer lists tool calls. Labels carry counts only (I-1).
 3. One `text.delta` of the concatenated text (the one-release fallback).
 4. `block` events in reading order (paragraphs, then a table, then a
    callout, etc.).

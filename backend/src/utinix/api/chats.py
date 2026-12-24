@@ -40,6 +40,7 @@ from utinix.vault.ports import (
     ShareView,
     StoredMessage,
 )
+from utinix.weave.internal.blocks import stored_blocks
 
 router = APIRouter()
 
@@ -85,9 +86,27 @@ async def _bind(request: Request) -> _Bound | JSONResponse:
     return _Bound(services, principal, services.chats, services.messages)
 
 
+# Ingress masking leaves "[NAME]" (or "[NAME_1]") where a person was named, and there is no
+# unmask path (I-6). A title never shows the placeholder: "I am [NAME]" goes, and any other
+# name reads "…" ("Can Mr … in my team take earned leave").
+_INTRO_PLACEHOLDER = re.compile(
+    r"(?i)[,\s]*\b(?:i am|i'm|this is|my name is|myself)\s+\[(?:NAME|ADDRESS|EMAIL)(?:_\d+)?\]"
+)
+_ANY_PLACEHOLDER = re.compile(r"\[(?:NAME|ADDRESS|EMAIL)(?:_\d+)?\]")
+
+
+def shown_title(title: str) -> str:
+    """``title`` as the chat list shows it: no masked-detail placeholder."""
+    title = _ANY_PLACEHOLDER.sub("…", _INTRO_PLACEHOLDER.sub("", title))
+    return " ".join(title.split()).strip(" ,") or _UNTITLED
+
+
 def title_from(text: str) -> MaskedText | None:
     """A short title from the first question: masked first (I-6), then cut at a word."""
-    words = " ".join(shield.mask(text).value.split())
+    masked = " ".join(shield.mask(text).value.split())
+    words = shown_title(masked) if masked else ""
+    if words == _UNTITLED:
+        words = ""
     if not words:
         return None
     if len(words) > _TITLE_CHARS:
@@ -109,7 +128,7 @@ def summary_json(chat: ChatSummary, now: datetime) -> dict[str, Any]:
     """``#/components/schemas/ChatSummary``."""
     return {
         "id": str(chat.id),
-        "title": chat.title.value if chat.title is not None else _UNTITLED,
+        "title": shown_title(chat.title.value) if chat.title is not None else _UNTITLED,
         "starred": chat.pinned,
         "projectId": None,
         "when": _when(chat.updated_at, now),
@@ -117,7 +136,7 @@ def summary_json(chat: ChatSummary, now: datetime) -> dict[str, Any]:
     }
 
 
-def _message_json(message: StoredMessage) -> dict[str, Any]:
+def _message_json(message: StoredMessage, *, rich: bool = False) -> dict[str, Any]:
     out: dict[str, Any] = {
         "id": str(message.ref.id),
         "role": message.role,
@@ -130,11 +149,22 @@ def _message_json(message: StoredMessage) -> dict[str, Any]:
         refusal = _REFUSAL_TYPES.get(message.refusal_reason or "")
         if refusal is not None:
             out["refusalType"] = refusal
+        if rich and message.status == "answered" and message.text is not None:
+            # ADR 0026: the stored text is the answer's blocks as markdown; read back, the
+            # reopened chat shows the blocks the live answer showed (follow-ups are not kept).
+            blocks = stored_blocks(message.text.value, len(message.citations))
+            if blocks:
+                out["blocks"] = blocks
     return out
 
 
 def chat_json(
-    chat: ChatSummary, history: Sequence[StoredMessage], titles: Mapping[UUID, str], now: datetime
+    chat: ChatSummary,
+    history: Sequence[StoredMessage],
+    titles: Mapping[UUID, str],
+    now: datetime,
+    *,
+    rich: bool = False,
 ) -> dict[str, Any]:
     """``#/components/schemas/Chat``: the summary, the messages, and their citations.
 
@@ -159,7 +189,7 @@ def chat_json(
             }
     return {
         **summary_json(chat, now),
-        "messages": [_message_json(m) for m in history],
+        "messages": [_message_json(m, rich=rich) for m in history],
         "citations": citations,
         "sources": sources,
     }
@@ -223,7 +253,7 @@ def _export_filename(chat: ChatSummary) -> str:
     ``-``; the result is trimmed and capped. Titles are already masked (I-6), so no
     unredacted PII can leak into the filename.
     """
-    title = (chat.title.value if chat.title is not None else "") or _UNTITLED
+    title = shown_title(chat.title.value) if chat.title is not None else _UNTITLED
     safe = _FILENAME_SAFE.sub("-", title).strip(" -") or "chat"
     return f"{safe[:80]}.md"
 
@@ -242,7 +272,7 @@ def chat_to_markdown(
 
     Pure; no I/O. The route calls this on history already loaded through RLS.
     """
-    title = chat.title.value if chat.title is not None else _UNTITLED
+    title = shown_title(chat.title.value) if chat.title is not None else _UNTITLED
     out: list[str] = [f"# {title}", ""]
     footnotes: list[tuple[str, str]] = []  # (key, body), in order of first appearance
     for message in history:
@@ -325,7 +355,9 @@ async def get_chat(chat_id: str, request: Request) -> Response:
     if versions:
         described = await bound.services.sources.describe(versions)
         titles = {version: source.title for version, source in described.items()}
-    return JSONResponse(chat_json(chat, history, titles, bound.services.clock.now()))
+    now = bound.services.clock.now()
+    rich = bound.services.answer_format == "blocks"
+    return JSONResponse(chat_json(chat, history, titles, now, rich=rich))
 
 
 # ---- share-chat tokens (I-10, ADR 0025, #163) ---------------------------------

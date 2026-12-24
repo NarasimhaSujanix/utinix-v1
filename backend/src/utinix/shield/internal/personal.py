@@ -38,9 +38,13 @@ _NAME_ANY_CASE = re.compile(
     rf"(?P<name>(?i:{_WORD})(?:[ ]+(?i:{_WORD})){{0,2}})"
 )
 _CAP = r"(?:[A-Z][a-z'\-]+|[A-Z]\.?)"
+# The word after a titled name that names an occasion, not the person ("Dr B R Ambedkar
+# Jayanti", "Shri Jagannath Rath Yatra"): it stays, so a holiday question keeps its subject.
+_OCCASION = r"(?:Jayanti|Jayanthi|Diwas|Divas|Day|Puja|Utsav|Mela|Yatra|Sankranti|Parba|Smriti)\b"
+_TITLED_CAP = rf"(?!{_OCCASION}){_CAP}"
 _NAME_TITLED = re.compile(
     r"(?i:\b(?:mr|mrs|ms|dr|smt|shri|sri|kumari|[sdwc]/o)\.?\s+)"
-    rf"(?P<name>{_CAP}(?:\s*{_CAP}){{0,3}})(?![a-z])"
+    rf"(?P<name>{_TITLED_CAP}(?:\s*{_TITLED_CAP}){{0,3}})(?![a-z])"
 )
 # "My name is" in Hindi, Bengali, Odia, Tamil, Telugu, Kannada, Malayalam, Gujarati, Punjabi,
 # Marathi and Assamese; the stops are "is", "am" and "and" in those languages.

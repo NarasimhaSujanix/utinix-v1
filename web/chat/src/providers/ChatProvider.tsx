@@ -10,6 +10,7 @@ import {
 } from "react";
 import { mutate } from "swr";
 import { log } from "lib/log";
+import { richAnswers } from "config";
 import {
   approveAction as apiApproveAction,
   cancelAction as apiCancelAction,
@@ -441,6 +442,7 @@ const ChatProvider = ({ children }: { children: ReactNode }): JSX.Element => {
         const raw = d.block as Record<string, unknown> | undefined;
         if (!raw) break;
         const type = typeof d.block_type === "string" ? d.block_type : str(raw.type, "unknown");
+        if (!richAnswers && type !== "notice") break;
         dispatch({ type: "addBlock", id: mid, block: { ...raw, type } as unknown as Block });
         break;
       }

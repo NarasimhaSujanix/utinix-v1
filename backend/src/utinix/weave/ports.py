@@ -165,6 +165,13 @@ class QueryRewriter(Protocol):
 
     async def standalone(self, *, query: str, history: Sequence[PriorTurn]) -> str: ...
 
+    async def reword(self, *, query: str) -> str:
+        """The question in the words the utility's documents use ("what documents are needed
+        for a new connection" -> "what must a complete application for a new LT connection
+        include"), for one more search when the first finds nothing relevant. Never adds
+        facts; the answer is still held to verified quotes (I-4)."""
+        ...
+
 
 @runtime_checkable
 class SafetyGate(Protocol):

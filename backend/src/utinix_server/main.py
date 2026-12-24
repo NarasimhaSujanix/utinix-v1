@@ -24,7 +24,13 @@ from utinix import __version__
 from utinix.api.app import create_app
 from utinix.api.dev_identity import dev_principal_from_env
 from utinix.api.lens_adapters import VaultJobStore, build_api_deps
-from utinix.api.wiring import ChatServices, CortexSafetyClassifier, ManifestSources, UtcClock
+from utinix.api.wiring import (
+    ChatServices,
+    CortexSafetyClassifier,
+    ManifestSources,
+    UtcClock,
+    answer_format_from_env,
+)
 from utinix.conduit.api import Gateway
 from utinix.conduit.config import GatewayConfig
 from utinix.cortex.catalogue import Catalogue, load_catalogue
@@ -303,6 +309,7 @@ def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
         messages=vault.create_message_repository(engine),
         shield_engine=_build_shield(cortex, cat),
         objects=object_stores_from_env(engine, env),
+        answer_format=answer_format_from_env(env),
     )
 
 

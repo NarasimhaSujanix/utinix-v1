@@ -1,0 +1,128 @@
+# Lens OCR: the vision model (vLLM), the OCR service, and the Lens worker that calls it.
+#
+#   docker compose -f deploy/lens/compose.yaml -f deploy/lens/compose.local.yaml up -d
+#       the two OCR services, for a worker run as a local process (this phase, ADR 0003)
+#   docker compose -f deploy/lens/compose.yaml --profile worker up -d
+#       the worker in a container too; nothing is published
+#
+# Page pictures and the text read from them are personal data not yet masked (I-6), and the OCR
+# service has no login: the `ocr` network has no way out and no way in. Settings and the memory
+# they need are in README.md. This is not on the Spark A budget sheet: see there before use.
+name: utinix-lens
+
+x-hardened: &hardened
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging: {driver: json-file, options: {max-size: "10m", max-file: "3"}}
+
+x-gpu: &gpu
+  resources:
+    reservations:
+      devices: [{driver: nvidia, count: 1, capabilities: [gpu]}]
+
+services:
+  vlm:
+    <<: *hardened
+    image: ${UTINIX_VLM_IMAGE:-ccr-2vdh3abv-pub.cnc.bj.baidubce.com/paddlepaddle/paddleocr-genai-vllm-server:paddleocr3.8-nvidia-gpu-vllm0.19.0}
+    entrypoint: [vllm]
+    command:
+      - serve
+      - /model
+      - --served-model-name=PaddleOCR-VL-1.8-0.9B
+      - --trust-remote-code  # the model's own Python files, pinned by ocr-weights.sha256
+      - --max-model-len=16384
+      - --max-num-batched-tokens=16384
+      - --no-enable-prefix-caching
+      - --mm-processor-cache-gb=0
+      - --gpu-memory-utilization=${UTINIX_VLM_GPU_FRACTION:-0.70}
+      # Requests are not logged: this vLLM logs them only with --enable-log-requests, which
+      # must stay off, since a request holds a page picture.
+      - --host=0.0.0.0
+      - --port=8118
+    environment:
+      HOME: /tmp
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      VLLM_NO_USAGE_STATS: "1"
+      DO_NOT_TRACK: "1"
+    volumes:
+      - ${UTINIX_OCR_MODELS:?set UTINIX_OCR_MODELS to the weights folder}/PaddleOCR-VL-1.8:/model:ro
+    # `exec`: Triton compiles a small CUDA helper under HOME at start-up and loads it from there.
+    tmpfs: ["/tmp:exec,mode=1777"]
+    shm_size: 2gb
+    mem_limit: ${UTINIX_VLM_MEMORY:-16g}
+    deploy: *gpu
+    networks: [ocr]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request as u; u.urlopen('http://127.0.0.1:8118/health', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      start_period: 600s
+      retries: 3
+
+  ocr:
+    <<: *hardened
+    image: utinix-lens-ocr
+    build:
+      context: ./ocr
+      args:
+        PADDLE_IMAGE: ${UTINIX_PADDLE_IMAGE:-ccr-2vdh3abv-pub.cnc.bj.baidubce.com/paddlepaddle/paddleocr-vl:paddleocr3.8-nvidia-gpu}
+    environment:
+      OCR_DEVICE: ${UTINIX_OCR_DEVICE:-cpu}
+      OCR_CPU_THREADS: ${UTINIX_OCR_CPU_THREADS:-8}
+      OCR_VLM_URL: http://vlm:8118/v1
+      # Most GPU memory Paddle may take for line OCR, in MB; 0 is no limit. Without one Paddle
+      # grows into whatever the card has left, and on a card shared with vLLM the calls of both
+      # then slow down by ten times or more (seen on a 16 GB card).
+      FLAGS_gpu_memory_limit_mb: ${UTINIX_OCR_GPU_MEMORY_MB:-0}
+    volumes:
+      - ${UTINIX_OCR_MODELS:?set UTINIX_OCR_MODELS to the weights folder}:/models:ro
+    tmpfs: [/tmp]
+    shm_size: 1gb
+    mem_limit: ${UTINIX_OCR_MEMORY:-12g}
+    # Also with OCR_DEVICE=cpu: this Paddle build loads the driver's libcuda when it starts,
+    # and the driver's libraries are in the container only when a GPU is attached.
+    deploy: *gpu
+    networks: [ocr]
+    depends_on:
+      vlm: {condition: service_healthy}
+
+  worker:
+    <<: *hardened
+    profiles: [worker]
+    image: utinix-lens-worker
+    build:
+      context: ../..
+      dockerfile: deploy/lens/worker.Dockerfile
+    environment:
+      UTINIX_WORKER_DATABASE_URL: ${UTINIX_WORKER_DATABASE_URL:-}
+      UTINIX_DEV_ORG_ID: ${UTINIX_DEV_ORG_ID:-}
+      UTINIX_S3_ENDPOINT: ${UTINIX_S3_ENDPOINT:-}
+      UTINIX_S3_ACCESS_KEY: ${UTINIX_S3_ACCESS_KEY:-}
+      UTINIX_S3_SECRET_KEY: ${UTINIX_S3_SECRET_KEY:-}
+      UTINIX_OBJECT_ROOT: /objects
+      UTINIX_LENS_OCR: "on"
+      UTINIX_OCR_URL: http://ocr:8119
+      UTINIX_OCR_CONCURRENCY: ${UTINIX_OCR_CONCURRENCY:-2}
+      UTINIX_OCR_LANGUAGES: ${UTINIX_OCR_LANGUAGES:-}
+      UTINIX_OTLP_ENDPOINT: ${UTINIX_OTLP_ENDPOINT:-}
+    volumes:
+      - ${UTINIX_OBJECT_ROOT:-objects}:/objects
+      - ${UTINIX_CORTEX_CATALOGUE:-../cortex/catalogue.yaml}:/etc/utinix/catalogue.yaml:ro
+    tmpfs: ["/tmp:mode=1777"]
+    mem_limit: 5g  # the parser child may use 3 GiB of it, the page renderer's child 1
+    stop_grace_period: 14m  # a parse in flight ends first (780 s and a grace)
+    # `outside` is how it reaches Postgres, the object store and the embedding model.
+    networks: [ocr, outside]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    depends_on:
+      ocr: {condition: service_healthy}
+
+networks:
+  ocr: {internal: true}
+  outside: {}
+
+volumes:
+  objects: {}

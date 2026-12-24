@@ -7,6 +7,7 @@ What exists today:
 | Path | What | Owner |
 |---|---|---|
 | `cortex/` | Model catalogue, memory budget, `run-local.sh` for the vLLM servers ([README](cortex/README.md)) | Cortex + Forge |
+| `lens/` | Docker Compose stack for OCR (vLLM + the OCR service), the Lens worker image, pinned weights ([README](lens/README.md)). Off by default; not on the budget sheet | Lens |
 | `pulse/` | Docker Compose stack: OTel Collector (NO_CONTENT), Prometheus, Alertmanager, Loki, Tempo, Grafana, node-exporter ([README](pulse/README.md)) | Pulse |
 
 Later (P0 pilot / when Spark B is in use), one signed OCI bundle reaches every target and only the

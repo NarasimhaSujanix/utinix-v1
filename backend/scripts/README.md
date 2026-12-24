@@ -42,3 +42,19 @@ Scanned PDFs and legacy-font PDFs are quarantined while OCR is gated. CSV and PP
 
 **Platform.** The sandbox memory cap works only on Linux, and peak RSS is reported only there
 (`n/a` on Windows). Take throughput numbers on Linux and record the machine's load.
+
+## lens_ocr_replay.py
+
+Replays saved PaddleOCR-VL page results (`*_res.json`) through what the pipeline runs after an
+OCR reader answers: the reply parser, DocIR, the quality gate and the conversion to pipeline
+blocks. No model server, no network.
+
+```
+cd backend
+uv run python scripts/lens_ocr_replay.py <folder> [--lite DIR] [--hints hi,en] [--out DIR]
+```
+
+It prints counts, block kinds and gate reasons only, and exits 1 if the gate would refuse any
+page. `--lite DIR` adds the digit cross-check against line-OCR results with the same file names.
+`--out` writes DocIR, which holds the pages' UNMASKED text: inside the repo it is refused unless
+it is under `<repo root>/narasimha/`.

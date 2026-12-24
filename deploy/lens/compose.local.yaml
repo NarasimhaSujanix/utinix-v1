@@ -1,0 +1,10 @@
+# Publishes the OCR service on this machine only, for a Lens worker run as a local process
+# (UTINIX_OCR_URL=http://127.0.0.1:8119). An `internal` network cannot publish a port, so the
+# service joins one more; vLLM stays on the closed network.
+services:
+  ocr:
+    ports: ["127.0.0.1:${UTINIX_OCR_PORT:-8119}:8119"]
+    networks: [ocr, local]
+
+networks:
+  local: {}

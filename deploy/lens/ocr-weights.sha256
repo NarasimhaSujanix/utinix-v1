@@ -1,0 +1,38 @@
+# Weights of the OCR service (deploy/lens), one folder per model under UTINIX_OCR_MODELS.
+# Check them before the first start and after every copy:
+#   cd "$UTINIX_OCR_MODELS" && sha256sum --check --strict <repo>/deploy/lens/ocr-weights.sha256
+# PaddleOCR-VL-1.8 also ships Python files that vLLM runs (--trust-remote-code), so a changed
+# hash there is changed code, not only changed weights.
+#
+# repo PaddlePaddle/PP-OCRv5_server_det revision ca867c897ecbca8873081573a802ad70d499cb94
+# repo PaddlePaddle/PP-OCRv5_server_rec revision b26c3587fda8da3c8ec0ce357214b4d661ff1558
+# PP-DocLayoutV4 and PaddleOCR-VL-1.8 came from PaddlePaddle's own model store as inference
+# archives, which carry no revision: the hashes below are their only pin.
+9c4cdcecfee996d8c3f209b896ed10171e5e82821e8de5fdeecdef8769a3793b  PP-DocLayoutV4/inference.json
+7d05848c1c8639b11c550b3579c46050079489d1dceb236e84c373ba29cbcc8b  PP-DocLayoutV4/inference.pdiparams
+12073ce49d0f7c96fc5ad5ebda2098267913b6b4a21fe453a9085765034ee408  PP-DocLayoutV4/inference.yml
+436bf19010fe3879477e8599a870a0ec8ccd14ca39056805ec4ed20ab318ec04  PP-OCRv5_server_det/config.json
+af5876933d8806a1b50d895867e0781e135cd92ff37381992828fc8d1b842d28  PP-OCRv5_server_det/inference.json
+183146fe9d9910352f68482f623bcbbb9fa7b9e8fa1463b9ad288cef00524d2d  PP-OCRv5_server_det/inference.pdiparams
+28fb721efc3634fc8aa677e474b9602cb815a91cf569ef357a7a553d7b3ce685  PP-OCRv5_server_det/inference.yml
+6a780e213d7a830058ae1b6899c62cc13ca9c1f0f04ae39a27ebb2610fae7c51  PP-OCRv5_server_rec/config.json
+8e6e12e5d42531840310977fffb58165bf889fc5061408c5a8afdb6985f47fcb  PP-OCRv5_server_rec/inference.json
+63853f062a5f4089befc16f565a68277618e0da5cb45468b49d11079de0ada77  PP-OCRv5_server_rec/inference.pdiparams
+2c719dba044c4e2228aef8ff92f5f575394d75d24c16de096a33b7cfd902f66d  PP-OCRv5_server_rec/inference.yml
+b8c4d7deccd236af023af1c88c4d4e8f0fc2f41914e0fb23a3ec9678fb5a8456  PaddleOCR-VL-1.8/LICENSE
+d6c4f5455c5a5f4fe27fc12fcb48e1823829ace3cf43c64fd9f08199e0c91a73  PaddleOCR-VL-1.8/added_tokens.json
+2f27812dab7f333e471884e0c803d807f11953d5453140dfb1aaba234f872bc8  PaddleOCR-VL-1.8/chat_template.jinja
+42782b69dc7472529b587092206886bee34a46dfa20f26310d66a2d9e66090d8  PaddleOCR-VL-1.8/config.json
+753dd93654c3a9c8c85a3eaee1e3092dd12591b0f2dce0305e1abfb7a41ff160  PaddleOCR-VL-1.8/configuration_paddleocr_vl.py
+f688e88f7f102d267e2d4b774b521f019f92ad279ad4b9cfbf7d1fd9f6abd28c  PaddleOCR-VL-1.8/generation_config.json
+a4fa521b9cb16e207f94b7f2d16427771776dfc634420d319fc4916ee58049ec  PaddleOCR-VL-1.8/image_processing_paddleocr_vl.py
+3e94fc4aa69fefdab01d6b7c42dc6e36826650de362354583c7d24f3d56477f8  PaddleOCR-VL-1.8/inference.yml
+f81de9c1db9fa5efcc0e7b330ae139303293706c071bbaeea2b0e8cd21c66b61  PaddleOCR-VL-1.8/model.safetensors
+c5013dff57ca8b87dc1de64d0fd839a44313de09d230a4fb2d08289d2cad5111  PaddleOCR-VL-1.8/modeling_paddleocr_vl.py
+111872ab1e8bb7fd040ac5087bfced7ab8f011f02139b088cba294964c3b1d0e  PaddleOCR-VL-1.8/preprocessor_config.json
+e29cb1e5f275f2bd3ce051bd5c9983a33894e693b2823a0e13d4c07c8c4f9e13  PaddleOCR-VL-1.8/processing_paddleocr_vl.py
+1568858960a9760c54431dae693a6152e601ff55cdf6d2eab97a4a99958faea0  PaddleOCR-VL-1.8/processor_config.json
+215bf3a1b155fafe3497f8790bedf280af92d29c2f0286c2f87a5c78baff8f7c  PaddleOCR-VL-1.8/special_tokens_map.json
+c8a215a59183d0d0781adc33bacd3ce6162716f7fd568fb30234a74d69803a7d  PaddleOCR-VL-1.8/tokenizer.json
+34ef7db83df785924fb83d7b887b6e822a031c56e15cff40aaf9b982988180df  PaddleOCR-VL-1.8/tokenizer.model
+60a639c9e6933f4b4f14fa53a57bc15eb3d14ea6909637577582c27975d37c23  PaddleOCR-VL-1.8/tokenizer_config.json

@@ -12,7 +12,7 @@ import MoveToProjectDialog from "components/sections/chat/MoveToProjectDialog";
 import RenameChatDialog from "components/sections/chat/RenameChatDialog";
 import ShareChatDialog from "components/sections/chat/ShareChatDialog";
 import SourceDrawer from "components/sections/chat/SourceDrawer";
-import { useChat } from "providers/ChatProvider";
+import { retryLastId, useChat } from "providers/ChatProvider";
 import { paths } from "routes/paths";
 import { chatsApi, archive, remove, share } from "services/api/chats";
 import type { Message } from "components/blocks/types";
@@ -47,14 +47,10 @@ const ConversationPage = (): JSX.Element => {
   const title = data?.title ?? "New chat";
   const starred = (starOverride?.id === id ? starOverride.value : undefined) ?? data?.starred ?? false;
 
-  const lastUser = [...chat.messages].reverse().find((m) => m.role === "user");
+  // The last turn, a failed prompt included; never an earlier answer (#377).
   const retryLast = (): void => {
-    const lastAssistant = [...chat.messages].reverse().find((m) => m.role === "assistant");
-    if (lastAssistant) chat.retryMessage(lastAssistant.id);
-    else if (lastUser?.text) {
-      chat.dismissError();
-      chat.sendMessage(lastUser.text);
-    }
+    const last = retryLastId(chat.messages);
+    if (last) chat.retryMessage(last);
   };
 
   const toggleStar = (): void => {

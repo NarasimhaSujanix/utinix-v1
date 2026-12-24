@@ -15,7 +15,6 @@ import {
   cancelAction as apiCancelAction,
   chatsApi,
   editUserMessage as apiEditUserMessage,
-  retryMessage as apiRetryMessage,
   sendMessage as apiSendMessage,
   stopMessage as apiStopMessage,
   submitFeedback as apiSubmitFeedback,
@@ -94,7 +93,7 @@ type Action =
   | { type: "closeChat" }
   | { type: "setDraft"; text: string }
   | { type: "addMessage"; message: Message }
-  | { type: "truncateFrom"; id: string }
+  | { type: "resendStarted"; userId: string; text: string; message: Message }
   | { type: "patchMessage"; id: string; patch: Partial<Message> }
   | { type: "editText"; id: string; text: string }
   | { type: "appendText"; id: string; delta: string }
@@ -149,6 +148,43 @@ export const stopThenAbort = (
     .catch(onError)
     .finally(abort);
 
+/** A retry or edit waiting for its stream: the prompt to resend and the text to send. */
+export interface Resend {
+  userId: string;
+  text: string;
+  files?: FileRef[];
+}
+
+/**
+ * What to resend for a retry or edit of message `id`: a user message is resent itself, an
+ * assistant message by the prompt before it. Nothing is removed here (#377).
+ */
+export const planResend = (messages: Message[], id: string, overrideText?: string): Resend | null => {
+  let idx = messages.findIndex((m) => m.id === id);
+  if (idx < 0) return null;
+  while (idx >= 0 && messages[idx]?.role !== "user") idx -= 1;
+  const user = messages[idx];
+  if (!user) return null;
+  const text = overrideText ?? user.text ?? "";
+  if (!text.trim()) return null;
+  return { userId: user.id, text, ...(user.files && user.files.length > 0 && { files: user.files }) };
+};
+
+/** Resend through one stream request; nothing else goes to the server (#377). */
+export const resendVia = (
+  messages: Message[],
+  id: string,
+  stream: (plan: Resend) => void,
+  overrideText?: string,
+): boolean => {
+  const plan = planResend(messages, id, overrideText);
+  if (plan) stream(plan);
+  return plan !== null;
+};
+
+/** The message the error banner retries: the last one, so a failed prompt retries itself. */
+export const retryLastId = (messages: Message[]): string | null => messages.at(-1)?.id ?? null;
+
 const reducer = (state: ChatState, a: Action): ChatState => {
   switch (a.type) {
     case "openChat":
@@ -177,10 +213,14 @@ const reducer = (state: ChatState, a: Action): ChatState => {
         streamingMessageId:
           a.message.role === "assistant" && a.message.streaming ? a.message.id : state.streamingMessageId,
       };
-    case "truncateFrom": {
-      const idx = state.messages.findIndex((m) => m.id === a.id);
-      if (idx < 0) return state;
-      return { ...state, messages: state.messages.slice(0, idx), streamingMessageId: null, error: null };
+    case "resendStarted": {
+      // Only now, with the new answer streaming, do the turns after the prompt go (#377).
+      const idx = state.messages.findIndex((m) => m.id === a.userId);
+      const kept =
+        idx < 0
+          ? state.messages
+          : state.messages.slice(0, idx + 1).map((m) => (m.id === a.userId ? { ...m, text: a.text } : m));
+      return reducer({ ...state, messages: kept }, { type: "addMessage", message: a.message });
     }
     case "patchMessage":
       return mapMsg(state, a.id, (m) => ({ ...m, ...a.patch }));
@@ -354,6 +394,8 @@ const ChatProvider = ({ children }: { children: ReactNode }): JSX.Element => {
   // anything else it sends in that window must not undo the stop.
   const stoppedRef = useRef<string | null>(null);
   const tmpCounter = useRef(0);
+  // The retry or edit the current stream answers; applied on its message.started (#377).
+  const resendRef = useRef<Resend | null>(null);
 
   useEffect(() => {
     stateRef.current = state;
@@ -380,7 +422,13 @@ const ChatProvider = ({ children }: { children: ReactNode }): JSX.Element => {
           ...(typeof d.model_alias === "string" && { modelId: d.model_alias }),
           ...(typeof d.assistant_id === "string" && { assistantId: d.assistant_id }),
         };
-        dispatch({ type: "addMessage", message });
+        const resend = resendRef.current;
+        resendRef.current = null;
+        dispatch(
+          resend
+            ? { type: "resendStarted", userId: resend.userId, text: resend.text, message }
+            : { type: "addMessage", message },
+        );
         break;
       }
       case "text.delta":
@@ -457,9 +505,10 @@ const ChatProvider = ({ children }: { children: ReactNode }): JSX.Element => {
   }, []);
 
   const runStream = useCallback(
-    (chatId: string, body: SendMessageBody) => {
+    (chatId: string, body: SendMessageBody, resend: Resend | null = null) => {
       handleRef.current?.abort();
       endedRef.current = false;
+      resendRef.current = resend;
       const handle = apiSendMessage(chatId, body, appendSSEEvent);
       handleRef.current = handle;
       handle.wait.then(
@@ -547,32 +596,28 @@ const ChatProvider = ({ children }: { children: ReactNode }): JSX.Element => {
     );
   }, []);
 
+  // Re-asks through POST /chats/{id}/messages, the one route that streams an answer; the
+  // backend serves no :retry. The chat keeps every turn until the new answer starts (#377).
   const resendFrom = useCallback(
     (assistantOrUserId: string, overrideText?: string) => {
       const s = stateRef.current;
       if (!s.chatId) return;
-      const idx = s.messages.findIndex((m) => m.id === assistantOrUserId);
-      if (idx < 0) return;
-      const target = s.messages[idx];
-      let userIdx = idx;
-      if (target?.role !== "user") {
-        userIdx = idx - 1;
-        while (userIdx >= 0 && s.messages[userIdx]?.role !== "user") userIdx -= 1;
-      }
-      const userMsg = s.messages[userIdx];
-      if (!userMsg) return;
-      handleRef.current?.abort();
-      dispatch({ type: "truncateFrom", id: userMsg.id });
-      sendInto(s.chatId, buildBody(overrideText ?? userMsg.text ?? "", userMsg.files));
+      const chatId = s.chatId;
+      resendVia(
+        s.messages,
+        assistantOrUserId,
+        (plan) => {
+          dispatch({ type: "clearError" });
+          runStream(chatId, buildBody(plan.text, plan.files), plan);
+        },
+        overrideText,
+      );
     },
-    [buildBody, sendInto],
+    [buildBody, runStream],
   );
 
   const retryMessage = useCallback(
     (mid: string) => {
-      void apiRetryMessage(mid).catch((e: unknown) => {
-        log.warn("retry failed", e);
-      });
       resendFrom(mid);
     },
     [resendFrom],

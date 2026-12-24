@@ -8,6 +8,7 @@
     "preview": "vite preview --port 5173",
     "typecheck": "tsc -p tsconfig.json && tsc -p e2e/tsconfig.json",
     "test": "vitest run",
+    "licences": "node scripts/licences.mjs",
     "e2e": "playwright test -c e2e",
     "lint": "eslint 'src/**/*.{ts,tsx}'"
   },

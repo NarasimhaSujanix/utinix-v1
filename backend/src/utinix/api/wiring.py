@@ -189,7 +189,8 @@ _LANE_PROMPT = (
     "draft = asks for a letter, note or message to be written from the utility's own "
     "documents or records; chit_chat = a greeting, thanks or small talk, or a question about "
     "the assistant itself: what it can do, how to use it, or an example question to ask; "
-    "out_of_scope = anything else, including general-knowledge questions and "
+    "out_of_scope = anything else, including general-knowledge questions, the status of a "
+    "ticket, request or application (no ticket system is connected yet), and "
     "requests to write something that is not based on the utility's documents. When unsure "
     "between policy and out_of_scope, choose policy.\n"
     "as_of: a date the question asks about, as YYYY-MM-DD, or null.\n"
@@ -490,6 +491,11 @@ _HINTS = {
         "source again. If any states the fact asked for, in any wording (a rule that something "
         "is 'not admissible' answers 'can I take it'), reply kind=answered with that quote; "
         "refuse only if none does."
+    ),
+    "refused_relevant_sources": (
+        "You refused, but the search found sources about this question. Read each source "
+        "again. If any states what was asked, or the rule that applies to such a case, reply "
+        "kind=answered with that quote; refuse only if none does."
     ),
     "refs_quotes_mismatch": (
         "Give each quote its own number in refs, and cite only [n] numbers that have a quote."

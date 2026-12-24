@@ -170,6 +170,37 @@ async def test_a_list_item_only_an_unquoted_source_backs_is_dropped_not_shipped(
 
 
 @pytest.mark.asyncio
+async def test_a_table_cell_citing_a_quote_that_fails_verification_regenerates() -> None:
+    """Spark A, 24 Dec (e2): the model's ``answer`` string cited only [3]; a table cell cited
+    [5], whose quote is not in the source. Checking the string dropped quote 5 as an unused
+    extra and shipped the cell's marker with no citation behind it (I-4)."""
+    out = ModelOutput(
+        verdict=Answered(
+            kind="answered",
+            quotes=[
+                Quote(chunk_id="c1", text="Earned Leave (30 days a year)"),
+                Quote(chunk_id="c1", text="Half Pay Leave (20 days a year)"),
+            ],
+            refs=[3, 5],
+            answer="Earned leave is 30 days a year [3].",
+            blocks=[
+                TableBlock(
+                    type="table",
+                    head=["Leave", "Days a year"],
+                    rows=[["Earned", "30 [3]"], ["Half pay", "20 [5]"]],
+                )
+            ],
+        )
+    )
+
+    events, generator = await _run(out, outputs=2)
+
+    assert generator.stream_calls == 2
+    assert not _blocks(events)
+    assert not [e for e in events if isinstance(e, CitationEvent)]
+
+
+@pytest.mark.asyncio
 async def test_an_unquoted_marker_beside_a_quoted_one_is_dropped() -> None:
     """Spark A, 24 Dec (M20): '...qualify [2][6].' with no quote from S6 refused every time."""
     out = _blocks_output([ParagraphBlock(type="paragraph", text="Casual leave is 12 days [5][9].")])

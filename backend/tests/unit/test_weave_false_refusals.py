@@ -100,11 +100,35 @@ async def test_a_refusal_that_quotes_the_answer_gets_one_more_attempt() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_refusal_quoting_nothing_from_the_sources_stands() -> None:
-    events, generator = await _run([_refused("No source mentions 'night-time EV tariffs'.")])
+async def test_a_refusal_over_relevant_sources_gets_one_more_look_and_then_stands() -> None:
+    """Past the sufficiency gate, a refusal quoting nothing still gets a second look; a
+    second refusal stands (I-4)."""
+    refused = _refused("No source mentions 'night-time EV tariffs'.")
+
+    events, generator = await _run([refused, refused])
 
     assert_refused(events, "not_found")
-    assert generator.stream_calls == 1
+    assert generator.stream_calls == 2
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_that_flips_to_an_answer_on_the_second_look_is_answered() -> None:
+    """Spark A, 24 Dec (e8): top rerank 0.57, the model refused about half the time; the
+    second look answers from the same sources."""
+    events, generator = await _run(
+        [_refused("No data for this consumer."), _answered()], score=0.57
+    )
+
+    assert_answered(events)
+    assert generator.stream_calls == 2
+
+
+@pytest.mark.asyncio
+async def test_the_second_look_is_told_the_sources_are_relevant() -> None:
+    events, generator = await _run([_refused("Not covered."), _answered()], score=0.57)
+
+    assert_answered(events)
+    assert generator.regenerate_hints[-1] == "refused_relevant_sources"
 
 
 @pytest.mark.asyncio

@@ -445,6 +445,22 @@ class TracedRewriter:
         )
         return rewritten
 
+    async def reword(self, *, query: str) -> str:
+        """#488: a weak first search is tried once more in the documents' own words."""
+        started = self.rec.begin(
+            "weave",
+            "Reword a weak search",
+            "nothing relevant was found, so search once more in the documents' words",
+        )
+        reworded = await self.inner.reword(query=query)
+        same = " ".join(reworded.split()) == " ".join(query.split())
+        self.rec.end(
+            started,
+            "kept as typed" if same else "reworded, masked again (I-6)",
+            items=[] if same else [{"label": "Searches for", "value": _snip(reworded)}],
+        )
+        return reworded
+
 
 class TracedGeneral:
     """ADR 0021: small talk and off-topic questions get a plain reply, with no documents."""

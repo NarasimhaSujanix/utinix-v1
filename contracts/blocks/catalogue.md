@@ -20,10 +20,11 @@ model-supplied HTML).
 | `status-line.schema.json` | Weave | P0 |
 | `action.schema.json` | Weave + Conduit | stream carries state transitions via `block.update`-ish patch; see §Action |
 | `followups.schema.json` | Weave | ships as a `block` event with this type — see §Followups |
+| `art.schema.json` | Weave + Vault | P1, behind the `artifacts` capability ([ADR 0029](../../docs/adr/0029-artifacts-behind-a-capability-flag.md)) |
 
 ## Not yet schemad (used by the mock SSE stream and the chat UI; need schemas before P1)
 
-`draft`, `art`, `chart`, `kpis`, `file`, `check`, `quote`, `compare`,
+`draft`, `chart`, `kpis`, `file`, `check`, `quote`, `compare`,
 `timeline`, `ask`, `kv`, `trans`, `email`, `diff`, `math`, `details`, `run`,
 `photo`, `flow`, `agentplan`.
 

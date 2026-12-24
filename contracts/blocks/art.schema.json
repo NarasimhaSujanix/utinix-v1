@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.utinix.ai/blocks/art.schema.json",
+  "title": "art block",
+  "description": "A reference to an artifact Vault has already stored for this message (ADR 0029). The client fetches GET /api/v1/artifacts/{artifactId} and renders it typed; the block never carries the artifact's content. Sent only after the content passed the same checks as an answer (I-4, I-6).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["type", "artifactId"],
+  "properties": {
+    "type": { "const": "art" },
+    "artifactId": {
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    }
+  }
+}

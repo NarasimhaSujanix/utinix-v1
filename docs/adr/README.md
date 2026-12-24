@@ -31,5 +31,9 @@ Every switch away from a default in plan 03 section 3 needs an ADR.
 | [0020](0020-indic-first-small-guard-models.md) | Small, Indic-first guard models for Shield | Proposed | Shield + Proof (Kartick) |
 | [0021](0021-general-chat-without-refusal.md) | General chat is answered, not refused | Accepted | Weave (Madhan) |
 | [0022](0022-standalone-follow-up-questions.md) | Follow-ups are made standalone before routing and retrieval | Accepted | Weave (Madhan) |
+| [0024](0024-four-eyes-action-and-change-requests.md) | Four-eyes ActionRequest and ChangeRequest services | Proposed | Weave (Madhan), Lead, Shield (Karthick), Vault (Indra) |
 | [0025](0025-connector-token-storage.md) | Connector token storage and revocation | Proposed | Conduit (Dasharatha) |
+| [0025](0025-share-chat-via-hashed-token.md) | Share a chat via a hashed token (**number taken twice**; one of the two 0025s needs renumbering) | Proposed | Weave (Madhan); Vault (Indra) |
+| [0026](0026-structured-answers.md) | Structured answers: P0 block set, inline marks, capability flag | Proposed | Weave (Madhan); Converse chat (Ajith) |
 | [0027](0027-conduit-gateway-on-litellm.md) | Conduit's gateway engine: adopt LiteLLM (supersedes 0012 when accepted) | Proposed | Conduit (Dasharatha) + Cortex/Forge (Lourdu Raju) |
+| [0029](0029-artifacts-behind-a-capability-flag.md) | Artifacts: Document and Code, behind a capability flag | Proposed | Vault + Weave + Converse chat (lead sign-off) |

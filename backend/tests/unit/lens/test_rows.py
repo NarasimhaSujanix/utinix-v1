@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import itertools
+import re
+
 import pytest
 
 from utinix.lens.internal.extractors.rows import (
     clean_headers,
     clean_key,
+    key_tail,
     key_value_rows,
     output_limit,
     render_row,
@@ -54,6 +58,24 @@ def test_clean_key_drops_trailing_colons_and_collapses_whitespace() -> None:
     assert clean_key("Consumer  No :") == "Consumer No"
     assert clean_key("Service No.:-") == "Service No."
     assert clean_key("Name") == "Name"
+
+
+def test_the_key_tail_scan_agrees_with_the_pattern_it_replaced() -> None:
+    """Every string of up to 7 characters over the characters that matter: same tail, same cut."""
+    pattern = re.compile(r"(?:\s*[:\uff1a]+\s*-?)+\s*$")  # the old rule; exponential on long input
+    for length in range(8):
+        for letters in itertools.product("a :\uff1a-\n", repeat=length):
+            text = "".join(letters)
+            found = pattern.search(text)
+            assert key_tail(text) == (found.start() if found else None), repr(text)
+
+
+def test_a_long_run_of_colons_is_scanned_once() -> None:
+    """A cell like this took the old pattern hours (it doubled with every two colons)."""
+    cell = "k" + ":" * 200_000 + "x"
+    assert key_tail(cell) is None
+    assert clean_key(cell) == cell
+    assert clean_key("k" + " :-" * 100_000) == "k"
 
 
 def test_duplicate_headers_get_a_suffix_so_pairs_stay_unambiguous() -> None:

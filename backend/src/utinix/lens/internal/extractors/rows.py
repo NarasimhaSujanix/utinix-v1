@@ -23,9 +23,7 @@ _OUTPUT_MAX = 256 * _MIB  # ... and never more than this: the header repeats on 
 MAX_HEADER_ROWS = 3
 _LABEL_MAX = 60
 
-# A trailing colon, with the Indian ":-" form, on a header or key cell: "Consumer No:" must
-# render as `Consumer No: v`, never `Consumer No:: v`.
-_KEY_TAIL = re.compile(r"(?:\s*[:\uff1a]+\s*-?)+\s*$")
+_COLONS = ":\uff1a"
 _NUMBER = re.compile(r"[-+(]?[\d,]*\.?\d+%?\)?")
 
 
@@ -49,9 +47,41 @@ def render_row(headers: Sequence[str], row: Sequence[str]) -> str:
     return " | ".join(pairs)
 
 
+def key_tail(text: str) -> int | None:
+    """Where the trailing colon run of a header or key cell starts, or None if it has none.
+
+    "Consumer No:" must render as `Consumer No: v`, never `Consumer No:: v`; the Indian ":-"
+    form counts too. The tail is one or more groups of colons, each optionally followed by one
+    dash, with any whitespace between and after.
+
+    It is a scan from the right and not a regular expression on purpose: the pattern it
+    replaces, `(?:\\s*[:]+\\s*-?)+\\s*$`, took exponential time on a cell with a long run of
+    colons that does not reach the end (24 colons: over a second; 40: hours).
+    """
+    end = len(text)
+    while end and text[end - 1].isspace():
+        end -= 1
+    found: int | None = None
+    while True:
+        cut = end
+        if cut and text[cut - 1] == "-":  # one dash, with whitespace between it and the colons
+            cut -= 1
+            while cut and text[cut - 1].isspace():
+                cut -= 1
+        begin = cut
+        while begin and text[begin - 1] in _COLONS:
+            begin -= 1
+        if begin == cut:
+            return found
+        while begin and text[begin - 1].isspace():
+            begin -= 1
+        end = found = begin
+
+
 def clean_key(cell: object) -> str:
     """A header or key cell as a label: whitespace collapsed, trailing colon removed."""
-    return _KEY_TAIL.sub("", " ".join(str(cell).split()))
+    label = " ".join(str(cell).split())
+    return label[: key_tail(label)]
 
 
 def clean_headers(raw: Sequence[str]) -> list[str]:
@@ -127,7 +157,7 @@ def key_value_rows(rows: Sequence[Sequence[object]], *, header_possible: bool) -
     if not table or all(len(r) == 1 for r in table) or len(set(keys)) < len(keys):
         return None
     if header_possible and not (
-        any(_KEY_TAIL.search(r[0]) for r in table)
+        any(key_tail(r[0]) is not None for r in table)
         or (len(table[0]) > 1 and any(c.isdigit() for c in table[0][1]))
     ):
         return None

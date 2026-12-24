@@ -65,17 +65,22 @@ _CONFUSABLES = str.maketrans(
     }
 )  # fmt: skip
 
-# Every Unicode format character (category Cf), as one class: a regex pass, not a Python loop.
-_FORMAT_CHARS = re.compile(
-    "[\u00ad\u0600-\u0605\u061c\u06dd\u070f\u0890\u0891\u08e2\u180e\u200b-\u200f"
-    "\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb\U000110bd\U000110cd"
-    "\U00013430-\U0001343f\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0001"
-    "\U000e0020-\U000e007f]"
+# Every Unicode format character (category Cf), as code point ranges. They are dropped with
+# `str.translate` (one C loop), not with a regular expression character class.
+_FORMAT_RANGES: tuple[tuple[int, int], ...] = (
+    (0x00AD, 0x00AD), (0x0600, 0x0605), (0x061C, 0x061C), (0x06DD, 0x06DD), (0x070F, 0x070F),
+    (0x0890, 0x0891), (0x08E2, 0x08E2), (0x180E, 0x180E), (0x200B, 0x200F), (0x202A, 0x202E),
+    (0x2060, 0x2064), (0x2066, 0x206F), (0xFEFF, 0xFEFF), (0xFFF9, 0xFFFB),
+    (0x110BD, 0x110BD), (0x110CD, 0x110CD), (0x13430, 0x1343F), (0x1BCA0, 0x1BCA3),
+    (0x1D173, 0x1D17A), (0xE0001, 0xE0001), (0xE0020, 0xE007F),
+)  # fmt: skip
+_DROP_FORMAT: dict[int, None] = dict.fromkeys(
+    code for first, last in _FORMAT_RANGES for code in range(first, last + 1)
 )
 
 
 def _skeleton(text: str) -> str:
-    text = _FORMAT_CHARS.sub("", unicodedata.normalize("NFKC", text))
+    text = unicodedata.normalize("NFKC", text).translate(_DROP_FORMAT)
     return " ".join(text.translate(_CONFUSABLES).lower().split())
 
 

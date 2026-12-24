@@ -21,6 +21,7 @@ export interface KnowledgeLayoutProps {
   tab: KnowledgeTab;
   onAddDocuments: () => void;
   onSuggest: () => void;
+  onAddToAssistant: () => void;
   children: ReactNode;
 }
 
@@ -31,6 +32,7 @@ const KnowledgeLayout = ({
   tab,
   onAddDocuments,
   onSuggest,
+  onAddToAssistant,
   children,
 }: KnowledgeLayoutProps): JSX.Element => {
   const canEdit = c?.role === "owner" || c?.role === "editor";
@@ -74,6 +76,9 @@ const KnowledgeLayout = ({
         </Stack>
         {c !== undefined && c.role !== "none" && (
           <Stack direction="row" spacing={1}>
+            <Button variant="outlined" color="inherit" onClick={onAddToAssistant} startIcon={<Icon icon="material-symbols:auto-awesome-outline-rounded" width={18} />}>
+              Add to my assistant
+            </Button>
             {canEdit ? (
               <Button variant="contained" onClick={onAddDocuments} startIcon={<Icon icon="material-symbols:upload-rounded" width={18} />}>
                 Add documents

@@ -13,6 +13,7 @@ import KnowledgeDocuments from "pages/knowledge/KnowledgeDocuments";
 import KnowledgeReview from "pages/knowledge/KnowledgeReview";
 import KnowledgeQuality from "pages/knowledge/KnowledgeQuality";
 import KnowledgeAbout from "pages/knowledge/KnowledgeAbout";
+import AddToAssistantDialog from "components/sections/knowledge/AddToAssistantDialog";
 import RequestAccessDialog from "components/sections/knowledge/RequestAccessDialog";
 import SuggestDocDialog from "components/sections/knowledge/SuggestDocDialog";
 import ConfirmDialog from "components/sections/projects/ConfirmDialog";
@@ -50,6 +51,7 @@ const KnowledgeDetailPage = (): JSX.Element => {
   const { enqueueSnackbar } = useSnackbar();
   const { user } = useAuth();
   const [suggestOpen, setSuggestOpen] = useState(false);
+  const [assistantOpen, setAssistantOpen] = useState(false);
   const [accessOpen, setAccessOpen] = useState(false);
   const [toRemove, setToRemove] = useState<KnowledgeDocItem | null>(null);
   const [preview, setPreview] = useState<PreviewFile | null>(null);
@@ -180,8 +182,12 @@ const KnowledgeDetailPage = (): JSX.Element => {
         window.setTimeout(() => document.getElementById("knowledge-file-input")?.click(), tab === "documents" ? 0 : 120);
       }}
       onSuggest={() => { setSuggestOpen(true); }}
+      onAddToAssistant={() => { setAssistantOpen(true); }}
     >
       {body}
+      {k !== undefined && (
+        <AddToAssistantDialog open={assistantOpen} onClose={() => { setAssistantOpen(false); }} collection={k} />
+      )}
       <input
         id="knowledge-file-input"
         type="file"

@@ -1,5 +1,6 @@
 import { delay, http, HttpResponse } from "msw";
 import { apiBase } from "config";
+import { knowledgeById } from "data/knowledge";
 import {
   ME,
   assistantById,
@@ -209,6 +210,21 @@ export const assistantsHandlers = [
     a.gaps = a.gaps.filter((g) => g.question !== b.q);
     touch(a, "Added a curated answer");
     return HttpResponse.json({ ok: true }, { status: 201 });
+  }),
+  http.post(api("/assistants/:id/collections"), async ({ params, request }) => {
+    const a = assistantById(String(params.id));
+    if (!a) return notFound();
+    // Only the owner may give an assistant more knowledge.
+    if (a.ownerId !== ME.id) return new HttpResponse(null, { status: 403 });
+    const b = (await request.json()) as { collectionId: string };
+    const k = knowledgeById(b.collectionId);
+    if (!k) return notFound();
+    // The seed data gives assistants their own collection ids, so match the name as well.
+    const existing = a.collections.find((x) => x.id === k.id || x.name === k.name);
+    if (existing) existing.on = true;
+    else a.collections.push({ id: k.id, name: k.name, on: true });
+    touch(a, `Searched ${k.name}`);
+    return new HttpResponse(null, { status: 204 });
   }),
   http.patch(api("/assistants/:id/collections/:cid"), async ({ params, request }) => {
     const a = assistantById(String(params.id));

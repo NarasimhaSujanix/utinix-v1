@@ -15,6 +15,7 @@ import pytest
 from utinix.api.lens_adapters import build_worker_deps
 from utinix.cortex.fakes import FakeEmbedder
 from utinix.lens.api import ExtractorRegistry
+from utinix.lens.fakes import FakeOcr
 from utinix.lens.ports import NamedExtractor
 from utinix.vault.fakes import (
     FakeChunkRepository,
@@ -26,8 +27,11 @@ from utinix.vault.fakes import (
 from utinix_server import lens_worker, parser_sandbox
 from utinix_server.parser_registry import (
     DOCLING_FLAG,
+    OCR_FLAG,
     WorkerParsers,
     docling_enabled,
+    ocr_service_url,
+    worker_ocr,
     worker_parsers,
 )
 from utinix_server.parser_sandbox import SandboxLimits
@@ -231,3 +235,37 @@ async def test_the_worker_refuses_to_start_when_a_parse_can_outlast_the_job(
         await lens_worker.run(WORKER_ENV)
     work.assert_not_called()
     assert parsers.closed_on  # what was built is still closed
+
+
+def test_ocr_is_off_by_default_and_needs_an_address() -> None:
+    assert ocr_service_url({}) is None
+    assert ocr_service_url({OCR_FLAG: "off", "UTINIX_OCR_URL": "http://ocr:8119"}) is None
+    assert ocr_service_url({OCR_FLAG: "on", "UTINIX_OCR_URL": "http://ocr:8119"}) == (
+        "http://ocr:8119"
+    )
+    with pytest.raises(ValueError, match="UTINIX_OCR_URL"):
+        ocr_service_url({OCR_FLAG: "on"})
+    with pytest.raises(ValueError, match=OCR_FLAG):
+        ocr_service_url({OCR_FLAG: "true"})
+
+
+def test_ocr_settings_come_from_the_environment() -> None:
+    plain = worker_ocr({}, FakeOcr()).deps
+    assert (plain.concurrency, plain.language_hints) == (2, ())
+    env = {"UTINIX_OCR_CONCURRENCY": "4", "UTINIX_OCR_LANGUAGES": " HI, en ,"}
+    tuned = worker_ocr(env, FakeOcr()).deps
+    assert (tuned.concurrency, tuned.language_hints) == (4, ("hi", "en"))
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        {"UTINIX_OCR_CONCURRENCY": "two"},
+        {"UTINIX_OCR_CONCURRENCY": "0"},
+        {"UTINIX_OCR_CONCURRENCY": "17"},
+        {"UTINIX_OCR_LANGUAGES": "hindi"},
+    ],
+)
+def test_a_bad_ocr_setting_stops_start_up(env: dict[str, str]) -> None:
+    with pytest.raises(ValueError, match=r"CONCURRENCY|ocr deps"):
+        worker_ocr(env, FakeOcr())

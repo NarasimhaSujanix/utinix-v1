@@ -5,6 +5,11 @@ environment is an allowlist) and says nothing but JSON frames: a 4-byte big-endi
 then the bytes. Its original stdout carries the frames; fd 1 is pointed at stderr, which the
 parent sends to DEVNULL, so a library's stray print can neither corrupt a reply nor leak
 document text (I-1). Every failure leaves as a `FailureReason` and a slug, never a message.
+A page renderer (``PageRenderPort``) is served the same way: the request names the pages, and
+the reply is a list of picture sizes and then one frame per PNG (raw bytes, not JSON).
+A picture reader (`OfficePictureReader`) answers ``{"pictures": [3, 7, 9]}`` the same way for
+the pictures embedded in a PPTX or DOCX: each size row also names the media type, and each
+frame is the media part's own bytes, unchanged.
 An extractor that is a `PageCounter` first sends ``{"type": "pages", "count": n}``, from which
 the parent sets the parse's deadline.
 """
@@ -30,7 +35,9 @@ from utinix.lens.api import (
     ExtractorPort,
     FailureReason,
     IngestionError,
+    OfficePictureReader,
     PageCounter,
+    PageRenderPort,
     document_to_wire,
     failure_to_wire,
 )
@@ -129,31 +136,66 @@ def _quiet_logging() -> None:
         logging.getLogger(name).setLevel(logging.WARNING)
 
 
-def _load(spec: dict[str, object]) -> ExtractorPort:
+type _Handler = ExtractorPort | PageRenderPort | OfficePictureReader
+
+
+def _load(spec: dict[str, object]) -> _Handler:
     sys.path[:0] = cast("list[str]", spec["sys_path"])
     module, _, name = str(spec["factory"]).partition(":")
     factory = getattr(importlib.import_module(module), name)
-    return cast("ExtractorPort", factory(**cast("dict[str, str]", spec["kwargs"])))
+    return cast("_Handler", factory(**cast("dict[str, str]", spec["kwargs"])))
 
 
-def _serve(extractor: ExtractorPort, requests: IO[bytes], replies: IO[bytes]) -> None:
+def _parse(
+    extractor: ExtractorPort, payload: bytes, media_type: str, replies: IO[bytes]
+) -> list[bytes]:
+    meta = DocumentMeta(title="", media_type=media_type)
+    if isinstance(extractor, PageCounter):
+        pages = extractor.count_pages(payload, meta)
+        write_frame(replies, encode({"type": "pages", "count": pages}))
+    document = document_to_wire(extractor.parse(payload, meta))
+    return [encode({"type": "document", "document": document})]
+
+
+def _render(renderer: PageRenderPort, payload: bytes, request: dict[str, object]) -> list[bytes]:
+    images = renderer.render(
+        payload, cast("list[int]", request["render"]), dpi=cast("int", request["dpi"])
+    )
+    sizes = [[image.page, image.width, image.height] for image in images]
+    return [encode({"type": "images", "images": sizes}), *(image.data for image in images)]
+
+
+def _pictures(
+    reader: OfficePictureReader, payload: bytes, request: dict[str, object]
+) -> list[bytes]:
+    images = reader.read(payload, cast("list[int]", request["pictures"]))
+    sizes = [[image.page, image.width, image.height, image.media_type] for image in images]
+    return [encode({"type": "images", "images": sizes}), *(image.data for image in images)]
+
+
+def _serve(handler: _Handler, requests: IO[bytes], replies: IO[bytes]) -> None:
     while (request := read_frame(requests, MAX_FRAME)) is not None:
         payload = read_frame(requests, MAX_FRAME)
         if payload is None:
             return
-        meta = DocumentMeta(title="", media_type=str(json.loads(request)["media_type"]))
+        asked = cast("dict[str, object]", json.loads(request))
         try:
-            if isinstance(extractor, PageCounter):
-                pages = extractor.count_pages(payload, meta)
-                write_frame(replies, encode({"type": "pages", "count": pages}))
-            document = document_to_wire(extractor.parse(payload, meta))
-            reply = encode({"type": "document", "document": document})
+            # The replies are complete before the first is sent, so a failure on a later page
+            # is one failure frame and never half an answer.
+            if "render" in asked:
+                frames = _render(cast("PageRenderPort", handler), payload, asked)
+            elif "pictures" in asked:
+                frames = _pictures(cast("OfficePictureReader", handler), payload, asked)
+            else:
+                media_type = str(asked["media_type"])
+                frames = _parse(cast("ExtractorPort", handler), payload, media_type, replies)
         except IngestionError as error:
-            reply = encode({"type": "failure", "failure": failure_to_wire(error)})
+            frames = [encode({"type": "failure", "failure": failure_to_wire(error)})]
         except Exception as error:  # noqa: BLE001 - converted to a typed failure; its message may hold text
             failure = _MEMORY_CAP if is_allocator_failure(error) else _PARSER_ERROR
-            reply = encode({"type": "failure", "failure": failure_to_wire(failure)})
-        write_frame(replies, reply)
+            frames = [encode({"type": "failure", "failure": failure_to_wire(failure)})]
+        for frame in frames:
+            write_frame(replies, frame)
 
 
 def main() -> None:
@@ -165,12 +207,12 @@ def main() -> None:
         _die_with_parent()
         spec = json.loads(read_frame(requests, MAX_FRAME) or b"{}")
         limit_data_segment(int(spec.get("memory_bytes", 0)))
-        extractor = _load(spec)
+        handler = _load(spec)
     except Exception:  # noqa: BLE001 - reported to the parent as init_failed, which it raises
         write_frame(replies, encode({"type": "init_failed"}))
         return
     write_frame(replies, encode({"type": "ready"}))
-    _serve(extractor, requests, replies)
+    _serve(handler, requests, replies)
 
 
 if __name__ == "__main__":

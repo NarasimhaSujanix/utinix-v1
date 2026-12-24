@@ -14,8 +14,10 @@ import logging
 import os
 import shutil
 import socket
+import struct
 import sys
 import warnings
+from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 
@@ -25,6 +27,7 @@ from utinix.lens.api import (
     DocumentMeta,
     FailureReason,
     IngestionError,
+    PageImage,
     ParsedDocument,
 )
 
@@ -116,3 +119,89 @@ def probe_extractor() -> ProbeExtractor:
 def hanging_extractor() -> ProbeExtractor:
     _block()  # start-up that never finishes
     return ProbeExtractor()
+
+
+def _picture(page: int, *, side: int = 10, data: bytes | None = None) -> PageImage:
+    """A picture whose header says `side` by `side`; the pixels are never looked at."""
+    head = b"\x89PNG\r\n\x1a\n" + struct.pack(">I4sII", 13, b"IHDR", side, side)
+    return PageImage(page=page, data=head if data is None else data, width=10, height=10)
+
+
+class ProbeRenderer:
+    def render(self, payload: bytes, pages: Sequence[int], *, dpi: int) -> tuple[PageImage, ...]:
+        match payload:
+            case b"other_page":
+                return tuple(_picture(page + 1) for page in pages)
+            case b"fewer":
+                return (_picture(pages[0]),)
+            case b"other_size":
+                return tuple(_picture(page, side=11) for page in pages)
+            case b"not_png":
+                return tuple(_picture(page, data=b"<svg/>") for page in pages)
+            case b"crash":
+                os._exit(3)
+            case b"plain":
+                msg = "probe plain error"
+                raise RuntimeError(msg)
+            case b"block":
+                _block()
+            case _:
+                pass
+        return tuple(_picture(page) for page in pages)
+
+
+def probe_renderer() -> ProbeRenderer:
+    return ProbeRenderer()
+
+
+def _photo(
+    media: int, *, side: int = 10, data: bytes | None = None, media_type: str = "image/jpeg"
+) -> PageImage:
+    """A JPEG whose frame header says `side` by `side`, announced as 10 by 10. It has no scan
+    data: nothing decodes it."""
+    frame = b"\xff\xc0" + struct.pack(">HBHHB", 11, 8, side, side, 1) + b"\x01\x11\x00"
+    photo = b"\xff\xd8\xff\xe0\x00\x04\x00\x00" + frame + b"\xff\xd9"
+    return PageImage(
+        page=media,
+        data=photo if data is None else data,
+        width=10,
+        height=10,
+        media_type=media_type,
+    )
+
+
+class ProbePictureReader:
+    """Answers for embedded pictures: odd ids as a PNG, even ids as a JPEG."""
+
+    def read(self, payload: bytes, ids: Sequence[int]) -> tuple[PageImage, ...]:  # noqa: PLR0911 - one return per probe behaviour
+        match payload:
+            case b"other_id":
+                return tuple(_picture(media + 1) for media in ids)
+            case b"fewer":
+                return (_picture(ids[0]),)
+            case b"other_size":
+                return tuple(_picture(media, side=11) for media in ids)
+            case b"not_image":
+                return tuple(_picture(media, data=b"<svg/>") for media in ids)
+            case b"jpeg_other_size":
+                return tuple(_photo(media, side=11) for media in ids)
+            case b"jpeg_no_frame":
+                return tuple(_photo(media, data=b"\xff\xd8\xff\xd9") for media in ids)
+            case b"png_called_jpeg":
+                return tuple(_photo(media, data=_picture(media).data) for media in ids)
+            case b"other_type":
+                return tuple(_photo(media, media_type="image/gif") for media in ids)
+            case b"crash":
+                os._exit(3)
+            case b"plain":
+                msg = "probe plain error"
+                raise RuntimeError(msg)
+            case b"block":
+                _block()
+            case _:
+                pass
+        return tuple(_picture(media) if media % 2 else _photo(media) for media in ids)
+
+
+def probe_picture_reader() -> ProbePictureReader:
+    return ProbePictureReader()

@@ -14,6 +14,8 @@ Environment:
     UTINIX_LENS_DOCLING         ``on`` or ``off`` (default): parse PDF, DOCX and PPTX with
                                 Docling in a sandboxed child (``parser_registry``)
     UTINIX_DOCLING_ARTIFACTS    Docling's model weights folder; required when that flag is on
+    UTINIX_LENS_OCR             ``on`` or ``off`` (default): read scanned pages with the OCR
+                                service at UTINIX_OCR_URL (``parser_registry`` lists the rest)
 
 Stopping waits for a parse in flight: up to 780 s (the parse cap) plus 5 s per busy sandbox
 slot, so the service manager's stop timeout must allow for that.
@@ -29,6 +31,7 @@ Owner: Lens (Narasimha), wiring by Bedrock (Lourdu Raju).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
 import signal
@@ -41,14 +44,15 @@ from typing import Final
 from uuid import UUID
 
 from utinix import __version__
-from utinix.api.lens_adapters import build_worker_deps
+from utinix.api.lens_adapters import CortexOcr, build_worker_deps
 from utinix.cortex.catalogue import load_catalogue
 from utinix.cortex.client import VLLMCortex
+from utinix.cortex.ocr import HttpOcrReader
 from utinix.lens.api import IngestionDeps, run_pending_job
 from utinix.pulse import PulseSettings, configure
 from utinix.vault import api as vault
 from utinix.vault.ports import IngestionQueue
-from utinix_server.parser_registry import worker_parsers
+from utinix_server.parser_registry import ocr_service_url, worker_ocr, worker_parsers
 from utinix_server.parser_sandbox import SandboxLimits
 
 _log = logging.getLogger("utinix.lens.worker")
@@ -129,6 +133,9 @@ async def run(env: Mapping[str, str]) -> None:
     catalogue = env.get("UTINIX_CORTEX_CATALOGUE", str(REPO / "deploy/cortex/catalogue.yaml"))
     sources = env.get("UTINIX_DEV_SOURCES")
     parsers = worker_parsers(env)  # a bad flag stops start-up here, before any connection
+    ocr_url = ocr_service_url(env)
+    reader = None if ocr_url is None else HttpOcrReader(ocr_url)
+    ocr = None if reader is None else worker_ocr(env, CortexOcr(reader))
 
     engine = vault.create_engine(database_url)
     cortex = VLLMCortex(load_catalogue(catalogue))
@@ -143,6 +150,10 @@ async def run(env: Mapping[str, str]) -> None:
         embedder=cortex,
         manifest=Path(sources) if sources else None,
         registry=parsers.registry,
+        ocr=None if ocr is None else ocr.deps,
+        # A document whose table numbers two readers disagree on is kept as a draft for a
+        # knowledge owner to accept or reject, and is not refused outright (ADR 0027).
+        held=vault.create_held_versions(engine),
     )
     try:
         longest_chain = max(
@@ -153,11 +164,20 @@ async def run(env: Mapping[str, str]) -> None:
         stop = asyncio.Event()
         loop = asyncio.get_running_loop()
         for signum in (signal.SIGTERM, signal.SIGINT):
-            loop.add_signal_handler(signum, stop.set)
+            # Windows has no loop signal handlers: there Ctrl+C arrives as KeyboardInterrupt
+            # and the `finally` below still closes the parsers, the model client and the pool.
+            with contextlib.suppress(NotImplementedError):
+                loop.add_signal_handler(signum, stop.set)
         _log.info("lens.worker.started")
+        if ocr is not None:
+            _log.info("lens.worker.ocr_on")
         await work(deps, queue, stop)
     finally:
         await asyncio.to_thread(parsers.close)  # blocks while a parse is in flight
+        if ocr is not None:
+            await asyncio.to_thread(ocr.close)
+        if reader is not None:
+            await reader.aclose()
         await cortex.aclose()
         await engine.dispose()
         _log.info("lens.worker.stopped")

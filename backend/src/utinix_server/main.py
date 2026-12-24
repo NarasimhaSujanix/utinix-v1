@@ -52,6 +52,7 @@ from utinix.shield import api as shield
 from utinix.shield.ports import DecisionRecord, RailMode
 from utinix.vault import api as vault
 from utinix.vault.ports import AuditRepository, ObjectStore
+from utinix_server.gateway_engine import apply_gateway_engine, proxy_auth
 from utinix_server.lens_worker import default_object_root
 
 _log = logging.getLogger("utinix.server")
@@ -286,7 +287,9 @@ def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
 
     engine = vault.create_engine(database_url)
     cat = load_catalogue(catalogue)
-    cortex = VLLMCortex(cat)
+    auth = proxy_auth(env)  # ADR 0027: Cortex sends the proxy key, to the proxy only
+    apply_gateway_engine(env)  # ADR 0027: optionally route the reason server via the LiteLLM proxy
+    cortex = VLLMCortex(cat) if auth is None else VLLMCortex(cat, proxy_auth=auth)
     hmac_key = load_hmac_key(env)
     audit_repo = audit_repository_from_env(env)
     sink = vault.create_gateway_request_repository(engine, org_id) if org_id is not None else None

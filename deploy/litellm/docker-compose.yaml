@@ -1,0 +1,42 @@
+# LiteLLM proxy — local/dev Docker service (ADR 0027). DRAFT for Bedrock/Forge infra review.
+#
+# Runs the LiteLLM proxy sovereign: local vLLM only, telemetry off, local model-cost map, content
+# logging off. Conduit (the policy brain) sits in front and stays authoritative; this container
+# only dispatches + applies a backstop concurrency cap. Pin `image` to a digest before this leaves
+# draft. The config is GENERATED: `uv run python -m utinix_server.litellm_config`.
+services:
+  litellm:
+    container_name: utinix-litellm
+    # TODO(ADR-0027, Bedrock): pin by digest, e.g. ghcr.io/berriai/litellm@sha256:... (no `enterprise`).
+    image: ghcr.io/berriai/litellm:main-stable
+    # --num_workers 1 is REQUIRED: max_parallel_requests is in-memory, so N workers = N x 32.
+    command: ["--config", "/etc/litellm/config.yaml", "--port", "4000", "--num_workers", "1"]
+    ports:
+      - "127.0.0.1:4000:4000"   # LAN/local only; never bind 0.0.0.0 in prod
+    environment:
+      # Sovereign posture (ADR 0027):
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"   # do NOT fetch the cost map from GitHub at import
+      LITELLM_DONT_SHOW_FEEDBACK_BOX: "True"
+      # Must include /v1 (the config's os.environ/ reference cannot concatenate).
+      FORGE_REASON_BASE: "${FORGE_REASON_BASE:-http://host.docker.internal:18000/v1}"
+      # No LITELLM_DATABASE_URL: DB-less (we don't use its keys/budgets/spend).
+      # REQUIRED: current LiteLLM refuses to start without a master key (verified, Task 1).
+      # Supplied from deploy/litellm/.env (gitignored) or a k8s secret — never committed.
+      # The API passes it to Cortex (UTINIX_LITELLM_KEY), which sends it to this proxy only.
+      LITELLM_MASTER_KEY: "${LITELLM_MASTER_KEY:?set LITELLM_MASTER_KEY in deploy/litellm/.env}"
+    volumes:
+      - ./litellm-config.yaml:/etc/litellm/config.yaml:ro
+    # host.docker.internal exists only on Docker Desktop; this maps it on Linux (Spark A) too.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      # The image has no curl; Python is present.
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4000/health/readiness', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+    # Budgeted in deploy/cortex/catalogue.yaml (tenants.litellm: 1.5 GiB); ~0.85 GiB measured idle.
+    mem_limit: 1536m
+    # No outbound internet is required at runtime; block egress at the network layer so a
+    # regression cannot phone home (sovereign mode / I-1).

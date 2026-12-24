@@ -25,6 +25,7 @@ budget:
     staging:       {gib: 6,  owner: "Bedrock: staging namespace quota"}
     observability: {gib: 4,  owner: "Pulse: Prometheus, Loki, Tempo, Grafana, OTel"}
     ci_runner:     {gib: 8,  owner: "Bedrock: runner slice MemoryMax"}
+    litellm:       {gib: 1.5, owner: "Conduit: LiteLLM proxy (ADR 0027), mem_limit in deploy/litellm"}
     # The Shield guard reservation is now the real `guard` server below (Qwen3Guard-Gen-0.6B).
     # Injection (Prompt Guard 2) and abuse (MuRIL) re-budget here when they are served.
 

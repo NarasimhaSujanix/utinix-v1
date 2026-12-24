@@ -16,7 +16,7 @@ import json
 import math
 import re
 import time
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Generator, Mapping, Sequence
 from typing import Any, Literal, cast
 
 import httpx
@@ -90,6 +90,23 @@ def _raise_for_status(response: httpx.Response, server: str) -> None:
     raise CortexError(f"{server} answered HTTP {response.status_code}")
 
 
+class _ProxyBearer(httpx.Auth):
+    """``Authorization: Bearer <key>`` on requests to one origin (scheme, host, port) only."""
+
+    def __init__(self, url: str, key: str) -> None:
+        self._origin = _origin(httpx.URL(url))
+        self._header = f"Bearer {key}"
+
+    def auth_flow(self, request: httpx.Request) -> Generator[httpx.Request, httpx.Response]:
+        if _origin(request.url) == self._origin:
+            request.headers["Authorization"] = self._header
+        yield request
+
+
+def _origin(url: httpx.URL) -> tuple[str, str, int | None]:
+    return (url.scheme, url.host, url.port or {"http": 80, "https": 443}.get(url.scheme))
+
+
 class VLLMCortex:
     """Implements ``ChatModelPort``, ``EmbedderPort`` and ``RerankerPort`` against Forge."""
 
@@ -99,12 +116,25 @@ class VLLMCortex:
         *,
         http: httpx.AsyncClient | None = None,
         observer: CallObserver | None = None,
+        proxy_auth: tuple[str, str] | None = None,
     ) -> None:
+        """``proxy_auth`` is ``(base URL, key)`` of the LiteLLM proxy (ADR 0027).
+
+        Requests to that origin carry ``Authorization: Bearer <key>``; no other server sees it.
+        """
         self._cat = catalogue
+        auth: httpx.Auth | None = None
+        if proxy_auth is not None:
+            url, key = proxy_auth
+            if not key:
+                raise ValueError("proxy_auth needs a non-empty key")
+            auth = _ProxyBearer(url, key)
         self._http = http or httpx.AsyncClient(
             timeout=_connect_timeout(),
             limits=httpx.Limits(max_connections=128, max_keepalive_connections=32),
         )
+        if auth is not None:
+            self._http.auth = auth
         self._owns_http = http is None
         self._observer = observer or PulseObserver()
 

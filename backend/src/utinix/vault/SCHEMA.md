@@ -36,6 +36,7 @@ Helpers: `ops.current_org()`, `ops.current_user_id()`, `ops.current_groups()`,
 | `utinix_worker` | Lens, Relay workers | DML on `knowledge`, `storage`; the ingestion queue functions; outbox relay (`UPDATE` of delivery columns only); no chat tables |
 | `utinix_retrieval_owner` | no | owns `retrieval.search_chunks()`; reads `knowledge.chunk` |
 | `utinix_storage_guard` | no | owns `storage.bytes_releasable()`; reads key and hold columns of every org's `stored_object` |
+| `utinix_held_reviewer` | no | owns `knowledge.accept_held_ingestion()` and `reject_held_ingestion()`; within the caller's org it may change only the status, period and approval columns of a draft version, its clauses and chunks, the decision columns of the job, and add an outbox row (0021, ADR 0027) |
 | `utinix_audit_writer` | API, worker | `INSERT` only on `utinix_audit.audit.*` |
 | `utinix_auditor` | console audit pages | `SELECT` only on `utinix_audit` |
 
@@ -80,6 +81,30 @@ Built in 0001–0002: `collection`, `document`, `document_version`, `clause`, `c
 | `document_version` + `sha256`, `byte_size`, `mime_type`, `page_count`, `uploaded_by`, `approved_by`, `approved_at` | four-eyes: uploader never approves (Verity V0012) |
 | `chunk` + `page_start`, `page_end` (1-based, NULL without pages), `breadcrumb text[]` (masked heading path, at most 16 segments and 500 characters; replaces `section_path`), `bboxes jsonb` | citations show the page; source drawer (MR-14) highlights the quote |
 | `ingestion_job` | `status`, `attempts`, `run_after`, `locked_by`, `locked_at`, `error_code` | AD-KN-13 first-read pipeline; claim with `FOR UPDATE SKIP LOCKED`, heartbeat, backoff, stale-lock reaper (Verity V0005) |
+| `ingestion_job` + `findings jsonb`, `decision`, `decided_by`, `decided_at`; `status` also `held`, `rejected` (0021) | a held document (ADR 0027): `findings` is 1 to 500 doubtful tables as page, box and counts, numbers and one boolean only (`valid_held_findings()` refuses any string, so no document text fits, I-1); the decision columns are filled by accept or reject, from the session's user (I-2) |
+
+Held documents (0021, ADR 0027). Lens holds a document whose table numbers two OCR readers did
+not agree on instead of refusing it:
+
+- **Hold** (`utinix_worker`): `hold_ingestion_job()` is the worker's third exit beside
+  `complete_` and `quarantine_ingestion_job()`, under the same claim check. In one transaction
+  the version, its clauses and its chunks are written with status `draft`, and the job becomes
+  `held` with its findings. A draft is invisible: `retrieval.search_chunks()` and the content
+  dedup lookup both ask for `effective`. A worker that lost its claim writes nothing.
+- **Accept** (`utinix_api`, role `knowledge_owner`): `accept_held_ingestion()` makes the draft
+  the version in force exactly as written and closes the current version at that instant, as a
+  publish does; the job becomes `done`. It starts on the requested `effective_from`, or at the
+  acceptance when none was requested. Refused, changing nothing: `not_held`; `version_superseded`
+  (a version written after the hold is or was in force, or the version in force starts no
+  earlier than this one would); `window_ended` (its own period is over); `self_approval`
+  (`document_version.uploaded_by` is the caller: four-eyes, Verity V0012).
+- **Reject** (same caller): `reject_held_ingestion()` deletes the draft's chunks and clauses,
+  leaves the version as a `withdrawn` tombstone and sets the job `rejected`: terminal, and not
+  in the quarantine list.
+- Both are `SECURITY DEFINER`, owned by `utinix_held_reviewer`: the API keeps no write grant on
+  versions or chunks. The organisation and the role are checked in SQL from the request context
+  (I-5), and each decision adds an `ops.outbox` row (`audit.ingestion_accepted` or
+  `audit.ingestion_rejected`: ids and counts only) in the same transaction.
 
 ### `retrieval` (P0): functions only
 

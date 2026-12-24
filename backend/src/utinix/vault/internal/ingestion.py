@@ -13,7 +13,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Final, cast, get_args
 
 from sqlalchemy import RowMapping
@@ -24,15 +24,18 @@ from utinix.vault.internal.outages import outages_as_connection_error
 from utinix.vault.ports import (
     SCAN_TIMEOUT,
     CollectionRef,
+    HeldDecision,
     IdempotencyKeyReusedError,
     IngestionJobRow,
     IngestionStatus,
     NewIngestionJob,
     PrivacyClass,
     check_new_job,
+    held_findings_from_json,
 )
 
 _STATUSES: Final = frozenset(get_args(IngestionStatus))
+_DECISIONS: Final = frozenset(get_args(HeldDecision))
 _PRIVACY: Final = frozenset(get_args(PrivacyClass))
 
 
@@ -52,10 +55,14 @@ async def _scoped(
             yield conn
 
 
-def _row(m: RowMapping) -> IngestionJobRow:
+def job_row(m: RowMapping) -> IngestionJobRow:
+    """One `knowledge.ingestion_job` row. An unknown status or decision is a schema drift."""
     status = str(m["status"])
     if status not in _STATUSES:
         raise ValueError(f"unknown ingestion status {status!r}")
+    decision = cast("str | None", m["decision"])
+    if decision is not None and decision not in _DECISIONS:
+        raise ValueError(f"unknown held decision {decision!r}")
     return IngestionJobRow(
         id=cast("uuid.UUID", m["id"]),
         collection_id=cast("uuid.UUID | None", m["collection_id"]),
@@ -74,6 +81,9 @@ def _row(m: RowMapping) -> IngestionJobRow:
         chunk_count=cast("int | None", m["chunk_count"]),
         document_id=cast("uuid.UUID | None", m["document_id"]),
         document_version_id=cast("uuid.UUID | None", m["document_version_id"]),
+        findings=held_findings_from_json(m["findings"]),
+        decision=cast("HeldDecision | None", decision),
+        decided_at=cast("datetime | None", m["decided_at"]),
     )
 
 
@@ -124,7 +134,7 @@ class PostgresIngestionQueue:
             )
             inserted = result.mappings().first()
             if inserted is not None:
-                return _row(inserted)
+                return job_row(inserted)
         existing = await self.find_by_key(job.idempotency_key)
         if existing is None:  # pragma: no cover - the conflicting row cannot vanish (no DELETE)
             raise LookupError("idempotency conflict without a visible job")
@@ -144,7 +154,7 @@ class PostgresIngestionQueue:
                 .mappings()
                 .first()
             )
-        return None if row is None else _row(row)
+        return None if row is None else job_row(row)
 
     async def find_by_key(self, idempotency_key: str) -> IngestionJobRow | None:
         async with self._session() as conn:
@@ -161,7 +171,7 @@ class PostgresIngestionQueue:
                 .mappings()
                 .first()
             )
-        return None if row is None else _row(row)
+        return None if row is None else job_row(row)
 
     async def claim(self, worker: str) -> IngestionJobRow | None:
         async with self._session() as conn:
@@ -175,7 +185,7 @@ class PostgresIngestionQueue:
                 .mappings()
                 .first()
             )
-        return None if row is None else _row(row)
+        return None if row is None else job_row(row)
 
     async def heartbeat(self, job_id: uuid.UUID, worker: str) -> bool:
         async with self._session() as conn:
@@ -288,7 +298,7 @@ class PostgresIngestionQueue:
                 ),
                 {"n": max(1, min(limit, 500))},
             )
-            return [_row(r) for r in rows.mappings()]
+            return [job_row(r) for r in rows.mappings()]
 
     async def reap(self, stale_after: timedelta) -> int:
         async with self._session() as conn:

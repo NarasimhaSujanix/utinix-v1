@@ -23,6 +23,8 @@ Factories live in `vault.api`; fakes with the same rules live in `vault.fakes`. 
 |---|---|---|---|
 | `RetrievalPort.retrieve(scope, text, dense, as_of, k)`; `RetrievalScope(org_id, groups)` from the verified session (I-2) | `create_retrieval` | `utinix_api` (EXECUTE only) | Weave |
 | `ChunkRepository.publish_version(org_id, document_id, chunks, effective_from)` | `create_chunk_repository` | `utinix_worker` | Lens, Relay |
+| `HeldVersions.hold_version(org_id, document_id, chunks, effective_from, hold=JobHold(...))`: the same write as a draft that search and dedup never see (ADR 0027) | `create_held_versions` | `utinix_worker` | Lens |
+| `HeldReview.held`, `.get`, `.accept`, `.reject` with `Caller(org_id, user_id, roles)` from the verified session (I-2); the role is checked in SQL (I-5) | `create_held_review` | `utinix_api` | API (admin routes) |
 | `ChatRepository`, `MessageRepository`: text only as `MaskedText` (I-6); `Requester(org_id, user_id)` | `create_chat_repository`, `create_message_repository` (PRs #57, #58) | `utinix_api` | Weave |
 | `GatewayRequestRepository.write(record)`: Conduit's `GatewayRequestSink` | `create_gateway_request_repository` | `utinix_api` | Conduit |
 | `AuditRepository.record(event)`, `.record_tool_call(call)`: separate `utinix_audit` database, INSERT only | `create_audit_repository` | `utinix_audit_writer` | API, workers, agents |

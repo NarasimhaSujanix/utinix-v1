@@ -24,6 +24,7 @@ from utinix.vault.internal.conversations import (
 )
 from utinix.vault.internal.crypto import KeyEncryptionKey
 from utinix.vault.internal.gateway_requests import PostgresGatewayRequestRepository
+from utinix.vault.internal.held import PostgresHeldReview
 from utinix.vault.internal.identity import PostgresSessionStore
 from utinix.vault.internal.ingestion import (
     PostgresIngestionQueue,
@@ -41,6 +42,8 @@ from utinix.vault.ports import (
     ChunkRepository,
     ConnectionStore,
     GatewayRequestRepository,
+    HeldReview,
+    HeldVersions,
     IngestionQueue,
     KnowledgeIntake,
     ManagedObjectStore,
@@ -68,6 +71,18 @@ def create_retrieval(engine: AsyncEngine) -> RetrievalPort:
 def create_chunk_repository(engine: AsyncEngine) -> ChunkRepository:
     """For Lens and Relay workers. The engine's user must be in `utinix_worker`."""
     return PostgresChunkRepository(engine)
+
+
+def create_held_versions(engine: AsyncEngine) -> HeldVersions:
+    """Where the Lens worker keeps a document it must not publish (ADR 0027). The engine's
+    user must be in `utinix_worker`."""
+    return PostgresChunkRepository(engine)
+
+
+def create_held_review(engine: AsyncEngine) -> HeldReview:
+    """Held ingestions for the people who decide them (ADR 0027). The engine's user must be
+    in `utinix_api`; each call takes the verified caller, and the database checks the roles."""
+    return PostgresHeldReview(engine)
 
 
 def create_gateway_request_repository(

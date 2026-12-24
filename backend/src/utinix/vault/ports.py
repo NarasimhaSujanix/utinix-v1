@@ -127,6 +127,44 @@ class ChunkRepository(Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True)
+class JobHold:
+    """The ingestion job to set `held` in the same transaction as its draft, and why."""
+
+    job_id: UUID
+    worker: str
+    chunk_count: int
+    findings: Sequence[HeldFinding]
+
+
+class HeldVersions(Protocol):
+    """Where Lens keeps a document it read to the end but must not publish (runs as
+    `utinix_worker`, migration 0021).
+
+    `hold_version` writes the version, its clauses and its chunks exactly as `publish_version`
+    would, but as drafts: retrieval and `KnowledgeIntake.has_content` never see a draft, and
+    the version in force is not touched. The job becomes `held`, with the findings, in the
+    same transaction. `HeldReview` is how an owner later accepts or rejects it.
+    """
+
+    async def hold_version(  # noqa: PLR0913 - mirrors publish_version
+        self,
+        org_id: UUID,
+        document_id: UUID,
+        chunks: Sequence[NewChunk],
+        effective_from: datetime,
+        *,
+        hold: JobHold,
+        sha256: str | None = None,
+        effective_to: datetime | None = None,
+    ) -> UUID:
+        """The draft version's id. `ClaimLostError` when the worker no longer holds the job:
+        nothing is written. `ValueError` for input `publish_version` would refuse, including
+        an `effective_from` that is not after the current version's start, and for findings
+        `check_held_findings` refuses; `LookupError` for another organisation's document."""
+        ...
+
+
 MAX_BREADCRUMB_DEPTH = 16
 MAX_BREADCRUMB_CHARS = 500
 
@@ -446,7 +484,9 @@ class MessageRepository(Protocol):
 
 # Ingestion for Lens: the job queue, uploaded objects and knowledge intake.
 
-IngestionStatus = Literal["queued", "running", "failed", "done", "quarantined"]
+IngestionStatus = Literal[
+    "queued", "running", "failed", "done", "quarantined", "held", "rejected"
+]  # fmt: skip
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 MIME = re.compile(r"^[a-z]+/[a-z0-9.+-]+$")
 PrivacyClass = Literal["PUB", "ORG", "PER", "CPI", "RST"]
@@ -477,6 +517,99 @@ class NewIngestionJob:
     max_attempts: int = 3
 
 
+HeldDecision = Literal["accepted", "rejected"]
+MAX_HELD_FINDINGS = 500  # migration 0021's bound; more doubtful tables than this is a refusal
+_COUNT_MAX = 999_999_999
+_PAGE_MAX = 999_999
+
+
+@dataclass(frozen=True, slots=True)
+class HeldFinding:
+    """One table whose numbers two readers did not agree on: where it is, and counts.
+
+    Numbers and one flag only. There is no field a digit, a cell or a word of the document
+    could travel in (I-1); the database refuses a string anywhere in the stored form.
+    """
+
+    page: int  # 1-based
+    bbox: tuple[float, float, float, float]  # left, top, right, bottom; fractions of the page
+    numbers: int
+    missing: int
+    extra: int
+    substitutions: int = 0
+    unfinished: bool = False
+
+
+def _whole(value: object, limit: int) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= limit
+
+
+def check_held_findings(findings: Sequence[HeldFinding]) -> None:
+    """Shared by the Postgres adapter and its fake: what `valid_held_findings` accepts."""
+    if not 1 <= len(findings) <= MAX_HELD_FINDINGS:
+        raise ValueError(f"a held document has 1 to {MAX_HELD_FINDINGS} findings")
+    for finding in findings:
+        if not _whole(finding.page, _PAGE_MAX) or finding.page < 1:
+            raise ValueError("a finding's page must be a whole number, 1 or more")
+        counts = (finding.numbers, finding.missing, finding.extra, finding.substitutions)
+        if not all(_whole(count, _COUNT_MAX) for count in counts):
+            raise ValueError("a finding's counts must be whole numbers, 0 or more")
+        if cast("object", finding.unfinished) not in (True, False):
+            raise ValueError("a finding's unfinished flag must be a boolean")
+        box = cast("tuple[object, ...]", finding.bbox)
+        if len(box) != 4 or not all(
+            isinstance(v, int | float) and not isinstance(v, bool) and 0.0 <= v <= 1.0 for v in box
+        ):
+            raise ValueError("a finding's box must be four numbers within 0..1")
+
+
+def held_findings_json(findings: Sequence[HeldFinding]) -> str:
+    """The stored form: one object per finding with exactly these seven numeric keys."""
+    check_held_findings(findings)
+    return json.dumps(
+        [
+            {
+                "page": finding.page,
+                "bbox": [round(float(v), 6) for v in finding.bbox],
+                "numbers": finding.numbers,
+                "missing": finding.missing,
+                "extra": finding.extra,
+                "substitutions": finding.substitutions,
+                "unfinished": bool(finding.unfinished),
+            }
+            for finding in findings
+        ]
+    )
+
+
+def held_findings_from_json(stored: object) -> tuple[HeldFinding, ...]:
+    """Findings as read back from the job row; `None` (never held) is no findings."""
+    if stored is None:
+        return ()
+    if not isinstance(stored, list):
+        raise ValueError("stored findings must be a JSON array")
+    findings: list[HeldFinding] = []
+    for item in cast("list[object]", stored):
+        if not isinstance(item, dict):
+            raise ValueError("a stored finding must be a JSON object")
+        fields = cast("dict[str, object]", item)
+        box = cast("list[float]", fields["bbox"])
+        findings.append(
+            HeldFinding(
+                page=cast("int", fields["page"]),
+                bbox=(float(box[0]), float(box[1]), float(box[2]), float(box[3])),
+                numbers=cast("int", fields["numbers"]),
+                missing=cast("int", fields["missing"]),
+                extra=cast("int", fields["extra"]),
+                substitutions=cast("int", fields["substitutions"]),
+                unfinished=fields["unfinished"] is True,
+            )
+        )
+    result = tuple(findings)
+    check_held_findings(result)
+    return result
+
+
 @dataclass(frozen=True, slots=True)
 class IngestionJobRow:
     """One row of `knowledge.ingestion_job`, as the queue reports it."""
@@ -498,6 +631,9 @@ class IngestionJobRow:
     chunk_count: int | None = None
     document_id: UUID | None = None
     document_version_id: UUID | None = None
+    findings: tuple[HeldFinding, ...] = ()  # why the job is, or was, held; else empty
+    decision: HeldDecision | None = None  # set once a knowledge owner decided a held job
+    decided_at: datetime | None = None
 
 
 class IdempotencyKeyReusedError(Exception):
@@ -760,6 +896,49 @@ def check_new_job(job: NewIngestionJob) -> None:
         raise ValueError("source_ext must be 1 to 10 lowercase letters or digits")
     if not 1 <= job.max_attempts <= 20:
         raise ValueError("max_attempts must be 1 to 20")
+
+
+# Held ingestions: an owner's decision on a document Lens would not publish (ADR 0027).
+
+DECIDERS: frozenset[str] = frozenset({"knowledge_owner"})
+HELD_READERS: frozenset[str] = frozenset({"knowledge_owner", "platform_admin", "auditor"})
+ReviewOutcome = Literal[
+    "accepted", "rejected", "not_found", "not_held", "version_superseded", "window_ended",
+    "self_approval",
+]  # fmt: skip
+
+
+class HeldReview(Protocol):
+    """Held ingestion jobs, for the people who decide them (runs as `utinix_api`).
+
+    `caller` is the verified session's (I-2): its organisation scopes every call, its roles
+    are checked in SQL (I-5) and its user is recorded as the decider. Reading needs one of
+    `HELD_READERS`; anyone else sees nothing. Deciding needs a `DECIDERS` role and a user:
+    anyone else gets `PermissionError`. Every decision leaves an audit row in `ops.outbox` in
+    the same transaction (ids and counts only).
+    """
+
+    async def held(self, caller: Caller, limit: int) -> list[IngestionJobRow]:
+        """Jobs waiting for a decision, most recently held first."""
+        ...
+
+    async def get(self, caller: Caller, job_id: UUID) -> IngestionJobRow | None:
+        """One job of the caller's organisation in any state, with its findings and decision."""
+        ...
+
+    async def accept(self, caller: Caller, job_id: UUID) -> ReviewOutcome:
+        """The draft becomes the version in force, exactly as written; the current version
+        is closed at that instant, as a publish closes it. `accepted`, or why not:
+        `not_found`, `not_held`, `self_approval` (the caller started the ingestion),
+        `version_superseded` (a version written after the hold is or was in force, or the
+        version in force starts no earlier than this one would) or `window_ended` (the
+        draft's period in force is already over). A refusal changes nothing."""
+        ...
+
+    async def reject(self, caller: Caller, job_id: UUID) -> ReviewOutcome:
+        """The draft's chunks are deleted and the job is `rejected`: terminal, and not in
+        `IngestionQueue.quarantined`. `rejected`, `not_found` or `not_held`."""
+        ...
 
 
 # Chat-attached documents: per-chat, per-user docs for ADR 0023. Admin-curated collections

@@ -196,7 +196,6 @@ OCR has limits of its own:
 | An upload control in the admin console. The endpoint and the labels exist; no page calls the endpoint yet. | M3 | converse-admin |
 | Quarantine and clean buckets. | M3.1 | Vault |
 | GPU admission, metrics labels for OCR findings, dashboards, runbooks, Proof gates. | M5.6, M8, M9 | Cortex, Pulse, Proof |
-| `main` is not merged into this branch. A dry run shows about 20 conflicting files. | M0.3 | lead |
 
 ## Decisions taken here (need an ADR before merge)
 
@@ -258,10 +257,9 @@ uv run lint-imports
 uv run pytest -m "not integration"
 ```
 
-On Windows four tests outside Lens fail for reasons that are not this change: three assert POSIX
-file modes (`pulse/test_alerting.py` twice, `test_synth_runtime.py`) and one finds two migration
-heads on this base branch (`test_migrations.py`). The parser sandbox has no memory cap on Windows
-(no `RLIMIT_DATA`, no `/proc`); the deadline still applies. Production is Linux.
+On Windows three tests outside Lens fail for a reason that is not this change: they assert POSIX
+file modes (`pulse/test_alerting.py` twice, `test_synth_runtime.py`). The parser sandbox has no
+memory cap on Windows (no `RLIMIT_DATA`, no `/proc`); the deadline still applies. Production is
+Linux.
 
-On Linux (x86-64, Python 3.13, a container without Docling) the only failure from this branch is
-the two migration heads. The arm64 Sparks have not been tried.
+On Linux (x86-64, Python 3.13, a container without Docling) nothing fails. The arm64 Sparks have not been tried.

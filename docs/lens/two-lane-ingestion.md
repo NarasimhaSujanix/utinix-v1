@@ -236,7 +236,9 @@ The reply shape Lens parses was checked against 64 real pages saved by the OCR l
 (`backend/src/utinix/lens/ocr_lab/tests/output/impl-plan`, git-ignored): all 64 parse, all 72 tables
 rebuild as grids, 190 running headers and footers are labelled and dropped, and every page passes
 the quality gate. Those pages are English and born-digital, so they say nothing about Hindi accuracy
-or digit accuracy on scans; that is what the bench's scoring and the golden set (M0, M9.2) are for.
+or digit accuracy on scans. Accuracy against an answer key was measured later on synthetic scans
+(English, Hindi, Odia and number tables); the results and the four defects it found are in
+[ocr-accuracy-synthetic.md](ocr-accuracy-synthetic.md). Real scans still need the golden set (M0, M9.2).
 The line-OCR reply shape (`rec_texts`, `rec_scores`, `rec_boxes`, `rec_polys`) was checked against
 real replies of the OCR service in `deploy/lens`.
 

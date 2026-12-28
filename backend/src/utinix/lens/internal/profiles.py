@@ -42,7 +42,7 @@ from utinix.lens.internal.model import PageRoute
 
 _MIB: Final = 1024 * 1024
 
-PIPELINE_VERSION: Final = "lens-2.1.0"
+PIPELINE_VERSION: Final = "lens-2.2.0"
 """Stamped on every document the pipeline produces (`DocumentMeta.pipeline_version`) and part
 of the idempotency key. Bump it when a change alters what is stored for the same bytes: the
 chunker, the normaliser, the OCR adapters, the structure rules."""

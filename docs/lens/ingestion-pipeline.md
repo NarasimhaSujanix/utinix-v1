@@ -515,6 +515,12 @@ the call yourself and re-raise, or add a `_dependency("extract")` guard around `
 quarantines the document terminally and a human has to re-queue it by hand. §8 explains why the
 split exists.
 
+One kind of page goes to OCR without a row above: Hindi with spaces inside its words, as PDFium
+reads a PDF printed by a browser at some font sizes. With OCR on, the vision model reads the page in
+both lanes (line OCR cannot read Hindi), and a reading that fails refuses the document as for any
+other page. Without a vision model nothing is refused: the damaged text is indexed as it is, and
+search finds little of it. The metric `utinix_lens_pages_needing_ocr` counts these pages either way.
+
 Do not write `except Exception: pass`, a bare `except`, or any catch that drops an error — ruff
 BLE001 and S110 fail the build.
 

@@ -1,18 +1,22 @@
 """The OCR ladder: read each page that has no usable text layer, and escalate once.
 
 A PDF is routed page by page. The quality check (`quality.ocr_reasons`) names the pages whose
-text layer is missing or useless (a scan, a stamped scan, outlines, a legacy font, garbage);
+text layer is missing or useless (a scan, a stamped scan, outlines, a legacy font, garbage,
+Hindi with spaces inside its words);
 every other page keeps its native text. For each named page:
 
 1. Render it to a picture (in the parser sandbox: rendering reads the hostile file).
 2. Read it by the profile's first OCR route.
 3. Judge what came back (`ocr_quality.judge_page`). If it fails, read it once by the next
    route. Chat tries line OCR first (fast) and the vision model second; Knowledge the reverse.
+   A page of broken Hindi is read by the vision model only: line OCR cannot read Devanagari and is
+   sure of what it returns. Without a vision model its text layer stays as it is.
    A reading that passes but holds almost nothing (less than `MIN_CONTENT_CHARS` of ink) is
    checked the same way: line OCR that finds only the page number under a title set over a
    photograph is as sure of it as of a full page. The next route's reading is taken if it
    passes and holds more; otherwise the small one stands, because a divider page really does
-   hold only a number, and a second reader's noise is no evidence against it.
+   hold only a number, and a second reader's noise is no evidence against it. Where the page
+   has one route only, a small reading of a page with a full text layer is a failure.
 4. When no route's reading passes, the ink on the readings decides (`MIN_CONTENT_CHARS`):
    the characters that are neither whitespace nor punctuation. A reading with that much ink
    is content, and the page is a failed page whatever the other route said: keeping it as
@@ -46,7 +50,7 @@ from __future__ import annotations
 
 import asyncio
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Final
 
@@ -58,7 +62,7 @@ from utinix.lens.internal.model import Block, PageRoute, ParsedDocument
 from utinix.lens.internal.ocr import docir_blocks
 from utinix.lens.internal.ocr_quality import KNOWN_LANGUAGES, OcrVerdict, judge_page
 from utinix.lens.internal.profiles import ProfileSettings
-from utinix.lens.internal.quality import ocr_reasons
+from utinix.lens.internal.quality import BROKEN_HINDI, THIN_LAYER_CHARS, ocr_reasons
 from utinix.lens.ports import OcrPage, OcrPort, PageImage, PageRenderPort, PictureReadPort
 from utinix.pulse import METRICS
 
@@ -219,7 +223,7 @@ async def _climb(
     """Read one page. `native_chars` is what its unusable text layer holds."""
     outcome = PageOutcome(image.page)
     seen: dict[PageRoute, OcrPage] = {}
-    ink: dict[PageRoute, int] = {}  # of each reading that did not pass
+    ink: dict[PageRoute, int] = {}  # of each reading that was not taken
     unread = ""  # why a reading that holds content did not pass
     small: PageOutcome | None = None  # a reading that passed with almost nothing in it
     for attempt, route in enumerate(routes):
@@ -232,6 +236,7 @@ async def _climb(
         seen[route] = page
         if verdict.ok and not verdict.empty:
             if _ink(blocks) < MIN_CONTENT_CHARS:
+                ink[route] = _ink(blocks)
                 small = small or replace(
                     outcome, route=route, blocks=blocks, score=verdict.score, engine=page.engine
                 )
@@ -243,7 +248,9 @@ async def _climb(
         if ink[route] >= MIN_CONTENT_CHARS:
             # "Empty" to the gate is no words; marks with no words in them are still content.
             unread = verdict.reason if not verdict.ok else "marks_without_words"
-    if outcome.route is None and small is not None:
+    # With one route, no second reading confirms that a page with a full text layer holds so little.
+    confirmed = len(routes) > 1 or native_chars < THIN_LAYER_CHARS
+    if outcome.route is None and small is not None and confirmed:
         outcome = small
     if outcome.route is None:
         if unread or not ink:
@@ -276,13 +283,14 @@ def _wants_cross_check(settings: ProfileSettings, outcome: PageOutcome) -> bool:
 async def _gather(
     deps: OcrDeps,
     settings: ProfileSettings,
-    routes: Sequence[PageRoute],
+    routes: Mapping[int, Sequence[PageRoute]],
     images: Sequence[PageImage],
     native_chars: dict[int, int],
 ) -> list[PageOutcome]:
+    """Read a batch of pages, each by its own `routes`."""
     tasks = [
         asyncio.ensure_future(
-            _climb(deps, settings, routes, image, native_chars.get(image.page, 0))
+            _climb(deps, settings, routes[image.page], image, native_chars.get(image.page, 0))
         )
         for image in images
     ]
@@ -308,7 +316,8 @@ async def read_images(
     """Read pictures that are not pages of a document (`internal.pictures`), each by the
     profile's ladder. One outcome per image, in order; its `page` is the image's own number.
     With no route deployed every outcome is a failure, so ask `ocr_routes` first."""
-    return await _gather(deps, settings, ocr_routes(settings, deps), images, {})
+    routes = ocr_routes(settings, deps)
+    return await _gather(deps, settings, {i.page: routes for i in images}, images, {})
 
 
 def _merge(document: ParsedDocument, outcomes: Sequence[PageOutcome]) -> tuple[ParsedDocument, int]:
@@ -364,7 +373,12 @@ async def read_pages(
         return LadderResult(document)
     routes = ocr_routes(settings, deps)
     is_image = document.meta.media_type in IMAGE_MEDIA_TYPES
-    pages = sorted(ocr_reasons(document))
+    reasons = ocr_reasons(document)
+    hindi_routes = [route for route in routes if route is PageRoute.OCR_VLM]
+    page_routes = {
+        page: hindi_routes if reason == BROKEN_HINDI else routes for page, reason in reasons.items()
+    }
+    pages = sorted(page for page in reasons if page_routes[page])
     if not routes or not pages or (deps.renderer is None and not is_image):
         return LadderResult(document)
     if settings.max_ocr_pages is not None and len(pages) > settings.max_ocr_pages:
@@ -386,7 +400,7 @@ async def read_pages(
                 # A page left out would stay unread and be indexed as a hole; one added would
                 # replace the text of a page that was never asked about.
                 raise IngestionError(FailureReason.EXTRACTION_FAILED, "render_page_mismatch")
-        outcomes.extend(await _gather(deps, settings, routes, images, native_chars))
+        outcomes.extend(await _gather(deps, settings, page_routes, images, native_chars))
 
     failed = sorted(o.page for o in outcomes if o.failed)
     read = [o for o in outcomes if o.route is not None and not o.failed]

@@ -52,7 +52,9 @@ from utinix.lens.fakes import (
     FakeOcr,
     FakePageRenderer,
 )
-from utinix.lens.internal.model import as_masked
+from utinix.lens.internal import pipeline
+from utinix.lens.internal.chunks import Chunk
+from utinix.lens.internal.model import MaskedDocument, as_masked
 from utinix.lens.internal.profiles import CHAT_MAX_BYTES, CHAT_MAX_PAGES
 
 from .office_builder import minimal_docx
@@ -497,7 +499,9 @@ async def test_without_a_held_store_a_digit_mismatch_is_still_a_refusal() -> Non
     assert deps.audit.events[-1].event == "document_rejected"
 
 
-async def test_a_held_document_an_owner_accepted_is_not_held_again() -> None:
+async def test_a_held_document_an_owner_accepted_is_not_held_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     held_store = FakeHeldStore()
     deps = _mismatch_on_page_3(held_store=held_store)
     await ingest_object(deps, _job(Profile.KNOWLEDGE))
@@ -513,6 +517,20 @@ async def test_a_held_document_an_owner_accepted_is_not_held_again() -> None:
     again = await ingest_object(deps, _job(Profile.KNOWLEDGE, job_id="j2"))
     assert again.state is JobState.SUCCEEDED
     assert len(held_store.writes) == 1
+
+    # Cut better, the same accepted numbers are refreshed in place: still nothing to decide.
+    page = as_masked(meta=held.write.meta, blocks=paged(1).blocks, redaction_count=0)
+    better = chunk_document(page)
+
+    def recut_document(document: MaskedDocument, *, join_pages: bool) -> tuple[Chunk, ...]:
+        del document, join_pages
+        return better
+
+    monkeypatch.setattr(pipeline, "chunk_document", recut_document)
+    recut = await ingest_object(deps, _job(Profile.KNOWLEDGE, job_id="j3"))
+    assert recut.state is JobState.SUCCEEDED
+    assert len(held_store.writes) == 1
+    assert _stored(deps) == [chunk.text for chunk in better]
 
 
 async def test_a_job_another_worker_took_over_holds_nothing() -> None:

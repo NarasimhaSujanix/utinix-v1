@@ -23,6 +23,8 @@ Factories live in `vault.api`; fakes with the same rules live in `vault.fakes`. 
 |---|---|---|---|
 | `RetrievalPort.retrieve(scope, text, dense, as_of, k)`; `RetrievalScope(org_id, groups)` from the verified session (I-2) | `create_retrieval` | `utinix_api` (EXECUTE only) | Weave |
 | `ChunkRepository.publish_version(org_id, document_id, chunks, effective_from)` | `create_chunk_repository` | `utinix_worker` | Lens, Relay |
+| `ChunkRepository.replace_chunks(org_id, version_id, chunks, sha256=, complete=JobCompletion(...))`: the same text cut better; the version keeps its id and period, its old chunks stay as `superseded` | `create_chunk_repository` | `utinix_worker` | Lens |
+| `KnowledgeIntake.version_with_content(collection_id, family, sha256)`, `.stored_chunks(version_id)`: what a re-upload is compared with, never an answer's source | `create_knowledge_intake` | `utinix_worker` | Lens |
 | `HeldVersions.hold_version(org_id, document_id, chunks, effective_from, hold=JobHold(...))`: the same write as a draft that search and dedup never see (ADR 0032) | `create_held_versions` | `utinix_worker` | Lens |
 | `HeldReview.held`, `.get`, `.accept`, `.reject` with `Caller(org_id, user_id, roles)` from the verified session (I-2); the role is checked in SQL (I-5) | `create_held_review` | `utinix_api` | API (admin routes) |
 | `ChatRepository`, `MessageRepository`: text only as `MaskedText` (I-6); `Requester(org_id, user_id)` | `create_chat_repository`, `create_message_repository` (PRs #57, #58) | `utinix_api` | Weave |

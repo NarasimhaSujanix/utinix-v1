@@ -140,7 +140,8 @@ class World:
 
     async def known(self, content: str) -> bool:
         intake = create_knowledge_intake(self.worker, self.org_id)
-        return await intake.has_content(self.collection, "tariff", sha(content))
+        found = await intake.version_with_content(self.collection, "tariff", sha(content))
+        return found is not None
 
     def scalar(self, statement: str, **params: object) -> object:
         with self.root.begin() as conn:

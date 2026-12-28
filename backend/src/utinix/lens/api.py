@@ -142,6 +142,7 @@ from utinix.lens.ports import (
     PictureReadPort,
     StageObserver,
     StoredChunk,
+    StoredMatch,
     WorkerMustStop,
 )
 
@@ -341,6 +342,7 @@ __all__ = [
     "Span",
     "StageObserver",
     "StoredChunk",
+    "StoredMatch",
     "TableCheck",
     "TabularExtractor",
     "TextExtractor",

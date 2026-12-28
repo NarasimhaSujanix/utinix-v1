@@ -4,7 +4,7 @@ These are not mocks. A mock asserts that a call happened; these behave the way t
 adapter behaves, so a test that passes against them is evidence about the pipeline rather
 than about the test's own wiring. Where a real adapter would reject something, the fake
 rejects it too: `FakeJobStore.claim_pending` hands each job out exactly once, and
-`FakeChunkStore.has_content` scopes deduplication per collection.
+`FakeChunkStore.compare` looks only at what the same family wrote.
 
 They are shipped in the package, not in `tests/`, because other layers will build against
 Lens before the real adapters exist.
@@ -33,6 +33,7 @@ from utinix.lens.ports import (
     OcrUnavailable,
     PageImage,
     StoredChunk,
+    StoredMatch,
 )
 
 _DENSE_DIMENSIONS = 8
@@ -185,12 +186,15 @@ class ChunkWrite:
     content_sha256: str
 
 
+def _passages(chunks: Sequence[StoredChunk]) -> list[tuple[object, ...]]:
+    return [(chunk.text, chunk.breadcrumb, chunk.page, chunk.boxes) for chunk in chunks]
+
+
 class FakeChunkStore:
     """Keeps what was written so tests can assert what reached the store."""
 
     def __init__(self) -> None:
         self.writes: list[ChunkWrite] = []
-        self._seen: set[tuple[str, str, str]] = set()
 
     async def write(
         self,
@@ -210,15 +214,44 @@ class FakeChunkStore:
                 content_sha256=content_sha256,
             )
         )
-        self._seen.add((collection_id, doc_family_id, content_sha256))
 
-    async def has_content(
-        self, *, collection_id: str, doc_family_id: str, content_sha256: str
-    ) -> bool:
-        # Keyed on the family as well as the content: the same bytes under a second family
-        # are a genuinely new document for that family and must be stored, not deduplicated
-        # away against a write that only ever happened under the first family.
-        return (collection_id, doc_family_id, content_sha256) in self._seen
+    def _held(self, *key: str) -> int | None:
+        """Where in `writes` this family's document with this text is."""
+        for index, write in enumerate(self.writes):
+            # Keyed on the family as well as the content: the same bytes under a second family
+            # are a genuinely new document for that family and must be stored.
+            if (write.collection_id, write.doc_family_id, write.content_sha256) == key:
+                return index
+        return None
+
+    async def compare(
+        self,
+        *,
+        collection_id: str,
+        doc_family_id: str,
+        chunks: Sequence[StoredChunk],
+        content_sha256: str,
+    ) -> StoredMatch:
+        index = self._held(collection_id, doc_family_id, content_sha256)
+        if index is None:
+            return StoredMatch.NEW
+        same = _passages(self.writes[index].chunks) == _passages(chunks)
+        return StoredMatch.CURRENT if same else StoredMatch.OUTDATED
+
+    async def refresh(
+        self,
+        *,
+        collection_id: str,
+        doc_family_id: str,
+        meta: DocumentMeta,
+        chunks: Sequence[StoredChunk],
+        content_sha256: str,
+    ) -> None:
+        del meta  # the version keeps its own
+        index = self._held(collection_id, doc_family_id, content_sha256)
+        if index is None:
+            raise ConnectionError("no version holds this text")
+        self.writes[index] = replace(self.writes[index], chunks=tuple(chunks))
 
     def stored_chunks(self) -> tuple[StoredChunk, ...]:
         return tuple(chunk for write in self.writes for chunk in write.chunks)

@@ -14,7 +14,7 @@ profile only chooses settings (`lens/internal/profiles.py`). No stage has a seco
 
 ```
 fetch -> intake gate -> route -> extract -> page limit -> OCR ladder -> text-layer check
-      -> normalize -> empty check -> dates -> injection screen -> mask -> chunk -> dedup
+      -> normalize -> empty check -> dates -> injection screen -> mask -> chunk -> compare
       -> embed -> claim check -> store -> audit
 ```
 
@@ -115,8 +115,8 @@ Already on `lens/port-final` before this change: sandboxed parsers (DOCX reader,
 flag, PDFium, pypdf, XLSX, PPTX), in-process text, CSV, JSON, XML; text-layer quality check;
 normalisation and running-line removal; clause structure; effective dates and supersession;
 injection screen with per-chunk flags; masking before chunking; structure-aware chunking with
-page boxes; exact dedup on masked text; typed failures; retryable against terminal states; claim
-check before store; audit.
+page boxes; exact dedup on masked text (the same text again refreshes passages that changed);
+typed failures; retryable against terminal states; claim check before store; audit.
 
 ## OWASP File Upload Cheat Sheet
 

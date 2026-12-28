@@ -186,6 +186,17 @@ class EmbedPort(Protocol):
     async def embed(self, texts: Sequence[str]) -> tuple[Embedding, ...]: ...
 
 
+class StoredMatch(StrEnum):
+    """How a document about to be stored compares with the version its family has in force."""
+
+    NEW = "new"
+    """No version in force or to come has this text: publish one."""
+    CURRENT = "current"
+    """The same text in exactly the passages that would be written: nothing to do."""
+    OUTDATED = "outdated"
+    """The same text, but this pipeline cuts or labels its passages otherwise."""
+
+
 @runtime_checkable
 class ChunkStorePort(Protocol):
     """Vault's chunk store. One transaction per document."""
@@ -200,15 +211,40 @@ class ChunkStorePort(Protocol):
         content_sha256: str,
     ) -> None: ...
 
-    async def has_content(
-        self, *, collection_id: str, doc_family_id: str, content_sha256: str
-    ) -> bool:
-        """Whether this family already holds exactly these bytes.
+    async def compare(
+        self,
+        *,
+        collection_id: str,
+        doc_family_id: str,
+        chunks: Sequence[StoredChunk],
+        content_sha256: str,
+    ) -> StoredMatch:
+        """Compare a document with what this family already holds, before it is embedded: the
+        chunks' embeddings are empty and are not compared. `content_sha256` is of the masked
+        text. A copy with no pages, no boxes or no headings at all, where the stored passages
+        have them, is `CURRENT`: a plain-text copy does not replace the PDF's or Word file's.
 
         Scoped to the family, not only the collection: the write is keyed on the family, so a
         lookup keyed only on content reported a hit for the same bytes under a different
         family and then stored nothing for that family - the document silently vanished while
         the job reported success.
+        """
+        ...
+
+    async def refresh(
+        self,
+        *,
+        collection_id: str,
+        doc_family_id: str,
+        meta: DocumentMeta,
+        chunks: Sequence[StoredChunk],
+        content_sha256: str,
+    ) -> None:
+        """Replace the passages of the version that holds this text (`OUTDATED`).
+
+        The version keeps its identity and its period: the dates in `meta` are not used. If no
+        version holds the text any more, nothing is written and `ConnectionError` is raised, so
+        that the retry compares again.
         """
         ...
 

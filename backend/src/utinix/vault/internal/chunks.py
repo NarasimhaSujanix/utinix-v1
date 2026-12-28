@@ -27,6 +27,7 @@ from utinix.vault.ports import (
     JobCompletion,
     JobHold,
     NewChunk,
+    VersionChangedError,
     held_findings_json,
     validate_new_chunks,
     validate_window,
@@ -35,6 +36,10 @@ from utinix.vault.ports import (
 _CLOSE = (
     "UPDATE knowledge.{table} SET valid = tstzrange(lower(valid), :t) "
     "WHERE {key} = :id AND status = 'effective' AND (upper_inf(valid) OR upper(valid) > :t)"
+)
+_SUPERSEDE = (
+    "UPDATE knowledge.{table} SET status = 'superseded' "
+    "WHERE document_version_id = :v AND status = 'effective'"
 )
 
 
@@ -82,6 +87,33 @@ class PostgresChunkRepository:
             if complete is not None:
                 await _complete(conn, complete, document_id, version.id)
         return version.id
+
+    async def replace_chunks(
+        self,
+        org_id: uuid.UUID,
+        version_id: uuid.UUID,
+        chunks: Sequence[NewChunk],
+        *,
+        sha256: str,
+        complete: JobCompletion,
+    ) -> None:
+        async with _begin(self._engine) as conn:
+            await conn.execute(
+                text("SELECT set_config('app.org_id', :o, true)"), {"o": str(org_id)}
+            )
+            version = await _lock_version(conn, org_id, version_id, sha256)
+            _validate(chunks, version.start, version.end, sha256)
+            for table in ("chunk", "clause"):  # first: one effective clause per key and period
+                await conn.execute(text(_SUPERSEDE.format(table=table)), {"v": version_id})
+            following = await conn.execute(
+                text(
+                    "SELECT coalesce(max(ordinal), -1) + 1 FROM knowledge.chunk "
+                    "WHERE document_version_id = :v"
+                ),
+                {"v": version_id},
+            )
+            await _write_chunks(conn, version, chunks, "effective", following.scalar_one())
+            await _complete(conn, complete, version.document_id, version_id)
 
     async def hold_version(  # noqa: PLR0913 - mirrors publish_version
         self,
@@ -177,6 +209,34 @@ async def _lock_and_find_current(
     return cast("uuid.UUID", current.id)
 
 
+async def _lock_version(
+    conn: AsyncConnection, org_id: uuid.UUID, version_id: uuid.UUID, sha256: str
+) -> _Version:
+    """Lock the version's document as a publish does; the version, if it still holds this text."""
+    await conn.execute(
+        text(
+            "SELECT 1 FROM knowledge.document WHERE id = (SELECT document_id "
+            "FROM knowledge.document_version WHERE id = :v) FOR UPDATE"
+        ),
+        {"v": version_id},
+    )
+    # Read after the lock, so a publish that held it is seen. Another organisation's version is
+    # no row at all (RLS).
+    found = (
+        await conn.execute(
+            text(
+                "SELECT document_id, lower(valid) AS starts, upper(valid) AS ends "
+                "FROM knowledge.document_version WHERE id = :v AND status = 'effective' "
+                "AND sha256 = :s AND (upper_inf(valid) OR upper(valid) > clock_timestamp())"
+            ),
+            {"v": version_id, "s": sha256},
+        )
+    ).first()
+    if found is None:
+        raise VersionChangedError("the version has ended or holds another text")
+    return _Version(version_id, org_id, found.document_id, found.starts, found.ends)
+
+
 async def _write(
     conn: AsyncConnection,
     version: _Version,
@@ -185,8 +245,6 @@ async def _write(
     status: Literal["effective", "draft"],
 ) -> None:
     """Insert the version, its clauses and its chunks, all with one status and one period."""
-    scope = {"o": version.org_id, "v": version.id, "st": status, "t": version.start,
-             "u": version.end}  # fmt: skip
     await conn.execute(
         text(
             "INSERT INTO knowledge.document_version (id, org_id, document_id, "
@@ -194,8 +252,25 @@ async def _write(
             "coalesce(max(version_no), 0) + 1, :st, tstzrange(:t, :u), :sha "
             "FROM knowledge.document_version WHERE document_id = :d"
         ),
-        {**scope, "d": version.document_id, "sha": sha256},
+        {**_scope(version, status), "d": version.document_id, "sha": sha256},
     )
+    await _write_chunks(conn, version, chunks, status, 0)
+
+
+def _scope(version: _Version, status: str) -> dict[str, object]:
+    return {"o": version.org_id, "v": version.id, "st": status, "t": version.start,
+            "u": version.end}  # fmt: skip
+
+
+async def _write_chunks(
+    conn: AsyncConnection,
+    version: _Version,
+    chunks: Sequence[NewChunk],
+    status: Literal["effective", "draft"],
+    first_ordinal: int,
+) -> None:
+    """Insert the version's clauses and chunks, numbered from `first_ordinal`."""
+    scope = _scope(version, status)
     clauses: dict[str, uuid.UUID] = {}
     for key in dict.fromkeys(c.clause_key for c in chunks if c.clause_key):
         clauses[key] = uuid.uuid4()
@@ -207,7 +282,7 @@ async def _write(
             ),
             {**scope, "id": clauses[key], "d": version.document_id, "k": key},
         )
-    for ordinal, chunk in enumerate(chunks):
+    for ordinal, chunk in enumerate(chunks, first_ordinal):
         await conn.execute(
             text(
                 "INSERT INTO knowledge.chunk (id, org_id, document_version_id, "

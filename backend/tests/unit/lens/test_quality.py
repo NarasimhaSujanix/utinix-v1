@@ -199,6 +199,8 @@ BROKEN_HINDI = (
         ("चपरासी घ 1 लाइनमैन ग 3 श्रेणी क दर 3.10 श्रेणी ख दर 5.90 " * 5, False),
         ("प्रशिक्षु को छ माह का प्रशिक्षण और छ माह की परिवीक्षा मिलेगी। " * 3, False),
         ("कर्मचारी र अधिकारी दुवैले बिदा लिन सक्छन्। निर्णय समितिले गर्ने छ। " * 3, False),
+        ("अनुसूची ज अवकाश अनुसूची झ वेतन अनुसूची ञ भत्ता अनुसूची ट पेंशन " * 4, False),
+        ("सुनीता देवी म 34 लाइनमैन अनीता म 38 लिपिक सीता म 41 सहायक गीता म 29 अभियंता " * 2, False),
         ("Leave Rules. " + "अवका श नि यमि त दि न", False),  # too little to judge
         ("The licensee shall publish the tariff every year. " * 5, False),
     ],
@@ -210,11 +212,11 @@ def test_hindi_with_spaces_inside_its_words_needs_ocr(text: str, broken: bool) -
     assert ocr_reasons(document) == ({1: "broken_hindi"} if broken else {})
 
 
-def test_a_document_of_broken_hindi_is_refused_where_nothing_can_read_it() -> None:
+def test_broken_hindi_that_nothing_read_is_not_refused() -> None:
+    """The mark is a guess, so it may choose the reader but not turn a document away."""
     document = replace(
         _doc(PageFacts(1, len(BROKEN_HINDI), 0.0)),
         blocks=(Block(BlockKind.PARAGRAPH, BROKEN_HINDI, 1),),
     )
-    with pytest.raises(IngestionError) as refused:
-        check_text_layer(document)
-    assert refused.value.detail_code == "no_text_layer"
+    assert ocr_reasons(document) == {1: "broken_hindi"}
+    check_text_layer(document)

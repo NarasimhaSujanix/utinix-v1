@@ -501,7 +501,6 @@ an identifier value in it. `test_the_failure_record_carries_no_document_text` ch
 | Exceeds a bound your handler sets: pages, rows, records, bytes | `TOO_LARGE` | `row_cap_exceeded`, `page_cap_exceeded` |
 | Parsed, but the library returned nothing usable (no text layer, blank scan) | `EMPTY_DOCUMENT` | `no_text_layer` |
 | More than half of the pages are scans, stamped scans (a picture with only a signature stamp as text), text drawn as outlines, or garbled; OCR is not built, so they are refused. With half or fewer, those pages are skipped (counted in a metric) and the rest is indexed | `EXTRACTION_FAILED` | `needs_ocr` |
-| Hindi with spaces inside its words, as PDFium reads a PDF printed by a browser at some font sizes. With OCR on, the page goes to the vision model in both lanes (line OCR cannot read Hindi). Without a vision model it counts as a page needing OCR, so the document is refused as `needs_ocr` when more than half of its pages are like this, or as `no_text_layer` when no other page has text. With half or fewer, the broken text is indexed as it is | `EXTRACTION_FAILED` or `EMPTY_DOCUMENT` | `needs_ocr` or `no_text_layer` |
 | A page is Indic text in a non-Unicode font (found by font name or by content) | `EXTRACTION_FAILED` | `legacy_font_needs_ocr` |
 | Real text but under 5 word tokens a page | `EXTRACTION_FAILED` | `too_few_tokens_per_page` |
 | Parser ran and failed for a reason none of the above describes | `EXTRACTION_FAILED` | `record_not_an_object` |
@@ -515,6 +514,12 @@ the call yourself and re-raise, or add a `_dependency("extract")` guard around `
 `pipeline.py` in the same PR. Do not swallow a model-server outage as `EXTRACTION_FAILED`: that
 quarantines the document terminally and a human has to re-queue it by hand. §8 explains why the
 split exists.
+
+One kind of page goes to OCR without a row above: Hindi with spaces inside its words, as PDFium
+reads a PDF printed by a browser at some font sizes. With OCR on, the vision model reads the page in
+both lanes (line OCR cannot read Hindi), and a reading that fails refuses the document as for any
+other page. Without a vision model nothing is refused: the damaged text is indexed as it is, and
+search finds little of it. The metric `utinix_lens_pages_needing_ocr` counts these pages either way.
 
 Do not write `except Exception: pass`, a bare `except`, or any catch that drops an error — ruff
 BLE001 and S110 fail the build.

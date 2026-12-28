@@ -9,14 +9,14 @@ every other page keeps its native text. For each named page:
 2. Read it by the profile's first OCR route.
 3. Judge what came back (`ocr_quality.judge_page`). If it fails, read it once by the next
    route. Chat tries line OCR first (fast) and the vision model second; Knowledge the reverse.
-   A page of broken Hindi goes to the vision model only: line OCR cannot read Devanagari and is
-   sure of what it returns. Without a vision model its text layer stays, for that check to judge.
+   A page of broken Hindi is read by the vision model only: line OCR cannot read Devanagari and is
+   sure of what it returns. Without a vision model its text layer stays as it is.
    A reading that passes but holds almost nothing (less than `MIN_CONTENT_CHARS` of ink) is
    checked the same way: line OCR that finds only the page number under a title set over a
    photograph is as sure of it as of a full page. The next route's reading is taken if it
    passes and holds more; otherwise the small one stands, because a divider page really does
    hold only a number, and a second reader's noise is no evidence against it. Where the page
-   has one route only, a small reading of a page whose own text layer holds more is a failure.
+   has one route only, a small reading of a page with a full text layer is a failure.
 4. When no route's reading passes, the ink on the readings decides (`MIN_CONTENT_CHARS`):
    the characters that are neither whitespace nor punctuation. A reading with that much ink
    is content, and the page is a failed page whatever the other route said: keeping it as
@@ -62,7 +62,7 @@ from utinix.lens.internal.model import Block, PageRoute, ParsedDocument
 from utinix.lens.internal.ocr import docir_blocks
 from utinix.lens.internal.ocr_quality import KNOWN_LANGUAGES, OcrVerdict, judge_page
 from utinix.lens.internal.profiles import ProfileSettings
-from utinix.lens.internal.quality import BROKEN_HINDI, ocr_reasons
+from utinix.lens.internal.quality import BROKEN_HINDI, THIN_LAYER_CHARS, ocr_reasons
 from utinix.lens.ports import OcrPage, OcrPort, PageImage, PageRenderPort, PictureReadPort
 from utinix.pulse import METRICS
 
@@ -248,8 +248,8 @@ async def _climb(
         if ink[route] >= MIN_CONTENT_CHARS:
             # "Empty" to the gate is no words; marks with no words in them are still content.
             unread = verdict.reason if not verdict.ok else "marks_without_words"
-    # With one route, no second reading confirms that a page with a text layer holds so little.
-    confirmed = len(routes) > 1 or native_chars < MIN_CONTENT_CHARS
+    # With one route, no second reading confirms that a page with a full text layer holds so little.
+    confirmed = len(routes) > 1 or native_chars < THIN_LAYER_CHARS
     if outcome.route is None and small is not None and confirmed:
         outcome = small
     if outcome.route is None:

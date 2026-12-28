@@ -888,7 +888,7 @@ async def test_a_small_reading_is_kept_when_there_is_no_other_route() -> None:
 
 def _broken_hindi() -> ParsedDocument:
     """One page whose text layer has spaces inside its Hindi words, and one scan."""
-    text = "नि यमि त कर्मचा री को वर्ष में 30 दि न का अर्जि त अवका श मि लता है। " * 3
+    text = "नि यमि त कर्मचा री को वर्ष में 30 दि न का अर्जि त अवका श मि लता है। " * 5
     document = _document(2, pages=2)
     return replace(
         document,

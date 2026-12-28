@@ -7,15 +7,16 @@ signature stamp), text drawn as outlines (vector paths, no text layer), Indic te
 non-Unicode font, garbled, or Hindi with spaces inside its words. A document where no page has
 usable text is an empty document; one where most pages (over `MAX_OCR_PAGE_SHARE`) are flagged is
 refused as needing OCR; with fewer, the picture pages are skipped and counted, and the readable
-ones are indexed. Legacy-font text is always refused. A document with real text but under
-`MIN_TOKENS_PER_PAGE` word tokens a readable page is refused as too thin. Counts only, never text
-(I-1).
+ones are indexed. Legacy-font text is always refused here; broken Hindi never is. A document with
+real text but under `MIN_TOKENS_PER_PAGE` word tokens a readable page is refused as too thin.
+Counts only, never text (I-1).
 """
 
 from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Mapping
 from typing import Final
 
 from utinix.lens.internal.failures import FailureReason, IngestionError
@@ -71,18 +72,18 @@ _LEGACY_SCAN_CHARS: Final = 20_000  # characters of a page inspected
 # In a PDF printed by a browser at some font sizes the Hindi glyphs do not have the widths the file
 # states, and PDFium puts a space into the gaps: "avaka sh" for "avakash". Such text matches no
 # search and cannot be quoted. The mark is one consonant alone after a word that ends in a vowel
-# sign, where the false gaps are. Sound text has lone letters too, so those it uses are left out:
-# the labels ka kha ga gha nga cha chha da ("Group ga"), and the words na, va, ra, cha and chha of
-# Hindi, Marathi, Nepali and Sanskrit. The rest were 5 % of the words and more on the broken pages
-# measured.
+# sign, where the false gaps are, and after at least two different words. The labels ka kha ga gha
+# nga cha chha da ("Group ga") and the words na, va, ra, cha, chha and ma ("male") are left out.
+# The rest were 3.3 % of the words and more on the broken pages measured. Sound text can still match
+# (a roster of weekday letters, Sanskrit), so this only chooses the reader and never refuses.
 _HINDI_WORD: Final = re.compile(r"[\u0900-\u0963\u0970-\u097f]+")
-_LONE_CONSONANT: Final = re.compile(
-    r"(?<=[\u0901-\u0903\u093e-\u094c]\s)"
-    r"[\u091c-\u0920\u0922-\u0927\u092a-\u092f\u0931-\u0934\u0936-\u0939](?=\s|[,\u0964]|$)"
+_LONE_CONSONANT: Final = re.compile(  # captures the word before it
+    r"(?<![\u0900-\u0963\u0970-\u097f])([\u0900-\u0963\u0970-\u097f]*[\u0901-\u0903\u093e-\u094c])\s"
+    r"[\u091c-\u0920\u0922-\u0927\u092a-\u092d\u092f\u0931-\u0934\u0936-\u0939](?=\s|[,\u0964]|$)"
 )
 _BROKEN_MIN_WORDS: Final = 20
 _BROKEN_MIN_LONE: Final = 3
-_BROKEN_SHARE: Final = 0.03
+_BROKEN_SHARE: Final = 0.02
 
 _TOKEN: Final = re.compile(r"\w+")
 _GARBLED_CATEGORIES: Final = frozenset({"Cc", "Cs", "Co"})
@@ -116,9 +117,13 @@ def legacy_text(text: str) -> bool:
 
 def broken_hindi(text: str) -> bool:
     """True when a text layer has spaces inside its Hindi words."""
-    lone = len(_LONE_CONSONANT.findall(text))
+    before = _LONE_CONSONANT.findall(text)
     words = len(_HINDI_WORD.findall(text))
-    return words >= _BROKEN_MIN_WORDS and lone >= _BROKEN_MIN_LONE and lone >= _BROKEN_SHARE * words
+    return (
+        words >= _BROKEN_MIN_WORDS
+        and len(before) >= max(_BROKEN_MIN_LONE, _BROKEN_SHARE * words)
+        and len(set(before)) > 1
+    )
 
 
 def _garbled_pages(document: ParsedDocument) -> frozenset[int]:
@@ -177,6 +182,11 @@ def pages_needing_ocr(document: ParsedDocument) -> tuple[int, ...]:
     return tuple(sorted(ocr_reasons(document)))
 
 
+def _unreadable(reasons: Mapping[int, str]) -> dict[int, str]:
+    """The pages whose text layer is no text at all. Broken Hindi is worse text, but text."""
+    return {page: reason for page, reason in reasons.items() if reason != BROKEN_HINDI}
+
+
 def check_text_layer(document: ParsedDocument) -> None:
     """Raise when no page is readable, a page is legacy-font text, or most pages need OCR.
 
@@ -185,10 +195,13 @@ def check_text_layer(document: ParsedDocument) -> None:
     of the pages need OCR. Otherwise the document is ingested with the text of every page: a photo
     cover or a full-bleed image page in a designed brochure must not reject the whole document.
     `too_few_tokens_per_page` when the readable pages hold real text under the floor.
+    Broken Hindi is counted but refuses nothing: the mark is a guess, and the text is there.
     """
-    reasons = ocr_reasons(document)
+    found = ocr_reasons(document)
+    if found:
+        METRICS.lens_pages_needing_ocr(len(found))
+    reasons = _unreadable(found)
     if reasons:
-        METRICS.lens_pages_needing_ocr(len(reasons))
         usable = sum(
             1 for f in document.pages if f.page not in reasons and f.text_chars >= MIN_TEXT_CHARS
         )
@@ -212,7 +225,7 @@ def check_token_floor(document: ParsedDocument) -> None:
     is refused instead of stored as a few stray chunks.
     """
     if document.blocks:
-        reasons = ocr_reasons(document) if document.pages else {}
+        reasons = _unreadable(ocr_reasons(document)) if document.pages else {}
         readable = max(1, len(document.pages) - len(reasons))
         tokens = sum(
             len(_TOKEN.findall(block.text))

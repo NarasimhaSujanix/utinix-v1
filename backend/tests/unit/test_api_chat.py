@@ -100,13 +100,14 @@ class Sources:
         return {v: self.known[v] for v in version_ids if v in self.known}
 
 
-async def services(
+async def services(  # noqa: PLR0913 - keyword-only test knobs past the replies
     *replies: str,
     groups: frozenset[str] = frozenset({"billing"}),
     principal: bool = True,
     known: bool = True,
     messages: FakeConversations | None = None,
     events: FakeMessageEventBuffer | None = None,
+    page: int | None = None,
 ) -> ChatServices:
     embedder = FakeEmbedder()
     [vector] = await embedder.embed([TEXT], kind="document")
@@ -119,6 +120,8 @@ async def services(
         audience=frozenset({"billing"}),
         status="effective",
         valid_from=datetime.now(UTC) - timedelta(days=30),
+        page_start=page,
+        page_end=page,
     )
     return ChatServices(
         principal=Principal("user-1", ORG, groups) if principal else None,
@@ -174,6 +177,18 @@ async def test_a_grounded_answer_streams_text_then_a_verified_citation() -> None
     assert citation["document_version_id"] == str(VERSION)
     assert citation["quote"] in TEXT
     assert got[-1]["outcome"] == "answered"
+
+
+async def test_the_citation_carries_the_page_the_chunk_starts_on() -> None:
+    response = await post(await services(LANE, answer(), page=3), {"content": QUESTION})
+    citation = next(e for e in events(response) if e["type"] == "citation")
+    assert citation["page"] == 3
+
+
+async def test_an_unpaged_chunk_cites_no_page() -> None:
+    response = await post(await services(LANE, answer()), {"content": QUESTION})
+    citation = next(e for e in events(response) if e["type"] == "citation")
+    assert citation.get("page") is None  # the event omits an unknown page
 
 
 async def test_the_question_is_masked_before_any_model_sees_it() -> None:

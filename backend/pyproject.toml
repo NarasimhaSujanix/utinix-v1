@@ -28,6 +28,24 @@ dependencies = [
     "defusedxml>=0.7",  # PSF-2.0. Lens only: safe XML parsing for DOCX attachments (#164).
 ]
 
+[project.optional-dependencies]
+# Docling and its CPU torch stack (ADR 0031). Only utinix.lens imports them (docling-only-lens);
+# the API process never does. Weights are fetched by `make docling-weights`, never at runtime.
+# pypdfium2 is imported directly (PDF page facts) and pinned to the version Docling locked.
+# openpyxl, python-docx and python-pptx are the light parsers; XLSX and PPTX import them directly.
+# DOCX is read from its XML by utinix.lens (python-docx only builds the test fixtures now); Docling
+# already pulls python-docx and python-pptx, so pinning them adds no new packages.
+# torch and torchvision are listed only so that [tool.uv.sources] can route them to the CPU index.
+parsers = [
+    "docling==2.159.1",
+    "pypdfium2==5.16.0",
+    "openpyxl==3.1.5",
+    "python-docx==1.2.0",
+    "python-pptx==1.0.2",
+    "torch",
+    "torchvision",
+]
+
 [project.scripts]
 utinix-api = "utinix_server.main:main"
 utinix-lens-worker = "utinix_server.lens_worker:main"
@@ -46,6 +64,7 @@ dev = [
     "types-jsonschema>=4.23",
     "testcontainers[postgres]>=4.9",  # Apache-2.0; integration tests only
     "types-boto3-lite[s3]>=1.40",  # MIT; type stubs for boto3, checking only
+    "docling-core==2.110.0",  # MIT; Docling document types, mapping tests only
 ]
 
 [build-system]
@@ -60,11 +79,22 @@ exclude = ["src/utinix/lens/ocr_lab"]
 [tool.uv]
 required-version = ">=0.5"
 
+# CPU-only torch on Linux (aarch64 on the Sparks and CI, x86_64 elsewhere). PyPI's Linux torch
+# pulls the CUDA libraries; Windows and macOS PyPI wheels are CPU-only already.
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+torchvision = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
 # ------------------------------------------------------------------ ruff
 [tool.ruff]
 line-length = 100
 target-version = "py313"
-src = ["src", "tests"]
+src = ["src", "tests", "scripts"]
 # The OCR lab is throwaway experiment code; it does not ship and does not gate CI.
 extend-exclude = ["src/utinix/lens/ocr_lab"]
 
@@ -96,7 +126,7 @@ ignore = ["PLR2004"]
 
 # ------------------------------------------------------------------ pyright (the type gate)
 [tool.pyright]
-include = ["src", "tests"]
+include = ["src", "tests", "scripts"]
 # Same reason as the ruff exclusion: vendored model code and bake-off scripts are not typed.
 exclude = ["src/utinix/lens/ocr_lab", "**/__pycache__", "**/.venv"]
 typeCheckingMode = "strict"
@@ -114,6 +144,7 @@ asyncio_default_fixture_loop_scope = "function"
 markers = [
     "integration: needs Docker via Testcontainers; never a live database",
     "leak: cross-group permission leak probes (hard gate: zero leaks)",
+    "parsers: needs the parsers extra (Docling) and its weights",
 ]
 
 # ------------------------------------------------------------------ import-linter: module walls
@@ -202,6 +233,21 @@ source_modules = [
     "utinix.audit", "utinix.pulse", "utinix.config", "utinix.contracts",
 ]
 forbidden_modules = ["sqlalchemy", "psycopg", "alembic", "boto3", "botocore", "cryptography"]
+
+[[tool.importlinter.contracts]]
+id = "docling-only-lens"
+name = "Only lens imports Docling, PDFium and torch (ADR 0031)"
+type = "forbidden"
+source_modules = [
+    "utinix.api", "utinix.weave", "utinix.agents", "utinix.conduit",
+    "utinix.proof_runtime", "utinix.notify", "utinix.shield", "utinix.relay",
+    "utinix.cortex", "utinix.keystone", "utinix.policy", "utinix.audit",
+    "utinix.vault", "utinix.pulse", "utinix.config", "utinix.contracts",
+]
+forbidden_modules = ["docling", "docling_core", "pypdfium2", "torch"]
+# Going through utinix.lens is the point. That the API process never loads them at runtime is a
+# separate guarantee: utinix.lens.api imports Docling only inside a function.
+allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
 id = "pypdf-only-lens"

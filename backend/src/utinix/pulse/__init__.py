@@ -21,7 +21,7 @@ from opentelemetry.sdk.trace import TracerProvider
 from utinix.pulse.asgi import TelemetryMiddleware
 from utinix.pulse.attributes import ALLOWED_KEYS, clean
 from utinix.pulse.logs import configure_logging
-from utinix.pulse.metrics import METRICS, Metrics, ModelCall, serve_metrics
+from utinix.pulse.metrics import INJECTION_FLAGS, METRICS, Metrics, ModelCall, serve_metrics
 from utinix.pulse.tracing import configure_tracing, record_span, span
 
 
@@ -85,6 +85,7 @@ def flush(timeout_ms: int = 5000) -> None:
 
 __all__ = [
     "ALLOWED_KEYS",
+    "INJECTION_FLAGS",
     "METRICS",
     "Metrics",
     "ModelCall",

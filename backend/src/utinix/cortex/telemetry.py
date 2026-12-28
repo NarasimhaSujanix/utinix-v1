@@ -13,7 +13,7 @@ from utinix.pulse import METRICS, Metrics, ModelCall, record_span
 
 _log = logging.getLogger("utinix.cortex")
 
-_OPERATION = {"embed": "embeddings", "rerank": "rerank"}
+_OPERATION = {"embed": "embeddings", "rerank": "rerank", "ocr": "ocr", "ocr_lite": "ocr"}
 
 
 class PulseObserver:

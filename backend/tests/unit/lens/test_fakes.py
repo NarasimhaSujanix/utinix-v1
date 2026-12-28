@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from utinix.lens.fakes import (
@@ -149,3 +151,34 @@ def test_an_audit_entry_has_no_field_that_could_carry_text() -> None:
     """I-1: the audit surface is a closed type precisely so content cannot slip in."""
     text_bearing = {"text", "title", "filename", "content", "snippet", "detail"}
     assert not text_bearing & set(AuditEntry.__dataclass_fields__)
+
+
+SAMPLES_93 = [
+    "+91 98765 43210",
+    "98765 43210",
+    "98765-43210",
+    "09876543210",
+    "1234  5678  9012",
+    "1234.5678.9012",
+    "Aadhaar123456789012",
+    "Mob9876543210",
+    "phone_9876543210",
+    "51-0000012345",
+]
+
+
+@pytest.mark.parametrize("sample", SAMPLES_93)
+async def test_fake_mask_covers_issue_93_formats(sample: str) -> None:
+    masked, count = await FakeMask().mask(f"call {sample} now")
+    assert count >= 1
+    assert not re.search(r"\d{5,}", masked)
+
+
+async def test_fake_job_store_reports_a_lost_job_as_no_longer_held() -> None:
+    store = FakeJobStore()
+    job = IngestionJob(
+        job_id="j1", collection_id="c", object_ref="o", doc_family_id="f", state=JobState.RUNNING
+    )
+    assert await store.still_held(job) is True
+    store.lost.add("j1")
+    assert await store.still_held(job) is False

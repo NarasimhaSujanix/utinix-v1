@@ -139,3 +139,55 @@ def test_worker_sees_only_its_org(corpus: Connection) -> None:
     corpus.execute(text("SET LOCAL ROLE utinix_worker"))
     contents = corpus.execute(text("SELECT content FROM knowledge.chunk")).scalars().all()
     assert contents == ["other org leave rules"]
+
+
+def test_search_chunks_returns_page_and_breadcrumb(conn: Connection) -> None:
+    add_chunk(conn, "leave rules", ["HR-CO"])
+    conn.execute(
+        text(
+            "UPDATE knowledge.chunk SET page_start = 7, page_end = 8, breadcrumb = :b "
+            "WHERE content = 'leave rules'"
+        ),
+        {"b": ["Policy", "3 Leave"]},
+    )
+    add_chunk(conn, "leave rules plain", ["HR-CO"])
+    conn.execute(text("SET LOCAL ROLE utinix_api"))
+    params = {"org": ORG, "groups": ["HR-CO"], "q": "leave rules", "dense": vec(0), "as_of": NOW}
+    rows = conn.execute(
+        text(
+            "SELECT content, page_start, page_end, breadcrumb FROM retrieval.search_chunks("
+            ":org, :groups, :q, CAST(:dense AS vector), :as_of)"
+        ),
+        params,
+    ).all()
+    conn.execute(text("RESET ROLE"))
+    assert {r.content: (r.page_start, r.page_end, list(r.breadcrumb)) for r in rows} == {
+        "leave rules": (7, 8, ["Policy", "3 Leave"]),
+        "leave rules plain": (None, None, []),
+    }
+
+
+@pytest.mark.parametrize(
+    "assignment",
+    [
+        "page_start = 0",
+        "page_start = 3, page_end = 2",
+        "breadcrumb = ARRAY['a', NULL]",
+        "breadcrumb = array_fill('a'::text, ARRAY[17])",
+        "breadcrumb = ARRAY[repeat('x', 501)]",
+    ],
+)
+def test_the_table_rejects_bad_pages_and_breadcrumbs(conn: Connection, assignment: str) -> None:
+    add_chunk(conn, "leave rules", ["HR-CO"])
+    with pytest.raises(DBAPIError, match="check"):
+        conn.execute(text(f"UPDATE knowledge.chunk SET {assignment}"))  # noqa: S608 - constants
+
+
+def test_section_path_is_gone(conn: Connection) -> None:
+    columns = conn.execute(
+        text(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema = 'knowledge' AND table_name = 'chunk'"
+        )
+    ).scalars()
+    assert "section_path" not in set(columns)

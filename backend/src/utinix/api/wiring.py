@@ -404,7 +404,7 @@ class VaultRetriever:
                     clause_id=str(hit.clause_id or hit.chunk_id),
                     title=source.title,
                     doc_id=str(source.document_id),
-                    page=None,  # Vault's search does not return pages yet
+                    page=hit.page_start,  # where the chunk starts; None for unpaged formats
                     score=rank.score,
                 )
             )

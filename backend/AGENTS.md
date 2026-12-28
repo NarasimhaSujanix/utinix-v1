@@ -5,7 +5,7 @@ Rules for `backend/`, on top of the root [AGENTS.md](../AGENTS.md).
 ## Commands
 
 ```bash
-uv sync                      # create .venv from uv.lock (commit uv.lock)
+uv sync --extra parsers      # .venv from uv.lock, as CI (commit uv.lock)
 make -C .. backend-ci        # everything below, in CI order
 uv run ruff check . && uv run ruff format --check .
 uv run pyright               # strict; the type gate

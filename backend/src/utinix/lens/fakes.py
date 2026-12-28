@@ -17,13 +17,21 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 
-from utinix.lens.internal.model import DocumentMeta
+from utinix.lens.internal.failures import FailureReason, IngestionError
+from utinix.lens.internal.model import DocumentMeta, PageRoute
 from utinix.lens.ports import (
     MAX_ATTEMPTS,
+    MAX_PICTURES_PER_READ,
     AuditEntry,
     Embedding,
+    HeldTable,
     IngestionJob,
     JobState,
+    MaskBlock,
+    OcrPage,
+    OcrRegion,
+    OcrUnavailable,
+    PageImage,
     StoredChunk,
 )
 
@@ -33,11 +41,46 @@ _DENSE_DIMENSIONS = 8
 # masker is Shield's, which is far broader. Order matters - the grouped form is tried
 # before the bare 12-digit run so a spaced Aadhaar is redacted as one hit, not two.
 _IDENTIFIER_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"\b\d{4}[- ]\d{4}[- ]\d{4}\b"),
-    re.compile(r"\b\d{12}\b"),
-    re.compile(r"\b[6-9]\d{9}\b"),
+    # Digit lookarounds rather than \b: `Aadhaar123456789012` and `Mob9876543210` have no word
+    # boundary before the digits, and a masker that needs one is bypassed by a label.
+    re.compile(r"(?<!\d)\d{4}[ .\-]+\d{4}[ .\-]+\d{4}(?!\d)"),
+    re.compile(r"(?<!\d)\d{12}(?!\d)"),
+    re.compile(r"(?<!\d)\d{2}-\d{10}(?!\d)"),
+    re.compile(r"(?<!\d)(?:\+91[ \-]?|0)?[6-9]\d{4}[ \-]?\d{5}(?!\d)"),
 )
 REDACTION = "[REDACTED]"
+_SEGMENT_TOKEN = re.compile(r"[\w/#.\-]+")
+_YEAR = re.compile(r"(?:19|20)\d{2}(?:-\d{2,4})?")
+
+
+def _identifier_spans(text: str) -> list[tuple[int, int]]:
+    """Non-overlapping identifier spans, left to right (earlier patterns win a tie)."""
+    found = sorted(
+        (match.start(), -match.end())
+        for pattern in _IDENTIFIER_PATTERNS
+        for match in pattern.finditer(text)
+    )
+    spans: list[tuple[int, int]] = []
+    for start, negative_end in found:
+        if not spans or start >= spans[-1][1]:
+            spans.append((start, -negative_end))
+    return spans
+
+
+def _x_out(text: str) -> str:
+    return "".join("X" if ch.isalnum() else ch for ch in text)
+
+
+def _mask_segment(segment: str) -> str:
+    """A breadcrumb segment: replaced whole when it is itself an identifier-shaped token."""
+    text = segment.strip()
+    digits = sum(ch.isdigit() for ch in text)
+    shaped = _SEGMENT_TOKEN.fullmatch(text) and not _YEAR.fullmatch(text)
+    if shaped and (digits >= 6 or (digits >= 4 and any(ch.isalpha() for ch in text))):
+        return REDACTION
+    for pattern in _IDENTIFIER_PATTERNS:
+        segment = pattern.sub(REDACTION, segment)
+    return segment
 
 
 class FakeObjectStore:
@@ -66,6 +109,48 @@ class FakeMask:
             masked, hits = pattern.subn(REDACTION, masked)
             redactions += hits
         return masked, redactions
+
+    async def mask_blocks(self, blocks: Sequence[MaskBlock]) -> tuple[tuple[MaskBlock, ...], int]:
+        """Mask the blocks as one text, keeping each block, its order and its breadcrumb depth.
+
+        Like Shield: an identifier inside one block gets the redaction token; one split over
+        blocks is replaced piece by piece with ``X`` so no original digit survives anywhere.
+        """
+        texts = [block.text for block in blocks]
+        spans = _identifier_spans(" ".join(texts))
+        masked_texts: list[str] = []
+        first, start = 0, 0
+        for text in texts:
+            end = start + len(text)
+            while first < len(spans) and spans[first][1] <= start:
+                first += 1
+            parts: list[str] = []
+            cursor = start
+            i = first
+            while i < len(spans) and spans[i][0] < end:
+                lo, hi = max(spans[i][0], start), min(spans[i][1], end)
+                whole = spans[i][0] >= start and spans[i][1] <= end
+                parts.append(text[cursor - start : lo - start])
+                piece = text[lo - start : hi - start]
+                parts.append(REDACTION if whole else _x_out(piece))
+                cursor = hi
+                i += 1
+            parts.append(text[cursor - start :])
+            masked_texts.append("".join(parts))
+            start = end + 1
+        # Shield's rule: a breadcrumb segment equal to a block's text that masking changed takes
+        # that block's masked text, so a heading split across blocks is masked in its crumbs too.
+        segments: dict[str, str] = {
+            text: masked for text, masked in zip(texts, masked_texts, strict=True) if masked != text
+        }
+        masked = tuple(
+            MaskBlock(
+                text,
+                tuple(segments.setdefault(part, _mask_segment(part)) for part in block.path),
+            )
+            for block, text in zip(blocks, masked_texts, strict=True)
+        )
+        return masked, len(spans)
 
 
 class FakeEmbedder:
@@ -139,6 +224,45 @@ class FakeChunkStore:
         return tuple(chunk for write in self.writes for chunk in write.chunks)
 
 
+@dataclass(frozen=True, slots=True)
+class HeldWrite:
+    """One accepted `write_held` call: the document as written, and why it is held."""
+
+    write: ChunkWrite
+    findings: tuple[HeldTable, ...]
+
+
+class FakeHeldStore:
+    """Keeps held documents apart from published ones, as Vault does: nothing written here is
+    in a `FakeChunkStore`, so a test can assert a held document never reached search."""
+
+    def __init__(self) -> None:
+        self.writes: list[HeldWrite] = []
+
+    async def write_held(  # noqa: PLR0913 - mirrors the port
+        self,
+        *,
+        collection_id: str,
+        doc_family_id: str,
+        meta: DocumentMeta,
+        chunks: Sequence[StoredChunk],
+        content_sha256: str,
+        findings: Sequence[HeldTable],
+    ) -> None:
+        self.writes.append(
+            HeldWrite(
+                ChunkWrite(
+                    collection_id=collection_id,
+                    doc_family_id=doc_family_id,
+                    meta=meta,
+                    chunks=tuple(chunks),
+                    content_sha256=content_sha256,
+                ),
+                tuple(findings),
+            )
+        )
+
+
 def _is_claimable(job: IngestionJob) -> bool:
     """A job a worker may pick up now.
 
@@ -162,6 +286,11 @@ class FakeJobStore:
     def __init__(self) -> None:
         self._jobs: dict[str, IngestionJob] = {}
         self._keys: dict[str, str] = {}
+        # Test hook: job ids this store reports as no longer held (claim lost).
+        self.lost: set[str] = set()
+
+    async def still_held(self, job: IngestionJob) -> bool:
+        return job.job_id not in self.lost
 
     async def create(self, job: IngestionJob, *, idempotency_key: str) -> IngestionJob:
         existing = self._keys.get(idempotency_key)
@@ -213,3 +342,108 @@ class FakeAudit:
 
     async def record(self, entry: AuditEntry) -> None:
         self.events.append(entry)
+
+
+class FakeOcr:
+    """OCR readers that answer from a script, keyed by (route, page).
+
+    A page with no scripted answer reads as empty, the way a reader answers for a blank page.
+    A scripted `Exception` is raised: an `OcrUnavailable` to play an outage, a `ValueError` to
+    play a reply the adapter could not understand. Every call is recorded, so a test can
+    assert which routes were tried, in what order, and that no route was tried twice.
+    """
+
+    def __init__(
+        self,
+        pages: Mapping[tuple[PageRoute, int], Sequence[OcrRegion] | Exception] | None = None,
+        *,
+        routes: frozenset[PageRoute] = frozenset({PageRoute.OCR_LITE, PageRoute.OCR_VLM}),
+    ) -> None:
+        self._pages = dict(pages or {})
+        self._routes = routes
+        self.calls: list[tuple[PageRoute, int]] = []
+        self.hints: list[tuple[str, ...]] = []
+
+    @property
+    def routes(self) -> frozenset[PageRoute]:
+        return self._routes
+
+    async def read_page(
+        self, image: PageImage, *, route: PageRoute, language_hints: Sequence[str]
+    ) -> OcrPage:
+        if route not in self._routes:
+            raise OcrUnavailable(route.value)
+        self.calls.append((route, image.page))
+        self.hints.append(tuple(language_hints))
+        answer = self._pages.get((route, image.page), ())
+        if isinstance(answer, Exception):
+            raise answer
+        return OcrPage(
+            page=image.page,
+            width=image.width,
+            height=image.height,
+            regions=tuple(answer),
+            engine=f"fake-{route.value}",
+        )
+
+
+class FakePageRenderer:
+    """Renders any page as a fixed-size placeholder picture and records what was asked.
+
+    The bytes are not a real image: no fake reader looks at them. `page_count` bounds the
+    pages that exist, like a real document does.
+    """
+
+    def __init__(self, *, width: int = 1000, height: int = 1400, page_count: int = 10_000) -> None:
+        self._size = (width, height)
+        self._page_count = page_count
+        self.calls: list[tuple[tuple[int, ...], int]] = []
+
+    def render(self, payload: bytes, pages: Sequence[int], *, dpi: int) -> tuple[PageImage, ...]:
+        del payload
+        self.calls.append((tuple(pages), dpi))
+        if any(not 1 <= page <= self._page_count for page in pages):
+            msg = "page out of range"
+            raise ValueError(msg)
+        width, height = self._size
+        return tuple(PageImage(page, b"fake-page-image", width, height) for page in pages)
+
+
+class FakePictureReader:
+    """Hands back a fixed-size placeholder for any embedded picture and records what was asked.
+
+    The bytes are not a real image: no fake reader looks at them. Like the real reader it
+    refuses more than `MAX_PICTURES_PER_READ` ids in one call and an id the file does not have
+    (`picture_count` bounds the ids that exist). `failing` scripts an error for one id: an
+    `IngestionError` to play a picture the reader refuses, anything else to play a broken reader.
+    """
+
+    def __init__(
+        self,
+        *,
+        width: int = 640,
+        height: int = 480,
+        picture_count: int = 10_000,
+        media_type: str = "image/png",
+        failing: Mapping[int, Exception] | None = None,
+    ) -> None:
+        self._size = (width, height)
+        self._picture_count = picture_count
+        self._media_type = media_type
+        self._failing = dict(failing or {})
+        self.calls: list[tuple[int, ...]] = []
+
+    async def read(self, payload: bytes, ids: Sequence[int]) -> tuple[PageImage, ...]:
+        del payload
+        self.calls.append(tuple(ids))
+        if len(ids) > MAX_PICTURES_PER_READ:
+            raise IngestionError(FailureReason.TOO_LARGE, "picture_count_cap")
+        if any(not 1 <= media <= self._picture_count for media in ids):
+            raise IngestionError(FailureReason.EXTRACTION_FAILED, "picture_missing")
+        for media in ids:
+            if media in self._failing:
+                raise self._failing[media]
+        width, height = self._size
+        return tuple(
+            PageImage(media, b"fake-picture", width, height, self._media_type) for media in ids
+        )

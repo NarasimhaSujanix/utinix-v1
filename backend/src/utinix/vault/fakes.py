@@ -20,11 +20,14 @@ from uuid import UUID
 from utinix.contracts.text import MaskedText
 from utinix.vault.ports import (
     CONNECTOR_SLUG,
+    DECIDERS,
+    HELD_READERS,
     LINK_SECONDS_MAX,
     MIME,
     REPLAY_WINDOW,
     RRF_K,
     SCAN_ENGINE,
+    SCAN_TIMEOUT,
     SHA256,
     TOOL_KEY,
     AssistantReply,
@@ -34,15 +37,19 @@ from utinix.vault.ports import (
     BufferedEvent,
     Caller,
     ChatSummary,
+    ClaimLostError,
     CleanBucket,
     CollectionRef,
     ConnectionInfo,
     ConnectionTokens,
     ConnectorKind,
     GatewayRequestRow,
+    HeldFinding,
     IdempotencyKeyReusedError,
     IngestionJobRow,
     IngestionStatus,
+    JobCompletion,
+    JobHold,
     MessageRef,
     NewAttachment,
     NewChunk,
@@ -56,7 +63,9 @@ from utinix.vault.ports import (
     Requester,
     RetrievalScope,
     RetrievedChunk,
+    ReviewOutcome,
     ScannerUnavailableError,
+    ScanPending,
     ScanResult,
     ScanVerdict,
     SessionRecord,
@@ -69,12 +78,14 @@ from utinix.vault.ports import (
     WorkflowStep,
     WorkflowStepType,
     check_event,
+    check_held_findings,
     check_new_attachment,
     check_new_job,
     check_step,
     require_aware,
     require_masked,
     validate_new_chunks,
+    validate_window,
 )
 
 Status = Literal["draft", "effective", "superseded", "withdrawn"]
@@ -92,6 +103,10 @@ class FakeChunk:
     valid_from: datetime
     valid_to: datetime | None = None  # None = open-ended, like '[from,)'
     clause_id: UUID | None = None
+    page_start: int | None = None
+    page_end: int | None = None
+    breadcrumb: tuple[str, ...] = ()
+    bboxes: tuple[tuple[float, float, float, float, float], ...] = ()
 
     def visible(self, scope: RetrievalScope, as_of: datetime) -> bool:
         in_force = self.valid_from <= as_of and (self.valid_to is None or as_of < self.valid_to)
@@ -153,6 +168,9 @@ class FakeRetrieval:
                 clause_id=by_id[chunk_id].clause_id,
                 content=by_id[chunk_id].content,
                 score=score,
+                page_start=by_id[chunk_id].page_start,
+                page_end=by_id[chunk_id].page_end,
+                breadcrumb=by_id[chunk_id].breadcrumb,
             )
             for chunk_id, score in top
         ]
@@ -164,15 +182,26 @@ class FakeChunkRepository:
 
     retrieval: FakeRetrieval
     documents: dict[UUID, UUID] = field(default_factory=lambda: {})  # document id -> org id
-    _current: dict[UUID, tuple[UUID, datetime]] = field(default_factory=lambda: {})
+    _current: dict[UUID, tuple[UUID, datetime, datetime | None]] = field(default_factory=lambda: {})
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC)  # what `current_version` calls now
     version_sha256: dict[UUID, str | None] = field(default_factory=lambda: {})
     version_document: dict[UUID, UUID] = field(default_factory=lambda: {})
+    queue: FakeIngestionQueue | None = None  # finishes a job with the publish, as the SQL does
+    # Held documents (migration 0022): a draft's period, every version in the order it was
+    # written (the SQL's version_no), and which of them are or were in force.
+    drafts: dict[UUID, tuple[datetime, datetime | None]] = field(default_factory=lambda: {})
+    in_force: set[UUID] = field(default_factory=set[UUID])
+    withdrawn: set[UUID] = field(default_factory=set[UUID])
+    _written: dict[UUID, list[UUID]] = field(default_factory=lambda: {})
 
     def current_version(self, document_id: UUID) -> UUID | None:
         current = self._current.get(document_id)
-        return None if current is None else current[0]
+        if current is None:
+            return None
+        ends = current[2]
+        return current[0] if ends is None or ends > self.clock() else None
 
-    async def publish_version(
+    async def publish_version(  # noqa: PLR0913 - keyword-only options after the version
         self,
         org_id: UUID,
         document_id: UUID,
@@ -180,23 +209,64 @@ class FakeChunkRepository:
         effective_from: datetime,
         *,
         sha256: str | None = None,
+        effective_to: datetime | None = None,
+        complete: JobCompletion | None = None,
     ) -> UUID:
         validate_new_chunks(chunks, effective_from)
+        validate_window(effective_from, effective_to)
         if sha256 is not None and not SHA256.fullmatch(sha256):
             raise ValueError("sha256 must be a hex digest")
         if self.documents.get(document_id) != org_id:
             raise LookupError("document not found for this org")
+        if complete is not None:
+            if self.queue is None:
+                raise TypeError("a completion needs the fake to be given its queue")
+            if not await self.queue.heartbeat(complete.job_id, complete.worker):
+                raise ClaimLostError("the job is no longer held by this worker")
+        self._close_current(document_id, effective_from)
+        version = self._write(
+            org_id, document_id, chunks, status="effective", start=effective_from, end=effective_to
+        )
+        self._current[document_id] = (version, effective_from, effective_to)
+        self.in_force.add(version)
+        self.version_sha256[version] = sha256
+        if complete is not None and self.queue is not None:
+            await self.queue.complete(
+                complete.job_id,
+                complete.worker,
+                chunk_count=complete.chunk_count,
+                document_id=document_id,
+                version_id=version,
+            )
+        return version
+
+    def _close_current(self, document_id: UUID, at: datetime) -> None:
+        """End the version in force at `at`; refuse a start that is not after its own."""
         current = self._current.get(document_id)
-        if current is not None:
-            old_version, starts = current
-            if effective_from <= starts:
-                raise ValueError("effective_from must be after the current version starts")
-            self.retrieval.chunks = [
-                replace(c, valid_to=effective_from)
-                if c.document_version_id == old_version and c.valid_to is None
-                else c
-                for c in self.retrieval.chunks
-            ]
+        if current is None:
+            return
+        old_version, starts, _ = current
+        if at <= starts:
+            raise ValueError("effective_from must be after the current version starts")
+        self.retrieval.chunks = [
+            replace(c, valid_to=at)
+            if c.document_version_id == old_version
+            and c.status == "effective"
+            and (c.valid_to is None or c.valid_to > at)
+            else c
+            for c in self.retrieval.chunks
+        ]
+
+    def _write(  # noqa: PLR0913 - one version: whose, what, its status and its period
+        self,
+        org_id: UUID,
+        document_id: UUID,
+        chunks: Sequence[NewChunk],
+        *,
+        status: Status,
+        start: datetime,
+        end: datetime | None,
+    ) -> UUID:
         version = uuid.uuid4()
         self.retrieval.chunks += [
             FakeChunk(
@@ -206,15 +276,97 @@ class FakeChunkRepository:
                 content=c.content,
                 embedding=tuple(c.embedding),
                 audience=c.audience,
-                status="effective",
-                valid_from=effective_from,
+                status=status,
+                valid_from=start,
+                page_start=c.page_start,
+                page_end=c.page_end,
+                breadcrumb=c.breadcrumb,
+                bboxes=c.bboxes,
+                valid_to=end,
             )
             for c in chunks
         ]
-        self._current[document_id] = (version, effective_from)
-        self.version_sha256[version] = sha256
         self.version_document[version] = document_id
+        self._written.setdefault(document_id, []).append(version)
         return version
+
+    async def hold_version(  # noqa: PLR0913 - mirrors the port
+        self,
+        org_id: UUID,
+        document_id: UUID,
+        chunks: Sequence[NewChunk],
+        effective_from: datetime,
+        *,
+        hold: JobHold,
+        sha256: str | None = None,
+        effective_to: datetime | None = None,
+    ) -> UUID:
+        """`HeldVersions`: the same write as a draft, which `FakeChunk.visible` never shows."""
+        validate_new_chunks(chunks, effective_from)
+        validate_window(effective_from, effective_to)
+        if sha256 is not None and not SHA256.fullmatch(sha256):
+            raise ValueError("sha256 must be a hex digest")
+        check_held_findings(hold.findings)
+        if self.queue is None:
+            raise TypeError("a hold needs the fake to be given its queue")
+        if not await self.queue.heartbeat(hold.job_id, hold.worker):
+            raise ClaimLostError("the job is no longer held by this worker")
+        if self.documents.get(document_id) != org_id:
+            raise LookupError("document not found for this org")
+        current = self._current.get(document_id)
+        if current is not None and effective_from <= current[1]:
+            raise ValueError("effective_from must be after the current version starts")
+        version = self._write(
+            org_id, document_id, chunks, status="draft", start=effective_from, end=effective_to
+        )
+        self.drafts[version] = (effective_from, effective_to)
+        self.version_sha256[version] = sha256
+        self.queue.hold(
+            hold.job_id,
+            hold.worker,
+            chunk_count=hold.chunk_count,
+            document_id=document_id,
+            version_id=version,
+            findings=tuple(hold.findings),
+        )
+        return version
+
+    def accept_draft(self, version: UUID, *, at: datetime | None) -> ReviewOutcome:
+        """The version half of `accept_held_ingestion`. `at` is the acceptance instant for a
+        job that requested no date; None keeps the start the draft was written with."""
+        document_id = self.version_document[version]
+        start, end = self.drafts[version]
+        written = self._written[document_id]
+        if any(later in self.in_force for later in written[written.index(version) + 1 :]):
+            return "version_superseded"
+        if at is not None:
+            start = at
+        if end is not None and end <= start:
+            return "window_ended"
+        try:
+            self._close_current(document_id, start)
+        except ValueError:
+            return "version_superseded"
+        self.retrieval.chunks = [
+            replace(c, status="effective", valid_from=start, valid_to=end)
+            if c.document_version_id == version and c.status == "draft"
+            else c
+            for c in self.retrieval.chunks
+        ]
+        del self.drafts[version]
+        self.in_force.add(version)
+        self._current[document_id] = (version, start, end)
+        return "accepted"
+
+    def discard_draft(self, version: UUID) -> None:
+        """The version half of `reject_held_ingestion`: the chunks go, a tombstone stays."""
+        self.retrieval.chunks = [
+            c
+            for c in self.retrieval.chunks
+            if not (c.document_version_id == version and c.status == "draft")
+        ]
+        del self.drafts[version]
+        self.withdrawn.add(version)
 
 
 @dataclass
@@ -652,6 +804,8 @@ class FakeIngestionQueue:
     not_before: dict[UUID, datetime] = field(default_factory=lambda: {})
     finished: dict[UUID, datetime] = field(default_factory=lambda: {})
     max_attempts: dict[UUID, int] = field(default_factory=lambda: {})
+    created: dict[UUID, datetime] = field(default_factory=lambda: {})
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC)  # a test moves time
 
     async def create(self, job: NewIngestionJob) -> IngestionJobRow:
         check_new_job(job)
@@ -675,6 +829,7 @@ class FakeIngestionQueue:
         )
         self.jobs[row.id] = row
         self.max_attempts[row.id] = job.max_attempts
+        self.created[row.id] = self.clock()
         return row
 
     async def get(self, job_id: UUID) -> IngestionJobRow | None:
@@ -687,7 +842,7 @@ class FakeIngestionQueue:
         return next((j for j in self.jobs.values() if j.idempotency_key == idempotency_key), None)
 
     async def claim(self, worker: str) -> IngestionJobRow | None:
-        now = datetime.now(UTC)
+        now = self.clock()
         for job in self.jobs.values():
             if job.status == "queued" and self.not_before.get(job.id, now) <= now:
                 claimed = replace(job, status="running", attempts=job.attempts + 1, error_code=None)
@@ -741,7 +896,7 @@ class FakeIngestionQueue:
         )
         if status == "queued":
             backoff = min(900, 30 * 2 ** (max(job.attempts, 1) - 1))
-            self.not_before[job_id] = datetime.now(UTC) + timedelta(seconds=backoff)
+            self.not_before[job_id] = self.clock() + timedelta(seconds=backoff)
         failed = replace(
             job,
             status=status,
@@ -751,6 +906,34 @@ class FakeIngestionQueue:
         )
         self._release(failed, terminal=status == "failed")
         return status
+
+    async def defer(  # noqa: PLR0913 - one job, who holds it, when and for how long
+        self,
+        job_id: UUID,
+        worker: str,
+        *,
+        delay: timedelta,
+        wait_limit: timedelta,
+        error_code: str,
+        detail: str,
+    ) -> IngestionStatus | None:
+        job = self._held(job_id, worker)
+        if job is None:
+            return None
+        now = self.clock()
+        if now - self.created[job_id] > wait_limit:
+            return await self.fail(job_id, worker, error_code=error_code, detail=SCAN_TIMEOUT)
+        waiting = replace(
+            job,
+            status="queued",
+            attempts=max(job.attempts - 1, 0),
+            error_code=error_code,
+            failure_detail=detail,
+            failure_retryable=True,
+        )
+        self.not_before[job_id] = now + delay
+        self._release(waiting, terminal=False)
+        return "queued"
 
     async def quarantine(
         self, job_id: UUID, worker: str, *, error_code: str, detail: str | None
@@ -769,13 +952,133 @@ class FakeIngestionQueue:
         return True
 
     async def quarantined(self, limit: int) -> list[IngestionJobRow]:
-        held = [j for j in self.jobs.values() if j.status in ("quarantined", "failed")]
-        held.sort(key=lambda j: self.finished.get(j.id, datetime.min.replace(tzinfo=UTC)))
-        return list(reversed(held))[: max(1, min(limit, 500))]
+        return self.finished_as(("quarantined", "failed"), limit)
+
+    def finished_as(
+        self, statuses: tuple[IngestionStatus, ...], limit: int
+    ) -> list[IngestionJobRow]:
+        """Jobs in one of `statuses`, most recently finished first."""
+        found = [j for j in self.jobs.values() if j.status in statuses]
+        found.sort(key=lambda j: self.finished.get(j.id, datetime.min.replace(tzinfo=UTC)))
+        return list(reversed(found))[: max(1, min(limit, 500))]
+
+    def hold(  # noqa: PLR0913 - mirrors hold_ingestion_job
+        self,
+        job_id: UUID,
+        worker: str,
+        *,
+        chunk_count: int,
+        document_id: UUID,
+        version_id: UUID,
+        findings: tuple[HeldFinding, ...],
+    ) -> bool:
+        """`hold_ingestion_job`: the claimed job becomes `held`, with its draft and findings."""
+        job = self._held(job_id, worker)
+        if job is None:
+            return False
+        held = replace(
+            job,
+            status="held",
+            chunk_count=chunk_count,
+            document_id=document_id,
+            document_version_id=version_id,
+            findings=findings,
+            error_code="low_quality",
+            failure_detail="digit_mismatch",
+            failure_retryable=False,
+        )
+        self._release(held, terminal=True)
+        return True
+
+    def decide(self, job_id: UUID, decision: Literal["accepted", "rejected"]) -> None:
+        """What accept and reject do to a held job's row (the caller checked it is held)."""
+        job = self.jobs[job_id]
+        if decision == "accepted":
+            decided = replace(
+                job, status="done", error_code=None, failure_detail=None, failure_retryable=None
+            )
+        else:
+            decided = replace(job, status="rejected")
+        self.jobs[job_id] = replace(decided, decision=decision, decided_at=self.clock())
+        self.finished[job_id] = datetime.now(UTC)
 
     async def reap(self, stale_after: timedelta) -> int:
         del stale_after  # the fake has no heartbeats: nothing is ever stale
         return 0
+
+
+@dataclass
+class FakeHeldReview:
+    """`HeldReview` over one organisation's `FakeIngestionQueue` and the `FakeChunkRepository`
+    that holds its drafts, with migration 0022's rules: readers and deciders by role, a
+    decision only on a held job, the uploader never accepts, an older draft never goes over
+    newer content, and every decision leaves an outbox row of ids and counts."""
+
+    queue: FakeIngestionQueue
+    chunks: FakeChunkRepository
+    org_id: UUID
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC)  # the acceptance instant
+    uploaded_by: dict[UUID, UUID] = field(default_factory=lambda: {})  # job -> who started it
+    outbox: list[tuple[str, dict[str, object]]] = field(default_factory=lambda: [])
+
+    def _reads(self, caller: Caller) -> bool:
+        return caller.org_id == self.org_id and bool(caller.roles & HELD_READERS)
+
+    async def held(self, caller: Caller, limit: int) -> list[IngestionJobRow]:
+        return self.queue.finished_as(("held",), limit) if self._reads(caller) else []
+
+    async def get(self, caller: Caller, job_id: UUID) -> IngestionJobRow | None:
+        return self.queue.jobs.get(job_id) if self._reads(caller) else None
+
+    def _held_job(self, caller: Caller, job_id: UUID) -> IngestionJobRow | ReviewOutcome:
+        if caller.user_id is None or not caller.roles & DECIDERS:
+            raise PermissionError("only a knowledge owner decides a held ingestion")
+        job = self.queue.jobs.get(job_id)
+        if job is None or caller.org_id != self.org_id:
+            return "not_found"
+        return job if job.status == "held" else "not_held"
+
+    def _record(self, topic: str, caller: Caller, job: IngestionJobRow) -> None:
+        self.outbox.append(
+            (
+                topic,
+                {
+                    "job_id": str(job.id),
+                    "document_id": str(job.document_id),
+                    "document_version_id": str(job.document_version_id),
+                    "chunk_count": job.chunk_count,
+                    "finding_count": len(job.findings),
+                    "actor_id": str(caller.user_id),
+                },
+            )
+        )
+
+    async def accept(self, caller: Caller, job_id: UUID) -> ReviewOutcome:
+        job = self._held_job(caller, job_id)
+        if not isinstance(job, IngestionJobRow):
+            return job
+        if job.document_version_id is None:
+            raise LookupError("the held draft is missing")
+        if self.uploaded_by.get(job_id) == caller.user_id:
+            return "self_approval"
+        outcome = self.chunks.accept_draft(
+            job.document_version_id, at=self.clock() if job.effective_from is None else None
+        )
+        if outcome == "accepted":
+            self.queue.decide(job_id, "accepted")
+            self._record("audit.ingestion_accepted", caller, job)
+        return outcome
+
+    async def reject(self, caller: Caller, job_id: UUID) -> ReviewOutcome:
+        job = self._held_job(caller, job_id)
+        if not isinstance(job, IngestionJobRow):
+            return job
+        if job.document_version_id is None:
+            raise LookupError("the held draft is missing")
+        self.chunks.discard_draft(job.document_version_id)
+        self.queue.decide(job_id, "rejected")
+        self._record("audit.ingestion_rejected", caller, job)
+        return "rejected"
 
 
 @dataclass
@@ -830,9 +1133,17 @@ class FakeObjectStore:
             raise LookupError("no such object") from None
 
     async def get(self, object_id: UUID) -> bytes:
+        return self._read(object_id, scanning=False)
+
+    async def get_for_scan(self, object_id: UUID) -> bytes:
+        return self._read(object_id, scanning=True)
+
+    def _read(self, object_id: UUID, *, scanning: bool) -> bytes:
         data = self._live(object_id)
         if self.status[object_id] == "blocked":
             raise PermissionError("the scanner blocked this object")
+        if self.status[object_id] != "clean" and not scanning:
+            raise ScanPending("the scan has not finished")
         return data
 
     async def record_verdict(
@@ -912,6 +1223,7 @@ class FakeKnowledgeIntake:
     collections: dict[UUID, CollectionRef] = field(default_factory=lambda: {})
     families: dict[tuple[UUID, str], UUID] = field(default_factory=lambda: {})
     titles: dict[UUID, str] = field(default_factory=lambda: {})
+    objects: set[UUID] = field(default_factory=set[UUID])  # live objects in this organisation
 
     async def collection(self, ref: str) -> CollectionRef | None:
         for found in self.collections.values():
@@ -935,6 +1247,9 @@ class FakeKnowledgeIntake:
             return False
         version = self.chunks.current_version(document_id)
         return version is not None and self.chunks.version_sha256.get(version) == sha256
+
+    async def object_exists(self, object_id: UUID) -> bool:
+        return object_id in self.objects
 
 
 @dataclass

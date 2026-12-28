@@ -1,5 +1,7 @@
 """Postgres adapter for `ChunkRepository`: atomic version publishing (ADR 0006 point 6).
 
+Also `HeldVersions` (ADR 0032): the same write as a draft, which retrieval never returns.
+
 Runs as `utinix_worker`; RLS limits it to `app.org_id`, which it sets per transaction.
 
 Owner: Vault (Indra).
@@ -7,20 +9,32 @@ Owner: Vault (Indra).
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import datetime
+from typing import Literal, cast
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from utinix.vault.internal.outages import outages_as_connection_error
-from utinix.vault.ports import SHA256, NewChunk, validate_new_chunks
+from utinix.vault.ports import (
+    SHA256,
+    ClaimLostError,
+    JobCompletion,
+    JobHold,
+    NewChunk,
+    held_findings_json,
+    validate_new_chunks,
+    validate_window,
+)
 
 _CLOSE = (
     "UPDATE knowledge.{table} SET valid = tstzrange(lower(valid), :t) "
-    "WHERE {key} = :id AND status = 'effective' AND upper_inf(valid)"
+    "WHERE {key} = :id AND status = 'effective' AND (upper_inf(valid) OR upper(valid) > :t)"
 )
 
 
@@ -36,7 +50,7 @@ class PostgresChunkRepository:
     def __init__(self, engine: AsyncEngine) -> None:
         self._engine = engine
 
-    async def publish_version(
+    async def publish_version(  # noqa: PLR0913 - keyword-only options after the version
         self,
         org_id: uuid.UUID,
         document_id: uuid.UUID,
@@ -44,81 +58,187 @@ class PostgresChunkRepository:
         effective_from: datetime,
         *,
         sha256: str | None = None,
+        effective_to: datetime | None = None,
+        complete: JobCompletion | None = None,
     ) -> uuid.UUID:
-        validate_new_chunks(chunks, effective_from)
-        if sha256 is not None and not SHA256.fullmatch(sha256):
-            raise ValueError("sha256 must be a hex digest")
-        version_id = uuid.uuid4()
+        _validate(chunks, effective_from, effective_to, sha256)
+        version = _Version(uuid.uuid4(), org_id, document_id, effective_from, effective_to)
         async with _begin(self._engine) as conn:
             await conn.execute(
                 text("SELECT set_config('app.org_id', :o, true)"), {"o": str(org_id)}
             )
-            # Lock the document so two publishers cannot interleave.
-            locked = await conn.execute(
-                text("SELECT id FROM knowledge.document WHERE id = :d FOR UPDATE"),
-                {"d": document_id},
-            )
-            if locked.first() is None:
-                raise LookupError("document not found for this org")
-            current = (
-                await conn.execute(
-                    text(
-                        "SELECT id, lower(valid) AS starts FROM knowledge.document_version "
-                        "WHERE document_id = :d AND status = 'effective' AND upper_inf(valid)"
-                    ),
-                    {"d": document_id},
-                )
-            ).first()
+            current = await _lock_and_find_current(conn, document_id, effective_from)
             if current is not None:
-                if effective_from <= current.starts:
-                    raise ValueError("effective_from must be after the current version starts")
                 t = {"t": effective_from}
                 for table, key, ident in (
-                    ("document_version", "id", current.id),
-                    ("chunk", "document_version_id", current.id),
+                    ("document_version", "id", current),
+                    ("chunk", "document_version_id", current),
                     ("clause", "document_id", document_id),
                 ):
                     await conn.execute(
                         text(_CLOSE.format(table=table, key=key)), {**t, "id": ident}
                     )
+            await _write(conn, version, chunks, sha256, "effective")
+            if complete is not None:
+                await _complete(conn, complete, document_id, version.id)
+        return version.id
+
+    async def hold_version(  # noqa: PLR0913 - mirrors publish_version
+        self,
+        org_id: uuid.UUID,
+        document_id: uuid.UUID,
+        chunks: Sequence[NewChunk],
+        effective_from: datetime,
+        *,
+        hold: JobHold,
+        sha256: str | None = None,
+        effective_to: datetime | None = None,
+    ) -> uuid.UUID:
+        _validate(chunks, effective_from, effective_to, sha256)
+        findings = held_findings_json(hold.findings)
+        version = _Version(uuid.uuid4(), org_id, document_id, effective_from, effective_to)
+        async with _begin(self._engine) as conn:
             await conn.execute(
-                text(
-                    "INSERT INTO knowledge.document_version (id, org_id, document_id, "
-                    "version_no, status, valid, sha256) SELECT :v, :o, :d, "
-                    "coalesce(max(version_no), 0) + 1, 'effective', tstzrange(:t, NULL), :sha "
-                    "FROM knowledge.document_version WHERE document_id = :d"
-                ),
-                {
-                    "v": version_id,
-                    "o": org_id,
-                    "d": document_id,
-                    "t": effective_from,
-                    "sha": sha256,
-                },
+                text("SELECT set_config('app.org_id', :o, true)"), {"o": str(org_id)}
             )
-            clauses: dict[str, uuid.UUID] = {}
-            for key in dict.fromkeys(c.clause_key for c in chunks if c.clause_key):
-                clauses[key] = uuid.uuid4()
-                await conn.execute(
-                    text(
-                        "INSERT INTO knowledge.clause (id, org_id, document_id, "
-                        "document_version_id, clause_key, status, valid) VALUES "
-                        "(:id, :o, :d, :v, :k, 'effective', tstzrange(:t, NULL))"
-                    ),
-                    {"id": clauses[key], "o": org_id, "d": document_id, "v": version_id,
-                     "k": key, "t": effective_from},
-                )  # fmt: skip
-            for ordinal, chunk in enumerate(chunks):
-                await conn.execute(
-                    text(
-                        "INSERT INTO knowledge.chunk (id, org_id, document_version_id, "
-                        "clause_id, ordinal, audience, status, valid, content, embedding) "
-                        "VALUES (:id, :o, :v, :c, :n, :a, 'effective', tstzrange(:t, NULL), "
-                        ":content, CAST(:e AS vector))"
-                    ),
-                    {"id": uuid.uuid4(), "o": org_id, "v": version_id,
-                     "c": clauses.get(chunk.clause_key or ""), "n": ordinal,
-                     "a": sorted(chunk.audience), "t": effective_from, "content": chunk.content,
-                     "e": "[" + ",".join(repr(float(x)) for x in chunk.embedding) + "]"},
-                )  # fmt: skip
-        return version_id
+            # The claim first: nothing is written for a job that is no longer ours, and the
+            # row lock keeps the reaper from handing it on before this transaction ends.
+            claimed = await conn.execute(
+                text(
+                    "SELECT 1 FROM knowledge.ingestion_job WHERE id = :j AND status = 'running' "
+                    "AND locked_by = :w FOR UPDATE"
+                ),
+                {"j": hold.job_id, "w": hold.worker},
+            )
+            if claimed.first() is None:
+                raise ClaimLostError("the job is no longer held by this worker")
+            # The version in force is only looked at: a draft closes nothing. The same rule as
+            # a publish applies now, so a draft that could never be accepted is not kept.
+            await _lock_and_find_current(conn, document_id, effective_from)
+            await _write(conn, version, chunks, sha256, "draft")
+            held = await conn.execute(
+                text(
+                    "SELECT knowledge.hold_ingestion_job(:j, :w, :v, :n, CAST(:f AS jsonb))"
+                ),
+                {"j": hold.job_id, "w": hold.worker, "v": version.id, "n": hold.chunk_count,
+                 "f": findings},
+            )  # fmt: skip
+            if not held.scalar_one():
+                raise ClaimLostError("the job is no longer held by this worker")
+        return version.id
+
+
+@dataclass(frozen=True, slots=True)
+class _Version:
+    """The version being written: its id, whose it is and when it is in force."""
+
+    id: uuid.UUID
+    org_id: uuid.UUID
+    document_id: uuid.UUID
+    start: datetime
+    end: datetime | None
+
+
+def _validate(
+    chunks: Sequence[NewChunk],
+    effective_from: datetime,
+    effective_to: datetime | None,
+    sha256: str | None,
+) -> None:
+    validate_new_chunks(chunks, effective_from)
+    validate_window(effective_from, effective_to)
+    if sha256 is not None and not SHA256.fullmatch(sha256):
+        raise ValueError("sha256 must be a hex digest")
+
+
+async def _lock_and_find_current(
+    conn: AsyncConnection, document_id: uuid.UUID, effective_from: datetime
+) -> uuid.UUID | None:
+    """Lock the document so two writers cannot interleave; the version in force, if any."""
+    locked = await conn.execute(
+        text("SELECT id FROM knowledge.document WHERE id = :d FOR UPDATE"), {"d": document_id}
+    )
+    if locked.first() is None:
+        raise LookupError("document not found for this org")
+    current = (
+        await conn.execute(
+            text(
+                "SELECT id, lower(valid) AS starts FROM knowledge.document_version "
+                "WHERE document_id = :d AND status = 'effective' "
+                "ORDER BY lower(valid) DESC LIMIT 1"
+            ),
+            {"d": document_id},
+        )
+    ).first()
+    if current is None:
+        return None
+    if effective_from <= current.starts:
+        raise ValueError("effective_from must be after the current version starts")
+    return cast("uuid.UUID", current.id)
+
+
+async def _write(
+    conn: AsyncConnection,
+    version: _Version,
+    chunks: Sequence[NewChunk],
+    sha256: str | None,
+    status: Literal["effective", "draft"],
+) -> None:
+    """Insert the version, its clauses and its chunks, all with one status and one period."""
+    scope = {"o": version.org_id, "v": version.id, "st": status, "t": version.start,
+             "u": version.end}  # fmt: skip
+    await conn.execute(
+        text(
+            "INSERT INTO knowledge.document_version (id, org_id, document_id, "
+            "version_no, status, valid, sha256) SELECT :v, :o, :d, "
+            "coalesce(max(version_no), 0) + 1, :st, tstzrange(:t, :u), :sha "
+            "FROM knowledge.document_version WHERE document_id = :d"
+        ),
+        {**scope, "d": version.document_id, "sha": sha256},
+    )
+    clauses: dict[str, uuid.UUID] = {}
+    for key in dict.fromkeys(c.clause_key for c in chunks if c.clause_key):
+        clauses[key] = uuid.uuid4()
+        await conn.execute(
+            text(
+                "INSERT INTO knowledge.clause (id, org_id, document_id, "
+                "document_version_id, clause_key, status, valid) VALUES "
+                "(:id, :o, :d, :v, :k, :st, tstzrange(:t, :u))"
+            ),
+            {**scope, "id": clauses[key], "d": version.document_id, "k": key},
+        )
+    for ordinal, chunk in enumerate(chunks):
+        await conn.execute(
+            text(
+                "INSERT INTO knowledge.chunk (id, org_id, document_version_id, "
+                "clause_id, ordinal, audience, status, valid, content, embedding, "
+                "page_start, page_end, breadcrumb, bboxes) "
+                "VALUES (:id, :o, :v, :c, :n, :a, :st, tstzrange(:t, :u), "
+                ":content, CAST(:e AS vector), :ps, :pe, :bc, CAST(:bb AS jsonb))"
+            ),
+            {**scope, "id": uuid.uuid4(),
+             "c": clauses.get(chunk.clause_key or ""), "n": ordinal,
+             "a": sorted(chunk.audience), "content": chunk.content,
+             "e": "[" + ",".join(repr(float(x)) for x in chunk.embedding) + "]",
+             "ps": chunk.page_start, "pe": chunk.page_end, "bc": list(chunk.breadcrumb),
+             "bb": json.dumps([[int(b[0]), *b[1:]] for b in chunk.bboxes])},
+        )  # fmt: skip
+
+
+async def _complete(
+    conn: AsyncConnection, complete: JobCompletion, document_id: uuid.UUID, version_id: uuid.UUID
+) -> None:
+    """Finish the job inside the publishing transaction; a lost claim rolls the publish back."""
+    await conn.execute(
+        text(
+            "UPDATE knowledge.ingestion_job SET document_id = :d "
+            "WHERE id = :j AND status = 'running' AND locked_by = :w"
+        ),
+        {"d": document_id, "j": complete.job_id, "w": complete.worker},
+    )
+    done = await conn.execute(
+        text("SELECT knowledge.complete_ingestion_job(:j, :w, :v, :n)"),
+        {"j": complete.job_id, "w": complete.worker, "v": version_id, "n": complete.chunk_count},
+    )
+    if not done.scalar_one():
+        raise ClaimLostError("the job is no longer held by this worker")

@@ -34,6 +34,10 @@ models/
 !web/**/models/
 # Local personal
 /narasimha/
+/paddleocr-vl-test/
+/Lens ingestion production design.png
+/LENS_IMPLEMENTATION_PLAN.md
+/utinix_AI.md
 
 # OCR lab: the bake-off scripts and README are tracked; its 7.8 GB of weights,
 # model caches, page renders and run logs are not.

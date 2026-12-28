@@ -147,3 +147,18 @@ class CallObserver(Protocol):
 class NullObserver:
     def record(self, call: CallRecord) -> None:
         del call
+
+
+OcrReader = Literal["ocr", "ocr_lite"]
+"""``ocr`` is the page-level vision model, ``ocr_lite`` the line OCR."""
+
+
+@runtime_checkable
+class OcrReaderPort(Protocol):
+    """Reads the text on one page picture. The reply is the reader's own JSON, not checked: the
+    caller parses it as hostile input."""
+
+    async def read(self, image: bytes, *, reader: OcrReader, media_type: str) -> object:
+        """Raises `ModelUnavailable`, `ModelTimeout` or `ModelOverloaded` for an outage, and
+        `InvalidModelOutput` when the reader answered but could not read this page."""
+        ...

@@ -38,3 +38,5 @@ Every switch away from a default in plan 03 section 3 needs an ADR.
 | [0027](0027-conduit-gateway-on-litellm.md) | Conduit's gateway engine: adopt LiteLLM as a Docker proxy (supersedes 0012) | Accepted | Conduit (Dasharatha) + Cortex/Forge (Lourdu Raju) |
 | [0029](0029-artifacts-behind-a-capability-flag.md) | Artifacts: Document and Code, behind a capability flag | Proposed | Vault + Weave + Converse chat (lead sign-off) |
 | [0030](0030-claude-interim-via-litellm.md) | Claude as an interim chat model, through the LiteLLM proxy | Proposed | Cortex/Forge (Lourdu Raju) + Conduit (Dasharatha) |
+| [0031](0031-docling-parser-licences.md) | Docling parser stack: licences, pinned weights, one importer | Proposed (counsel review pending) | Lens (Narasimha) |
+| [0032](0032-held-ingestions.md) | Held ingestions: a draft version an owner accepts or rejects | Proposed | Lens (Narasimha) + Vault (Indra) |

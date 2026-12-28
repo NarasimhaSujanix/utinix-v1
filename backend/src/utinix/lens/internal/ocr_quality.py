@@ -1,0 +1,244 @@
+"""The OCR quality gate: is what a reader returned for a page good enough to index?
+
+A wrong answer from OCR is worse than no answer: a misread tariff is cited with a page number
+and looks authoritative. So each OCR'd page is judged before its text joins the document, and
+a page that fails is read again by the next route (`ladder.py`) or the document is refused.
+
+The checks, cheapest first, each one a failure mode seen in real output:
+
+- **empty**: nothing was read. Not an error by itself (a blank page reads as blank), so the
+  verdict says so and the ladder decides.
+- **garbled**: replacement characters and controls, as from a broken decoder.
+- **low confidence**: the reader's own per-line scores, weighted by length. Line OCR reports
+  them; the vision model does not, so for it this check is silent.
+- **script mismatch**: a page expected in Hindi and English that comes back in another script
+  is a model reading noise as text.
+- **repetition**: a vision model that loses its place repeats a line, or a cycle of short
+  ones, until its token budget runs out. Real documents do not repeat a long line eight times
+  in a row, nor "I II III IV V" four hundred times (a clock face on a cover page).
+- **run together**: line OCR of small or serif print loses the spaces and with them the words
+  ("inanethicalandpropermanner"). The reader is sure of each letter, so its confidence says
+  nothing; the text can be neither searched nor quoted.
+- **table shape**: a table whose grid could not be rebuilt would be indexed with its values
+  detached from their columns.
+
+Counts, shares and reason slugs only: nothing here returns or logs text (I-1).
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from collections import Counter
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Final
+
+from utinix.lens.internal.docir import RUNNING_KINDS, DocBlock, DocKind
+
+MIN_CONFIDENCE: Final = 0.80
+MAX_GARBLED_SHARE: Final = 0.05
+MAX_FOREIGN_SHARE: Final = 0.30
+MIN_LETTERS_FOR_SCRIPT: Final = 40
+MAX_LINE_RUN: Final = 8
+MIN_RUN_LINE_CHARS: Final = 12
+MAX_TOKEN_SHARE: Final = 0.5
+MIN_TOKENS_FOR_SHARE: Final = 60
+MAX_CYCLE_TOKENS: Final = 20
+MIN_CYCLE_TIMES: Final = 8
+MIN_CYCLE_RUN: Final = 40
+"""A cycle of up to 20 words, back to back at least 8 times and over at least 40 words. On 276
+real pages no good one repeated a cycle even twice; the stuck one did so 409 times."""
+MAX_TOKENS_SEARCHED: Final = 20_000  # a dense page has about 1,500 words
+MAX_JOINED_SHARE: Final = 0.10
+MIN_JOINED_WORD: Final = 25
+MIN_LETTERS_FOR_JOINED: Final = 100
+"""The share of a page's Latin letters that sit in words of 25 letters or more. On the same
+pages the vision model never passed 0.05; the garbled line readings were 0.11 to 0.31."""
+
+EMPTY: Final = "empty"
+GARBLED: Final = "garbled"
+LOW_CONFIDENCE: Final = "low_confidence"
+SCRIPT_MISMATCH: Final = "script_mismatch"
+REPETITION: Final = "repetition"
+RUN_TOGETHER: Final = "run_together"
+TABLE_SHAPE: Final = "table_shape"
+
+_TOKEN: Final = re.compile(r"\w+")
+
+# Unicode blocks of the scripts Indian utility documents are written in. Latin is always
+# expected: units, section numbers and English headings appear on every page.
+_SCRIPT_RANGES: Final[tuple[tuple[int, int, str], ...]] = (
+    (0x0041, 0x024F, "latin"),
+    (0x0600, 0x06FF, "arabic"),
+    (0x0900, 0x097F, "devanagari"),
+    (0x0980, 0x09FF, "bengali"),
+    (0x0A00, 0x0A7F, "gurmukhi"),
+    (0x0A80, 0x0AFF, "gujarati"),
+    (0x0B00, 0x0B7F, "oriya"),
+    (0x0B80, 0x0BFF, "tamil"),
+    (0x0C00, 0x0C7F, "telugu"),
+    (0x0C80, 0x0CFF, "kannada"),
+    (0x0D00, 0x0D7F, "malayalam"),
+)
+_LANGUAGE_SCRIPT: Final[dict[str, str]] = {
+    "en": "latin",
+    "hi": "devanagari",
+    "mr": "devanagari",
+    "ne": "devanagari",
+    "sa": "devanagari",
+    "kok": "devanagari",
+    "bn": "bengali",
+    "as": "bengali",
+    "pa": "gurmukhi",
+    "gu": "gujarati",
+    "or": "oriya",
+    "ta": "tamil",
+    "te": "telugu",
+    "kn": "kannada",
+    "ml": "malayalam",
+    "ur": "arabic",
+}
+
+
+KNOWN_LANGUAGES: Final = frozenset(_LANGUAGE_SCRIPT)
+"""The language codes the script check understands."""
+
+
+@dataclass(frozen=True, slots=True)
+class OcrVerdict:
+    """The gate's finding for one page. `reason` is empty when the page passed."""
+
+    ok: bool
+    score: float
+    reason: str = ""
+    tokens: int = 0
+
+    @property
+    def empty(self) -> bool:
+        return self.reason == EMPTY
+
+
+def script_of(char: str) -> str | None:
+    """The script a letter belongs to, or None for anything that is not a letter of a script
+    this module knows (digits, punctuation, symbols)."""
+    code = ord(char)
+    if code < 0x41:
+        return None
+    for low, high, name in _SCRIPT_RANGES:
+        if low <= code <= high:
+            return name if char.isalpha() or unicodedata.category(char).startswith("M") else None
+    return "other" if char.isalpha() else None
+
+
+def _foreign_share(text: str, language_hints: Sequence[str]) -> float:
+    expected = {"latin"} | {
+        _LANGUAGE_SCRIPT[hint] for hint in language_hints if hint in _LANGUAGE_SCRIPT
+    }
+    if len(expected) == 1 and not language_hints:
+        return 0.0  # nothing was said about the language: no expectation to break
+    scripts = Counter(script for ch in text if (script := script_of(ch)) is not None)
+    letters = sum(scripts.values())
+    if letters < MIN_LETTERS_FOR_SCRIPT:
+        return 0.0
+    return sum(count for script, count in scripts.items() if script not in expected) / letters
+
+
+def _garbled_share(text: str) -> float:
+    if not text:
+        return 0.0
+    bad = sum(
+        ch == "\ufffd" or (ch not in "\t\n\r" and unicodedata.category(ch) in ("Cc", "Co", "Cs"))
+        for ch in text
+    )
+    return bad / len(text)
+
+
+def _longest_line_run(lines: Sequence[str]) -> int:
+    longest = run = 0
+    previous = ""
+    for line in lines:
+        key = " ".join(line.split()).casefold()
+        if len(key) < MIN_RUN_LINE_CHARS:
+            previous, run = "", 0
+            continue
+        run = run + 1 if key == previous else 1
+        previous = key
+        longest = max(longest, run)
+    return longest
+
+
+def _top_token_share(tokens: Sequence[str]) -> float:
+    words = [t.casefold() for t in tokens if len(t) > 1 and not t.isdigit()]
+    if len(words) < MIN_TOKENS_FOR_SHARE:
+        return 0.0
+    return Counter(words).most_common(1)[0][1] / len(words)
+
+
+def _is_cyclic(tokens: Sequence[str]) -> bool:
+    """Whether the words go round one short cycle over and over (see `MIN_CYCLE_TIMES`).
+
+    A cycle with no letter in it is not counted: a column of zeros is a column of zeros.
+    """
+    words = [token.casefold() for token in tokens[:MAX_TOKENS_SEARCHED]]
+    lettered = [any(ch.isalpha() for ch in word) for word in words]
+    for period in range(1, MAX_CYCLE_TOKENS + 1):
+        needed = max(MIN_CYCLE_RUN, period * MIN_CYCLE_TIMES)
+        run = 0
+        for at in range(period, len(words)):
+            run = run + 1 if words[at] == words[at - period] else 0
+            if run + period >= needed and any(lettered[at - period + 1 : at + 1]):
+                return True
+    return False
+
+
+def _joined_share(tokens: Sequence[str]) -> float:
+    """The share of the Latin letters that sit in words too long to be one word. Only Latin:
+    other scripts' words split at their combining marks here, and some use no spaces."""
+    words = [len(token) for token in tokens if token.isalpha() and token.isascii()]
+    letters = sum(words)
+    if letters < MIN_LETTERS_FOR_JOINED:
+        return 0.0
+    return sum(size for size in words if size >= MIN_JOINED_WORD) / letters
+
+
+def _confidence(blocks: Sequence[DocBlock]) -> float | None:
+    scored = [(len(b.text), b.confidence) for b in blocks if b.confidence is not None]
+    total = sum(weight for weight, _ in scored)
+    return sum(weight * score for weight, score in scored) / total if total else None
+
+
+def judge_page(blocks: Sequence[DocBlock], *, language_hints: Sequence[str] = ()) -> OcrVerdict:
+    """Judge one OCR'd page. Running headers and footers are not judged: they are dropped."""
+    body = [b for b in blocks if b.kind not in RUNNING_KINDS and b.text.strip()]
+    prose = [b for b in body if b.kind is not DocKind.TABLE]
+    text = "\n".join(b.text for b in body)
+    tokens = len(_TOKEN.findall(text))
+    if tokens == 0:
+        return OcrVerdict(ok=True, score=0.0, reason=EMPTY)
+
+    garbled = _garbled_share(text)
+    confidence = _confidence(body)
+    foreign = _foreign_share(text, language_hints)
+    score = round(
+        (1.0 - garbled) * (1.0 - foreign) * (1.0 if confidence is None else confidence), 4
+    )
+
+    prose_lines = [line for b in prose for line in b.text.split("\n")]
+    prose_tokens = _TOKEN.findall("\n".join(b.text for b in prose))
+    # The first failing check names the refusal; the order is cheapest and most certain first.
+    checks = (
+        (garbled > MAX_GARBLED_SHARE, GARBLED),
+        (confidence is not None and confidence < MIN_CONFIDENCE, LOW_CONFIDENCE),
+        (foreign > MAX_FOREIGN_SHARE, SCRIPT_MISMATCH),
+        (
+            _longest_line_run(prose_lines) >= MAX_LINE_RUN
+            or _top_token_share(prose_tokens) > MAX_TOKEN_SHARE
+            or _is_cyclic(prose_tokens),
+            REPETITION,
+        ),
+        (_joined_share(prose_tokens) > MAX_JOINED_SHARE, RUN_TOGETHER),
+        (any(b.kind is DocKind.TABLE and b.table is None for b in body), TABLE_SHAPE),
+    )
+    reason = next((name for failed, name in checks if failed), "")
+    return OcrVerdict(ok=not reason, score=score, reason=reason, tokens=tokens)

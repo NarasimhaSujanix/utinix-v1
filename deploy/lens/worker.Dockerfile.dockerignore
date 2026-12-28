@@ -1,0 +1,10 @@
+# Only what worker.Dockerfile copies: never .env files, documents, weights or test data.
+*
+!backend/pyproject.toml
+!backend/uv.lock
+!backend/AGENTS.md
+!backend/src
+backend/src/utinix/lens/ocr_lab
+**/__pycache__
+**/.env*
+!deploy/cortex/catalogue.yaml

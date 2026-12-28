@@ -1,0 +1,320 @@
+"""The OCR service (deploy/lens/ocr/service.py) without Paddle: its status codes are the
+contract `HttpOcrReader` reads, so each is pinned here against fake readers on loopback."""
+
+from __future__ import annotations
+
+import http.client
+import importlib.util
+import io
+import json
+import sys
+import threading
+from collections.abc import Callable, Iterator
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+
+np = pytest.importorskip("numpy")
+Image = pytest.importorskip("PIL.Image")
+
+_SCRIPT = Path(__file__).resolve().parents[4] / "deploy" / "lens" / "ocr" / "service.py"
+SECRET = "Aadhaar 1234 5678 9012 of Ravi Kumar"  # noqa: S105 - fake PII, not a credential
+
+
+def _load() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("lens_ocr_service", _SCRIPT)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["lens_ocr_service"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+service = _load()
+
+
+def _png(mode: str = "RGB", size: tuple[int, int] = (40, 20), **save: Any) -> bytes:
+    out = io.BytesIO()
+    Image.new(mode, size, "white" if mode != "RGBA" else (0, 0, 0, 0)).save(out, "PNG", **save)
+    return out.getvalue()
+
+
+def _reader(
+    predict: Callable[[Any], dict[str, Any]],
+    check: Callable[[Any], None] = lambda _: None,
+    *,
+    queue: int = 4,
+    on_broken: Callable[[], None] | None = None,
+) -> Any:
+    return service.Reader("ocr_lite", lambda: predict, check, queue, on_broken)
+
+
+# ------------------------------------------------------------------------------ the picture
+
+
+def test_a_picture_becomes_bgr_pixels() -> None:
+    out = io.BytesIO()
+    Image.new("RGB", (4, 2), (255, 0, 0)).save(out, "PNG")
+    pixels = service.decode(out.getvalue())
+    assert pixels.shape == (2, 4, 3)
+    assert pixels[0, 0].tolist() == [0, 0, 255]
+
+
+def test_clear_pixels_are_paper_not_black() -> None:
+    assert service.decode(_png("RGBA"))[0, 0].tolist() == [255, 255, 255]
+
+
+def test_a_phone_photo_is_turned_upright() -> None:
+    out = io.BytesIO()
+    exif = Image.Exif()
+    exif[0x0112] = 6  # the camera was held on its side
+    Image.new("RGB", (40, 20), "white").save(out, "JPEG", exif=exif)
+    assert service.decode(out.getvalue()).shape[:2] == (40, 20)
+
+
+@pytest.mark.parametrize(
+    "body", [b"", b"not a picture", _png()[:30], b"GIF89a" + b"\x00" * 50, b"%PDF-1.7"]
+)
+def test_what_is_not_a_png_or_jpeg_is_unreadable(body: bytes) -> None:
+    with pytest.raises(service.Unreadable):
+        service.decode(body)
+
+
+def test_a_picture_with_too_many_pixels_is_refused_before_it_is_decoded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(service, "MAX_PIXELS", 100)
+    with pytest.raises(service.Unreadable, match="too_many_pixels"):
+        service.decode(_png(size=(20, 20)))
+
+
+# ------------------------------------------------------------------------------- one reader
+
+
+def test_a_page_the_model_fails_on_is_unreadable_when_the_model_still_works() -> None:
+    def predict(picture: Any) -> dict[str, Any]:
+        raise RuntimeError(SECRET)
+
+    with pytest.raises(service.Unreadable) as caught:
+        _reader(predict).read(object())
+    assert str(caught.value) == "RuntimeError"  # the type, never the message (I-1)
+
+
+def test_running_out_of_memory_is_unavailable_and_the_reader_stays_in_service() -> None:
+    calls: list[int] = []
+
+    def predict(picture: Any) -> dict[str, Any]:
+        calls.append(1)
+        if len(calls) == 1:
+            raise MemoryError(SECRET)
+        return {"lines": []}
+
+    reader = _reader(predict)
+    with pytest.raises(service.Unavailable) as caught:  # 503: the caller tries again later
+        reader.read(object())
+    assert str(caught.value) == "memory"
+    assert not reader.broken
+    assert reader.read(object()) == {"lines": []}  # the same page reads once memory is free
+
+
+def test_a_model_that_no_longer_works_is_unavailable_not_a_bad_page() -> None:
+    broken: list[bool] = []
+
+    def fail(_: Any) -> Any:
+        raise RuntimeError(SECRET)
+
+    reader = _reader(fail, fail, on_broken=lambda: broken.append(True))
+    with pytest.raises(service.Unavailable):
+        reader.read(object())
+    assert broken == [True]
+    assert reader.broken
+    with pytest.raises(service.Unavailable):  # and it is not asked again
+        reader.read(object())
+    assert broken == [True]
+
+
+def test_an_outside_failure_may_pass() -> None:
+    answers: list[Any] = [RuntimeError("down"), {"ok": 1}]
+
+    def predict(_: Any) -> dict[str, Any]:
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    def check(_: Any) -> None:
+        raise ConnectionError
+
+    reader = _reader(predict, check)  # no on_broken: vLLM, which may come back
+    with pytest.raises(service.Unavailable):
+        reader.read(object())
+    assert reader.read(object()) == {"ok": 1}
+
+
+def test_a_full_queue_sheds_load_and_frees_its_place_afterwards() -> None:
+    entered, release = threading.Event(), threading.Event()
+
+    def predict(_: Any) -> dict[str, Any]:
+        entered.set()
+        release.wait(5)
+        return {}
+
+    reader = _reader(predict, queue=0)
+    first = threading.Thread(target=reader.read, args=(object(),))
+    first.start()
+    assert entered.wait(5)
+    with pytest.raises(service.Unavailable, match="busy"):
+        reader.read(object())
+    release.set()
+    first.join(5)
+    assert reader.read(object()) == {}
+
+
+def test_every_page_of_a_model_runs_on_the_same_thread() -> None:
+    seen: set[int] = set()
+
+    def predict(_: Any) -> dict[str, Any]:
+        seen.add(threading.get_ident())
+        return {}
+
+    reader = _reader(predict)
+    callers = [threading.Thread(target=reader.read, args=(object(),)) for _ in range(4)]
+    for caller in callers:
+        caller.start()
+    for caller in callers:
+        caller.join(5)
+    assert len(seen) == 1
+    assert threading.get_ident() not in seen
+
+
+def test_warming_up_reads_a_page_with_text_and_survives_a_reader_that_is_down(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    good, down = _Fake({}), _Fake(service.Unavailable("model"))
+    good.name, down.name = "ocr_lite", "ocr_vlm"
+    service.warm({"/ocr_lite": good, "/ocr_vlm": down})
+    page = good.pictures[0]
+    assert page.shape == (600, 1000, 3)
+    assert 0 < (page < 128).mean() < 0.2  # dark text on white paper
+    events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert [(e["reader"], e["error"]) for e in events] == [("ocr_lite", ""), ("ocr_vlm", "model")]
+
+
+# ----------------------------------------------------------------------------- over HTTP
+
+
+class _Fake:
+    broken = False
+    name = "fake"
+
+    def __init__(self, answer: Any) -> None:
+        self.answer = answer
+        self.pictures: list[Any] = []
+
+    def read(self, picture: Any) -> dict[str, Any]:
+        self.pictures.append(picture)
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return self.answer
+
+
+@pytest.fixture
+def serve() -> Iterator[Callable[[Any], http.client.HTTPConnection]]:
+    servers: list[ThreadingHTTPServer] = []
+    connections: list[http.client.HTTPConnection] = []
+
+    def start(reader: Any) -> http.client.HTTPConnection:
+        handler = service.make_handler({"/ocr_lite": reader})
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        server.daemon_threads = True
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        servers.append(server)
+        connections.append(http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5))
+        return connections[-1]
+
+    yield start
+    for connection in connections:
+        connection.close()
+    for server in servers:
+        server.shutdown()
+        server.server_close()
+
+
+def _post(
+    connection: http.client.HTTPConnection, body: bytes = b"", path: str = "/ocr_lite"
+) -> tuple[int, Any]:
+    connection.request("POST", path, body=body)
+    response = connection.getresponse()
+    return response.status, json.loads(response.read())
+
+
+def test_a_page_is_answered_with_the_readers_result_as_json(
+    serve: Callable[[Any], http.client.HTTPConnection], capsys: pytest.CaptureFixture[str]
+) -> None:
+    reader = _Fake({"rec_texts": [SECRET], "rec_scores": np.array([0.5]), "width": np.int64(40)})
+    connection = serve(reader)
+    status, body = _post(connection, _png())
+    assert status == 200
+    assert body == {"rec_texts": [SECRET], "rec_scores": [0.5], "width": 40}
+    assert reader.pictures[0].shape == (20, 40, 3)
+    assert _post(connection, _png())[0] == 200  # the connection is kept
+    logged = capsys.readouterr()
+    assert "Ravi" not in logged.out + logged.err
+    assert json.loads(logged.out.splitlines()[0])["status"] == 200
+
+
+@pytest.mark.parametrize(
+    ("answer", "status"),
+    [(service.Unreadable("RuntimeError"), 422), (service.Unavailable("busy"), 503)],
+)
+def test_a_bad_page_and_a_down_reader_have_their_own_status(
+    serve: Callable[[Any], http.client.HTTPConnection], answer: Exception, status: int
+) -> None:
+    got, body = _post(serve(_Fake(answer)), _png())
+    assert got == status
+    assert set(body) == {"error"}  # a fixed word; the reason is in the service's own log
+
+
+def test_a_broken_picture_never_reaches_the_reader(
+    serve: Callable[[Any], http.client.HTTPConnection],
+) -> None:
+    reader = _Fake({})
+    assert _post(serve(reader), b"not a picture")[0] == 422
+    assert reader.pictures == []
+
+
+def test_an_oversized_body_is_refused_from_its_length(
+    serve: Callable[[Any], http.client.HTTPConnection], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(service, "MAX_BODY_BYTES", 100)
+    reader = _Fake({})
+    assert _post(serve(reader), b"x" * 101)[0] == 413
+    assert reader.pictures == []
+
+
+def test_other_paths_and_a_missing_length_are_refused(
+    serve: Callable[[Any], http.client.HTTPConnection],
+) -> None:
+    assert _post(serve(_Fake({})), _png(), "/other")[0] == 404
+    connection = serve(_Fake({}))
+    connection.putrequest("POST", "/ocr_lite")
+    connection.endheaders()
+    assert connection.getresponse().status == 411
+
+
+def test_health_says_when_a_reader_is_broken(
+    serve: Callable[[Any], http.client.HTTPConnection],
+) -> None:
+    reader = _Fake({})
+    connection = serve(reader)
+    connection.request("GET", "/healthz")
+    response = connection.getresponse()
+    assert (response.status, json.loads(response.read())) == (200, {"ocr_lite": True})
+    reader.broken = True
+    connection.request("GET", "/healthz")
+    response = connection.getresponse()
+    assert (response.status, json.loads(response.read())) == (503, {"ocr_lite": False})

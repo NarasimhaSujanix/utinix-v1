@@ -23,12 +23,14 @@ from utinix.api.chat import router as chat_router
 from utinix.api.chats import router as chats_router
 from utinix.api.ingestion import JobsFor
 from utinix.api.ingestion import build_router as build_ingestion_router
+from utinix.api.knowledge_uploads import StoresFor, build_upload_router
 from utinix.api.problems import problem_response
 from utinix.api.uploads import router as uploads_router
 from utinix.api.wiring import ChatServices, build_ingestion_deps
 from utinix.keystone import Keystone
 from utinix.lens.api import IngestionDeps
 from utinix.pulse import TelemetryMiddleware
+from utinix.vault.ports import HeldReview
 
 health = APIRouter()
 
@@ -130,12 +132,14 @@ async def get_admin_health() -> dict[str, str]:
     return {"status": "ok", "version": __version__}
 
 
-def create_app(
+def create_app(  # noqa: PLR0913 - keyword-only; one injectable store per group of routes
     chat: ChatServices | None = None,
     ingestion_deps: IngestionDeps | None = None,
     *,
     keystone: Keystone | None = None,
     jobs_for: JobsFor | None = None,
+    stores_for: StoresFor | None = None,
+    held_review: HeldReview | None = None,
 ) -> FastAPI:
     """Build the API.
 
@@ -143,7 +147,10 @@ def create_app(
     adapters; omitted, the chat endpoint answers 503 and the ingestion routes use the fakes in
     `wiring`. With `keystone`, every route takes its caller from a signed-in session; without
     it, from the dev principal in `chat` (server configuration). `jobs_for` gives the ingestion
-    routes a job store scoped to each caller's organisation and roles.
+    routes a job store scoped to each caller's organisation and roles, and `stores_for` gives
+    the knowledge upload route their object store; omitted, that route answers 503.
+    `held_review` is Vault's store of held documents, for the routes that list, accept and
+    reject them; omitted, those routes answer 503.
     """
     app = FastAPI(
         title="Utinix AI",
@@ -170,7 +177,10 @@ def create_app(
     app.include_router(chat_router)
     app.include_router(chats_router)
     app.include_router(uploads_router)
-    app.include_router(build_ingestion_router(ingestion_deps or build_ingestion_deps(), jobs_for))
+    app.include_router(
+        build_ingestion_router(ingestion_deps or build_ingestion_deps(), jobs_for, held_review)
+    )
+    app.include_router(build_upload_router(stores_for))
     app.state.chat = chat  # None: the chat endpoint answers 503
     app.state.keystone = keystone
     app.state.dev_principal = None if keystone is not None or chat is None else chat.principal

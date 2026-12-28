@@ -6,7 +6,7 @@ Owner: Shield + Proof (Kartick).
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 
@@ -50,6 +50,7 @@ from utinix.shield.internal.decision_log import (
     to_log_row,
 )
 from utinix.shield.internal.dialog_rails import DisclaimerRail, HandoverRail, disclaimer, failed
+from utinix.shield.internal.document_mask import mask_blocks
 from utinix.shield.internal.engine import Rail, StageRun
 from utinix.shield.internal.entities import apply_spans
 from utinix.shield.internal.grounding import GroundingRail
@@ -93,6 +94,8 @@ from utinix.shield.ports import (
     Clock,
     ConversationState,
     DecisionSink,
+    DocumentBlock,
+    DocumentMaskReport,
     EntityDetector,
     IdentifierKind,
     InputRequest,
@@ -164,6 +167,17 @@ def mask_document(text: str) -> MaskReport:
     names, addresses and emails are kept, because in a circular they are content.
     """
     return mask_text(text, _DOCUMENT)
+
+
+def mask_document_blocks(blocks: Sequence[DocumentBlock]) -> DocumentMaskReport:
+    """Mask a whole document's blocks together before Lens chunks, embeds and stores them (I-6).
+
+    The blocks are read as one text, so a number split by a PDF line break or an HTML table cell
+    is found; each block then masks the part it holds. Blocks, their order and breadcrumb depth
+    are unchanged, and breadcrumbs are masked too. Names, addresses and emails are kept, as in
+    ``mask_document``. There is no unmask.
+    """
+    return mask_blocks(blocks, _DOCUMENT)
 
 
 class Tier0Masker:
@@ -522,6 +536,7 @@ __all__ = [
     "ingress_rows",
     "mask",
     "mask_document",
+    "mask_document_blocks",
     "mask_for_logs",
     "mask_with_report",
     "maturity_level",

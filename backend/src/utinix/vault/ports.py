@@ -35,6 +35,9 @@ class RetrievedChunk:
     clause_id: UUID | None
     content: str
     score: float
+    page_start: int | None = None
+    page_end: int | None = None
+    breadcrumb: tuple[str, ...] = ()
 
 
 class RetrievalPort(Protocol):
@@ -72,6 +75,25 @@ class NewChunk:
     embedding: Sequence[float]
     audience: frozenset[str]
     clause_key: str | None = None
+    page_start: int | None = None  # 1-based source pages the chunk spans; None without pages
+    page_end: int | None = None
+    breadcrumb: tuple[str, ...] = ()  # heading path from the document root, already masked
+    # Quote regions for highlighting: (page, x0, y0, x1, y1), 0..1 from the top left of the page
+    # as displayed (MR-14). Empty when the source has no geometry.
+    bboxes: tuple[tuple[float, float, float, float, float], ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class JobCompletion:
+    """The ingestion job to finish in the same transaction as a publish, and by whom."""
+
+    job_id: UUID
+    worker: str
+    chunk_count: int
+
+
+class ClaimLostError(Exception):
+    """The worker no longer holds the job it tried to complete; nothing was published."""
 
 
 class ChunkRepository(Protocol):
@@ -82,7 +104,7 @@ class ChunkRepository(Protocol):
     never sees two current versions or none. Errors raise; writers must know they failed.
     """
 
-    async def publish_version(
+    async def publish_version(  # noqa: PLR0913 - keyword-only options after the version
         self,
         org_id: UUID,
         document_id: UUID,
@@ -90,10 +112,102 @@ class ChunkRepository(Protocol):
         effective_from: datetime,
         *,
         sha256: str | None = None,
+        effective_to: datetime | None = None,
+        complete: JobCompletion | None = None,
     ) -> UUID:
         """`sha256` is the hash of the masked text this version was built from, if known; it
-        lets an ingester see that a family already holds exactly this content."""
+        lets an ingester see that a family already holds exactly this content.
+
+        `effective_to` is the instant the version stops being in force (exclusive); None leaves
+        it open-ended. It must be after `effective_from` (`validate_window`).
+
+        With `complete`, the job is finished in the same transaction, so a worker whose claim
+        was reaped cannot leave a version behind: it raises `ClaimLostError` and publishes
+        nothing."""
         ...
+
+
+@dataclass(frozen=True, slots=True)
+class JobHold:
+    """The ingestion job to set `held` in the same transaction as its draft, and why."""
+
+    job_id: UUID
+    worker: str
+    chunk_count: int
+    findings: Sequence[HeldFinding]
+
+
+class HeldVersions(Protocol):
+    """Where Lens keeps a document it read to the end but must not publish (runs as
+    `utinix_worker`, migration 0022).
+
+    `hold_version` writes the version, its clauses and its chunks exactly as `publish_version`
+    would, but as drafts: retrieval and `KnowledgeIntake.has_content` never see a draft, and
+    the version in force is not touched. The job becomes `held`, with the findings, in the
+    same transaction. `HeldReview` is how an owner later accepts or rejects it.
+    """
+
+    async def hold_version(  # noqa: PLR0913 - mirrors publish_version
+        self,
+        org_id: UUID,
+        document_id: UUID,
+        chunks: Sequence[NewChunk],
+        effective_from: datetime,
+        *,
+        hold: JobHold,
+        sha256: str | None = None,
+        effective_to: datetime | None = None,
+    ) -> UUID:
+        """The draft version's id. `ClaimLostError` when the worker no longer holds the job:
+        nothing is written. `ValueError` for input `publish_version` would refuse, including
+        an `effective_from` that is not after the current version's start, and for findings
+        `check_held_findings` refuses; `LookupError` for another organisation's document."""
+        ...
+
+
+MAX_BREADCRUMB_DEPTH = 16
+MAX_BREADCRUMB_CHARS = 500
+
+
+def _validate_pages(chunk: NewChunk) -> None:
+    start, end = chunk.page_start, chunk.page_end
+    if (start is not None and start < 1) or (end is not None and end < 1):
+        raise ValueError("page must be 1 or more")
+    if end is not None and start is not None and end < start:
+        raise ValueError("page_end must not be before page_start")
+
+
+MAX_BBOXES = 256
+
+
+def _validate_bboxes(chunk: NewChunk) -> None:
+    if len(chunk.bboxes) > MAX_BBOXES:
+        raise ValueError("too many boxes on one chunk")
+    for page, x0, y0, x1, y1 in chunk.bboxes:
+        if page < 1 or page != int(page):
+            raise ValueError("box page must be a whole number, 1 or more")
+        if not all(0.0 <= v <= 1.0 for v in (x0, y0, x1, y1)):
+            raise ValueError("box coordinates must be within 0..1")
+        if x1 < x0 or y1 < y0:
+            raise ValueError("box must not be inverted")
+
+
+def _validate_breadcrumb(breadcrumb: tuple[str, ...]) -> None:
+    if len(breadcrumb) > MAX_BREADCRUMB_DEPTH:
+        raise ValueError("breadcrumb is too deep")
+    if sum(len(segment) for segment in breadcrumb) > MAX_BREADCRUMB_CHARS:
+        raise ValueError("breadcrumb is too long")
+    if any("\x00" in segment for segment in breadcrumb):
+        raise ValueError("breadcrumb segments must not contain NUL")
+
+
+def validate_window(effective_from: datetime, effective_to: datetime | None) -> None:
+    """Reject an end that is naive or not after the start; None means open-ended."""
+    if effective_to is None:
+        return
+    require_aware(effective_to)
+    if effective_to <= effective_from:
+        raise ValueError("effective_to must be after effective_from")
 
 
 def validate_new_chunks(chunks: Sequence[NewChunk], effective_from: datetime) -> None:
@@ -104,6 +218,9 @@ def validate_new_chunks(chunks: Sequence[NewChunk], effective_from: datetime) ->
     for chunk in chunks:
         if not chunk.audience or any(not g or "," in g for g in chunk.audience):
             raise ValueError("audience must be non-empty group names without commas")
+        _validate_pages(chunk)
+        _validate_bboxes(chunk)
+        _validate_breadcrumb(chunk.breadcrumb)
 
 
 class GatewayRequestRow(Protocol):
@@ -423,7 +540,9 @@ class ShareRepository(Protocol):
 
 # Ingestion for Lens: the job queue, uploaded objects and knowledge intake.
 
-IngestionStatus = Literal["queued", "running", "failed", "done", "quarantined"]
+IngestionStatus = Literal[
+    "queued", "running", "failed", "done", "quarantined", "held", "rejected"
+]  # fmt: skip
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 MIME = re.compile(r"^[a-z]+/[a-z0-9.+-]+$")
 PrivacyClass = Literal["PUB", "ORG", "PER", "CPI", "RST"]
@@ -454,6 +573,99 @@ class NewIngestionJob:
     max_attempts: int = 3
 
 
+HeldDecision = Literal["accepted", "rejected"]
+MAX_HELD_FINDINGS = 500  # migration 0022's bound; more doubtful tables than this is a refusal
+_COUNT_MAX = 999_999_999
+_PAGE_MAX = 999_999
+
+
+@dataclass(frozen=True, slots=True)
+class HeldFinding:
+    """One table whose numbers two readers did not agree on: where it is, and counts.
+
+    Numbers and one flag only. There is no field a digit, a cell or a word of the document
+    could travel in (I-1); the database refuses a string anywhere in the stored form.
+    """
+
+    page: int  # 1-based
+    bbox: tuple[float, float, float, float]  # left, top, right, bottom; fractions of the page
+    numbers: int
+    missing: int
+    extra: int
+    substitutions: int = 0
+    unfinished: bool = False
+
+
+def _whole(value: object, limit: int) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= limit
+
+
+def check_held_findings(findings: Sequence[HeldFinding]) -> None:
+    """Shared by the Postgres adapter and its fake: what `valid_held_findings` accepts."""
+    if not 1 <= len(findings) <= MAX_HELD_FINDINGS:
+        raise ValueError(f"a held document has 1 to {MAX_HELD_FINDINGS} findings")
+    for finding in findings:
+        if not _whole(finding.page, _PAGE_MAX) or finding.page < 1:
+            raise ValueError("a finding's page must be a whole number, 1 or more")
+        counts = (finding.numbers, finding.missing, finding.extra, finding.substitutions)
+        if not all(_whole(count, _COUNT_MAX) for count in counts):
+            raise ValueError("a finding's counts must be whole numbers, 0 or more")
+        if cast("object", finding.unfinished) not in (True, False):
+            raise ValueError("a finding's unfinished flag must be a boolean")
+        box = cast("tuple[object, ...]", finding.bbox)
+        if len(box) != 4 or not all(
+            isinstance(v, int | float) and not isinstance(v, bool) and 0.0 <= v <= 1.0 for v in box
+        ):
+            raise ValueError("a finding's box must be four numbers within 0..1")
+
+
+def held_findings_json(findings: Sequence[HeldFinding]) -> str:
+    """The stored form: one object per finding with exactly these seven numeric keys."""
+    check_held_findings(findings)
+    return json.dumps(
+        [
+            {
+                "page": finding.page,
+                "bbox": [round(float(v), 6) for v in finding.bbox],
+                "numbers": finding.numbers,
+                "missing": finding.missing,
+                "extra": finding.extra,
+                "substitutions": finding.substitutions,
+                "unfinished": bool(finding.unfinished),
+            }
+            for finding in findings
+        ]
+    )
+
+
+def held_findings_from_json(stored: object) -> tuple[HeldFinding, ...]:
+    """Findings as read back from the job row; `None` (never held) is no findings."""
+    if stored is None:
+        return ()
+    if not isinstance(stored, list):
+        raise ValueError("stored findings must be a JSON array")
+    findings: list[HeldFinding] = []
+    for item in cast("list[object]", stored):
+        if not isinstance(item, dict):
+            raise ValueError("a stored finding must be a JSON object")
+        fields = cast("dict[str, object]", item)
+        box = cast("list[float]", fields["bbox"])
+        findings.append(
+            HeldFinding(
+                page=cast("int", fields["page"]),
+                bbox=(float(box[0]), float(box[1]), float(box[2]), float(box[3])),
+                numbers=cast("int", fields["numbers"]),
+                missing=cast("int", fields["missing"]),
+                extra=cast("int", fields["extra"]),
+                substitutions=cast("int", fields["substitutions"]),
+                unfinished=fields["unfinished"] is True,
+            )
+        )
+    result = tuple(findings)
+    check_held_findings(result)
+    return result
+
+
 @dataclass(frozen=True, slots=True)
 class IngestionJobRow:
     """One row of `knowledge.ingestion_job`, as the queue reports it."""
@@ -475,6 +687,9 @@ class IngestionJobRow:
     chunk_count: int | None = None
     document_id: UUID | None = None
     document_version_id: UUID | None = None
+    findings: tuple[HeldFinding, ...] = ()  # why the job is, or was, held; else empty
+    decision: HeldDecision | None = None  # set once a knowledge owner decided a held job
+    decided_at: datetime | None = None
 
 
 class IdempotencyKeyReusedError(Exception):
@@ -518,6 +733,23 @@ class IngestionQueue(Protocol):
         self, job_id: UUID, worker: str, *, error_code: str, detail: str | None
     ) -> IngestionStatus | None:
         """Retry later with backoff (`queued`) or give up (`failed`). None: not this worker's."""
+        ...
+
+    async def defer(  # noqa: PLR0913 - one job, who holds it, when and for how long
+        self,
+        job_id: UUID,
+        worker: str,
+        *,
+        delay: timedelta,
+        wait_limit: timedelta,
+        error_code: str,
+        detail: str,
+    ) -> IngestionStatus | None:
+        """Put a held job back in the queue after `delay` WITHOUT counting this claim as an
+        attempt: it waits for something that is not a failure (a virus scan). A job older than
+        `wait_limit` is failed instead, with `detail` replaced by `scan_timeout`, and that
+        failure counts as an attempt, so a scan that never finishes ends in quarantine.
+        None: not this worker's."""
         ...
 
     async def quarantine(
@@ -583,8 +815,16 @@ class ObjectStore(Protocol):
 
     async def get(self, object_id: UUID) -> bytes:
         """The bytes, checked against their recorded size and sha256. `LookupError` when
-        unknown, `PermissionError` when the scanner blocked it (never ingest or serve those)."""
+        unknown, `PermissionError` when the scanner blocked it (never ingest or serve those),
+        `ScanPending` (a `ConnectionError`, so retryable) while the scan has no verdict yet."""
         ...
+
+
+SCAN_TIMEOUT = "scan_timeout"  # the detail of a job whose object stayed unscanned too long
+
+
+class ScanPending(ConnectionError):
+    """The object has no scan verdict yet. Retry later; never read it before it is clean."""
 
 
 ScanVerdict = Literal["clean", "blocked"]
@@ -674,6 +914,19 @@ class ObjectLifecycle(Protocol):
         ...
 
 
+class ScannerStore(ObjectLifecycle, Protocol):
+    """What the scan job holds, and nothing else does: it may read an object that has no
+    verdict yet. Built only by `create_scanner_store_from_env` (the `scanner` role); `ObjectStore`
+    and `ManagedObjectStore`, which Lens and the API receive, have no way to reach unscanned
+    bytes."""
+
+    async def get_for_scan(self, object_id: UUID) -> bytes:
+        """The bytes of an object still waiting for its verdict. Same checks as
+        `ObjectStore.get` (size, sha256, blocked), but a pending object is readable.
+        `PermissionError` without the `scanner` role."""
+        ...
+
+
 class ManagedObjectStore(ObjectStore, ObjectLifecycle, Protocol):
     """An object store that also runs the lifecycle (the SeaweedFS and local adapters)."""
 
@@ -693,6 +946,12 @@ class KnowledgeIntake(Protocol):
         """Whether the family's current version was built from exactly this content."""
         ...
 
+    async def object_exists(self, object_id: UUID) -> bool:
+        """Whether the object is live in this organisation: stored here, not deleted and not
+        blocked by the scanner. Another organisation's object is not live, the same as a
+        missing one."""
+        ...
+
 
 def check_new_job(job: NewIngestionJob) -> None:
     """Shared by the Postgres queue and its fake, so both refuse the same input."""
@@ -704,6 +963,49 @@ def check_new_job(job: NewIngestionJob) -> None:
         raise ValueError("source_ext must be 1 to 10 lowercase letters or digits")
     if not 1 <= job.max_attempts <= 20:
         raise ValueError("max_attempts must be 1 to 20")
+
+
+# Held ingestions: an owner's decision on a document Lens would not publish (ADR 0032).
+
+DECIDERS: frozenset[str] = frozenset({"knowledge_owner"})
+HELD_READERS: frozenset[str] = frozenset({"knowledge_owner", "platform_admin", "auditor"})
+ReviewOutcome = Literal[
+    "accepted", "rejected", "not_found", "not_held", "version_superseded", "window_ended",
+    "self_approval",
+]  # fmt: skip
+
+
+class HeldReview(Protocol):
+    """Held ingestion jobs, for the people who decide them (runs as `utinix_api`).
+
+    `caller` is the verified session's (I-2): its organisation scopes every call, its roles
+    are checked in SQL (I-5) and its user is recorded as the decider. Reading needs one of
+    `HELD_READERS`; anyone else sees nothing. Deciding needs a `DECIDERS` role and a user:
+    anyone else gets `PermissionError`. Every decision leaves an audit row in `ops.outbox` in
+    the same transaction (ids and counts only).
+    """
+
+    async def held(self, caller: Caller, limit: int) -> list[IngestionJobRow]:
+        """Jobs waiting for a decision, most recently held first."""
+        ...
+
+    async def get(self, caller: Caller, job_id: UUID) -> IngestionJobRow | None:
+        """One job of the caller's organisation in any state, with its findings and decision."""
+        ...
+
+    async def accept(self, caller: Caller, job_id: UUID) -> ReviewOutcome:
+        """The draft becomes the version in force, exactly as written; the current version
+        is closed at that instant, as a publish closes it. `accepted`, or why not:
+        `not_found`, `not_held`, `self_approval` (the caller started the ingestion),
+        `version_superseded` (a version written after the hold is or was in force, or the
+        version in force starts no earlier than this one would) or `window_ended` (the
+        draft's period in force is already over). A refusal changes nothing."""
+        ...
+
+    async def reject(self, caller: Caller, job_id: UUID) -> ReviewOutcome:
+        """The draft's chunks are deleted and the job is `rejected`: terminal, and not in
+        `IngestionQueue.quarantined`. `rejected`, `not_found` or `not_held`."""
+        ...
 
 
 # Chat-attached documents: per-chat, per-user docs for ADR 0023. Admin-curated collections

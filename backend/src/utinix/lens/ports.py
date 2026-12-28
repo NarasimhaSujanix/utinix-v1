@@ -13,13 +13,14 @@ rather than a review finding.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from enum import StrEnum
 from typing import Protocol, runtime_checkable
 
 from utinix.lens.internal.failures import FailureRecord
-from utinix.lens.internal.model import DocumentMeta, ParsedDocument, Span
+from utinix.lens.internal.model import Box, DocumentMeta, PageRoute, ParsedDocument, Span
+from utinix.lens.internal.profiles import Profile
 
 
 class WorkerMustStop(Exception):
@@ -38,6 +39,24 @@ so the two halves of the transient/terminal split cannot drift apart. A job stop
 many `FAILED` outcomes rather than retrying forever against a dependency that is never coming
 back, while still surviving a brief outage.
 """
+
+
+SCAN_PENDING = "scan_pending"
+"""The detail code of a job that waits for its object's virus scan. Not a failure: the queue
+puts it back without counting an attempt, until the wait limit (`scan_timeout`)."""
+
+
+class ObjectNotReady(Exception):
+    """The object has no clean scan verdict yet. Raised by `ObjectStorePort.fetch`. The job
+    waits and is tried again later; it is neither corrupt nor a dependency outage."""
+
+
+class ClaimLost(Exception):
+    """The job's claim moved to another worker: the run must write nothing more.
+
+    Raised by a port (the claim check, or a store write that finds the claim gone); the
+    pipeline ends the run without updating the job or auditing it.
+    """
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,6 +81,20 @@ class StoredChunk:
     page: int | None
     span: Span
     embedding: Embedding
+    boxes: tuple[Box, ...] = ()
+    """Where the chunk sits on its pages (0-1, top-left origin), at most 256; empty when unknown."""
+    flags: tuple[str, ...] | None = None
+    """Injection flag slugs (members of `utinix.pulse.INJECTION_FLAGS`), never text.
+
+    None means "not known" and is what a chunk read back from Postgres reports: the Vault has no
+    flags column yet, so the Postgres adapter does not persist them. Only the pipeline sets a
+    tuple, and only the fake store keeps it.
+    """
+
+    @property
+    def summarizable(self) -> bool:
+        """Fails closed: unknown flags are not summarizable."""
+        return self.flags == ()
 
 
 class JobState(StrEnum):
@@ -69,6 +102,10 @@ class JobState(StrEnum):
 
     `FAILED` is retryable (a dependency was down); `QUARANTINED` is terminal and waits for a
     human. Keeping them apart is what stops a model-server outage from burying good documents.
+
+    `HELD` is a document read to the end whose table numbers the two OCR readers did not agree
+    on. Its chunks are stored where search does not see them, and an owner accepts or rejects
+    it. Nothing is read again on accept.
     """
 
     PENDING = "pending"
@@ -76,6 +113,7 @@ class JobState(StrEnum):
     SUCCEEDED = "succeeded"
     FAILED = "failed"
     QUARANTINED = "quarantined"
+    HELD = "held"
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,6 +138,12 @@ class IngestionJob:
     effective_to: date | None = None
     request_fingerprint: str | None = None
     attempts: int = 0
+    profile: Profile = Profile.KNOWLEDGE
+    """Which lane the job runs in. Knowledge is the default, so a job made before lanes existed
+    (and every operator upload) keeps the behaviour it had."""
+    declared_media_type: str | None = None
+    """The Content-Type the client sent, if any. Never trusted: it can only add a refusal
+    (`declared_type_mismatch`), never admit a file the bytes do not support."""
 
 
 @runtime_checkable
@@ -109,14 +153,30 @@ class ObjectStorePort(Protocol):
     async def fetch(self, object_ref: str) -> bytes: ...
 
 
+@dataclass(frozen=True, slots=True)
+class MaskBlock:
+    """What the masker sees of a block: its text and its breadcrumb. Lens keeps the block's
+    kind, level and page itself and pairs them with the masked block by position."""
+
+    text: str = field(repr=False)
+    path: tuple[str, ...] = field(default=(), repr=False)
+
+
 @runtime_checkable
 class MaskPort(Protocol):
-    """Shield's masking. Returns the masked text and how many redactions were made.
+    """Shield's masking.
 
-    There is deliberately no inverse (invariant I-6).
+    ``mask_blocks`` reads the whole document's blocks as one text, so an identifier split by a
+    line break or a table cell is found. It returns the same blocks in the same order, each
+    with its breadcrumb at the same depth, and the number of redactions. ``mask`` is for one
+    short string (the title). There is deliberately no inverse (invariant I-6).
     """
 
     async def mask(self, text: str) -> tuple[str, int]: ...
+
+    async def mask_blocks(
+        self, blocks: Sequence[MaskBlock]
+    ) -> tuple[tuple[MaskBlock, ...], int]: ...
 
 
 @runtime_checkable
@@ -153,6 +213,50 @@ class ChunkStorePort(Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True)
+class HeldTable:
+    """One table whose numbers the two OCR readers did not agree on.
+
+    A place and counts, never a value: there is no field a digit or a cell could travel in
+    (I-1). The owner looks at the page itself to decide.
+    """
+
+    page: int
+    bbox: tuple[float, float, float, float]
+    """Where the table is on the page: left, top, right, bottom, each a fraction of the page."""
+    numbers: int
+    """Distinct numbers in the table as the vision model read it."""
+    missing: int
+    """Of those, how many line OCR did not find in the same place."""
+    extra: int
+    """Numbers line OCR found there that the table does not have."""
+    substitutions: int = 0
+    """Missing numbers that differ from an extra one by a digit or two: a likely misread."""
+    unfinished: bool = False
+    """True when the page held more numbers than one check compares."""
+
+
+@runtime_checkable
+class HeldStorePort(Protocol):
+    """Vault's store for a document held for an owner's decision.
+
+    One transaction, like `ChunkStorePort.write`, with two differences: the version is written
+    where search and dedup do not see it, and `findings` is stored beside it. Accepting it (it
+    becomes the version in force, as written) or rejecting it is the owner's act, outside Lens.
+    """
+
+    async def write_held(  # noqa: PLR0913 - one document's write, every argument a keyword
+        self,
+        *,
+        collection_id: str,
+        doc_family_id: str,
+        meta: DocumentMeta,
+        chunks: Sequence[StoredChunk],
+        content_sha256: str,
+        findings: Sequence[HeldTable],
+    ) -> None: ...
+
+
 @runtime_checkable
 class JobStorePort(Protocol):
     """Job state. The plan's call: Postgres-backed, so job state stays transactional."""
@@ -172,6 +276,14 @@ class JobStorePort(Protocol):
         ...
 
     async def list_quarantined(self, *, limit: int) -> tuple[IngestionJob, ...]: ...
+
+    async def still_held(self, job: IngestionJob) -> bool:
+        """True while this worker still holds the job's claim.
+
+        Checked right before the store stage: a job reaped and handed to a second worker must
+        not publish a second copy of the document.
+        """
+        ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -198,6 +310,13 @@ class AuditPort(Protocol):
     async def record(self, entry: AuditEntry) -> None: ...
 
 
+class ExtractorUnavailable(ConnectionError):
+    """The parser could not run at all; the pipeline retries this as an outage.
+
+    Distinct from a plain `OSError` raised for a bad file, which is quarantined, not retried.
+    """
+
+
 @runtime_checkable
 class ExtractorPort(Protocol):
     """One format handler.
@@ -212,3 +331,169 @@ class ExtractorPort(Protocol):
     def media_types(self) -> frozenset[str]: ...
 
     def parse(self, payload: bytes, meta: DocumentMeta) -> ParsedDocument: ...
+
+
+@runtime_checkable
+class PageCounter(Protocol):
+    """An extractor that can count a document's pages cheaply, before it parses them.
+
+    The parser sandbox sizes a parse's deadline from this count; None means unknown.
+    """
+
+    def count_pages(self, payload: bytes, meta: DocumentMeta) -> int | None: ...
+
+
+@runtime_checkable
+class StageObserver(Protocol):
+    """Watches the pipeline's stages. For dev tooling only: the worker never sets it.
+
+    ``on_stage`` is called after each stage that completed, in pipeline order (``detect``,
+    ``extract``, ``quality``, ``normalize``, ``injection``, ``mask``, ``chunk``, ``embed``,
+    ``store``), with the stage's real output. The artefacts of the early stages are PRE-MASK:
+    they hold the document's raw text and identifiers (I-6), so an observer must never log,
+    export or keep them beyond a local developer's own output folder.
+    ``extract`` carries ``(ParsedDocument, parser_name)``; a stage that fails raises and is not
+    reported. An exception from the observer fails that job.
+    """
+
+    def on_stage(self, name: str, seconds: float, artefact: object) -> None: ...
+
+
+@runtime_checkable
+class NamedExtractor(Protocol):
+    """An extractor that names its parser (``docling``, ``pypdf``, ...) for telemetry.
+
+    Optional: an `ExtractorPort` without it is reported as ``other``. The name is a closed
+    identifier, never derived from a document.
+    """
+
+    @property
+    def parser_name(self) -> str: ...
+
+
+MAX_OCR_REGIONS = 5_000
+"""Most regions one page may hold. A dense gazette page has a few hundred lines; a reply with
+more is a broken or hostile reader, and is refused before anything is built from it."""
+
+
+@dataclass(frozen=True, slots=True)
+class PageImage:
+    """One page as a picture, for an OCR reader. `data` is an encoded PNG or JPEG.
+
+    Pre-mask content (I-6): it goes to the OCR port and nowhere else, and is kept out of reprs.
+    """
+
+    page: int
+    data: bytes = field(repr=False)
+    width: int
+    height: int
+    media_type: str = "image/png"
+
+    def __post_init__(self) -> None:
+        if self.page < 1 or self.width < 1 or self.height < 1 or not self.data:
+            msg = "invalid page image"
+            raise ValueError(msg)
+
+
+@dataclass(frozen=True, slots=True)
+class OcrRegion:
+    """One thing an OCR reader found on a page.
+
+    `label` is the reader's own layout label folded to a slug (``text``, ``table``, ``header``,
+    ``line`` ...). `bbox` is in pixels of the image that was read. `content` is the text, or
+    for a ``table`` the reader's HTML. `confidence` is None when the reader reports none.
+    """
+
+    label: str
+    content: str = field(repr=False)
+    bbox: tuple[float, float, float, float] | None = None
+    confidence: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class OcrPage:
+    """What an OCR reader returned for one page: its regions in reading order."""
+
+    page: int
+    width: int
+    height: int
+    regions: tuple[OcrRegion, ...]
+    engine: str
+    """The reader's name and version as a slug (``paddleocr-vl-1.8``): a code identifier."""
+
+    def __post_init__(self) -> None:
+        if self.page < 1 or self.width < 1 or self.height < 1:
+            msg = "invalid OCR page"
+            raise ValueError(msg)
+        if len(self.regions) > MAX_OCR_REGIONS:
+            msg = "OCR page: too many regions"
+            raise ValueError(msg)
+
+
+class OcrUnavailable(ConnectionError):
+    """The OCR reader could not be reached or did not answer in time: an outage, retried."""
+
+
+@runtime_checkable
+class OcrPort(Protocol):
+    """Cortex's OCR readers: line OCR (`PageRoute.OCR_LITE`) and the page-level vision model
+    (`PageRoute.OCR_VLM`).
+
+    `routes` says which are deployed, so the ladder never plans a route that does not exist.
+    `read_page` raises `OcrUnavailable` (or another transport error) for an outage, and
+    `ValueError` for a reply it cannot make sense of; the ladder treats the second as that
+    route failing on that page and tries the next one. `OverflowError` and `RecursionError`
+    (a number too large, a reply nested too deep) are taken the same way.
+    """
+
+    @property
+    def routes(self) -> frozenset[PageRoute]: ...
+
+    async def read_page(
+        self, image: PageImage, *, route: PageRoute, language_hints: Sequence[str]
+    ) -> OcrPage:
+        """Read one page by `route`.
+
+        An implementation must honour cancellation promptly and must not swallow
+        `asyncio.CancelledError`. When one page hits an outage the ladder cancels the reads
+        of the other pages and waits for every one of them to finish before it reports the
+        outage, so that no request outlives the job. That wait has no time limit: a read that
+        ignores cancellation holds the job, and its retry, for as long as the read takes.
+        """
+        ...
+
+
+@runtime_checkable
+class PageRenderPort(Protocol):
+    """Turns PDF pages into pictures for OCR.
+
+    Synchronous like `ExtractorPort.parse`, and for the same reason run in a thread by the
+    pipeline and inside the parser sandbox by the worker: rendering is a parser reading a
+    hostile file. Raises `IngestionError` for a file it cannot render.
+    """
+
+    def render(
+        self, payload: bytes, pages: Sequence[int], *, dpi: int
+    ) -> tuple[PageImage, ...]: ...
+
+
+MAX_PICTURES_PER_READ = 16
+"""Most pictures one `PictureReadPort.read` call may ask for; a caller with more asks again."""
+
+
+@runtime_checkable
+class PictureReadPort(Protocol):
+    """Fetches pictures embedded in a PPTX or DOCX file, for OCR.
+
+    `ids` are `PictureRef.media` numbers from the document the same payload was parsed into.
+    The answer is one `PageImage` per id, in the order asked, with `page` set to the id and
+    `media_type` ``image/png`` or ``image/jpeg``; the bytes are the file's own, not re-encoded.
+    Raises `IngestionError` for an id the file does not have, a picture that is neither PNG nor
+    JPEG or is over the size caps, or more than `MAX_PICTURES_PER_READ` ids: so ask only for
+    references whose `format`, `size_bytes` and pixel size make them readable.
+
+    Asynchronous, unlike `PageRenderPort`: the worker's adapter runs the read in a sandboxed
+    child and waits for it off the event loop itself. Pre-mask content (I-6), like a page image.
+    """
+
+    async def read(self, payload: bytes, ids: Sequence[int]) -> tuple[PageImage, ...]: ...

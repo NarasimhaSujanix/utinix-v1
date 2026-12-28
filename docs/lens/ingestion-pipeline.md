@@ -58,7 +58,7 @@ The orchestrator is `internal/pipeline.py`. The whole flow is `_pipeline`, with 
 handler in `ingest_object`.
 
 ```
-fetch -> detect -> route -> extract -> reject-if-empty -> screen
+fetch -> detect -> route -> extract -> normalize -> reject-if-empty -> screen
       -> mask -> dedup -> chunk -> embed -> store -> audit
 ```
 
@@ -68,6 +68,7 @@ fetch -> detect -> route -> extract -> reject-if-empty -> screen
 | 2 | Detect | `detect_type(payload[:1024], job.filename)` | Magic bytes first (PDF signature searched in the first 1024 bytes), extension as tiebreak, a strict-decode textuality fallback last. A client-declared type is never trusted. |
 | 3 | Route | `deps.registry.resolve(media_type)` | Returns candidates in registration order. Empty means `UNSUPPORTED_TYPE`. |
 | 4 | Extract | `_extract(candidates, payload, _seed_meta(...))` | Tries each candidate; on `IngestionError` it falls through to the next. The **first** (most specific) typed failure is the one reported. Each `parse` runs in `asyncio.to_thread` so a slow handler does not block the event loop. |
+| 4a | Normalize | `normalize_document(document)` | Runs after `check_text_layer` (which reads the raw text) and before the empty check, masking and chunking. Cleans every block (`clean_text`), then drops running headers and footers: short edge-of-page paragraphs whose digit-folded text is on at least 3 pages and at least 60 % of them, with numbers that are constant or track the page. |
 | 5 | Reject if empty | `document.is_empty()` | A parse that yields only whitespace is a failure, not a success. |
 | 6 | Screen | `scan_for_injection(document)` | Runs on the **parsed** document, before masking and before any embedding spend. |
 | 7 | Mask | `_mask_document(deps.mask, document)` | Spans block boundaries (§2.1), and masks breadcrumbs and the title as well as block text. |
@@ -114,12 +115,11 @@ The ordering has a second payoff: because the document is masked first, chunk sp
 **Masking spans block boundaries, not just chunk boundaries.** Masking each block in isolation
 only moves the leak: `<p>`, `<br>`, `<td>` and `<li>` are all block tags, so a page rendering as
 `Aadhaar 1234 5678 9012` arrives as three separate blocks and a per-block masker never sees the
-number. `_mask_document` therefore also hands the masker a flattened view in which adjacent
-blocks are contiguous, compares that against the structure-preserving pass, and — when the
-flattened pass redacts more — keeps the safe text and returns a single-block `MaskedDocument`
-with `structure_degraded=True`. Losing breadcrumbs on the rare document that splits an identifier
-is the right trade against indexing that identifier in the clear. `test_an_identifier_split_across_two_blocks_is_masked`
-and `test_an_identifier_split_by_a_blank_line_is_masked` pin this.
+number. `_mask_document` therefore hands every block to `MaskPort.mask_blocks` at once. Shield
+reads them as one text and redacts the part of each match a block holds, so the number is found
+and every block keeps its kind, level, page and breadcrumb depth. There is no flattened
+fallback and no loss of structure. `tests/unit/lens/test_mask_stage.py` (over `FakeMask`) and
+`tests/unit/test_api_lens_mask_blocks.py` (over the real Shield) pin this.
 
 Breadcrumbs and the title are masked too, not only block text: both are built from document
 content and both are persisted beside the chunk, and the breadcrumb is rendered with every
@@ -162,13 +162,12 @@ class MaskedDocument:
     meta: DocumentMeta
     blocks: tuple[Block, ...] = field(default_factory=tuple)
     redaction_count: int = 0
-    structure_degraded: bool = False
     provenance: object = None  # must be the module-private token; see as_masked()
 
     def text(self) -> str: ...
 
 
-def as_masked(*, meta, blocks, redaction_count, structure_degraded=False) -> MaskedDocument: ...
+def as_masked(*, meta, blocks, redaction_count) -> MaskedDocument: ...
 ```
 
 They carry nearly the same fields. They are two types anyway because **the type checker is the
@@ -181,9 +180,6 @@ re-exported publicly — fails at construction rather than slipping through revi
 yourself wanting to build a `MaskedDocument` directly to skip a masking round-trip, that is the
 hole both mechanisms exist to close — call `as_masked` from the masking stage, nowhere else.
 `test_a_masked_document_cannot_be_built_without_going_through_as_masked` pins the guard.
-
-`structure_degraded` records that an identifier straddled a block boundary, so the document was
-flattened to one block to keep masking safe (§2.1) at the cost of its breadcrumbs.
 
 Note the asymmetry: `is_empty()` is only on `ParsedDocument`, because emptiness is an extraction
 outcome, checked once at stage 6.
@@ -504,6 +500,9 @@ an identifier value in it. `test_the_failure_record_carries_no_document_text` ch
 | Password-protected or DRM'd | `ENCRYPTED` | `pdf_password_required` |
 | Exceeds a bound your handler sets: pages, rows, records, bytes | `TOO_LARGE` | `row_cap_exceeded`, `page_cap_exceeded` |
 | Parsed, but the library returned nothing usable (no text layer, blank scan) | `EMPTY_DOCUMENT` | `no_text_layer` |
+| More than half of the pages are scans, stamped scans (a picture with only a signature stamp as text), text drawn as outlines, or garbled; OCR is not built, so they are refused. With half or fewer, those pages are skipped (counted in a metric) and the rest is indexed | `EXTRACTION_FAILED` | `needs_ocr` |
+| A page is Indic text in a non-Unicode font (found by font name or by content) | `EXTRACTION_FAILED` | `legacy_font_needs_ocr` |
+| Real text but under 5 word tokens a page | `EXTRACTION_FAILED` | `too_few_tokens_per_page` |
 | Parser ran and failed for a reason none of the above describes | `EXTRACTION_FAILED` | `record_not_an_object` |
 | Routed to you but you cannot handle this subtype after looking inside | `UNSUPPORTED_TYPE` | `zip_is_not_docx` |
 | Your OCR or Docling **server** is unreachable or timed out | let `ConnectionError` / `TimeoutError` / `OSError` propagate — see below | — |

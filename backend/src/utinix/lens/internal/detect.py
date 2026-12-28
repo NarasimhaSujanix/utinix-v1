@@ -15,14 +15,33 @@ import io
 import re
 import struct
 import zipfile
+import zlib
 from dataclasses import dataclass
 from typing import Literal
 
+from utinix.lens.internal.failures import FailureReason, IngestionError
+
 UNKNOWN_MEDIA_TYPE = "application/octet-stream"
 
+PDF_MEDIA_TYPE = "application/pdf"
 DOCX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 PPTX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+# A ZIP that has `[Content_Types].xml` but none of the three main parts above: XLSB, XPS, VSDX and
+# the like. It is a document package, not an archive, so it is never expanded as one.
+OPC_PACKAGE_MEDIA_TYPE = "application/x-opc-package"
+OLE_MEDIA_TYPE = "application/x-ole-storage"
+# A password-protected DOCX, PPTX or XLSX is an OLE container holding this stream (UTF-16LE name).
+_OLE_SIGNATURE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+_ENCRYPTED_PACKAGE = "EncryptedPackage".encode("utf-16-le")
+_OPC_CONTENT_TYPES = "[Content_Types].xml"
+# The formats the Docling extractor parses, each with the suffix of the name Docling is shown.
+DOCLING_SUFFIXES: dict[str, str] = {
+    PDF_MEDIA_TYPE: ".pdf",
+    DOCX_MEDIA_TYPE: ".docx",
+    PPTX_MEDIA_TYPE: ".pptx",
+}
+DOCLING_MEDIA_TYPES = frozenset(DOCLING_SUFFIXES)
 
 # Exact top-level part names only. A part such as `evil/word/document.xml` is just a file in
 # a folder of some other archive, and Office itself would not open it.
@@ -70,7 +89,7 @@ _VERSIONED_PDF = re.compile(rb"%PDF-\d\.\d")
 # Order carries no meaning: each entry is matched at offset 0 and no signature is a prefix of
 # another, so at most one can ever match. The grouping below is for a human reader.
 _SIGNATURES: tuple[tuple[bytes, str], ...] = (
-    (b"%PDF-", "application/pdf"),
+    (b"%PDF-", PDF_MEDIA_TYPE),
     (b"\x89PNG\r\n\x1a\n", "image/png"),
     (b"\xff\xd8\xff", "image/jpeg"),
     (b"GIF87a", "image/gif"),
@@ -81,7 +100,7 @@ _SIGNATURES: tuple[tuple[bytes, str], ...] = (
     (b"%!PS", "application/postscript"),
     (b"\x1f\x8b", "application/gzip"),
     (b"BZh", "application/x-bzip2"),
-    (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", "application/x-ole-storage"),  # legacy .doc/.xls/.msg
+    (_OLE_SIGNATURE, OLE_MEDIA_TYPE),  # legacy .doc/.xls/.msg
     # ZIP last among containers: DOCX, PPTX, XLSX and ODF are all ZIPs, so a handler that
     # claims application/zip must look inside to tell them apart. All three local-header
     # variants count: an empty archive starts `PK\x05\x06` and a spanned one `PK\x07\x08`,
@@ -109,7 +128,7 @@ _EXTENSIONS: dict[str, str] = {
     # prose. Each maps to the media type its signature already uses, so a handler sees the
     # same type whichever path found it. The ZIP-based Office formats map to application/zip
     # for that reason: a handler claiming it must look inside regardless.
-    ".pdf": "application/pdf",
+    ".pdf": PDF_MEDIA_TYPE,
     ".png": "image/png",
     ".jpg": "image/jpeg",
     ".jpeg": "image/jpeg",
@@ -124,9 +143,9 @@ _EXTENSIONS: dict[str, str] = {
     ".ps": "application/postscript",
     ".gz": "application/gzip",
     ".bz2": "application/x-bzip2",
-    ".doc": "application/x-ole-storage",
-    ".xls": "application/x-ole-storage",
-    ".msg": "application/x-ole-storage",
+    ".doc": OLE_MEDIA_TYPE,
+    ".xls": OLE_MEDIA_TYPE,
+    ".msg": OLE_MEDIA_TYPE,
 }
 
 
@@ -149,7 +168,7 @@ def detect_type(head: bytes, filename: str | None) -> DetectedType:
             return DetectedType(media_type=media_type, source="magic")
 
     if _VERSIONED_PDF.search(head[:_PDF_SCAN_LIMIT]) is not None:
-        return DetectedType(media_type="application/pdf", source="magic")
+        return DetectedType(media_type=PDF_MEDIA_TYPE, source="magic")
 
     if filename:
         _, dot, suffix = filename.rpartition(".")
@@ -195,29 +214,120 @@ def _directory_is_bounded(payload: bytes) -> bool:
     return entries <= _MAX_ZIP_ENTRIES and directory_bytes <= _MAX_ZIP_DIRECTORY_BYTES
 
 
+def _read_names(payload: bytes) -> list[zipfile.ZipInfo] | None:
+    """The central directory's entries, or None when it is not a bounded, readable ZIP.
+
+    Only the directory is parsed; nothing is decompressed. Anything corrupt or oversized is None.
+    """
+    if not _directory_is_bounded(payload):
+        return None
+    try:
+        with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+            infos = archive.infolist()
+    except (zipfile.BadZipFile, ValueError, EOFError, NotImplementedError):
+        # ValueError covers a UTF-8-flagged name that is not UTF-8, NotImplementedError an
+        # entry that asks for a newer ZIP version. Either way it is just a ZIP.
+        return None
+    return infos if len(infos) <= _MAX_ZIP_ENTRIES else None
+
+
 def refine_container(payload: bytes, detected: DetectedType) -> DetectedType:
     """Tell DOCX, PPTX and XLSX apart from a plain ZIP by their part names.
 
     Only the central directory is read (`namelist`); nothing is decompressed, and the directory
     is not even opened until its declared size is known to be small. Anything that is not a ZIP,
-    is corrupt, or is oversized comes back unchanged. It is CPU work on the whole payload, so
+    is corrupt, or is oversized comes back unchanged. A ZIP with `[Content_Types].xml` but no
+    DOCX/PPTX/XLSX main part is an unknown OPC package (XLSB, XPS, VSDX): it is typed as such so
+    it is refused rather than expanded as an archive. It is CPU work on the whole payload, so
     async callers run it in a thread.
     """
-    if detected.media_type != "application/zip" or not _directory_is_bounded(payload):
+    if detected.media_type != "application/zip":
         return detected
-    try:
-        with zipfile.ZipFile(io.BytesIO(payload)) as archive:
-            infos = archive.infolist()
-            if len(infos) > _MAX_ZIP_ENTRIES:
-                return detected
-            names = {info.filename for info in infos}
-    except (zipfile.BadZipFile, ValueError, EOFError):
-        # ValueError covers a UTF-8-flagged name that is not UTF-8. Either way it is just a ZIP.
+    infos = _read_names(payload)
+    if infos is None:
         return detected
+    names = {info.filename for info in infos}
     for part, media_type in _OOXML_MAIN_PARTS.items():
         if part in names:
             return DetectedType(media_type=media_type, source="content")
+    if _OPC_CONTENT_TYPES in names:
+        return DetectedType(media_type=OPC_PACKAGE_MEDIA_TYPE, source="content")
     return detected
+
+
+def zip_infos(payload: bytes) -> list[zipfile.ZipInfo] | None:
+    """The central directory's entries (nothing decompressed), or None if not a bounded ZIP.
+
+    For the intake gate, which reads each entry's declared sizes, flags and name before any
+    parser expands the package.
+    """
+    return _read_names(payload)
+
+
+def declared_unpacked_size(payload: bytes) -> int | None:
+    """Total uncompressed size the ZIP directory declares, or None if it is not a bounded ZIP.
+
+    The cap built on this sum holds even when the directory lies, but only while every read goes
+    through stdlib `zipfile`: `ZipExtFile` stops at the declared `file_size` and checks the
+    CRC-32 at the end of the stream, so a member that under-declares its size raises
+    `BadZipFile` rather than expanding without bound, and one that over-declares is simply
+    refused by the cap. Do not read members with another ZIP library or a raw inflater.
+    """
+    infos = _read_names(payload)
+    return None if infos is None else sum(info.file_size for info in infos)
+
+
+def zip_part_names(payload: bytes) -> list[str] | None:
+    """Part names from the central directory (nothing decompressed), or None if not a bounded ZIP.
+
+    Lets an extractor count slides or sheets before a library loads the whole package.
+    """
+    infos = _read_names(payload)
+    return None if infos is None else [info.filename for info in infos]
+
+
+# Raised by `zipfile` when reading a member, outside `BadZipFile`: a ZipCrypto-encrypted member
+# (RuntimeError), a method it cannot inflate (NotImplementedError) and a corrupt deflate stream
+# (zlib.error). Caught only around the open/read sites, never as a blanket handler.
+ZIP_READ_ERRORS = (RuntimeError, NotImplementedError, zlib.error)
+
+
+def zip_read_failure(error: Exception, detail_code: str) -> IngestionError:
+    """The typed failure for an error in `ZIP_READ_ERRORS`; carries no message text (I-1).
+
+    A ZipCrypto "password-protected" member is ENCRYPTED. A corrupt stream or an unknown
+    compression method (Office writes only stored and deflate) is CORRUPT.
+    """
+    if isinstance(error, RuntimeError) and re.search(r"encrypted|password", str(error), re.I):
+        return IngestionError(FailureReason.ENCRYPTED, "office_encrypted")
+    return IngestionError(FailureReason.CORRUPT, detail_code)
+
+
+def is_encrypted_office(payload: bytes) -> bool:
+    """True for a password-protected Office file: OLE with an EncryptedPackage stream."""
+    return payload.startswith(_OLE_SIGNATURE) and _ENCRYPTED_PACKAGE in payload
+
+
+def check_office_container(payload: bytes, media_type: str) -> None:
+    """Refuse the Office-shaped inputs no extractor can read, with a typed failure.
+
+    A password-protected Office file is an OLE container with an `EncryptedPackage` stream
+    (ENCRYPTED, whatever the extension says); an unknown OPC package is UNSUPPORTED_TYPE. Any
+    other input passes. Nothing here reads document text.
+    """
+    if media_type == OPC_PACKAGE_MEDIA_TYPE:
+        raise IngestionError(FailureReason.UNSUPPORTED_TYPE, "ooxml_variant")
+    if media_type == OLE_MEDIA_TYPE and is_encrypted_office(payload):
+        raise IngestionError(FailureReason.ENCRYPTED, "office_encrypted")
+
+
+def looks_textual(window: bytes) -> bool:
+    """Whether `window`, the start of a file, really decodes as text (see `_looks_textual`).
+
+    The intake gate calls this on a far larger window than the routing sniff, so a binary tail
+    behind a prose preamble is refused before any extractor sees it.
+    """
+    return _looks_textual(window)
 
 
 def _looks_textual(head: bytes) -> bool:

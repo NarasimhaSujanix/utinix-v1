@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter as Counter_
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import cast
@@ -12,15 +13,51 @@ from prometheus_client.openmetrics import exposition
 from utinix.pulse.attributes import label
 from utinix.pulse.tracing import current_ids
 
-ALIASES = frozenset({"reason", "draft", "swift", "embed", "rerank"})
+ALIASES = frozenset({"reason", "draft", "swift", "embed", "rerank", "ocr", "ocr_lite"})
 OUTCOMES = frozenset(
     {"ok", "timeout", "overloaded", "unavailable", "bad_output", "cancelled", "error"}
 )
 METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"})
 ANSWER_OUTCOMES = frozenset({"answered", "refused", "error"})
 CITATION_RESULTS = frozenset({"verified", "failed"})
+PARSERS = frozenset({"docling", "pypdf", "docx", "other"})
+PARSE_OUTCOMES = frozenset(
+    {"ok", "failed", "timeout", "memory_cap", "crashed", "bad_reply", "unavailable"}
+)
+RESTART_CAUSES = frozenset({"timeout", "memory_cap", "crashed", "bad_reply", "recycle"})
+SANDBOXES = frozenset({"light", "heavy", "ocr"})
+QUALITY_FINDINGS = frozenset(
+    {
+        "page_without_text",
+        "low_ocr_confidence",
+        "ocr_page_read",
+        "ocr_page_empty",
+        "digit_mismatch_held",
+        "picture_read",
+        "picture_without_text",
+        "picture_unread",
+        "picture_skipped",
+        "picture_not_sent",
+        "short_chunk",
+        "long_chunk",
+        "dropped_element",
+        "dropped_box",
+        "redaction",
+    }
+)
+# The one list of injection flag slugs. Lens screens with these and stores only these; a test
+# in tests/unit/lens asserts every slug the screener can emit is a member.
+INJECTION_FLAGS = frozenset(
+    {
+        "instruction_override",
+        "superseded_instructions",
+        "role_reassignment",
+        "instruction_exfiltration",
+    }
+)
 
 _LATENCY = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 1.5, 2.5, 5.0, 10.0, 30.0, 60.0)
+_PARSE = (0.05, 0.25, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0, 900.0)
 _FIRST_TOKEN = (0.05, 0.1, 0.2, 0.3, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 5.0, 10.0, 30.0, 120.0)
 
 
@@ -45,6 +82,7 @@ class Metrics:
 
     def __init__(self, registry: CollectorRegistry | None = None) -> None:
         self.registry = registry or CollectorRegistry()
+        self._restart_counts: Counter_[str] = Counter_()
         r = self.registry
         self.build_info = Gauge(
             "utinix_build_info", "Build and service", ["service", "version"], registry=r
@@ -91,6 +129,46 @@ class Metrics:
         self.citations = Counter(
             "utinix_citation_checks", "Quote verification results", ["result"], registry=r
         )
+        self.lens_parses = Counter(
+            "utinix_lens_parse",
+            "Document parses by parser and outcome",
+            ["parser", "outcome"],
+            registry=r,
+        )
+        self.lens_parse_duration = Histogram(
+            "utinix_lens_parse_seconds",
+            "Document parse duration",
+            ["parser", "outcome"],
+            buckets=_PARSE,
+            registry=r,
+        )
+        self.lens_ocr_pages = Counter(
+            "utinix_lens_pages_needing_ocr", "Pages that need OCR (scanned or garbled)", registry=r
+        )
+        self.lens_restarts = Counter(
+            "utinix_lens_sandbox_restarts",
+            "Parser sandbox restarts by cause",
+            ["cause"],
+            registry=r,
+        )
+        self.lens_sandbox_restarts = Counter(
+            "utinix_lens_sandbox_restarts_by_sandbox",
+            "Parser sandbox restarts by sandbox and cause",
+            ["sandbox", "cause"],
+            registry=r,
+        )
+        self.lens_quality = Counter(
+            "utinix_lens_quality_findings",
+            "Extraction quality findings, counts only",
+            ["finding"],
+            registry=r,
+        )
+        self.lens_injection = Counter(
+            "utinix_lens_injection_flags",
+            "Chunks flagged by the injection screen, by flag",
+            ["flag"],
+            registry=r,
+        )
         # Create every closed-set series at 0 up front. Otherwise an error series is born at 1,
         # rate() never sees that first error, and "no errors" reads as "no data".
         for alias in ALIASES:
@@ -100,6 +178,19 @@ class Metrics:
             self.answers.labels(outcome)
         for result in CITATION_RESULTS:
             self.citations.labels(result)
+        for parser in PARSERS:
+            for outcome in PARSE_OUTCOMES:
+                self.lens_parses.labels(parser, outcome)
+                self.lens_parse_duration.labels(parser, outcome)
+        self.lens_ocr_pages.inc(0)
+        for cause in RESTART_CAUSES:
+            self.lens_restarts.labels(cause)
+            for sandbox in SANDBOXES:
+                self.lens_sandbox_restarts.labels(sandbox, cause)
+        for finding in QUALITY_FINDINGS:
+            self.lens_quality.labels(finding)
+        for flag in INJECTION_FLAGS:
+            self.lens_injection.labels(flag)
 
     def http_request(self, route: str, method: str, status: int, seconds: float) -> None:
         r, m = label(route), label(method, METHODS)
@@ -125,6 +216,32 @@ class Metrics:
 
     def citation_check(self, result: str) -> None:
         self.citations.labels(label(result, CITATION_RESULTS)).inc()
+
+    def lens_parse(self, parser: str, outcome: str, seconds: float) -> None:
+        p, o = label(parser, PARSERS), label(outcome, PARSE_OUTCOMES)
+        self.lens_parses.labels(p, o).inc()
+        self.lens_parse_duration.labels(p, o).observe(seconds, exemplar=_exemplar())
+
+    def lens_pages_needing_ocr(self, count: int) -> None:
+        self.lens_ocr_pages.inc(count)
+
+    def lens_sandbox_restart(self, cause: str, sandbox: str | None = None) -> None:
+        c = label(cause, RESTART_CAUSES)
+        self.lens_restarts.labels(c).inc()
+        if sandbox is not None:
+            sb = label(sandbox, SANDBOXES)
+            self.lens_sandbox_restarts.labels(sb, c).inc()
+            self._restart_counts[f"{sb}.{c}"] += 1
+
+    def lens_quality_finding(self, finding: str, count: int = 1) -> None:
+        self.lens_quality.labels(label(finding, QUALITY_FINDINGS)).inc(count)
+
+    def lens_injection_flag(self, flag: str, count: int = 1) -> None:
+        self.lens_injection.labels(label(flag, INJECTION_FLAGS)).inc(count)
+
+    def lens_restart_summary(self) -> dict[str, int]:
+        """Restarts per ``sandbox.cause`` with a non-zero count (closed labels, counts only)."""
+        return dict(sorted(self._restart_counts.items()))
 
 
 METRICS = Metrics()

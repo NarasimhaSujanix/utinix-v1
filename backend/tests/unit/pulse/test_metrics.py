@@ -40,3 +40,24 @@ def test_http_status_is_bucketed_by_class() -> None:
     text = generate_latest(m.registry).decode()
     assert 'route="/api/v1/healthz",status_class="4xx"' in text
     assert 'method="other"' in text
+
+
+def test_lens_series_exist_at_zero() -> None:
+    m = Metrics()
+    text = generate_latest(m.registry).decode()
+    assert 'utinix_lens_parse_total{outcome="memory_cap",parser="docling"} 0.0' in text
+    assert 'utinix_lens_parse_total{outcome="unavailable",parser="other"} 0.0' in text
+    assert 'utinix_lens_parse_seconds_count{outcome="ok",parser="pypdf"} 0.0' in text
+    assert "utinix_lens_pages_needing_ocr_total 0.0" in text
+    for cause in ("timeout", "memory_cap", "crashed", "bad_reply", "recycle"):
+        assert f'utinix_lens_sandbox_restarts_total{{cause="{cause}"}} 0.0' in text
+
+
+def test_unknown_parser_label_is_other() -> None:
+    m = Metrics()
+    m.lens_parse("report-for-ravi.pdf", "ok", 0.5)
+    m.lens_sandbox_restart("ravi@example.com")
+    text = generate_latest(m.registry).decode()
+    assert 'utinix_lens_parse_total{outcome="ok",parser="other"} 1.0' in text
+    assert 'utinix_lens_sandbox_restarts_total{cause="other"} 1.0' in text
+    assert "ravi" not in text

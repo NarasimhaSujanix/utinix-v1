@@ -28,6 +28,11 @@ fake in `fakes.py`.
 | `embed` | BAAI/bge-m3, dense vectors only, vLLM pooling | Lens, Vault |
 | `rerank` | Qwen/Qwen3-Reranker-0.6B at 0.03, vLLM `/rerank` | Lens |
 
+`OcrReaderPort` (`ocr.py`, `HttpOcrReader`) reads one page picture with `ocr` (PaddleOCR-VL) or
+`ocr_lite` (PP-OCRv5) through the OCR service of [deploy/lens](../../../../deploy/lens/README.md).
+These two are not in the catalogue: the service does not speak vLLM's API, and the models have no
+budget-sheet entry yet, so the worker's flag `UTINIX_LENS_OCR` is off by default.
+
 There is no `guard` or `judge` alias. Shield has only a memory reservation (0.095) in the
 catalogue; guard models are not served yet. The Proof judge is chosen in ADR 0009.
 

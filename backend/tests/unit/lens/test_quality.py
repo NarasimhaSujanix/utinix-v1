@@ -1,0 +1,166 @@
+"""The page quality check: scanned and garbled pages are refused, blank pages are not."""
+
+from __future__ import annotations
+
+import pytest
+
+from utinix.lens.internal.failures import FailureReason, IngestionError
+from utinix.lens.internal.model import Block, BlockKind, DocumentMeta, PageFacts, ParsedDocument
+from utinix.lens.internal.quality import check_text_layer, ocr_reasons, pages_needing_ocr
+from utinix.pulse import METRICS
+
+TEXT = PageFacts(1, 500, 0.0)
+SCAN = PageFacts(2, 0, 0.9)
+BLANK = PageFacts(3, 0, 0.0)
+
+
+def _doc(*pages: PageFacts, blocks: tuple[Block, ...] = ()) -> ParsedDocument:
+    return ParsedDocument(
+        meta=DocumentMeta(title="", media_type="application/pdf"), blocks=blocks, pages=pages
+    )
+
+
+def test_text_page_passes() -> None:
+    assert pages_needing_ocr(_doc(PageFacts(1, 500, 0.0))) == ()
+
+
+def test_image_page_without_text_needs_ocr() -> None:
+    assert pages_needing_ocr(_doc(PageFacts(1, 0, 0.9))) == (1,)
+
+
+def test_blank_page_does_not_need_ocr() -> None:
+    assert pages_needing_ocr(_doc(PageFacts(1, 0, 0.0))) == ()
+
+
+def test_cover_with_title_text_and_a_full_text_layer_passes() -> None:
+    assert pages_needing_ocr(_doc(PageFacts(1, 40, 0.3))) == ()
+    assert pages_needing_ocr(_doc(PageFacts(1, 400, 1.0))) == ()
+    # Spec-mandated: 40 chars of title over a full-page picture reads as a stamped scan.
+    assert ocr_reasons(_doc(PageFacts(1, 40, 1.0))) == {1: "stamped_scan"}
+
+
+def test_garbled_page_needs_ocr() -> None:
+    text = "\ufffd" * 31 + "a" * 69
+    block = Block(BlockKind.PARAGRAPH, text, page=1)
+    assert pages_needing_ocr(_doc(PageFacts(1, 100, 0.0), blocks=(block,))) == (1,)
+
+
+def test_mostly_clean_page_is_not_garbled() -> None:
+    text = "\ufffd" * 30 + "a" * 70
+    block = Block(BlockKind.PARAGRAPH, text, page=1)
+    assert pages_needing_ocr(_doc(PageFacts(1, 100, 0.0), blocks=(block,))) == ()
+
+
+def test_all_pages_scanned_is_no_text_layer() -> None:
+    with pytest.raises(IngestionError) as info:
+        check_text_layer(_doc(PageFacts(1, 0, 0.9), PageFacts(2, 0, 0.9)))
+    assert info.value.reason is FailureReason.EMPTY_DOCUMENT
+    assert info.value.detail_code == "no_text_layer"
+
+
+def test_scanned_pages_plus_blank_pages_is_no_text_layer() -> None:
+    with pytest.raises(IngestionError) as info:
+        check_text_layer(_doc(PageFacts(1, 0, 0.9), PageFacts(2, 0, 0.0), PageFacts(3, 0, 0.9)))
+    assert info.value.reason is FailureReason.EMPTY_DOCUMENT
+    assert info.value.detail_code == "no_text_layer"
+
+
+def _ocr_count() -> float:
+    return METRICS.registry.get_sample_value("utinix_lens_pages_needing_ocr_total") or 0.0
+
+
+def _share_doc(scans: int, total: int = 10) -> ParsedDocument:
+    pages = tuple(
+        PageFacts(n, 0, 0.9) if n <= scans else PageFacts(n, len(BODY), 0.0)
+        for n in range(1, total + 1)
+    )
+    blocks = tuple(Block(BlockKind.PARAGRAPH, BODY, page=n) for n in range(scans + 1, total + 1))
+    return _doc(*pages, blocks=blocks)
+
+
+def test_one_image_cover_among_ten_pages_is_ingested_and_counted() -> None:
+    before = _ocr_count()
+    check_text_layer(_share_doc(1))
+    assert _ocr_count() == before + 1
+
+
+def test_more_than_half_the_pages_needing_ocr_is_needs_ocr() -> None:
+    error = _refused(_share_doc(6))
+    assert (error.reason, error.detail_code) == (FailureReason.EXTRACTION_FAILED, "needs_ocr")
+
+
+def test_exactly_half_the_pages_needing_ocr_is_ingested() -> None:
+    check_text_layer(_share_doc(5))
+
+
+def test_text_and_blank_pages_pass() -> None:
+    check_text_layer(_doc(TEXT, PageFacts(2, 0, 0.0)))
+
+
+def test_document_without_pages_is_not_checked() -> None:
+    check_text_layer(_doc())
+
+
+def test_page_facts_reject_bad_values() -> None:
+    for args in ((0, 1, 0.0), (1, -1, 0.0), (1, 1, 1.5), (1, 1, -0.1)):
+        with pytest.raises(ValueError, match="invalid page facts"):
+            PageFacts(*args)
+
+
+def test_needs_ocr_counts_pages() -> None:
+    before = METRICS.registry.get_sample_value("utinix_lens_pages_needing_ocr_total") or 0.0
+    with pytest.raises(IngestionError):
+        check_text_layer(_doc(TEXT, PageFacts(2, 0, 0.9), PageFacts(3, 0, 0.9)))
+    check_text_layer(_doc(TEXT))  # a clean document counts nothing
+    after = METRICS.registry.get_sample_value("utinix_lens_pages_needing_ocr_total")
+    assert after == before + 2
+
+
+SIGNATURE = "Digitally signed by Officer Name Date: 2024.06.01"
+BODY = "Domestic consumers are billed in slabs and the tariff is revised each year. " * 8
+LEGACY = "fu;e dk ds gS vkSj rFkk ls dks ij fd ;g bl x;k tks Hkh ugha gks " * 3
+
+
+def _refused(document: ParsedDocument) -> IngestionError:
+    with pytest.raises(IngestionError) as info:
+        check_text_layer(document)
+    return info.value
+
+
+def test_a_stamped_cover_page_is_flagged_but_does_not_quarantine_the_document() -> None:
+    stamped = PageFacts(1, len(SIGNATURE), 0.75)
+    pages = (stamped, *(PageFacts(n, len(BODY), 0.0) for n in range(2, 11)))
+    blocks = (
+        Block(BlockKind.PARAGRAPH, SIGNATURE, page=1),
+        *(Block(BlockKind.PARAGRAPH, BODY, page=n) for n in range(2, 11)),
+    )
+    document = _doc(*pages, blocks=blocks)
+    assert ocr_reasons(document) == {1: "stamped_scan"}
+    before = _ocr_count()
+    check_text_layer(document)
+    assert _ocr_count() == before + 1
+
+
+def test_a_mostly_stamped_document_is_refused() -> None:
+    stamped = PageFacts(2, len(SIGNATURE), 0.75)
+    block = Block(BlockKind.PARAGRAPH, SIGNATURE, page=2)
+    document = _doc(TEXT, stamped, PageFacts(3, len(SIGNATURE), 0.75), blocks=(block,))
+    error = _refused(document)
+    assert (error.reason, error.detail_code) == (FailureReason.EXTRACTION_FAILED, "needs_ocr")
+
+
+def test_image_pages_do_not_inflate_the_token_floor() -> None:
+    # One readable page of real text and nine image pages: refused for needing OCR (most pages),
+    # never as too thin, because the floor counts readable pages only.
+    pages = (PageFacts(1, len(BODY), 0.0), *(PageFacts(n, 0, 0.9) for n in range(2, 11)))
+    error = _refused(_doc(*pages, blocks=(Block(BlockKind.PARAGRAPH, BODY, page=1),)))
+    assert error.detail_code == "needs_ocr"
+    # Five readable pages of exactly the floor and five image pages are ingested: the floor is
+    # five tokens times five readable pages, not times ten.
+    five = "one two three four five"
+    pages = (
+        *(PageFacts(n, 0, 0.9) for n in range(1, 6)),
+        *(PageFacts(n, 40, 0.0) for n in range(6, 11)),
+    )
+    blocks = tuple(Block(BlockKind.PARAGRAPH, five, page=n) for n in range(6, 11))
+    check_text_layer(_doc(*pages, blocks=blocks))

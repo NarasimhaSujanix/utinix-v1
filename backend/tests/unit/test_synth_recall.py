@@ -16,6 +16,7 @@ from utinix_synth.recall import (
     Passage,
     corpus_clauses,
     evidence,
+    holds,
     leaked,
     load_cases,
     problems,
@@ -79,10 +80,34 @@ def test_a_case_is_sound(case: Case) -> None:
             {"stratum": "not_permitted", "gold": (), "forbidden": ("hr-leave-rules@2#6",)},
             "the asker may read",
         ),
+        ({"gold": ("hr-circular-c17-2025@1#preamble",)}, "has no heading"),
+        (
+            {"stratum": "supersession_trap", "forbidden": ("hr-leave-rules@2#6",)},
+            "so it is no trap",
+        ),
     ],
 )
 def test_an_unsound_case_is_reported(changes: dict[str, object], message: str) -> None:
     assert any(message in p for p in problems(_case(**changes), DOCS, CLAUSES))
+
+
+@pytest.mark.parametrize(
+    ("text", "phrase", "expected"),
+    [
+        ("within 30 minutes", "30 minutes", True),
+        ("within 130 minutes", "30 minutes", False),
+        ("a gap of 2.5 days", "5 days", False),
+        ("clause 4. 5 days", "5 days", True),
+        ("13. retention", "3. retention", False),
+        ("limit of rs 5,000", "rs 5", False),
+        ("limit of rs 5, or less", "rs 5", True),
+        ("prepaid (12)", "paid (12)", True),  # only numbers are guarded, not words
+    ],
+)
+def test_a_number_is_not_found_inside_a_longer_number(
+    text: str, phrase: str, *, expected: bool
+) -> None:
+    assert holds(text, phrase) is expected
 
 
 def test_a_clause_is_found_once_all_its_evidence_is_seen_in_its_own_version() -> None:
@@ -111,7 +136,11 @@ def test_recall_is_the_share_of_gold_clauses_within_k() -> None:
         recall([], 20)
 
 
-def test_a_barred_document_is_named() -> None:
-    case = _case(forbidden=("hr-leave-rules@1#6",))
-    assert leaked(case, [Passage("hr-leave-rules@1", "anything")]) == ["hr-leave-rules@1"]
-    assert leaked(case, [Passage("hr-leave-rules@2", "anything")]) == []
+def test_a_document_that_must_not_come_back_is_named() -> None:
+    def back(case: Case, ref: str) -> list[str]:
+        return leaked(case, [Passage(ref, "anything"), Passage("distractor-1", "other")], DOCS)
+
+    assert back(_case(), "hr-leave-rules@2") == []
+    assert back(_case(), "hr-leave-rules@1") == ["hr-leave-rules@1"]  # superseded, not named
+    assert back(_case(forbidden=("hr-leave-rules@2#6",)), "hr-leave-rules@2") != []
+    assert back(_case(groups=frozenset({"nobody"})), "hr-leave-rules@2") == ["hr-leave-rules@2"]

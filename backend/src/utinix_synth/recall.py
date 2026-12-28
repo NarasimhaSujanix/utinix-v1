@@ -60,6 +60,17 @@ def normalise(text: str) -> str:
     return _SPACE.sub(" ", unicodedata.normalize("NFKC", text)).strip().casefold()
 
 
+def holds(text: str, phrase: str) -> bool:
+    """Whether the normalised phrase is in the text and not inside a longer number: "30 days" is
+    not in "130 days", and "3. retention" is not in "13. retention"."""
+    pattern = rf"(?<!\d)(?<!\d[.,]){re.escape(phrase)}(?![.,]?\d)"
+    if not phrase[:1].isdigit():
+        pattern = pattern.removeprefix(r"(?<!\d)(?<!\d[.,])")
+    if not phrase[-1:].isdigit():
+        pattern = pattern.removesuffix(r"(?![.,]?\d)")
+    return re.search(pattern, text) is not None
+
+
 def load_cases(root: Path) -> list[Case]:
     return [
         _case(cast("dict[str, object]", json.loads(line)))
@@ -99,7 +110,7 @@ def corpus_clauses(docs: Sequence[Document]) -> dict[str, Clause]:
 def evidence(case: Case, clauses: Mapping[str, Clause]) -> dict[str, tuple[str, ...]]:
     """Gold clause -> the case's phrases that are in it, normalised."""
     points = [normalise(p) for p in case.points]
-    return {ref: tuple(p for p in points if p in clauses[ref].text) for ref in case.gold}
+    return {ref: tuple(p for p in points if holds(clauses[ref].text, p)) for ref in case.gold}
 
 
 def problems(case: Case, docs: Sequence[Document], clauses: Mapping[str, Clause]) -> list[str]:
@@ -115,9 +126,11 @@ def problems(case: Case, docs: Sequence[Document], clauses: Mapping[str, Clause]
     found += [f"not in a gold clause: {p!r}" for p in case.points if normalise(p) not in held]
     for ref in case.gold:
         doc = by_ref[ref.partition("#")[0]]
+        if not clauses[ref].heading:
+            found.append(f"{ref} has no heading, so any passage of the document would match")
         if not case.groups & set(doc.audience):
             found.append(f"the asker may not read {ref}")
-        if doc is not in_force(doc.key, case.as_of, docs):
+        if not _in_force(doc, case.as_of, docs):
             found.append(f"{ref} is not in force on {case.as_of}")
     if case.stratum == "not_permitted":
         found += [
@@ -127,12 +140,18 @@ def problems(case: Case, docs: Sequence[Document], clauses: Mapping[str, Clause]
         ]
     elif not case.gold:
         found.append("no gold clause")
+    if case.stratum == "supersession_trap":
+        found += [
+            f"{ref} is in force on {case.as_of}, so it is no trap"
+            for ref in case.forbidden
+            if _in_force(by_ref[ref.partition("#")[0]], case.as_of, docs)
+        ]
     return found
 
 
-def in_force(key: str, day: date, docs: Sequence[Document]) -> Document | None:
-    started = [d for d in docs if d.key == key and d.effective_from <= day]
-    return max(started, key=lambda d: d.effective_from, default=None)
+def _in_force(doc: Document, day: date, docs: Sequence[Document]) -> bool:
+    started = [d for d in docs if d.key == doc.key and d.effective_from <= day]
+    return doc is max(started, key=lambda d: d.effective_from, default=None)
 
 
 def rank_of(
@@ -147,8 +166,9 @@ def rank_of(
         if passage.ref != document:
             continue
         text = normalise(passage.text)
-        if clause.heading in normalise(" ".join(passage.breadcrumb)) or clause.heading in text:
-            waiting -= {point for point in waiting if point in text}
+        crumb = normalise(" ".join(passage.breadcrumb))
+        if holds(crumb, clause.heading) or holds(text, clause.heading):
+            waiting -= {point for point in waiting if holds(text, point)}
             if not waiting:
                 return position
     return None
@@ -161,7 +181,18 @@ def recall(ranks: Sequence[int | None], k: int) -> float:
     return sum(rank is not None and rank <= k for rank in ranks) / len(ranks)
 
 
-def leaked(case: Case, passages: Sequence[Passage]) -> list[str]:
-    """Documents that must not come back for this asker and date, but did."""
+def leaked(case: Case, passages: Sequence[Passage], docs: Sequence[Document]) -> list[str]:
+    """Corpus documents that came back but must not for this asker and date: named by the case,
+    not readable by the asker, or not in force."""
     barred = {ref.partition("#")[0] for ref in case.forbidden}
-    return sorted(barred & {p.ref for p in passages})
+    returned = {p.ref for p in passages}
+    return sorted(
+        doc.ref
+        for doc in docs
+        if doc.ref in returned
+        and (
+            doc.ref in barred
+            or not case.groups & set(doc.audience)
+            or not _in_force(doc, case.as_of, docs)
+        )
+    )

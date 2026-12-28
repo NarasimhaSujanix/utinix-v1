@@ -50,7 +50,6 @@ from utinix.cortex.client import VLLMCortex
 from utinix.cortex.ocr import HttpOcrReader
 from utinix.lens.api import run_pending_job
 from utinix.vault import api as vault
-from utinix.vault.internal.objects import LocalObjectStore
 from utinix.vault.ports import NewIngestionJob, RetrievalScope
 from utinix_server.parser_registry import ocr_service_url, worker_ocr, worker_parsers
 from utinix_synth.corpus.model import Document
@@ -73,6 +72,8 @@ BACKEND = Path(__file__).resolve().parents[1]
 REPO = BACKEND.parent
 PG_IMAGE = os.environ.get("UTINIX_TEST_PG_IMAGE", "pgvector/pgvector:0.8.7-pg17")
 DISTRACTOR = "distractor-"
+# In force on every case's date. Without dates a file is valid from today, which no case searches.
+ALWAYS = (date(2000, 1, 1), date(2099, 12, 31))
 LOGINS = {"api": "utinix_api", "worker": "utinix_worker"}
 
 
@@ -90,6 +91,8 @@ class Index:
     passages: list[Passage] = field(default_factory=list[Passage])
     versions: dict[uuid.UUID, str] = field(default_factory=dict[uuid.UUID, str])
     outcomes: Counter[str] = field(default_factory=Counter[str])
+    missing: list[str] = field(default_factory=list[str])  # corpus documents that did not go in
+    distractors: int = 0  # passages in force on every case's date
 
 
 @dataclass(frozen=True)
@@ -191,13 +194,20 @@ def _uploads(
         found = sorted(p for p in distractors.rglob("*") if p.is_file())
         unique = {hashlib.sha256(p.read_bytes()).hexdigest(): p for p in found}
         uploads += [
-            Upload(f"{DISTRACTOR}{n}", f"{DISTRACTOR}{n}", shared, p.read_bytes(), p.suffix[1:])
+            Upload(
+                f"{DISTRACTOR}{n}",
+                f"{DISTRACTOR}{n}",
+                shared,
+                p.read_bytes(),
+                p.suffix[1:],
+                *ALWAYS,
+            )
             for n, p in enumerate(unique.values(), start=1)
         ]
     return uploads
 
 
-async def _ingest(harness: Harness, uploads: Sequence[Upload]) -> Index:
+async def _ingest(harness: Harness, uploads: Sequence[Upload], days: Sequence[date]) -> Index:
     urls, org = harness.urls, harness.org
     index = Index()
     api, worker = vault.create_engine(urls["api"]), vault.create_engine(urls["worker"])
@@ -225,7 +235,9 @@ async def _ingest(harness: Harness, uploads: Sequence[Upload]) -> Index:
                 object_id = await vault.create_object_store(api, org, root).put(
                     upload.payload, mime="application/octet-stream", privacy_class="ORG"
                 )
-                scanner = LocalObjectStore(worker, org, root, roles=("scanner",))
+                scanner = vault.create_object_store_from_env(
+                    worker, org, {}, root, roles=("scanner",)
+                )
                 await scanner.record_verdict(
                     object_id, "clean", move_to="ut-documents", engine="recall-harness"
                 )
@@ -242,13 +254,15 @@ async def _ingest(harness: Harness, uploads: Sequence[Upload]) -> Index:
                     )
                 )
                 job = await run_pending_job(deps)
-                if job is None:
-                    raise SystemExit(f"{upload.ref}: the queued job was not claimed")
+                if job is None or job.job_id != str(queued.id):
+                    raise SystemExit(f"{upload.ref}: the worker did not claim the job just queued")
                 code = job.failure.detail_code if job.failure else ""
                 index.outcomes[f"{job.state.value} {code}".strip()] += 1
                 done = await intake.get(queued.id)
                 if done is None or done.document_version_id is None:
                     sys.stderr.write(f"not indexed: {upload.ref} ({job.state.value} {code})\n")
+                    if not upload.ref.startswith(DISTRACTOR):
+                        index.missing.append(upload.ref)
                     continue
                 index.versions[done.document_version_id] = upload.ref
         finally:
@@ -262,17 +276,24 @@ async def _ingest(harness: Harness, uploads: Sequence[Upload]) -> Index:
     with harness.admin.connect() as conn:
         rows = conn.execute(
             text(
-                "SELECT document_version_id, content, breadcrumb FROM knowledge.chunk "
-                "WHERE org_id = :o"
+                "SELECT document_version_id, content, breadcrumb, "
+                "valid @> CAST(:first AS timestamptz) AND valid @> CAST(:last AS timestamptz) "
+                "FROM knowledge.chunk WHERE org_id = :o AND status = 'effective'"
             ),
-            {"o": org},
-        )
-        index.passages = [Passage(index.versions[r[0]], r[1], tuple(r[2])) for r in rows]
+            {"o": org, "first": _search_time(min(days)), "last": _search_time(max(days))},
+        ).all()
+    index.passages = [Passage(index.versions[r[0]], r[1], tuple(r[2])) for r in rows]
+    index.distractors = sum(r[3] and index.versions[r[0]].startswith(DISTRACTOR) for r in rows)
     return index
 
 
-async def _search(
+def _search_time(day: date) -> datetime:
+    return datetime.combine(day, time.max, tzinfo=IST)
+
+
+async def _search(  # noqa: PLR0913 - what one search run needs
     harness: Harness,
+    docs: Sequence[Document],
     cases: Sequence[Case],
     clauses: dict[str, Clause],
     index: Index,
@@ -292,7 +313,7 @@ async def _search(
                 RetrievalScope(org_id=harness.org, groups=case.groups),
                 question,
                 vector,
-                datetime.combine(case.as_of, time.max, tzinfo=IST),
+                _search_time(case.as_of),
                 k=RETRIEVE_K,
             )
             if not hits:
@@ -313,7 +334,7 @@ async def _search(
                         rank_of(ref, clauses[ref], pts, index.passages) is not None
                         for ref, pts in proof.items()
                     ],
-                    leaked(case, passages),
+                    leaked(case, passages, docs),
                 )
             )
     finally:
@@ -329,15 +350,22 @@ def report(scores: Sequence[Score], control: Sequence[Score], index: Index, targ
     asked = [s for s in scores if s.case.gold]
     r20 = _mean([recall(s.ranks, RETRIEVE_K) for s in asked])
     chance = _mean([recall(s.ranks, RETRIEVE_K) for s in control if s.case.gold])
+    verdict = "met" if r20 >= target else "NOT met"
+    if index.missing:
+        verdict = f"INCOMPLETE: {len(index.missing)} corpus documents are not in the index"
     lines = [
         f"documents: {sum(index.outcomes.values())} ({dict(index.outcomes)}), "
         f"passages: {len(index.passages)}, of which "
-        f"{sum(p.ref.startswith(DISTRACTOR) for p in index.passages)} from distractors",
+        f"{sum(p.ref.startswith(DISTRACTOR) for p in index.passages)} from distractors "
+        f"({index.distractors} of them in force on every case's date)",
         f"control, each case asked another case's question: recall@20 {chance:.4f}",
-        f"recall@20: {r20:.4f} over {len(asked)} cases (P0 target {target:.2f}: "
-        f"{'met' if r20 >= target else 'NOT met'})",
-        f"barred documents returned: {sum(bool(s.leaks) for s in scores)} of "
-        f"{sum(bool(s.case.forbidden) for s in scores)} cases that bar one",
+        f"recall@20: {r20:.4f} over {len(asked)} cases (P0 target {target:.2f}: {verdict})",
+        f"a document the asker may not read, or that was not in force, came back in: "
+        f"{sum(bool(s.leaks) for s in scores)} of {len(scores)} cases",
+        *(
+            f"- {name}: {sum(bool(s.leaks) for s in scores if s.case.stratum == name)} of {count}"
+            for name, count in sorted(Counter(s.case.stratum for s in scores).items())
+        ),
         "",
         "| Group | Cases | recall@1 | recall@5 | recall@20 | in the 6 after rerank |",
         "|---|---|---|---|---|---|",
@@ -395,9 +423,10 @@ async def run(documents: Path | None, distractors: Path | None, out: Path | None
             try:
                 harness = Harness(admin, urls, uuid.uuid4(), cortex)
                 uploads = _uploads(harness, docs, files, distractors)
-                index = await _ingest(harness, uploads)
-                scores = await _search(harness, cases, clauses, index)
-                control = await _search(harness, cases, clauses, index, shift=len(cases) // 2)
+                index = await _ingest(harness, uploads, [c.as_of for c in cases])
+                scores = await _search(harness, docs, cases, clauses, index)
+                half = len(cases) // 2
+                control = await _search(harness, docs, cases, clauses, index, shift=half)
             finally:
                 admin.dispose()
     finally:

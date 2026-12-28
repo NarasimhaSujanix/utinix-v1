@@ -193,6 +193,12 @@ BROKEN_HINDI = (
         (BROKEN_HINDI.replace(" ", "\n"), True),
         (f"{HINDI} (क) नियमित (ख) संविदा (ग) प्रशिक्षु (घ) अन्य", False),  # list labels
         (f"{HINDI} पशु व पक्षी, जल व वायु, दिन व रात, न आज न कल", False),  # one-letter words
+        # Sound text with letters that stand alone: groups, annexures, table cells, "six", "and".
+        ("समूह क, समूह ख, समूह ग और समूह घ के कर्मचारियों को 30 दिन का अर्जित अवकाश मिलता है। " * 3, False),
+        ("परिशिष्ट क आवेदन पत्र परिशिष्ट ख अवकाश तालिका परिशिष्ट ज अपील परिशिष्ट झ निर्देश " * 3, False),
+        ("चपरासी घ 1 लाइनमैन ग 3 श्रेणी क दर 3.10 श्रेणी ख दर 5.90 " * 5, False),
+        ("प्रशिक्षु को छ माह का प्रशिक्षण और छ माह की परिवीक्षा मिलेगी। " * 3, False),
+        ("कर्मचारी र अधिकारी दुवैले बिदा लिन सक्छन्। निर्णय समितिले गर्ने छ। " * 3, False),
         ("Leave Rules. " + "अवका श नि यमि त दि न", False),  # too little to judge
         ("The licensee shall publish the tariff every year. " * 5, False),
     ],

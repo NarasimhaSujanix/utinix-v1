@@ -899,10 +899,18 @@ def _broken_hindi() -> ParsedDocument:
 
 async def test_broken_hindi_goes_only_to_the_reader_that_can_read_hindi() -> None:
     """Line OCR reads no Devanagari and is sure of what it returns, so it is not asked."""
-    ocr = FakeOcr({(VLM, 1): _text("नियमित कर्मचारी"), (LITE, 1): _line(), (LITE, 2): _line()})
+    text = "नियमित कर्मचारी को वर्ष में 30 दिन का अर्जित अवकाश मिलता है।"
+    ocr = FakeOcr({(VLM, 1): _text(text), (LITE, 1): _line(), (LITE, 2): _line()})
     result = await read_pages(_broken_hindi(), b"pdf", CHAT, _deps(ocr))
     assert sorted(ocr.calls) == [(LITE, 2), (VLM, 1)]
     assert result.routes == {1: VLM, 2: LITE}
+
+
+async def test_a_page_of_broken_hindi_is_not_replaced_by_a_reading_of_almost_nothing() -> None:
+    ocr = FakeOcr({(VLM, 1): _text("26"), (LITE, 2): _line()})
+    with pytest.raises(IngestionError) as refused:
+        await read_pages(_broken_hindi(), b"pdf", CHAT, _deps(ocr))
+    assert refused.value.reason is FailureReason.LOW_QUALITY
 
 
 async def test_broken_hindi_keeps_its_text_layer_when_only_line_ocr_is_deployed() -> None:

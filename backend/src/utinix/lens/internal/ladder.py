@@ -15,7 +15,8 @@ every other page keeps its native text. For each named page:
    checked the same way: line OCR that finds only the page number under a title set over a
    photograph is as sure of it as of a full page. The next route's reading is taken if it
    passes and holds more; otherwise the small one stands, because a divider page really does
-   hold only a number, and a second reader's noise is no evidence against it.
+   hold only a number, and a second reader's noise is no evidence against it. Where the page
+   has one route only, a small reading of a page whose own text layer holds more is a failure.
 4. When no route's reading passes, the ink on the readings decides (`MIN_CONTENT_CHARS`):
    the characters that are neither whitespace nor punctuation. A reading with that much ink
    is content, and the page is a failed page whatever the other route said: keeping it as
@@ -222,7 +223,7 @@ async def _climb(
     """Read one page. `native_chars` is what its unusable text layer holds."""
     outcome = PageOutcome(image.page)
     seen: dict[PageRoute, OcrPage] = {}
-    ink: dict[PageRoute, int] = {}  # of each reading that did not pass
+    ink: dict[PageRoute, int] = {}  # of each reading that was not taken
     unread = ""  # why a reading that holds content did not pass
     small: PageOutcome | None = None  # a reading that passed with almost nothing in it
     for attempt, route in enumerate(routes):
@@ -235,6 +236,7 @@ async def _climb(
         seen[route] = page
         if verdict.ok and not verdict.empty:
             if _ink(blocks) < MIN_CONTENT_CHARS:
+                ink[route] = _ink(blocks)
                 small = small or replace(
                     outcome, route=route, blocks=blocks, score=verdict.score, engine=page.engine
                 )
@@ -246,7 +248,9 @@ async def _climb(
         if ink[route] >= MIN_CONTENT_CHARS:
             # "Empty" to the gate is no words; marks with no words in them are still content.
             unread = verdict.reason if not verdict.ok else "marks_without_words"
-    if outcome.route is None and small is not None:
+    # With one route, no second reading confirms that a page with a text layer holds so little.
+    confirmed = len(routes) > 1 or native_chars < MIN_CONTENT_CHARS
+    if outcome.route is None and small is not None and confirmed:
         outcome = small
     if outcome.route is None:
         if unread or not ink:

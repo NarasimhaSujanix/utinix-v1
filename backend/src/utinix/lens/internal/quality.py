@@ -68,14 +68,17 @@ _LEGACY_WORD_SHARE: Final = 0.06  # these words are 20-30 % of Hindi running tex
 _LEGACY_INSIDE_SHARE: Final = 0.12
 _LEGACY_SCAN_CHARS: Final = 20_000  # characters of a page inspected
 
-# In a PDF printed by a browser the Hindi glyphs do not have the widths the file states, and PDFium
-# puts a space into the gaps: "avaka sh" for "avakash". Such text matches no search and cannot be
-# quoted. The mark is one consonant alone between spaces after another Hindi letter: 7 % of the
-# words and more on the broken pages measured, none in sound text once the words "na" (not) and
-# "va" (and) are left out. A list label, "(ka)", has a bracket and does not match.
+# In a PDF printed by a browser at some font sizes the Hindi glyphs do not have the widths the file
+# states, and PDFium puts a space into the gaps: "avaka sh" for "avakash". Such text matches no
+# search and cannot be quoted. The mark is one consonant alone after a word that ends in a vowel
+# sign, where the false gaps are. Sound text has lone letters too, so those it uses are left out:
+# the labels ka kha ga gha nga cha chha da ("Group ga"), and the words na, va, ra, cha and chha of
+# Hindi, Marathi, Nepali and Sanskrit. The rest were 5 % of the words and more on the broken pages
+# measured.
 _HINDI_WORD: Final = re.compile(r"[\u0900-\u0963\u0970-\u097f]+")
 _LONE_CONSONANT: Final = re.compile(
-    r"(?<=[\u0900-\u0963\u0970-\u097f]\s)[\u0915-\u0927\u092a-\u0934\u0936-\u0939](?=\s|[,\u0964]|$)"
+    r"(?<=[\u0901-\u0903\u093e-\u094c]\s)"
+    r"[\u091c-\u0920\u0922-\u0927\u092a-\u092f\u0931-\u0934\u0936-\u0939](?=\s|[,\u0964]|$)"
 )
 _BROKEN_MIN_WORDS: Final = 20
 _BROKEN_MIN_LONE: Final = 3

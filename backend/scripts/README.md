@@ -75,6 +75,7 @@ uv run python scripts/retrieval_recall.py [--documents DIR] [--distractors DIR] 
 - `--documents DIR`: the synthetic corpus as files named `<document>@<version>.<ext>`, to measure a
   format. Without it every document is ingested as Markdown.
 - `--distractors DIR`: unrelated files to add to the index. They are counted, never named or quoted.
+- To read scans or broken Hindi pages, also set `UTINIX_LENS_OCR=on` and `UTINIX_OCR_URL`.
 - `--out DIR`: writes `summary.md` and `cases.csv`.
 
 It prints the result next to the P0 target but always exits 0 on a miss: it is a measurement, not a

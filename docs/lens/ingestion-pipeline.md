@@ -813,6 +813,9 @@ Behaviour that is not obvious from the signature:
   exceed `target_chars` without bound.
 - **Blocks only pack together when `path` and `page` match.** Two paragraphs under different
   headings never share a chunk, so a chunk's breadcrumb is always unambiguous.
+- **A heading joins the first text or table under it**, also when that text is a numbered
+  sub-clause with its own breadcrumb ("3. Supersession" and "3.1 ..."). The chunk takes the
+  sub-clause's breadcrumb. A heading stands alone only when nothing under it can take it.
 - **A long block cuts at the last sentence ending before the limit**, falling back to a hard cut
   at `target_chars` when there is none — `test_prose_with_no_sentence_boundary_hard_cuts_at_the_target`
   pins `[300, 300, 300, 100]` for 1000 `x`s at `target_chars=300`. Without that fallback, text

@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from utinix.lens.internal.failures import FailureReason, IngestionError
 from utinix.lens.internal.model import Block, BlockKind, DocumentMeta, PageFacts, ParsedDocument
-from utinix.lens.internal.quality import check_text_layer, ocr_reasons, pages_needing_ocr
+from utinix.lens.internal.quality import (
+    broken_hindi,
+    check_text_layer,
+    ocr_reasons,
+    pages_needing_ocr,
+)
 from utinix.pulse import METRICS
 
 TEXT = PageFacts(1, 500, 0.0)
@@ -164,3 +171,44 @@ def test_image_pages_do_not_inflate_the_token_floor() -> None:
     )
     blocks = tuple(Block(BlockKind.PARAGRAPH, five, page=n) for n in range(6, 11))
     check_text_layer(_doc(*pages, blocks=blocks))
+
+
+HINDI = (
+    "अवकाश का आवेदन और स्वीकृति HRMS में होती है। नियमित कर्मचारी को वर्ष में 30 दिन का अर्जित "
+    "अवकाश मिलता है। संविदा कर्मचारी को 12 दिन का आकस्मिक अवकाश मिलता है, न कि अर्जित अवकाश।"
+)
+# The same sentences as PDFium returns them from a PDF printed by a browser.
+BROKEN_HINDI = (
+    "अवका श का आवेदन और स्वी कृति HRMS में हो ती है। नि यमि त कर्मचा री को वर्ष में 30 दि न का "
+    "अर्जि त अवका श मि लता है। संवि दा कर्मचा री को 12 दि न का आकस्मि क अवका श मि लता है, न कि "
+    "अर्जि त अवका श।"
+)
+
+
+@pytest.mark.parametrize(
+    ("text", "broken"),
+    [
+        (HINDI, False),
+        (BROKEN_HINDI, True),
+        (BROKEN_HINDI.replace(" ", "\n"), True),
+        (f"{HINDI} (क) नियमित (ख) संविदा (ग) प्रशिक्षु (घ) अन्य", False),  # list labels
+        (f"{HINDI} पशु व पक्षी, जल व वायु, दिन व रात, न आज न कल", False),  # one-letter words
+        ("Leave Rules. " + "अवका श नि यमि त दि न", False),  # too little to judge
+        ("The licensee shall publish the tariff every year. " * 5, False),
+    ],
+)
+def test_hindi_with_spaces_inside_its_words_needs_ocr(text: str, broken: bool) -> None:
+    assert broken_hindi(text) is broken
+    document = _doc(PageFacts(1, len(text), 0.0))
+    document = replace(document, blocks=(Block(BlockKind.PARAGRAPH, text, 1),))
+    assert ocr_reasons(document) == ({1: "broken_hindi"} if broken else {})
+
+
+def test_a_document_of_broken_hindi_is_refused_where_nothing_can_read_it() -> None:
+    document = replace(
+        _doc(PageFacts(1, len(BROKEN_HINDI), 0.0)),
+        blocks=(Block(BlockKind.PARAGRAPH, BROKEN_HINDI, 1),),
+    )
+    with pytest.raises(IngestionError) as refused:
+        check_text_layer(document)
+    assert refused.value.detail_code == "no_text_layer"

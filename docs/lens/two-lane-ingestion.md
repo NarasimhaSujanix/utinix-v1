@@ -22,6 +22,8 @@ fetch -> intake gate -> route -> extract -> page limit -> OCR ladder -> text-lay
 |---|---|---|
 | File size | 25 MiB | no limit (for now) |
 | Pages | 50 | no limit (for now) |
+| Passages | 2,000 (what Vault keeps for one chat file) | no limit |
+| Passages the injection screen flags | left out | stored |
 | Filename | required and checked | checked when given |
 | Encrypted PDF | refused at the gate | left to the parser (owner passwords) |
 | Deadline | 60 s, then a typed `timeout` (terminal) | 900 s plus 20 s for each page OCR reads, then a retry |
@@ -85,6 +87,30 @@ parser child has a memory cap (3 GiB) and a deadline, both typed refusals.
 
 The upload is bounded by what one Vault object holds (200 MB), not by Lens. The body is held in
 memory, two uploads at a time; a streamed upload to the object store is Vault's to add.
+
+**Chat files in the two file flows (ADR 0035, #593).** With `UTINIX_FILE_FLOW=normal` the Lens
+worker reads no chat file. With `lens` it reads one waiting chat file before each knowledge job,
+through `read_attachment` below:
+
+- The chat file is finished before the knowledge job is claimed, so that job keeps its whole
+  deadline. A chat file waits for the knowledge job already running.
+- Vault stores no injection flags for a chat's passages, so a flagged passage is left out and
+  counted in `Attachment.flagged_count`. A quoted correction ("for '...' read '...'") that trips
+  the screen is left out too. A file with nothing else left is `injection_suspected`.
+- A refusal is stored as the code in `ChatFile.error` (`contracts/openapi/chat.yaml`). The chat
+  app's message for each code is in `web/chat/src/lib/chatFileErrors.ts`.
+
+Read time of 29 real files (PDF and text, 0.01 to 14.5 MB) through the worker's own step, with
+the sandboxed parsers, bge-m3 on an RTX 5080 and line OCR on the CPU of a Windows PC:
+
+| Result | Files | Seconds |
+|---|---|---|
+| Read | 25 | median 0.4, p95 38, longest 45 |
+| Refused `too_many_pages` | 3 | under 1 |
+| Refused `timeout` | 1 | 60 |
+
+The queue and stores were fakes, so waiting for the virus scan and the queue is not included. Not
+yet measured on the Spark (#557).
 
 **Chat attachments (Weave, ADR 0023).** The attachment worker of ADR 0023 step 7 owns the rows,
 the chat-scoped chunk store and the route. For the reading it should call Lens once, instead of
@@ -202,7 +228,7 @@ OCR has limits of its own:
 | Gap | Plan | Waits on |
 |---|---|---|
 | OCR on Spark A. The code path is complete and runs on a development machine; the flag stays off because the two OCR models have no entry on the model budget sheet, and the sheet has no room today. | M5 | lead and Cortex: a budget entry; Bedrock: arm64 images (PaddlePaddle publishes x86-64 only) |
-| The chat lane in the product. `read_attachment` is built and tested. The route, the attachment worker and the UI are ADR 0023 steps 6 to 8, unmerged and paused on the lead's ruling in issue #455 (a P1 feature in P0). | M4 | lead (#455), then Weave to call `read_attachment` |
+| The chat lane in the product. `read_attachment` is built and tested. The route and the worker step are in place behind `UTINIX_FILE_FLOW=lens` (ADR 0035); the default stays `normal` until the lead rules on #455. The chat app's part is #596. | M4 | lead (#455), converse-chat (#596) |
 | Chat size limits disagree. Lens admits 25 MiB; Vault's attachment port and its SQL check allow 20 MiB a file; `POST /api/v1/uploads` on `main` allows 50 MB. | M4 | lead: one number; Vault and the API follow it |
 | Idempotency by content hash at submit. The key helper exists; the queue still keys on the client's `Idempotency-Key`. | M2.5 | Vault queue |
 | Saved stage outputs and resume; per-stage deadlines. | M2.3 | Vault `ingest_stage_run` |

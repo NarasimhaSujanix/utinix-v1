@@ -268,6 +268,8 @@ class Attachment:
     redaction_count: int
     content_sha256: str
     """Of the masked text, as in the Knowledge lane: never a hash of the original."""
+    flagged_count: int = 0
+    """Passages left out because the injection screen flagged them. Ordinals keep their gaps."""
 
 
 class AttachmentUnavailable(Exception):
@@ -1001,7 +1003,12 @@ async def read_attachment(
                     pages=tuple(sorted({check.page for check in held})),
                 )
             document = _normalized(document, lap)
-            masked, chunks, sha256 = await _masked_chunks(deps.mask, document, settings, lap)
+            masked, screened, sha256 = await _masked_chunks(deps.mask, document, settings, lap)
+            # The chat's chunk store has no column for flags, so a flagged passage would reach
+            # the answer model looking like any other. It is left out instead.
+            chunks = tuple(chunk for chunk in screened if not chunk.flags)
+            if not chunks:
+                raise IngestionError(FailureReason.INJECTION_SUSPECTED, "all_chunks_flagged")
             title = masked.meta.title
             with _dependency("embed"):
                 embeddings = await deps.embedder.embed([c.embed_text(title) for c in chunks])
@@ -1017,6 +1024,7 @@ async def read_attachment(
         page_count=masked.meta.page_count,
         redaction_count=masked.redaction_count,
         content_sha256=sha256,
+        flagged_count=len(screened) - len(chunks),
     )
 
 

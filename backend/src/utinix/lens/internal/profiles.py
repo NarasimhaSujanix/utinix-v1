@@ -123,12 +123,12 @@ class ProfileSettings:
             raise ValueError("profile settings: the OCR ladder lists each OCR route at most once")
         if self.max_ocr_pages is not None and self.max_ocr_pages < 1:
             raise ValueError("profile settings: max_ocr_pages must be positive or None")
-        if self.max_chunks is not None and self.max_chunks < 1:
-            raise ValueError("profile settings: max_chunks must be positive or None")
         if self.picture_seconds is not None and not (
             math.isfinite(self.picture_seconds) and self.picture_seconds > 0
         ):
             raise ValueError("profile settings: picture_seconds must be positive or None")
+        if self.max_chunks is not None and self.max_chunks < 1:
+            raise ValueError("profile settings: max_chunks must be positive or None")
 
 
 CHAT: Final = ProfileSettings(

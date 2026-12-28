@@ -59,6 +59,7 @@ from utinix.vault.fakes import (
 
 REPO = Path(__file__).resolve().parents[3]
 ADMIN = REPO / "contracts" / "openapi" / "admin.yaml"
+CHAT = REPO / "contracts" / "openapi" / "chat.yaml"
 
 GOOD_BODY = {"collection_id": "c1", "object_ref": "o1"}
 # admin.yaml constrains Idempotency-Key to 8..255 characters; every test uses a legal one.
@@ -142,6 +143,15 @@ def test_the_failure_reason_enum_matches_the_contract() -> None:
     assert {reason.value for reason in FailureReason} == set(declared)
     annotation = IngestionFailure.model_fields["reason"].annotation
     assert annotation is FailureReason, "reason must be the enum, not a bare str"
+
+
+def test_a_chat_files_error_codes_match_the_contract() -> None:
+    """What the worker stores: a Lens refusal, or one of its own codes (ADR 0035)."""
+    chat = yaml.safe_load(CHAT.read_text(encoding="utf-8"))
+    declared = chat["components"]["schemas"]["ChatFile"]["properties"]["error"]["enum"]
+    own = {"blocked_by_scan", "file_missing", "file_corrupt", "chunk_invalid"}
+    codes = {reason.value for reason in FailureReason} | own
+    assert set(declared) == codes | {None}
 
 
 def test_no_request_schema_accepts_a_user_identifier() -> None:

@@ -58,3 +58,24 @@ It prints counts, block kinds and gate reasons only, and exits 1 if the gate wou
 page. `--lite DIR` adds the digit cross-check against line-OCR results with the same file names.
 `--out` writes DocIR, which holds the pages' UNMASKED text: inside the repo it is refused unless
 it is under `<repo root>/narasimha/`.
+
+## retrieval_recall.py
+
+Measures recall@20 of the golden retrieval cases (`evals/golden/*/retrieval.jsonl`) through the real
+ingestion, search and rerank code. It needs Docker (a throwaway Postgres) and the two Forge models
+of `deploy/cortex/catalogue.yaml`.
+
+```
+cd backend
+export UTINIX_CORTEX_URL_EMBED=http://127.0.0.1:18001
+export UTINIX_CORTEX_URL_RERANK=http://127.0.0.1:18002
+uv run python scripts/retrieval_recall.py [--documents DIR] [--distractors DIR] [--out DIR]
+```
+
+- `--documents DIR`: the synthetic corpus as files named `<document>@<version>.<ext>`, to measure a
+  format. Without it every document is ingested as Markdown.
+- `--distractors DIR`: unrelated files to add to the index. They are counted, never named or quoted.
+- `--out DIR`: writes `summary.md` and `cases.csv`.
+
+It prints the result next to the P0 target but always exits 0 on a miss: it is a measurement, not a
+CI gate. Latest results: [docs/lens/retrieval-recall.md](../../docs/lens/retrieval-recall.md).

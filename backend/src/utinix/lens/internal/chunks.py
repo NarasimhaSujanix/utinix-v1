@@ -256,15 +256,16 @@ def _regions(
     breadcrumb stay page-bounded: a page number is the only place they have.
 
     Table rows pack with other table rows (same breadcrumb and page) up to the target, never
-    with prose, and are never overlapped: a repeated row would be retrieved and cited twice. A
-    row longer than the target is split between its pairs. Overlap only ever applies inside
-    `_split_long`, to prose.
+    with prose (only with the heading right above them), and are never overlapped: a repeated
+    row would be retrieved and cited twice. A row longer than the target is split between its
+    pairs. Overlap only ever applies inside `_split_long`, to prose.
 
-    A heading with no body is held back. If the next heading sits under it (it is that
-    section's parent), it is carried into the child's first chunk. If the next heading is a
-    sibling or an unrelated section, the held heading is its own small chunk, never dropped and
-    never presented as the next section's text. Headings still held at the end of the document
-    join the last prose chunk when they fit, else stand alone.
+    A heading joins the first text or table under it, also when that text is a numbered
+    sub-clause with its own breadcrumb. A heading with no body is held back. If the next heading
+    sits under it (it is that section's parent), it is carried into the child's first chunk. If
+    the next heading is a sibling or an unrelated section, the held heading is its own small
+    chunk, never dropped and never presented as the next section's text. Headings still held at
+    the end of the document join the last prose chunk when they fit, else stand alone.
     """
     regions: list[_Region] = []
     pending: list[_Placed] = []
@@ -325,9 +326,16 @@ def _regions(
 
         tail = pending[-1] if pending else None
         same_clause = join_pages and not is_table and bool(item.block.path)
+        # A pending heading has no body yet, so it takes whatever sits under it: "3. Supersession"
+        # takes "3.1 ...", whose breadcrumb is one level deeper, or the section's table.
+        headed = (
+            tail is not None
+            and tail.block.kind is BlockKind.HEADING
+            and item.block.path[: len(tail.block.path)] == tail.block.path
+        )
         incompatible = tail is not None and (
-            (tail.block.kind is BlockKind.TABLE) != is_table
-            or tail.block.path != item.block.path
+            ((tail.block.kind is BlockKind.TABLE) != is_table and not headed)
+            or (tail.block.path != item.block.path and not headed)
             or (tail.block.page != item.block.page and not same_clause)
         )
         too_long = pending and (item.end - pending[0].start) > target_chars

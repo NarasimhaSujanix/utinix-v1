@@ -112,8 +112,8 @@ async def test_queue_claim_complete_and_replay(
         datetime.now(UTC) - timedelta(seconds=1),
         sha256=sha,
     )
-    assert await intake.has_content(collection, "pole-rules", sha)
-    assert not await intake.has_content(collection, "other-family", sha)
+    assert await intake.version_with_content(collection, "pole-rules", sha) is not None
+    assert await intake.version_with_content(collection, "other-family", sha) is None
     assert await worker.complete(
         first.id, "w1", chunk_count=1, document_id=document, version_id=version
     )
@@ -418,8 +418,8 @@ async def test_expired_version_is_not_current_for_dedup_but_in_force_bounded_one
         org_id, dead, new, now - timedelta(days=2), sha256=dead_sha,
         effective_to=now - timedelta(days=1),
     )  # fmt: skip
-    assert await intake.has_content(collection, "live", live_sha)
-    assert not await intake.has_content(collection, "dead", dead_sha)
+    assert await intake.version_with_content(collection, "live", live_sha) is not None
+    assert await intake.version_with_content(collection, "dead", dead_sha) is None
 
 
 async def test_effective_to_is_inclusive_in_ist(

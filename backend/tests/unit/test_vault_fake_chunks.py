@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
@@ -14,6 +15,7 @@ from utinix.vault.ports import (
     NewChunk,
     NewIngestionJob,
     RetrievalScope,
+    VersionChangedError,
     validate_new_chunks,
     validate_window,
 )
@@ -230,3 +232,30 @@ def test_bad_boxes_are_rejected(box: tuple[float, float, float, float, float]) -
     bad = NewChunk(content="x", embedding=(1.0,), audience=frozenset({"A"}), bboxes=(box,))
     with pytest.raises(ValueError, match="box"):
         validate_new_chunks([bad], JAN)
+
+
+async def test_fake_replace_follows_the_sql_rules() -> None:
+    sha, other = "a" * 64, "b" * 64
+    now, store, queue = NOW, FakeRetrieval(), FakeIngestionQueue()
+    repo = FakeChunkRepository(store, documents={DOC: ORG}, queue=queue, clock=lambda: now)
+    version = await repo.publish_version(ORG, DOC, [chunk("leave v1")], JAN, sha256=sha)
+    await queue.create(NewIngestionJob(uuid.uuid4(), uuid.uuid4(), "key", "f" * 64, "fam"))
+    claimed = await queue.claim("w1")
+    assert claimed is not None
+    job, new, before = JobCompletion(claimed.id, "w1", 1), [chunk("leave better")], store.chunks
+    for org, text, done, error in (
+        (ORG, other, job, VersionChangedError),
+        (uuid.uuid4(), sha, job, VersionChangedError),
+        (ORG, sha, replace(job, worker="w2"), ClaimLostError),
+    ):
+        with pytest.raises(error):
+            await repo.replace_chunks(org, version, new, sha256=text, complete=done)
+    assert store.chunks == before
+    later = datetime(2027, 1, 1, tzinfo=UTC)
+    await repo.publish_version(ORG, DOC, [chunk("leave v2")], later, sha256=other)
+    assert repo.version_with_content(DOC, sha) == version, "still in force until v2 starts"
+    await repo.replace_chunks(ORG, version, new, sha256=sha, complete=job)
+    assert await seen(store, NOW) == await seen(store, JAN) == {"leave better"}
+    assert await seen(store, later) == {"leave v2"}
+    now = later
+    assert repo.version_with_content(DOC, sha) is None

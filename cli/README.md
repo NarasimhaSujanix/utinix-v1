@@ -83,7 +83,8 @@ A checkout from before #95 kept them on tmpfs; the first command run after updat
 owner (`--as knowledge-owner` by default with Keycloak up, else the dev user). The worker claims the job, extracts, masks identifiers, chunks, embeds with
 bge-m3 and publishes a new version of the document family. Who may read the chunks is the
 collection's `default_audience`. A file added again to the same `--family` with new content
-supersedes the old version; the same file twice is a no-op. Bad files are quarantined with a
+supersedes the old version; the same file twice is a no-op, unless the pipeline now cuts it into
+other passages, which then replace the stored ones. Bad files are quarantined with a
 typed reason (`lens jobs`, `GET /admin/v1/ingestions/quarantine`). Masking is Shield's document
 view: identifiers are masked, a document's names are kept. There is no PDF or Word extractor yet.
 

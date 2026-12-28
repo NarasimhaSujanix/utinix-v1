@@ -96,6 +96,10 @@ class ClaimLostError(Exception):
     """The worker no longer holds the job it tried to complete; nothing was published."""
 
 
+class VersionChangedError(Exception):
+    """The version whose chunks were to be replaced has ended or no longer holds that text."""
+
+
 class ChunkRepository(Protocol):
     """The write path for Lens and Relay (runs as `utinix_worker`).
 
@@ -126,6 +130,26 @@ class ChunkRepository(Protocol):
         nothing."""
         ...
 
+    async def replace_chunks(
+        self,
+        org_id: UUID,
+        version_id: UUID,
+        chunks: Sequence[NewChunk],
+        *,
+        sha256: str,
+        complete: JobCompletion,
+    ) -> None:
+        """Give a published version new chunks of the same text, cut or labelled better.
+
+        The version keeps its id, number and period in force. Its old chunks and clauses become
+        `superseded` in the same transaction: retrieval stops returning them and the rows stay,
+        so an answer that cited one keeps its source.
+
+        `VersionChangedError` when the version's period is over or its text is not `sha256`;
+        `ClaimLostError` as for a publish; `ValueError` for chunks a publish would refuse. All
+        three write nothing."""
+        ...
+
 
 @dataclass(frozen=True, slots=True)
 class JobHold:
@@ -142,7 +166,7 @@ class HeldVersions(Protocol):
     `utinix_worker`, migration 0022).
 
     `hold_version` writes the version, its clauses and its chunks exactly as `publish_version`
-    would, but as drafts: retrieval and `KnowledgeIntake.has_content` never see a draft, and
+    would, but as drafts: retrieval and `version_with_content` never see a draft, and
     the version in force is not touched. The job becomes `held`, with the findings, in the
     same transaction. `HeldReview` is how an owner later accepts or rejects it.
     """
@@ -942,8 +966,18 @@ class KnowledgeIntake(Protocol):
         """The document a family's versions belong to, created on first use."""
         ...
 
-    async def has_content(self, collection_id: UUID, family: str, sha256: str) -> bool:
-        """Whether the family's current version was built from exactly this content."""
+    async def version_with_content(
+        self, collection_id: UUID, family: str, sha256: str
+    ) -> UUID | None:
+        """The family's version built from exactly this content: effective, and its period not
+        over. With several, the one in force now comes before one that starts later. A draft
+        never counts."""
+        ...
+
+    async def stored_chunks(self, version_id: UUID) -> list[NewChunk]:
+        """A version's effective chunks in reading order, as they were published but with an
+        empty `embedding` and no `clause_key`, for the ingester to compare with what it would
+        write now. Answers never come from here: `RetrievalPort` is the only door for those."""
         ...
 
     async def object_exists(self, object_id: UUID) -> bool:

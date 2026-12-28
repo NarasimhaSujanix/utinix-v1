@@ -28,6 +28,7 @@ from utinix.vault.ports import (
     IdempotencyKeyReusedError,
     IngestionJobRow,
     IngestionStatus,
+    NewChunk,
     NewIngestionJob,
     PrivacyClass,
     check_new_job,
@@ -379,19 +380,45 @@ class PostgresKnowledgeIntake:
             )
             return created
 
-    async def has_content(self, collection_id: uuid.UUID, family: str, sha256: str) -> bool:
+    async def version_with_content(
+        self, collection_id: uuid.UUID, family: str, sha256: str
+    ) -> uuid.UUID | None:
         async with _scoped(self._engine, self._org) as conn:
             hit = await conn.execute(
                 sql(
-                    "SELECT EXISTS (SELECT 1 FROM knowledge.document d "
+                    "SELECT v.id FROM knowledge.document d "
                     "JOIN knowledge.document_version v ON v.document_id = d.id "
                     "WHERE d.org_id = :o AND d.collection_id = :c AND d.external_ref = :f "
                     "AND v.sha256 = :s AND v.status = 'effective' "
-                    "AND (upper_inf(v.valid) OR upper(v.valid) > now()))"
+                    "AND (upper_inf(v.valid) OR upper(v.valid) > now()) "
+                    "ORDER BY lower(v.valid) LIMIT 1"
                 ),
                 {"o": self._org, "c": collection_id, "f": family, "s": sha256},
             )
-            return bool(hit.scalar_one())
+            return cast("uuid.UUID | None", hit.scalar_one_or_none())
+
+    async def stored_chunks(self, version_id: uuid.UUID) -> list[NewChunk]:
+        async with _scoped(self._engine, self._org) as conn:
+            rows = await conn.execute(
+                sql(
+                    "SELECT content, audience, page_start, page_end, breadcrumb, bboxes "
+                    "FROM knowledge.chunk WHERE org_id = :o AND document_version_id = :v "
+                    "AND status = 'effective' ORDER BY ordinal"
+                ),
+                {"o": self._org, "v": version_id},
+            )
+            return [
+                NewChunk(
+                    content=row.content,
+                    embedding=(),
+                    audience=frozenset(row.audience),
+                    page_start=row.page_start,
+                    page_end=row.page_end,
+                    breadcrumb=tuple(row.breadcrumb),
+                    bboxes=tuple((page, x0, y0, x1, y1) for page, x0, y0, x1, y1 in row.bboxes),
+                )
+                for row in rows
+            ]
 
     async def object_exists(self, object_id: uuid.UUID) -> bool:
         async with _scoped(self._engine, self._org) as conn:

@@ -73,6 +73,7 @@ from utinix.lens.api import (
     PageImage,
     PageRoute,
     StoredChunk,
+    StoredMatch,
     WorkerMustStop,
     default_registry,
     document_family,
@@ -99,6 +100,7 @@ from utinix.vault.ports import (
     NewIngestionJob,
     ObjectStore,
     ScanPending,
+    VersionChangedError,
     validate_new_chunks,
     validate_window,
 )
@@ -504,6 +506,31 @@ class _Version:
     job_id: UUID
 
 
+def _new_chunks(chunks: Sequence[StoredChunk], audience: frozenset[str]) -> list[NewChunk]:
+    """Chunks as Vault stores them: to write, or to compare with the ones it has."""
+    return [
+        NewChunk(
+            content=chunk.text,
+            embedding=chunk.embedding.dense,
+            audience=audience,
+            page_start=chunk.page,
+            page_end=chunk.page,  # one page; a held heading can reach the next
+            breadcrumb=fit_breadcrumb(chunk.breadcrumb),
+            bboxes=tuple((b.page, b.x0, b.y0, b.x1, b.y1) for b in chunk.boxes),
+        )
+        for chunk in chunks
+    ]
+
+
+def _poorer_copy(stored: Sequence[NewChunk], new: Sequence[NewChunk]) -> bool:
+    """Whether the stored passages have pages, boxes or headings and the new ones have none."""
+    kinds = ("page_start", "bboxes", "breadcrumb")
+    return any(
+        any(getattr(c, kind) for c in stored) and not any(getattr(c, kind) for c in new)
+        for kind in kinds
+    )
+
+
 class _FamilyWriter:
     """What publishing a document and holding one share: one family is one document, each
     write a new version, for the job this worker claimed.
@@ -567,18 +594,7 @@ class _FamilyWriter:
         if end is not None and end <= start:
             # Not a back-dated version (below): the document is already out of force.
             raise IngestionError(FailureReason.CORRUPT, "expired_before_start")
-        new_chunks = [
-            NewChunk(
-                content=chunk.text,
-                embedding=list(chunk.embedding.dense),
-                audience=collection.audience,
-                page_start=chunk.page,
-                page_end=chunk.page,  # one page; a held heading can reach the next
-                breadcrumb=fit_breadcrumb(chunk.breadcrumb),
-                bboxes=tuple((b.page, b.x0, b.y0, b.x1, b.y1) for b in chunk.boxes),
-            )
-            for chunk in chunks
-        ]
+        new_chunks = _new_chunks(chunks, collection.audience)
         # Vault's own input check, run here so its ValueError (an empty audience, no chunks)
         # reaches the pipeline as it is and is not read as a back-dated version by the caller.
         validate_new_chunks(new_chunks, start)
@@ -654,10 +670,54 @@ class VaultChunkStore(_FamilyWriter):
         self._written(collection_id, doc_family_id, ready, version)
 
     @_stops_worker
-    async def has_content(
-        self, *, collection_id: str, doc_family_id: str, content_sha256: str
-    ) -> bool:
-        return await self._intake.has_content(UUID(collection_id), doc_family_id, content_sha256)
+    async def compare(
+        self,
+        *,
+        collection_id: str,
+        doc_family_id: str,
+        chunks: Sequence[StoredChunk],
+        content_sha256: str,
+    ) -> StoredMatch:
+        collection = await self._intake.collection(collection_id)
+        if collection is None:
+            raise UnknownCollection(collection_id)
+        version = await self._intake.version_with_content(
+            collection.id, doc_family_id, content_sha256
+        )
+        if version is None:
+            return StoredMatch.NEW
+        stored = await self._intake.stored_chunks(version)
+        new = _new_chunks(chunks, collection.audience)
+        same = stored == new or _poorer_copy(stored, new)
+        return StoredMatch.CURRENT if same else StoredMatch.OUTDATED
+
+    @_stops_worker
+    async def refresh(
+        self,
+        *,
+        collection_id: str,
+        doc_family_id: str,
+        meta: DocumentMeta,
+        chunks: Sequence[StoredChunk],
+        content_sha256: str,
+    ) -> None:
+        version = await self._intake.version_with_content(
+            UUID(collection_id), doc_family_id, content_sha256
+        )
+        if version is None:
+            raise ConnectionError("no version holds this text any more")
+        undated = replace(meta, effective_from=None, effective_to=None)  # the period is kept
+        ready = await self._prepare(collection_id, doc_family_id, undated, chunks)
+        complete = JobCompletion(ready.job_id, self._worker, len(ready.chunks))
+        try:
+            await self._chunks.replace_chunks(
+                self._org, version, ready.chunks, sha256=content_sha256, complete=complete
+            )
+        except ClaimLostError as error:
+            raise ClaimLost from error
+        except VersionChangedError as error:
+            raise ConnectionError("no version holds this text any more") from error
+        self._written(collection_id, doc_family_id, ready, version)
 
 
 def _unit(value: float) -> float:
@@ -684,7 +744,7 @@ class VaultHeldStore(_FamilyWriter):
 
     The version, its chunks and the job's `held` state are one transaction in Vault, under the
     same claim check as a publish, so a worker whose claim was reaped leaves nothing behind.
-    The draft is invisible to retrieval and to `has_content` until an owner accepts it.
+    The draft is invisible to retrieval and to `compare` until an owner accepts it.
 
     The title goes to the citation manifest now, keyed by the draft's version id: accepting
     happens in the API, which has no title, and a version without one is never cited. Until
@@ -848,6 +908,7 @@ class VaultObjects:
 # Constant event names (I-1); anything Lens reports that is not listed is a refusal.
 _AUDIT_LOG_EVENTS: Final = {
     "document_ingested": "lens.document_ingested",
+    "document_refreshed": "lens.document_refreshed",
     "document_held": "lens.document_held",
 }
 
@@ -921,9 +982,10 @@ class _NotInTheApi:
     ) -> None:
         raise self._refuse()
 
-    async def has_content(
-        self, *, collection_id: str, doc_family_id: str, content_sha256: str
-    ) -> bool:
+    async def compare(self, **document: object) -> StoredMatch:
+        raise self._refuse()
+
+    async def refresh(self, **document: object) -> None:
         raise self._refuse()
 
     async def record(self, entry: AuditEntry) -> None:

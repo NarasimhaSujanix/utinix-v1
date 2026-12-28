@@ -16,7 +16,7 @@ from utinix.lens.fakes import (
 )
 from utinix.lens.internal.failures import FailureReason, FailureRecord
 from utinix.lens.internal.model import DocumentMeta
-from utinix.lens.ports import AuditEntry, IngestionJob, JobState
+from utinix.lens.ports import AuditEntry, IngestionJob, JobState, StoredMatch
 
 
 def _meta() -> DocumentMeta:
@@ -90,18 +90,24 @@ async def test_fake_job_store_returns_none_for_an_unknown_key() -> None:
     assert await FakeJobStore().find_by_key("nope") is None
 
 
-async def test_fake_chunk_store_reports_known_content() -> None:
+async def test_fake_chunk_store_compares_within_one_family() -> None:
     store = FakeChunkStore()
     await store.write(
         collection_id="c", doc_family_id="d", meta=_meta(), chunks=(), content_sha256="abc"
     )
-    assert await store.has_content(collection_id="c", doc_family_id="d", content_sha256="abc")
-    assert not await store.has_content(
-        collection_id="other", doc_family_id="d", content_sha256="abc"
-    )
-    assert not await store.has_content(
-        collection_id="c", doc_family_id="other", content_sha256="abc"
-    )
+
+    async def compare(collection: str, family: str, sha256: str = "abc") -> StoredMatch:
+        return await store.compare(
+            collection_id=collection,
+            doc_family_id=family,
+            chunks=(),
+            content_sha256=sha256,
+        )
+
+    assert await compare("c", "d") is StoredMatch.CURRENT
+    assert await compare("c", "d", "other text") is StoredMatch.NEW
+    assert await compare("other", "d") is StoredMatch.NEW
+    assert await compare("c", "other") is StoredMatch.NEW
 
 
 async def test_claim_pending_returns_each_job_once() -> None:

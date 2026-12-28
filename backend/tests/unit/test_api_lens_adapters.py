@@ -10,7 +10,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import httpx
 import pytest
@@ -55,6 +55,7 @@ from utinix.lens.api import (
     ObjectNotReady,
     Span,
     StoredChunk,
+    StoredMatch,
     WorkerMustStop,
     document_family,
     pdfium_extractor,
@@ -263,6 +264,7 @@ async def test_the_same_content_again_is_not_published_twice(world: World) -> No
     assert second is not None
     assert second.state is JobState.SUCCEEDED
     assert len({c.document_version_id for c in world.retrieval.chunks}) == 1
+    assert {c.status for c in world.retrieval.chunks} == {"effective"}, "nothing was replaced"
 
 
 class DownEmbedder:
@@ -1116,3 +1118,131 @@ async def test_lens_facing_stores_cannot_reach_unscanned_bytes() -> None:
         assert not hasattr(protocol, "get_for_scan")  # only `ScannerStore` has it
     assert hasattr(ScannerStore, "get_for_scan")
     assert not hasattr(VaultObjects, "get_for_scan")
+
+
+# ------------------------------------------------------------------- the same text again
+
+RULE = b"Rule 2. The lineman attaches two earthing sets before any work on the line."
+APRIL, YEAR_END = date(2026, 4, 1), date(2099, 3, 31)
+OLD = "(old cut) "
+
+
+async def _ingest(world: World, data: bytes, **dates: object) -> IngestionJob:
+    await world.submit(data, filename="rules.txt", doc_family_id="rules", **dates)
+    done = await run_pending_job(world.deps)
+    assert done is not None
+    return done
+
+
+def _cut_as_before(world: World) -> None:
+    """The stored passages as an older pipeline left them: here, with a mark in front."""
+    world.retrieval.chunks = [replace(c, content=OLD + c.content) for c in world.retrieval.chunks]
+
+
+def _in_force(world: World) -> list[tuple[uuid.UUID, datetime, datetime | None, str, bool]]:
+    return [
+        (
+            c.document_version_id,
+            c.valid_from,
+            c.valid_to,
+            c.content.removeprefix(OLD),
+            c.content.startswith(OLD),
+        )
+        for c in world.retrieval.chunks
+        if c.status == "effective"
+    ]
+
+
+async def test_a_dated_document_gets_new_passages_and_keeps_its_version_and_period(
+    world: World,
+) -> None:
+    await _ingest(world, RULE, effective_from=APRIL, effective_to=YEAR_END)
+    _cut_as_before(world)
+    ((version, start, end, content, _),) = _in_force(world)
+    again = await _ingest(world, RULE, effective_from=APRIL, effective_to=YEAR_END)
+    assert again.state is JobState.SUCCEEDED
+    assert _in_force(world) == [(version, start, end, content, False)]
+    row = world.queue.jobs[uuid.UUID(again.job_id)]
+    assert (row.status, row.document_version_id) == ("done", version)
+    assert str(version) in json.loads(world.manifest.read_text())
+
+
+async def test_a_document_is_refreshed_while_a_later_version_waits(world: World) -> None:
+    await _ingest(world, RULE, effective_from=APRIL)
+    await _ingest(world, b"Rule 2. Three earthing sets.", effective_from=date(2098, 1, 1))
+    _cut_as_before(world)
+    for _ in range(2):  # a refresh, then nothing to do: never a back-dated refusal
+        assert (await _ingest(world, RULE, effective_from=APRIL)).state is JobState.SUCCEEDED
+        assert [old for *_, old in _in_force(world)] == [True, False]
+
+
+async def test_other_text_for_the_same_date_never_replaces_what_is_in_force(world: World) -> None:
+    await _ingest(world, RULE, effective_from=APRIL)
+    before = _in_force(world)
+    worse = await _ingest(world, RULE.replace(b"earthing", b"e@rthing"), effective_from=APRIL)
+    assert worse.failure is not None
+    assert worse.failure.detail_code == "backdated_version"
+    assert _in_force(world) == before
+
+
+@pytest.mark.parametrize(
+    "richer",
+    [
+        {"page_start": 3, "page_end": 3},
+        {"bboxes": ((3, 0.1, 0.1, 0.9, 0.2),)},
+        {"breadcrumb": ("Rules", "Earthing")},
+    ],
+    ids=["pages", "boxes", "headings"],
+)
+async def test_a_poorer_copy_of_the_same_text_replaces_nothing(
+    world: World, richer: dict[str, Any]
+) -> None:
+    await _ingest(world, RULE)
+    _cut_as_before(world)
+    world.retrieval.chunks = [replace(c, **richer) for c in world.retrieval.chunks]
+    before = list(world.retrieval.chunks)
+    titles = dict(world.intake.titles)
+    assert (await _ingest(world, RULE)).state is JobState.SUCCEEDED
+    assert world.retrieval.chunks == before
+    assert world.intake.titles == titles
+
+
+async def test_a_version_that_ended_meanwhile_is_not_refreshed_and_the_job_retries(
+    tmp_path: Path,
+) -> None:
+    class _PublishesMeanwhile(FakeEmbedder):
+        async def embed(
+            self, texts: Sequence[str], *, kind: Literal["query", "document"]
+        ) -> list[Vector]:
+            vectors = await super().embed(texts, kind=kind)
+            if world.retrieval.chunks:  # the second run: another worker is faster
+                document = world.intake.families[SAFETY.id, "rules"]
+                other = NewChunk("Rule 9.", vectors[0], SAFETY.audience)
+                june = datetime(2026, 6, 1, tzinfo=UTC)
+                await world.chunks.publish_version(ORG, document, [other], june)
+            return vectors
+
+    world = World(tmp_path, _PublishesMeanwhile(dim=1024))
+    await _ingest(world, RULE, effective_from=APRIL)
+    _cut_as_before(world)
+    again = await _ingest(world, RULE)
+    assert again.failure is not None
+    assert (again.state, again.failure.retryable) == (JobState.FAILED, True)
+    assert [content for _, _, _, content, _ in _in_force(world)] == [RULE.decode(), "Rule 9."]
+
+
+async def test_a_refresh_follows_the_collections_audience_and_needs_the_claim(
+    world: World,
+) -> None:
+    store = await _claimed_store(world)
+    document = await world.intake.family_document(SAFETY.id, "fam", "t")
+    old = NewChunk("Rule 2.", [0.1] * 1024, frozenset({"everyone"}))
+    await world.chunks.publish_version(ORG, document, [old], datetime.now(UTC), sha256="a" * 64)
+    one = {"collection_id": str(SAFETY.id), "doc_family_id": "fam", "content_sha256": "a" * 64}
+    match = await store.compare(**one, chunks=[_ONE])
+    assert match is StoredMatch.OUTDATED, "the same text, for other readers"
+    (job_id,) = world.queue.jobs
+    await world.queue.quarantine(job_id, "w1", error_code="corrupt", detail=None)
+    with pytest.raises(ClaimLost):
+        await store.refresh(**one, meta=DocumentMeta("t", "text/plain"), chunks=[_ONE])
+    assert [c.audience for c in world.retrieval.chunks] == [old.audience]

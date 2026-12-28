@@ -401,7 +401,7 @@ async def test_the_held_store_writes_the_draft_and_tells_the_job_store(world: Wo
     assert to_job(row).failure.pages == (3, 7)  # type: ignore[union-attr] - asserted above
     document_id, version, completed = claim.publications.take(str(TARIFFS.id), "tariff")
     assert (document_id, version, completed) == (row.document_id, row.document_version_id, True)
-    assert not await world.intake.has_content(TARIFFS.id, "tariff", "b" * 64)
+    assert await world.intake.version_with_content(TARIFFS.id, "tariff", "b" * 64) is None
 
 
 @pytest.mark.parametrize("count", [0, MAX_HELD_FINDINGS + 1])

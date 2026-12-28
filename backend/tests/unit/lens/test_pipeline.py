@@ -35,8 +35,10 @@ from utinix.lens.fakes import (
     FakeObjectStore,
 )
 from utinix.lens.internal import pipeline
+from utinix.lens.internal.chunks import Chunk, chunk_document
 from utinix.lens.internal.detect import DOCX_MEDIA_TYPE
 from utinix.lens.internal.failures import FailureReason
+from utinix.lens.internal.model import MaskedDocument
 from utinix.lens.internal.registry import ExtractorRegistry
 from utinix.lens.ports import (
     Embedding,
@@ -830,3 +832,49 @@ async def test_claim_lost_during_store_writes_no_audit() -> None:
     assert result == job
     assert _audit(deps).events == []
     assert await deps.jobs.get("j1") is None
+
+
+# ------------------------------------------------------------------- the same text again
+
+
+def _cut_better(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A pipeline upgrade that changes the passages of a document and not its text."""
+
+    def chunks(document: MaskedDocument, *, join_pages: bool) -> tuple[Chunk, ...]:
+        cut = chunk_document(document, join_pages=join_pages)
+        return tuple(replace(chunk, breadcrumb=("Tariff",)) for chunk in cut)
+
+    monkeypatch.setattr(pipeline, "chunk_document", chunks)
+
+
+async def test_better_passages_of_the_same_text_replace_the_stored_ones(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    deps = _deps(payload=b"The tariff applies with effect from 01.04.2026 to every consumer.")
+    await ingest_object(deps, _job("j1"))
+    _cut_better(monkeypatch)
+    again = await ingest_object(deps, _job("j2"))
+    assert again.state is JobState.SUCCEEDED
+    assert isinstance(deps.chunks, FakeChunkStore)
+    (version,) = deps.chunks.writes  # replaced in place, not a second version
+    assert {chunk.breadcrumb for chunk in version.chunks} == {("Tariff",)}
+    assert version.meta.effective_from == date(2026, 4, 1)
+    # Now the stored passages are what this pipeline writes: nothing to do, nothing to embed.
+    down = replace(deps, embedder=_RaisingEmbedder(ConnectionError))
+    assert (await ingest_object(down, _job("j3"))).state is JobState.SUCCEEDED
+    assert [entry.event for entry in _audit(deps).events] == [
+        "document_ingested", "document_refreshed", "document_ingested",
+    ]  # fmt: skip
+
+
+async def test_a_claim_lost_before_a_refresh_leaves_the_old_passages(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    deps = _deps(payload=b"a body worth indexing for the tariff")
+    await ingest_object(deps, _job("j1"))
+    before = _written(deps)
+    _cut_better(monkeypatch)
+    assert isinstance(deps.jobs, FakeJobStore)
+    deps.jobs.lost.add("j2")
+    assert (await ingest_object(deps, _job("j2"))).state is JobState.PENDING
+    assert _written(deps) == before

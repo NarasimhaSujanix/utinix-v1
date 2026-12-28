@@ -3,7 +3,7 @@
 Stage order:
 
     fetch -> intake gate -> route -> extract -> page limit -> OCR ladder -> text-layer check
-          -> normalize -> reject-if-empty -> dates -> screen -> mask -> chunk -> dedup -> embed
+          -> normalize -> reject-if-empty -> dates -> screen -> mask -> chunk -> compare -> embed
           -> claim check -> store -> audit
 
 One pipeline, two profiles. A job runs in the Chat or the Knowledge lane (`IngestionJob.profile`)
@@ -49,6 +49,11 @@ can enumerate candidate identifiers, rebuild the document and compare. Hashing a
 costs one extraction on a duplicate and removes the oracle. The key is also scoped to the
 document family, because a key scoped only to content meant the same bytes filed under a
 second family reported SUCCEEDED while nothing was stored for that family.
+
+**The same text again gets this pipeline's passages.** It only ends the job when the stored
+passages are also what would be written now. Otherwise they are replaced in place, and the
+version keeps its period. Other text is always a new version, never a replacement: nothing here
+can tell a better reading of a file from a worse one.
 
 **The request's dates win; text dates only fill gaps.** The ingestion request is the system of
 record for version metadata, so dates found in the document ("with effect from ...") are used
@@ -155,6 +160,7 @@ from utinix.lens.ports import (
     ObjectStorePort,
     StageObserver,
     StoredChunk,
+    StoredMatch,
     WorkerMustStop,
 )
 from utinix.pulse import METRICS, span
@@ -289,6 +295,7 @@ class _Outcome:
     chunk_count: int = 0
     redaction_count: int = 0
     failure: FailureRecord | None = None
+    refreshed: bool = False
 
 
 class _DependencyDown(Exception):
@@ -472,6 +479,9 @@ async def _mask_document(mask: MaskPort, document: ParsedDocument) -> MaskedDocu
     )
 
 
+_NOT_EMBEDDED: Final = Embedding(dense=(), sparse={})
+
+
 def _stored(
     chunks: tuple[Chunk, ...], embeddings: tuple[Embedding, ...]
 ) -> tuple[StoredChunk, ...]:
@@ -498,9 +508,11 @@ async def _embed_and_store(  # noqa: PLR0913 - one document's write and why it m
     content_sha256: str,
     *,
     findings: tuple[HeldTable, ...] = (),
+    refresh: bool = False,
 ) -> None:
     """One batched embedding call for the whole document, then one write.
 
+    `refresh` replaces the passages of the version that holds this text already.
     With `findings` the write goes to the held store, where search does not see it, and never
     to the chunk store: a document whose numbers are in doubt is not published by this path.
     """
@@ -519,8 +531,9 @@ async def _embed_and_store(  # noqa: PLR0913 - one document's write and why it m
         job.effective_from, job.effective_to, document.meta
     )
     meta = replace(document.meta, effective_from=effective_from, effective_to=effective_to)
-    if not findings:
-        await deps.chunks.write(
+    if refresh or not findings:
+        save = deps.chunks.refresh if refresh else deps.chunks.write
+        await save(
             collection_id=job.collection_id,
             doc_family_id=document_family(job),
             meta=meta,
@@ -750,12 +763,13 @@ async def _pipeline(
     masked, chunks, content_sha256 = await _masked_chunks(deps.mask, document, settings, lap)
 
     with _dependency("dedup_lookup"):
-        already_known = await deps.chunks.has_content(
+        match = await deps.chunks.compare(
             collection_id=job.collection_id,
             doc_family_id=document_family(job),
+            chunks=_stored(chunks, (_NOT_EMBEDDED,) * len(chunks)),
             content_sha256=content_sha256,
         )
-    if already_known:
+    if match is StoredMatch.CURRENT:
         # Report the count the family already holds rather than 0, which under-reported a
         # document that is in fact fully indexed and made the API look like it lost it.
         return _Outcome(
@@ -764,10 +778,14 @@ async def _pipeline(
             redaction_count=masked.redaction_count,
         )
 
+    # The same text has the same numbers, and they are published already: nothing to hold.
+    refresh = match is StoredMatch.OUTDATED
     with _dependency("embed_or_store"):
-        await _embed_and_store(deps, job, masked, chunks, content_sha256, findings=findings)
+        await _embed_and_store(
+            deps, job, masked, chunks, content_sha256, findings=findings, refresh=refresh
+        )
 
-    if findings:
+    if findings and not refresh:
         # Read, masked and stored, but not published. The outcome names the reason and the
         # pages, so the owner who decides sees the same thing a refusal would have said.
         return _Outcome(
@@ -785,6 +803,7 @@ async def _pipeline(
         state=JobState.SUCCEEDED,
         chunk_count=len(chunks),
         redaction_count=masked.redaction_count,
+        refreshed=refresh,
     )
 
 
@@ -800,10 +819,11 @@ async def _finish(deps: IngestionDeps, job: IngestionJob, outcome: _Outcome) -> 
         job, state=outcome.state, chunk_count=outcome.chunk_count, failure=outcome.failure
     )
     await deps.jobs.update(finished)
+    event = _AUDIT_EVENTS.get(outcome.state, "document_rejected")
     with _dependency("audit"):
         await deps.audit.record(
             AuditEntry(
-                event=_AUDIT_EVENTS.get(outcome.state, "document_rejected"),
+                event="document_refreshed" if outcome.refreshed else event,
                 collection_id=job.collection_id,
                 doc_family_id=document_family(job),
                 chunk_count=outcome.chunk_count,

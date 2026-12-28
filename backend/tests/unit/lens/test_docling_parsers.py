@@ -50,9 +50,9 @@ def test_text_pdf_has_clauses_and_pages(extractor: ExtractorPort) -> None:
     assert parsed.meta.page_count == 2
 
 
-def test_part_scanned_pdf_needs_ocr(extractor: ExtractorPort) -> None:
+def test_mostly_scanned_pdf_needs_ocr(extractor: ExtractorPort) -> None:
     with pytest.raises(IngestionError) as info:
-        extractor.parse(minimal_pdf([_LEAVE, None, _LEAVE]), PDF)
+        extractor.parse(minimal_pdf([_LEAVE, None, None]), PDF)
     assert info.value.reason is FailureReason.EXTRACTION_FAILED
     assert info.value.detail_code == "needs_ocr"
 

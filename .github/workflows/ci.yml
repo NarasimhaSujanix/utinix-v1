@@ -81,7 +81,8 @@ jobs:
         with:
           working-directory: backend
           enable-cache: true
-      - run: uv --directory backend sync --locked
+      # pytest imports every test module before it applies -m, and the Lens ones need the parsers.
+      - run: uv --directory backend sync --locked --extra parsers
       - run: make test-integration leak
 
   web:

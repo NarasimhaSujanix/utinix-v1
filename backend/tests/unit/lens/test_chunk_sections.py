@@ -144,3 +144,36 @@ def test_a_long_run_of_x_is_not_a_mask_and_respects_the_target() -> None:
     chunks = chunk_document(_masked(_para("X" * 5000)), target_chars=100, overlap_chars=0)
     assert all(len(chunk.text) <= 100 for chunk in chunks)
     assert "".join(chunk.text for chunk in chunks) == "X" * 5000
+
+
+def test_a_heading_stays_with_the_first_numbered_clause_under_it() -> None:
+    """The breadcrumbs of "3. Supersession" and "3.1 ..." differ, but a heading alone answers
+    nothing and the clause alone does not say what it is about."""
+    three = ("3. Supersession",)
+    document = _masked(
+        Block(BlockKind.HEADING, "3. Supersession", path=three),
+        Block(BlockKind.PARAGRAPH, "3.1 The 2019 rules are repealed.", path=(*three, "3.1")),
+        Block(BlockKind.PARAGRAPH, "3.2 Leave earned is kept.", path=(*three, "3.2")),
+    )
+    chunks = chunk_document(document)
+    assert [(c.text, c.breadcrumb) for c in chunks] == [
+        ("3. Supersession\n\n3.1 The 2019 rules are repealed.", (*three, "3.1")),
+        ("3.2 Leave earned is kept.", (*three, "3.2")),
+    ]
+    assert all(document.text()[c.span.start : c.span.end] == c.text for c in chunks)
+
+
+def test_a_heading_stays_with_the_table_under_it_but_not_with_an_unrelated_clause() -> None:
+    rates = ("8. Rates",)
+    table = Block(BlockKind.TABLE, "Slab: 0-50 | Rate: Rs 2.90", path=rates)
+    heading = Block(BlockKind.HEADING, "8. Rates", path=rates)
+    after = Block(BlockKind.PARAGRAPH, "Rates exclude duty.", path=rates)
+    assert [c.text for c in chunk_document(_masked(heading, table, after))] == [
+        "8. Rates\n\nSlab: 0-50 | Rate: Rs 2.90",
+        "Rates exclude duty.",
+    ]
+    other = Block(BlockKind.PARAGRAPH, "9.1 Other matter.", path=("9. Other", "9.1"))
+    assert [c.text for c in chunk_document(_masked(heading, other))] == [
+        "8. Rates",
+        "9.1 Other matter.",
+    ]

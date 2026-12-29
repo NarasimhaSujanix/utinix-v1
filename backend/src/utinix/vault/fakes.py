@@ -30,6 +30,7 @@ from utinix.vault.ports import (
     HELD_READERS,
     LINK_SECONDS_MAX,
     MIME,
+    READING_OWNERS,
     REPLAY_WINDOW,
     RRF_K,
     SCAN_ENGINE,
@@ -55,12 +56,14 @@ from utinix.vault.ports import (
     CollectionDetailRow,
     CollectionDocumentRow,
     CollectionNameTakenError,
+    CollectionReading,
     CollectionRef,
     CollectionSummary,
     ConnectionInfo,
     ConnectionTokens,
     ConnectorKind,
     DirectoryMatch,
+    DocumentReading,
     FileAccess,
     FileEntry,
     FileExistsInFolderError,
@@ -91,8 +94,10 @@ from utinix.vault.ports import (
     PersonalToolPolicy,
     PrivacyClass,
     QuotaExceededError,
+    Reading,
     ReadState,
     Requester,
+    RereadOutcome,
     RetrievalScope,
     RetrievedChunk,
     ReviewOutcome,
@@ -251,6 +256,14 @@ class FakeChunkRepository:
                 return version
         return None
 
+    def still_published(self, version: UUID) -> bool:
+        """Whether this version is published and its period is not over."""
+        return self._period(version) is not None
+
+    def version_no(self, version: UUID) -> int:
+        """1 for the first version written of its document, as the SQL numbers them."""
+        return self._written[self.version_document[version]].index(version) + 1
+
     def _period(self, version: UUID) -> tuple[datetime, datetime | None] | None:
         """A published version's start and end, from its chunks; None once it is over."""
         for c in self.retrieval.chunks:
@@ -298,7 +311,7 @@ class FakeChunkRepository:
             )
         return version
 
-    async def replace_chunks(
+    async def replace_chunks(  # noqa: PLR0913 - keyword-only options after the chunks
         self,
         org_id: UUID,
         version_id: UUID,
@@ -306,13 +319,14 @@ class FakeChunkRepository:
         *,
         sha256: str,
         complete: JobCompletion,
+        reread: bool = False,
     ) -> None:
         document_id, period = self.version_document.get(version_id), self._period(version_id)
         if (
             document_id is None
             or period is None
             or self.documents.get(document_id) != org_id
-            or self.version_sha256.get(version_id) != sha256
+            or not (reread or self.version_sha256.get(version_id) == sha256)
         ):
             raise VersionChangedError("the version has ended or holds another text")
         start, end = period
@@ -327,6 +341,7 @@ class FakeChunkRepository:
             version_id=version_id,
         ):
             raise ClaimLostError("the job is no longer held by this worker")
+        self.version_sha256[version_id] = sha256
         self.retrieval.chunks = [
             replace(c, status="superseded")
             if c.document_version_id == version_id and c.status == "effective"
@@ -1749,6 +1764,154 @@ class FakeKnowledgeIntake:
 
     async def object_exists(self, object_id: UUID) -> bool:
         return object_id in self.objects
+
+
+@dataclass
+class FakeReadings:
+    """`ReadingStore` and `ReadingReview` over one organisation's queue, chunks and intake, with
+    migration 0031's rules: which reading stands for a document, who may look and answer, and
+    what may be read again. Every answer leaves an outbox row of ids."""
+
+    queue: FakeIngestionQueue
+    chunks: FakeChunkRepository
+    intake: FakeKnowledgeIntake
+    saved: dict[UUID, Reading] = field(default_factory=lambda: {})
+    accepted: dict[UUID, datetime] = field(default_factory=lambda: {})
+    names: dict[UUID, str] = field(default_factory=lambda: {})  # object id -> masked file name
+    outbox: list[tuple[str, dict[str, object]]] = field(default_factory=lambda: [])
+
+    async def save(self, job_id: UUID, reading: Reading) -> None:
+        self.saved[job_id] = reading
+        self.accepted.pop(job_id, None)
+
+    def _reads(self, caller: Caller) -> bool:
+        return caller.org_id == self.intake.org_id and bool(caller.roles & HELD_READERS)
+
+    def _family(self, job: IngestionJobRow) -> list[IngestionJobRow]:
+        """The jobs of the same document, newest first; a job without a family is its own."""
+        return [
+            other
+            for other in reversed(self.queue.jobs.values())
+            if other.id == job.id
+            or (
+                job.doc_family_id is not None
+                and (other.collection_id, other.doc_family_id)
+                == (job.collection_id, job.doc_family_id)
+            )
+        ]
+
+    def _stored(self, job: IngestionJobRow) -> UUID | None:
+        """The document this job's family is stored as."""
+        if job.collection_id is None or job.doc_family_id is None:
+            return None
+        return self.intake.families.get((job.collection_id, job.doc_family_id))
+
+    def _documents(self, collection_id: UUID) -> list[DocumentReading]:
+        jobs = [j for j in self.queue.jobs.values() if j.collection_id == collection_id]
+        newest = [j for j in reversed(jobs) if self._family(j)[0].id == j.id]
+        return [self._document(job) for job in newest]
+
+    def _document(self, job: IngestionJobRow) -> DocumentReading:
+        stored = self._stored(job)
+        version = None if stored is None else self.chunks.current_version(stored)
+        read = [j for j in self._family(job) if j.id in self.saved]
+        if version is not None:  # what people search comes before a newer file that was refused
+            read.sort(key=lambda j: j.status != "done")
+        shown = read[0].id if read else None
+        return DocumentReading(
+            job=job,
+            title=None if stored is None else self.intake.titles[stored],
+            file_name=self.names.get(job.object_id),
+            version_no=None if version is None else self.chunks.version_no(version),
+            in_force=version is not None,
+            reading=None if shown is None else self.saved[shown],
+            reading_job=shown,
+            accepted_at=None if shown is None else self.accepted.get(shown),
+        )
+
+    async def collections(self, caller: Caller) -> list[CollectionReading]:
+        if not self._reads(caller):
+            return []
+        found: list[CollectionReading] = []
+        for ref in sorted(self.intake.collections.values(), key=lambda c: c.name):
+            documents = self._documents(ref.id)
+            readings = [d.reading for d in documents if d.reading is not None]
+            found.append(
+                CollectionReading(
+                    id=ref.id,
+                    name=ref.name,
+                    documents=len(documents),
+                    parts=sum(r.parts for r in readings),
+                    clean=sum(r.clean for r in readings),
+                    tables=sum(r.tables for r in readings),
+                    tables_clean=sum(r.tables_clean for r in readings),
+                    to_check=sum(
+                        1
+                        for d in documents
+                        if d.reading is not None and d.reading.concerns and d.accepted_at is None
+                    ),
+                )
+            )
+        return found
+
+    async def documents(
+        self, caller: Caller, collection_id: UUID, limit: int
+    ) -> list[DocumentReading] | None:
+        if not self._reads(caller) or collection_id not in self.intake.collections:
+            return None
+        return self._documents(collection_id)[: max(1, min(limit, 500))]
+
+    def _require_owner(self, caller: Caller) -> None:
+        if caller.user_id is None or not caller.roles & READING_OWNERS:
+            raise PermissionError("only a knowledge owner or admin answers a reading")
+
+    async def accept(self, caller: Caller, job_id: UUID) -> bool:
+        self._require_owner(caller)
+        if caller.org_id != self.intake.org_id or job_id not in self.saved:
+            return False
+        if job_id not in self.accepted:
+            self.accepted[job_id] = self.queue.clock()
+            payload: dict[str, object] = {"job_id": str(job_id), "actor_id": str(caller.user_id)}
+            self.outbox.append(("audit.reading_accepted", payload))
+        return True
+
+    async def reread(self, caller: Caller, job_id: UUID) -> tuple[RereadOutcome, UUID | None]:
+        self._require_owner(caller)
+        job = self.queue.jobs.get(job_id)
+        if job is None or caller.org_id != self.intake.org_id:
+            return "not_found", None
+        if any(j.status in {"queued", "running", "held"} for j in self._family(job)):
+            return "busy", None
+        version: UUID | None = None
+        if job.status == "done" or job.replaces_version is not None:
+            stored = self._stored(job)
+            current = None if stored is None else self.chunks.current_version(stored)
+            version = job.replaces_version or job.document_version_id or current
+            if version is None or not self.chunks.still_published(version):
+                return "version_ended", None
+        new = IngestionJobRow(
+            id=uuid.uuid4(),
+            collection_id=job.collection_id,
+            object_id=job.object_id,
+            status="queued",
+            attempts=0,
+            doc_family_id=job.doc_family_id,
+            source_ext=job.source_ext,
+            effective_from=job.effective_from,
+            effective_to=job.effective_to,
+            replaces_version=version,
+        )
+        self.queue.jobs[new.id] = new
+        self.queue.max_attempts[new.id] = self.queue.max_attempts[job_id]
+        self.queue.created[new.id] = self.queue.clock()
+        payload: dict[str, object] = {
+            "job_id": str(job_id),
+            "new_job_id": str(new.id),
+            "document_version_id": None if version is None else str(version),
+            "actor_id": str(caller.user_id),
+        }
+        self.outbox.append(("audit.document_reread", payload))
+        return "queued", new.id
 
 
 @dataclass

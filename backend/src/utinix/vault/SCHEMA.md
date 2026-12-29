@@ -107,6 +107,11 @@ not agree on instead of refusing it:
   (I-5), and each decision adds an `ops.outbox` row (`audit.ingestion_accepted` or
   `audit.ingestion_rejected`: ids and counts only) in the same transaction.
 
+**Read Quality** (KN-06, migration 0031): `read_report` has one row for each ingestion job: counts,
+page numbers and problem codes, never text. Owners, admins and auditors read it. `accept_reading()`
+and `reread_document()` are owned by `utinix_held_reviewer` and add an `ops.outbox` row;
+`ingestion_job.replaces_version` marks a re-read, which replaces the passages of that version.
+
 ### `retrieval` (P0): functions only
 
 `search_chunks()` (ADR 0006). No tables, ever.

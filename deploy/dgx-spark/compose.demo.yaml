@@ -1,0 +1,15 @@
+# Both apps with every section on show, to look at on one machine. Add it to the usual command:
+#
+#   docker compose --env-file pc.conf -f compose.yaml -f compose.models.yaml -f compose.demo.yaml up -d --build --wait
+#
+# SAMPLE DATA, made up: every section whose backend does not exist yet. A change made there is lost.
+# REAL, from this machine's own API: Employee chats, messages, uploads, the model menu and Knowledge;
+# Admin's Add documents, Read quality and Quarantine.
+#
+# Never for production, where a section without a backend is hidden (ADR 0019). The Employee app
+# starts its sample data on localhost only. Its own image tag, so it never replaces the real one.
+services:
+  web:
+    image: utinix_ai_dgx_spark:web-demo
+    build:
+      args: {DEMO: "1"}

@@ -12,9 +12,14 @@ export const ownModel: Model = {
   external: false,
 };
 
-/** The models to show: the server's enabled ones, or our own model alone. */
-export const offeredModels = (fromServer: Model[] | undefined): Model[] => {
+/**
+ * The models to show: the server's enabled ones, or our own model alone. `hideOwn` leaves ours out
+ * when there is another (VITE_HIDE_OWN_MODEL, for a demo on a machine that cannot run it).
+ */
+export const offeredModels = (fromServer: Model[] | undefined, hideOwn = false): Model[] => {
   const enabled = (fromServer ?? []).filter((m) => m.enabled);
+  const others = hideOwn ? enabled.filter((m) => m.id !== ownModel.id) : [];
+  if (others.length > 0) return others;
   return enabled.length > 0 ? enabled : [ownModel];
 };
 

@@ -2,6 +2,7 @@ import { Icon } from "@iconify/react";
 import { Button, Menu, MenuItem, Stack, Typography } from "@mui/material";
 import { useEffect, useState } from "react";
 import useSWR from "swr";
+import { hideOwnModel } from "config";
 import { useChat } from "providers/ChatProvider";
 import type { Model } from "services/api/types";
 import { currentModel, modelCaption, offeredModels } from "./modelChoice";
@@ -13,7 +14,7 @@ const ModelDropdown = (): JSX.Element => {
   const { modelId, setModel } = useChat();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const { data } = useSWR<Model[]>("/models");
-  const offered = offeredModels(data);
+  const offered = offeredModels(data, hideOwnModel);
   const current = currentModel(offered, modelId);
 
   useEffect(() => {

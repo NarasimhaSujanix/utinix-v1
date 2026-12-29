@@ -133,7 +133,7 @@ class ChunkRepository(Protocol):
         nothing."""
         ...
 
-    async def replace_chunks(
+    async def replace_chunks(  # noqa: PLR0913 - keyword-only options after the chunks
         self,
         org_id: UUID,
         version_id: UUID,
@@ -141,14 +141,18 @@ class ChunkRepository(Protocol):
         *,
         sha256: str,
         complete: JobCompletion,
+        reread: bool = False,
     ) -> None:
-        """Give a published version new chunks of the same text, cut or labelled better.
+        """Give a published version new chunks of the same text, cut or labelled better. With
+        `reread` the text may be another one too: an owner had the file read again, and the
+        version takes the new text's `sha256`.
 
         The version keeps its id, number and period in force. Its old chunks and clauses become
         `superseded` in the same transaction: retrieval stops returning them and the rows stay,
         so an answer that cited one keeps its source.
 
-        `VersionChangedError` when the version's period is over or its text is not `sha256`;
+        `VersionChangedError` when the version's period is over or (not a re-read) its text is
+        not `sha256`;
         `ClaimLostError` as for a publish; `ValueError` for chunks a publish would refuse. All
         three write nothing."""
         ...
@@ -1047,6 +1051,7 @@ class IngestionJobRow:
     findings: tuple[HeldFinding, ...] = ()  # why the job is, or was, held; else empty
     decision: HeldDecision | None = None  # set once a knowledge owner decided a held job
     decided_at: datetime | None = None
+    replaces_version: UUID | None = None  # an owner asked for this version to be read again
 
 
 class IdempotencyKeyReusedError(Exception):
@@ -1858,6 +1863,103 @@ class KnowledgeSuggestions(Protocol):
         `effective_from` when the collection sets one. `PermissionError` for anyone but a
         knowledge owner; `self_approval` for the sender; `blocked` for a file the virus scanner
         stopped, which can only be refused. A refusal changes nothing."""
+
+
+# Read Quality: how well each file was read (migration 0036, docs/lens/read-quality.md).
+
+ReadingKind = Literal["typed", "scanned", "spreadsheet", "document"]
+ReadingProblem = Literal[
+    "not_read", "script_not_read", "unsure", "table_numbers", "table_unchecked", "picture_not_read"
+]
+READING_OWNERS: frozenset[str] = frozenset({"knowledge_owner", "platform_admin"})
+MAX_READING_CONCERNS = 500  # migration 0036's bound
+RereadOutcome = Literal["queued", "not_found", "busy", "version_ended"]
+
+
+@dataclass(frozen=True, slots=True)
+class ReadingConcern:
+    page: int | None  # None when the file has no pages to name
+    problem: ReadingProblem
+
+
+@dataclass(frozen=True, slots=True)
+class Reading:
+    """How well one file was read. Counts, page numbers and codes; the database refuses any
+    other text in the stored form (I-1)."""
+
+    kind: ReadingKind
+    pages: int | None
+    parts: int
+    clean: int
+    tables: int = 0
+    tables_clean: int = 0
+    scripts: tuple[str, ...] = ()
+    concerns: tuple[ReadingConcern, ...] = ()
+
+
+class ReadingStore(Protocol):
+    """Where the Lens worker keeps each job's reading (runs as `utinix_worker`)."""
+
+    async def save(self, job_id: UUID, reading: Reading) -> None:
+        """Keep a job's reading; saving again replaces it and clears an acceptance."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class CollectionReading:
+    """One active collection and the readings of its documents, added up."""
+
+    id: UUID
+    name: str
+    documents: int
+    parts: int
+    clean: int
+    tables: int
+    tables_clean: int
+    to_check: int  # documents with a concern nobody has accepted
+
+
+@dataclass(frozen=True, slots=True)
+class DocumentReading:
+    """One document of a collection: its newest job, and how what people search was read.
+
+    `reading` is of the last job that published while the document is `in_force`, so a new file
+    that was refused does not hide how the one people search was read; otherwise of the newest
+    job that has one. `reading_job` is that job, the one to accept."""
+
+    job: IngestionJobRow
+    title: str | None  # None when nothing was ever stored for it
+    file_name: str | None  # masked at upload (I-6); of the newest job's file
+    version_no: int | None  # of the version in force
+    in_force: bool
+    reading: Reading | None = None
+    reading_job: UUID | None = None
+    accepted_at: datetime | None = None
+
+
+class ReadingReview(Protocol):
+    """Readings, for the people who answer them (runs as `utinix_api`).
+
+    `caller` is the verified session's (I-2). Reading needs one of `HELD_READERS`: anyone else
+    sees nothing. Answering needs a `READING_OWNERS` role and a user, else `PermissionError`.
+    Both are checked in SQL (I-5), and each answer leaves an audit row."""
+
+    async def collections(self, caller: Caller) -> list[CollectionReading]: ...
+
+    async def documents(
+        self, caller: Caller, collection_id: UUID, limit: int
+    ) -> list[DocumentReading] | None:
+        """The collection's documents, last ingested first; None for a collection the caller
+        cannot see."""
+        ...
+
+    async def accept(self, caller: Caller, job_id: UUID) -> bool:
+        """Mark a job's reading as looked at. False when there is no such reading."""
+        ...
+
+    async def reread(self, caller: Caller, job_id: UUID) -> tuple[RereadOutcome, UUID | None]:
+        """Queue the job's file to be read again, with the new job's id when `queued`. What
+        people search is replaced only if the new reading succeeds."""
         ...
 
 

@@ -1,0 +1,3 @@
+# The OCR service without Paddle (compiled into ocr-requirements.txt, see README.md).
+paddleocr[doc-parser]==3.8.0  # Apache-2.0
+onnxruntime==1.32.0  # MIT; wheels for x86-64 and arm64

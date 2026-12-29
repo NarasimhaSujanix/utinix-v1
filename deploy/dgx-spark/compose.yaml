@@ -1,0 +1,231 @@
+# Utinix AI on one DGX Spark, or on a PC with an NVIDIA card. README.md has the commands.
+#
+#   compose.yaml          this file: database, API, web apps, workers, virus scanner, OCR
+#   compose.forge.yaml    + the model servers already running on the Spark (make forge-up)
+#   compose.models.yaml   + the model servers in containers, for a machine without them
+#   compose.claude.yaml   + Claude as an answer model, through LiteLLM (ADR 0030)
+#
+# Page pictures and the text read from them are personal data not yet masked (I-6), and the OCR
+# service, the model servers and the database have no way in from outside: their networks are
+# internal. Only the web apps are published, on 127.0.0.1.
+name: utinix-ai
+
+x-hardened: &hardened
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 1024
+  logging: {driver: json-file, options: {max-size: "10m", max-file: "3"}}
+
+x-app: &app
+  <<: *hardened
+  image: utinix_ai_dgx_spark:app
+  build: &build
+    context: ../..
+    dockerfile: deploy/dgx-spark/Utinix_AI_DGX_Spark.Dockerfile
+    target: app
+  tmpfs: ["/tmp:mode=1777"]
+
+x-models: &model-urls
+  UTINIX_CORTEX_URL_REASON: ${UTINIX_CORTEX_URL_REASON-http://reason:8000}
+  UTINIX_CORTEX_URL_EMBED: ${UTINIX_CORTEX_URL_EMBED:-http://embed:8001}
+  UTINIX_CORTEX_URL_RERANK: ${UTINIX_CORTEX_URL_RERANK:-http://rerank:8002}
+  UTINIX_CORTEX_URL_GUARD: ${UTINIX_CORTEX_URL_GUARD:-http://guard:8006}
+
+services:
+  # ------------------------------------------------------------------ once, at each start
+  secrets:
+    <<: *app
+    command: [secrets]
+    restart: "no"
+    network_mode: none
+    volumes: [secrets:/secrets, db-secret:/db-secret]
+
+  setup:
+    <<: *app
+    command: [setup]
+    restart: "no"
+    volumes: [secrets:/secrets:ro, db-secret:/db-secret:ro]
+    networks: [core]
+    depends_on:
+      secrets: {condition: service_completed_successfully}
+      db: {condition: service_healthy}
+
+  # ------------------------------------------------------------------ the database
+  db:
+    <<: *hardened
+    image: pgvector/pgvector:0.8.7-pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
+    environment: {POSTGRES_DB: utinix, POSTGRES_PASSWORD_FILE: /db-secret/admin-password}
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]  # the image starts as root, then drops
+    volumes: [db-data:/var/lib/postgresql/data, db-secret:/db-secret:ro]
+    tmpfs: [/tmp, /var/run/postgresql]
+    shm_size: 512mb  # parallel index builds
+    mem_limit: 4g
+    networks: [core]
+    healthcheck:
+      # Over TCP: the image's first start answers on the socket before the database is ready.
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres, -d, utinix]
+      interval: 5s
+      timeout: 3s
+      start_period: 60s
+      retries: 10
+    depends_on:
+      secrets: {condition: service_completed_successfully}
+
+  # ------------------------------------------------------------------ the API and the web apps
+  api:
+    <<: *app
+    command: [api]
+    environment:
+      <<: *model-urls
+      UTINIX_OIDC_ISSUER: ${UTINIX_OIDC_ISSUER:-}
+      UTINIX_OIDC_CLIENT_ID: ${UTINIX_OIDC_CLIENT_ID:-}
+      UTINIX_OIDC_CLIENT_SECRET: ${UTINIX_OIDC_CLIENT_SECRET:-}
+      UTINIX_OIDC_REDIRECT_URI: ${UTINIX_OIDC_REDIRECT_URI:-}
+      UTINIX_ORG_ID: ${UTINIX_ORG_ID:-}
+      UTINIX_OTLP_ENDPOINT: ${UTINIX_OTLP_ENDPOINT:-}
+    volumes: [objects:/objects, state:/state, secrets:/secrets:ro]
+    mem_limit: 2g
+    networks: [core, edge]
+    # The web container runs in this one's network, so its ports are published here.
+    ports:
+      - 127.0.0.1:${UTINIX_CHAT_PORT:-18100}:8080
+      - 127.0.0.1:${UTINIX_ADMIN_PORT:-18101}:8081
+    healthcheck:
+      test: [CMD, python, -c, "import socket; socket.create_connection(('127.0.0.1', 8000), 3).close()"]
+      interval: 10s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+    depends_on:
+      setup: {condition: service_completed_successfully}
+
+  web:
+    <<: *hardened
+    image: utinix_ai_dgx_spark:web
+    build: {<<: *build, target: web}
+    network_mode: service:api
+    tmpfs: [/tmp]
+    mem_limit: 256m
+    depends_on:
+      api: {condition: service_healthy}
+
+  # ------------------------------------------------------------------ the workers
+  lens-worker:
+    <<: *app
+    command: [lens-worker]
+    environment:
+      <<: *model-urls
+      UTINIX_LENS_OCR: "on"
+      UTINIX_OCR_URL: http://ocr:8119
+      UTINIX_OCR_CONCURRENCY: ${UTINIX_OCR_CONCURRENCY:-2}
+      UTINIX_OCR_LANGUAGES: ${UTINIX_OCR_LANGUAGES:-}
+      UTINIX_OTLP_ENDPOINT: ${UTINIX_OTLP_ENDPOINT:-}
+    volumes: [objects:/objects, state:/state, secrets:/secrets:ro]
+    mem_limit: 5g  # the parser child may use 3 GiB of it, the page renderer's child 1
+    stop_grace_period: 14m  # a parse in flight ends first (780 s and a grace)
+    networks: [core, ocr]
+    depends_on:
+      setup: {condition: service_completed_successfully}
+      ocr: {condition: service_healthy}
+
+  scan-worker:
+    <<: *app
+    command: [scan-worker]
+    environment: {UTINIX_CLAMD_HOST: clamav}
+    volumes: [objects:/objects, secrets:/secrets:ro]
+    mem_limit: 1g
+    networks: [core]
+    depends_on:
+      setup: {condition: service_completed_successfully}
+      clamav: {condition: service_healthy}
+
+  clamav:
+    image: clamav/clamav-debian:1.5@sha256:e5e9d956ed5e67841bb82c082f65ffd0057b15d70cbcf3a4524ce2f2ce8fd72e
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    logging: {driver: json-file, options: {max-size: "10m", max-file: "3"}}
+    volumes: [clamav:/var/lib/clamav]
+    mem_limit: 4g  # the signatures take 1.5 GiB, twice that while they are reloaded
+    networks: [core, edge]  # edge: signature updates
+    healthcheck:
+      test: [CMD, clamdcheck.sh]
+      interval: 30s
+      timeout: 10s
+      start_period: 600s  # the first start downloads the signatures
+      retries: 5
+
+  # ------------------------------------------------------------------ OCR: print and handwriting
+  vlm:
+    <<: *hardened
+    image: ${UTINIX_VLLM_IMAGE:-vllm/vllm-openai:v0.35.0@sha256:626d4b152473e627bf5e90e91e4e37a654e9e3701c27926e89acec55a6cc3c56}
+    command:
+      - --model=/model
+      - --served-model-name=PaddleOCR-VL-1.8-0.9B
+      # The OCR client sends a picture size with each request. Not --trust-remote-code: this vLLM
+      # has the model built in, and the model's own Python files stop it on arm64.
+      - --trust-request-mm-kwargs
+      - --max-model-len=16384
+      - --max-num-batched-tokens=16384
+      - --max-num-seqs=32
+      - --no-enable-prefix-caching
+      - --mm-processor-cache-gb=0
+      # The cache is a fixed size, so the same setting fits a 16 GB card and a 121 GiB Spark.
+      - --kv-cache-memory-bytes=${UTINIX_VLM_KV_BYTES:-2147483648}
+      - --gpu-memory-utilization=${UTINIX_VLM_GPU_FRACTION:-0.08}
+      # Requests are never logged: one holds a page picture. Do not add --enable-log-requests.
+      - --disable-uvicorn-access-log
+      - --port=8118
+    environment: &vllm-env
+      HOME: /tmp
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      VLLM_NO_USAGE_STATS: "1"
+      DO_NOT_TRACK: "1"
+    volumes:
+      - ${UTINIX_OCR_MODELS:?set UTINIX_OCR_MODELS to the weights folder}/PaddleOCR-VL-1.8:/model:ro
+    tmpfs: ["/tmp:exec,mode=1777"]  # exec: Triton builds a CUDA helper under HOME and loads it
+    shm_size: 2gb
+    mem_limit: ${UTINIX_VLM_MEMORY:-16g}
+    deploy: &gpu
+      resources:
+        reservations:
+          devices: [{driver: nvidia, count: 1, capabilities: [gpu]}]
+    networks: [ocr]
+    healthcheck:
+      test: [CMD, python3, -c, "import urllib.request as u; u.urlopen('http://127.0.0.1:8118/health', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      start_period: 900s
+      retries: 3
+
+  ocr:
+    <<: *hardened
+    image: utinix_ai_dgx_spark:ocr
+    build: {<<: *build, target: ocr}
+    environment:
+      OCR_VLM_URL: http://vlm:8118/v1
+      OCR_CPU_THREADS: ${UTINIX_OCR_CPU_THREADS:-8}
+    volumes:
+      - ${UTINIX_OCR_MODELS:?set UTINIX_OCR_MODELS to the weights folder}:/models:ro
+    tmpfs: ["/tmp:mode=1777"]
+    mem_limit: ${UTINIX_OCR_MEMORY:-6g}
+    networks: [ocr]
+    depends_on:
+      vlm: {condition: service_healthy}
+
+networks:
+  ocr: {internal: true}
+  core:
+    internal: true
+    ipam: {config: [{subnet: 172.30.28.0/24, gateway: 172.30.28.1}]}  # compose.forge.yaml
+  edge: {}
+
+volumes:
+  db-data: {}
+  db-secret: {}
+  secrets: {}
+  objects: {}
+  state: {}
+  clamav: {}

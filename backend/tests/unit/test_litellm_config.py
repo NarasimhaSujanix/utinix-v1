@@ -7,8 +7,9 @@ from typing import Any, cast
 
 import yaml
 
+from utinix.conduit.config import GatewayConfig
 from utinix.cortex.catalogue import load_catalogue
-from utinix_server.litellm_config import render_litellm_config
+from utinix_server.litellm_config import PROXY_TIMEOUT_S, render_litellm_config
 
 REPO = Path(__file__).resolve().parents[3]
 CAT = REPO / "deploy" / "cortex" / "catalogue.yaml"
@@ -42,7 +43,19 @@ def test_sovereign_and_backstop_settings() -> None:
     # (verified: all requests reached vLLM at once), so they must not be relied on.
     assert "global_max_parallel_requests" not in g
     assert "max_parallel_requests" not in g
-    assert g["background_health_checks"] is True
+    # No prompt every 5 minutes with no user asking.
+    assert g == {"background_health_checks": False}
+
+
+def test_the_proxy_never_retries_never_parks_a_model_and_gives_up_last() -> None:
+    """The proxy must not do Conduit's jobs a second time, or do them first (29 Dec review)."""
+    r = cast(dict[str, Any], _cfg()["router_settings"])
+    assert r["num_retries"] == 0  # a retry is a second load, or a second bill
+    assert r["disable_cooldowns"] is True  # Conduit's breaker pauses a failing model
+    # Cortex's deadlines, then Conduit's backstop, then the proxy: ours always fire first.
+    backstop = GatewayConfig.__dataclass_fields__["generation_timeout_s"].default
+    assert isinstance(backstop, float)
+    assert r["timeout"] == PROXY_TIMEOUT_S > backstop
 
 
 def test_committed_config_matches_generator() -> None:

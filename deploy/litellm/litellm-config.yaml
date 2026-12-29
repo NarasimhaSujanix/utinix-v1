@@ -16,5 +16,8 @@ litellm_settings:
   callbacks: []
   drop_params: true
 general_settings:
-  background_health_checks: true
-  health_check_interval: 300
+  background_health_checks: false
+router_settings:
+  num_retries: 0
+  disable_cooldowns: true
+  timeout: 360

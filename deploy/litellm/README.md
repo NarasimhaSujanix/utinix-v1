@@ -19,6 +19,19 @@ Cortex → vLLM embed / rerank / guard                       (direct, never thro
 cd backend && uv run python -m utinix_server.litellm_config > ../deploy/litellm/litellm-config.yaml
 ```
 
+## Pinned settings (29 Dec 2026)
+
+The proxy must never do Conduit's jobs a second time, or do them before Conduit:
+
+| Setting | Value | Why |
+|---|---|---|
+| `router_settings.num_retries` | 0 | A retry is a second load on vLLM, or a second bill at a provider |
+| `router_settings.disable_cooldowns` | true | Measured on 1.112.1: one failed call parked the model and the next caller got a false 429. Conduit's circuit breaker does this job |
+| `router_settings.timeout` | 360 s | Above Cortex's deadlines and Conduit's 330 s backstop, so ours always fire first |
+| `general_settings.background_health_checks` | false | It sent a real prompt to every model every 5 minutes. Probe `/health/readiness`, never plain `/health` (that calls every model) |
+
+`tests/unit/test_litellm_config.py` fails if any of these drift.
+
 ## Switch (API process env)
 
 | Variable | Meaning |

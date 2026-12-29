@@ -34,9 +34,21 @@ _LITELLM_SETTINGS: dict[str, object] = {
     "callbacks": [],
     "drop_params": True,  # verified not to strip the vLLM extensions
 }
-_GENERAL_SETTINGS: dict[str, object] = {
-    "background_health_checks": True,  # /health must not call the model on every probe
-    "health_check_interval": 300,
+# No background health check: it sent a real prompt to every model every 5 minutes, with no user
+# asking. Health is `/health/readiness` plus Conduit's circuit breaker. Never probe the proxy's
+# plain `/health`: with this off, it calls every model on each request.
+_GENERAL_SETTINGS: dict[str, object] = {"background_health_checks": False}
+# Conduit's backstop deadline (GatewayConfig.generation_timeout_s, 330 s) plus a margin. The
+# proxy's own default is far longer; pinned so it always gives up *after* Cortex and Conduit, never
+# before them (a shorter proxy timeout would cut answers with an error Conduit cannot explain).
+PROXY_TIMEOUT_S = 360
+# Never retry a generation (Cortex's rule): a retry doubles the load, or the bill at a provider.
+# No cooldown: measured on 1.112.1, one failed call parks a model and the next caller gets a false
+# 429 "busy" instead of the real error. Conduit's circuit breaker does this job.
+_ROUTER_SETTINGS: dict[str, object] = {
+    "num_retries": 0,
+    "disable_cooldowns": True,
+    "timeout": PROXY_TIMEOUT_S,
 }
 # Backstop concurrency cap per deployment (Conduit's 32-permit stays authoritative and sheds
 # first). Verified on LiteLLM 1.115 and on the pinned 1.112.1 (Spark A: 40 sent, 32 at vLLM, 8 got
@@ -66,6 +78,7 @@ def render_litellm_config(cat: Catalogue) -> dict[str, object]:
         "model_list": model_list,
         "litellm_settings": dict(_LITELLM_SETTINGS),
         "general_settings": dict(_GENERAL_SETTINGS),
+        "router_settings": dict(_ROUTER_SETTINGS),
     }
 
 

@@ -288,7 +288,7 @@ def _bad_request(code: str, detail: str) -> JSONResponse:
 
 def _caller(who: Principal) -> Caller:
     """The verified caller as Vault takes it (I-2); the dev principal's string id becomes a
-    UUID derived from its organisation, as in `ingestion._caller`."""
+    UUID derived from its organisation, as in `ingestion.caller_of`."""
     try:
         user = uuid.UUID(who.user_id)
     except ValueError:

@@ -64,6 +64,7 @@ from utinix.vault.ports import (
     KnowledgeReader,
     MonitoringStore,
     ObjectStore,
+    ReadingReview,
 )
 from utinix_server.flows import announce, file_flow
 from utinix_server.gateway_engine import (
@@ -477,6 +478,15 @@ def monitoring_from_env(env: Mapping[str, str]) -> MonitoringStore | None:
     return vault.create_monitoring_store(vault.create_engine(database_url))
 
 
+def readings_from_env(env: Mapping[str, str]) -> ReadingReview | None:
+    """Vault's Read Quality, for the routes that show and answer it, or None with no database.
+    As for held documents, one store serves every request: the database checks each caller."""
+    database_url = env.get("UTINIX_DATABASE_URL")
+    if not database_url:
+        return None
+    return vault.create_reading_review(vault.create_engine(database_url))
+
+
 def knowledge_stores_from_env(
     env: Mapping[str, str],
 ) -> Callable[[Principal], ObjectStore] | None:
@@ -546,6 +556,7 @@ def main() -> None:
         knowledge=knowledge_reader_from_env(os.environ),
         monitoring=monitoring_from_env(os.environ),
         files=files_from_env(os.environ),
+        readings=readings_from_env(os.environ),
         gateway_admin=None if services is None else services.gateway_admin,
     )
     # log_config=None keeps Pulse's logging; the access log would print query strings.

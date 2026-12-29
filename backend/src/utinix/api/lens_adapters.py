@@ -72,6 +72,7 @@ from utinix.lens.api import (
     OcrUnavailable,
     PageImage,
     PageRoute,
+    ReadReport,
     StoredChunk,
     StoredMatch,
     WorkerMustStop,
@@ -99,6 +100,9 @@ from utinix.vault.ports import (
     NewChunk,
     NewIngestionJob,
     ObjectStore,
+    Reading,
+    ReadingConcern,
+    ReadingStore,
     ScanPending,
     VersionChangedError,
     validate_new_chunks,
@@ -1030,6 +1034,28 @@ def build_api_deps(queue: IngestionQueue, intake: KnowledgeIntake) -> IngestionD
     )
 
 
+class VaultReadReports:
+    """`ReadReportPort` over Vault: how well each job's file was read, for its owner."""
+
+    def __init__(self, store: ReadingStore) -> None:
+        self._store = store
+
+    async def save(self, job_id: str, report: ReadReport) -> None:
+        await self._store.save(
+            UUID(job_id),
+            Reading(
+                kind=report.kind.value,
+                pages=report.pages,
+                parts=report.parts,
+                clean=report.clean,
+                tables=report.tables,
+                tables_clean=report.tables_clean,
+                scripts=report.scripts,
+                concerns=tuple(ReadingConcern(c.page, c.problem.value) for c in report.concerns),
+            ),
+        )
+
+
 def build_attachment_deps(
     *, embedder: EmbedderPort, registry: ExtractorRegistry, ocr: OcrDeps | None = None
 ) -> AttachmentDeps:
@@ -1057,11 +1083,13 @@ def build_worker_deps(  # noqa: PLR0913 - keyword-only; one per port the worker 
     registry: ExtractorRegistry | None = None,
     ocr: OcrDeps | None = None,
     held: HeldVersions | None = None,
+    readings: ReadingStore | None = None,
 ) -> IngestionDeps:
     """The Lens worker, with every port real. `registry` is the worker's parsers, sandboxed
     ones included (``utinix_server.parser_registry``); the default is the in-process set. `ocr`
     None leaves OCR off: a scan is refused as needing it. `held` is where a document whose
-    table numbers are in doubt waits for an owner; None refuses such a document, as before."""
+    table numbers are in doubt waits for an owner; None refuses such a document, as before.
+    `readings` keeps how well each file was read; None keeps nothing."""
     publications = Publications()
     on_published = None if manifest is None else ManifestWriter(manifest)
     held_store = (
@@ -1093,4 +1121,5 @@ def build_worker_deps(  # noqa: PLR0913 - keyword-only; one per port the worker 
         registry=registry if registry is not None else default_registry(),
         ocr=ocr,
         held_store=held_store,
+        reports=None if readings is None else VaultReadReports(readings),
     )

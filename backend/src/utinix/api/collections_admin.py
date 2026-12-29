@@ -400,7 +400,7 @@ class CollectionDetail(BaseModel):
 def _caller(who: Principal) -> Caller:
     """The verified caller as Vault takes it (I-2). The dev principal names its user by a
     string, so it gets a UUID derived from its organisation and name, as in
-    `ingestion._caller`."""
+    `ingestion.caller_of`."""
     try:
         user = uuid.UUID(who.user_id)
     except ValueError:

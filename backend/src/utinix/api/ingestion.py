@@ -161,7 +161,7 @@ def request_fingerprint(request: IngestionRequest) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def _to_status(job: IngestionJob) -> IngestionStatus:
+def to_status(job: IngestionJob) -> IngestionStatus:
     failures = (
         []
         if job.failure is None
@@ -250,7 +250,7 @@ _CONFLICTS: Final[dict[ReviewOutcome, tuple[str, str]]] = {
 }
 
 
-def _job_not_found() -> JSONResponse:
+def job_not_found() -> JSONResponse:
     return problem_response(
         status_code=status.HTTP_404_NOT_FOUND,
         title="No such ingestion job",
@@ -268,7 +268,7 @@ def _review_unavailable() -> JSONResponse:
     )
 
 
-def _caller(who: Principal) -> Caller:
+def caller_of(who: Principal) -> Caller:
     """The verified caller as Vault takes it (I-2). The dev principal names its user by a
     string, so it gets a UUID derived from its organisation and name, as in
     `knowledge_uploads._staff_id`."""
@@ -279,9 +279,9 @@ def _caller(who: Principal) -> Caller:
     return Caller(org_id=who.org_id, user_id=user, roles=who.roles)
 
 
-def _job_id(job_id: str) -> uuid.UUID | None:
+def parse_id(value: str) -> uuid.UUID | None:
     try:
-        return uuid.UUID(job_id)
+        return uuid.UUID(value)
     except ValueError:
         return None
 
@@ -325,7 +325,7 @@ def _refusal(outcome: ReviewOutcome) -> JSONResponse:
         return problem_response(
             status_code=status.HTTP_409_CONFLICT, title=title, code=outcome, detail=detail
         )
-    return _job_not_found()
+    return job_not_found()
 
 
 async def _decide(
@@ -343,7 +343,7 @@ async def _decide(
         return _review_unavailable()
     # The outcome is one of a fixed set of codes; the job row and the audit keep the ids.
     _log.info("api.ingestion.held_decided", extra={"utinix.outcome": outcome})
-    return _refusal(outcome) if row is None else _to_status(to_job(row))
+    return _refusal(outcome) if row is None else to_status(to_job(row))
 
 
 def build_router(  # noqa: PLR0915 - one closure per route; the routes themselves are short
@@ -372,16 +372,16 @@ def build_router(  # noqa: PLR0915 - one closure per route; the routes themselve
             return forbidden(denied)
         if review is None:
             return _review_unavailable()
-        return review, _caller(who)
+        return review, caller_of(who)
 
     async def decide(http: Request, job_id: str, accept: bool) -> IngestionStatus | JSONResponse:
         found = await reviewer(http, tuple(sorted(DECIDERS)), _OWNERS_ONLY)
         if isinstance(found, JSONResponse):
             return found
         store, caller = found
-        parsed = _job_id(job_id)
+        parsed = parse_id(job_id)
         if parsed is None:
-            return _job_not_found()
+            return job_not_found()
         return await _decide(store, caller, parsed, accept=accept)
 
     async def jobs(request: Request, roles: tuple[str, ...]) -> JobStorePort | JSONResponse:
@@ -467,7 +467,7 @@ def build_router(  # noqa: PLR0915 - one closure per route; the routes themselve
         if isinstance(store, JSONResponse):
             return store
         held = await store.list_quarantined(limit=limit)
-        return QuarantineList(items=[_to_status(job) for job in held])
+        return QuarantineList(items=[to_status(job) for job in held])
 
     @router.get(
         HELD_PATH,
@@ -488,7 +488,7 @@ def build_router(  # noqa: PLR0915 - one closure per route; the routes themselve
         except ConnectionError:
             _log.warning("api.ingestion.held_review_unavailable")
             return _review_unavailable()
-        return HeldList(items=[_to_status(to_job(row)) for row in rows])
+        return HeldList(items=[to_status(to_job(row)) for row in rows])
 
     @router.get(
         "/admin/v1/ingestions/{job_id}/findings",
@@ -501,13 +501,13 @@ def build_router(  # noqa: PLR0915 - one closure per route; the routes themselve
         if isinstance(found, JSONResponse):
             return found
         store, caller = found
-        parsed = _job_id(job_id)
+        parsed = parse_id(job_id)
         try:
             row = None if parsed is None else await store.get(caller, parsed)
         except ConnectionError:
             _log.warning("api.ingestion.held_review_unavailable")
             return _review_unavailable()
-        return _job_not_found() if row is None else _to_findings(row)
+        return job_not_found() if row is None else _to_findings(row)
 
     @router.post(
         "/admin/v1/ingestions/{job_id}/accept",
@@ -539,8 +539,8 @@ def build_router(  # noqa: PLR0915 - one closure per route; the routes themselve
             return store
         job = await store.get(job_id)
         if job is None:
-            return _job_not_found()
-        return _to_status(job)
+            return job_not_found()
+        return to_status(job)
 
     return router
 
@@ -557,6 +557,10 @@ __all__ = [
     "Problem",
     "QuarantineList",
     "build_router",
+    "caller_of",
+    "job_not_found",
+    "parse_id",
     "problem_response",
     "request_fingerprint",
+    "to_status",
 ]

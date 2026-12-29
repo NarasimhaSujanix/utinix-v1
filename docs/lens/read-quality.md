@@ -1,7 +1,8 @@
 # Read Quality: what the number means
 
-Every file read into Knowledge gets a report (`utinix.lens.internal.read_report`). It is shown to
-knowledge owners in the Admin app and as a percentage in the Employee app.
+Every file read into Knowledge gets a report (`utinix.lens.internal.read_report`). Knowledge
+owners see it in the Admin app under Knowledge > Read quality, where they accept a reading or have the
+file read again. The Employee app does not show it yet.
 
 **Read Quality = parts read with nothing in doubt / parts to read, rounded down.** A part is a
 page, or the file itself when it has no pages, or a picture inside it.

@@ -214,6 +214,8 @@ class GatewayLaneClassifier:
     gateway: GatewayPort
     caller: Caller
     usage: UsageTracker = field(default_factory=UsageTracker)
+    # The chat answer these calls serve, stored on the gateway request log (#560).
+    message_id: UUID | None = None
 
     async def classify(self, query: str) -> LaneDecision:
         result = await self.gateway.complete(
@@ -221,6 +223,7 @@ class GatewayLaneClassifier:
             ChatAlias.SWIFT,
             [Message("system", _LANE_PROMPT), Message("user", query)],
             output=_LANE_SCHEMA,
+            message_id=self.message_id,
         )
         self.usage.add(
             input_tokens=result.usage.prompt_tokens, output_tokens=result.usage.completion_tokens
@@ -788,6 +791,8 @@ class GatewayQueryRewriter:
     caller: Caller
     usage: UsageTracker = field(default_factory=UsageTracker)
     own_name: str | None = None  # the caller's verified name (I-2), left unmasked by CH-33
+    # The chat answer these calls serve, stored on the gateway request log (#560).
+    message_id: UUID | None = None
 
     async def standalone(self, *, query: str, history: Sequence[PriorTurn]) -> str:
         lines = "\n".join(f"{turn.role}: {turn.text}" for turn in history)
@@ -797,6 +802,7 @@ class GatewayQueryRewriter:
             ChatAlias.SWIFT,
             [Message("system", _REWRITE_PROMPT), Message("user", transcript)],
             output=_REWRITE_SCHEMA,
+            message_id=self.message_id,
         )
         self.usage.add(
             input_tokens=result.usage.prompt_tokens, output_tokens=result.usage.completion_tokens
@@ -824,6 +830,7 @@ class GatewayQueryRewriter:
             ChatAlias.SWIFT,
             [Message("system", _REWORD_PROMPT), Message("user", query)],
             output=_REWRITE_SCHEMA,
+            message_id=self.message_id,
         )
         self.usage.add(
             input_tokens=result.usage.prompt_tokens, output_tokens=result.usage.completion_tokens
@@ -866,6 +873,8 @@ class GatewayGeneralResponder:
     caller: Caller
     alias: ChatAlias = ChatAlias.REASON
     usage: UsageTracker = field(default_factory=UsageTracker)
+    # The chat answer these calls serve, stored on the gateway request log (#560).
+    message_id: UUID | None = None
 
     async def stream(
         self, *, query: str, history: Sequence[PriorTurn] = ()
@@ -874,7 +883,11 @@ class GatewayGeneralResponder:
         prior = [Message(turn.role, turn.text) for turn in history]
         messages = [Message("system", _GENERAL_PROMPT), *prior, Message("user", query)]
         async for event in self.gateway.stream(
-            self.caller, self.alias, messages, max_tokens=ANSWER_MAX // 4
+            self.caller,
+            self.alias,
+            messages,
+            max_tokens=ANSWER_MAX // 4,
+            message_id=self.message_id,
         ):
             if isinstance(event, TextDelta):
                 yield GenToken(kind="text", delta=event.text)
@@ -934,6 +947,8 @@ class GatewayGenerator:
     caller: Caller
     alias: ChatAlias = ChatAlias.REASON
     usage: UsageTracker = field(default_factory=UsageTracker)
+    # The chat answer these calls serve, stored on the gateway request log (#560).
+    message_id: UUID | None = None
     answer_format: AnswerFormat = "string"
     _labels: dict[str, str] = field(default_factory=dict[str, str])
     _language: Lang = "en"
@@ -987,7 +1002,12 @@ class GatewayGenerator:
     ) -> AsyncIterator[GenToken]:
         new_question, self._asked = not self._asked, True
         async for event in self.gateway.stream(
-            self.caller, self.alias, messages, output=output, new_question=new_question
+            self.caller,
+            self.alias,
+            messages,
+            output=output,
+            new_question=new_question,
+            message_id=self.message_id,
         ):
             if isinstance(event, TextDelta):
                 yield GenToken(kind="text", delta=event.text)
@@ -1227,7 +1247,9 @@ class ChatServices:
 
         safety = ShieldSafetyGate(shield=self.shield_engine) if self.shield_engine else None
         return WeavePorts(
-            classifier=GatewayLaneClassifier(self.gateway, caller, usage=usage),
+            classifier=GatewayLaneClassifier(
+                self.gateway, caller, usage=usage, message_id=request_id
+            ),
             retriever=VaultRetriever(
                 self.retrieval,
                 self.embedder,
@@ -1242,13 +1264,20 @@ class ChatServices:
                 alias=answer_alias,
                 usage=usage,
                 answer_format=self.answer_format,
+                message_id=request_id,
             ),
             verifier=WeaveQuoteVerifier(),
             clock=self.clock,
             audit=audit_sink,
-            general=GatewayGeneralResponder(self.gateway, caller, alias=answer_alias, usage=usage),
+            general=GatewayGeneralResponder(
+                self.gateway, caller, alias=answer_alias, usage=usage, message_id=request_id
+            ),
             rewriter=GatewayQueryRewriter(
-                self.gateway, caller, usage=usage, own_name=principal.display_name or None
+                self.gateway,
+                caller,
+                usage=usage,
+                own_name=principal.display_name or None,
+                message_id=request_id,
             ),
             safety=safety,
             usage=usage,

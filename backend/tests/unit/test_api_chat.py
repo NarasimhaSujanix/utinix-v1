@@ -186,6 +186,18 @@ async def test_a_grounded_answer_streams_text_then_a_verified_citation() -> None
     assert got[-1]["outcome"] == "answered"
 
 
+async def test_every_model_call_of_an_answer_carries_its_message_id() -> None:
+    """The request log joins each gateway call to its chat answer exactly (#560)."""
+    chat = await services(LANE, answer())
+    response = await post(chat, {"content": QUESTION})
+    started = events(response)[0]
+    assert started["type"] == "message.started"
+    gateway = chat.gateway
+    assert isinstance(gateway, FakeGateway)
+    assert len(gateway.message_ids) >= 2  # the lane classifier, then the answer
+    assert set(gateway.message_ids) == {UUID(started["message_id"])}
+
+
 async def test_the_citation_carries_the_page_the_chunk_starts_on() -> None:
     response = await post(await services(LANE, answer(), page=3), {"content": QUESTION})
     citation = next(e for e in events(response) if e["type"] == "citation")

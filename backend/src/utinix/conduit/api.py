@@ -151,6 +151,7 @@ class _Attempt:
     started_at: datetime
     user_hmac: str
     department: str | None
+    message_id: uuid.UUID | None = None
     alias: ChatAlias | None = None
     reservation: Reservation | None = None
     request_reservation: Reservation | None = None  # one question, POL-GW-01
@@ -260,6 +261,7 @@ class Gateway:
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
         new_question: bool = True,
+        message_id: uuid.UUID | None = None,
     ) -> AsyncIterator[ChatEvent]:
         user_id = _verified_user(caller)
         if user_id is None:
@@ -270,6 +272,7 @@ class Gateway:
             started_at=self._clock.now(),
             user_hmac=user_hmac(self._config.hmac_key, user_id),
             department=caller.department,
+            message_id=message_id,
         )
         upstream: AsyncIterator[ChatEvent] | None = None
         try:
@@ -330,6 +333,7 @@ class Gateway:
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
         new_question: bool = True,
+        message_id: uuid.UUID | None = None,
     ) -> ChatResult:
         parts: list[str] = []
         finished: Finished | None = None
@@ -340,6 +344,7 @@ class Gateway:
             output=output,
             max_tokens=max_tokens,
             new_question=new_question,
+            message_id=message_id,
         ):
             if isinstance(event, TextDelta):
                 parts.append(event.text)
@@ -513,6 +518,7 @@ class Gateway:
             latency_ms=self._elapsed_ms(attempt),
             first_token_ms=attempt.first_token_ms,
             outcome=attempt.outcome,
+            message_id=attempt.message_id,
         )
         log_request(logger, record, retry_after_s=attempt.retry_after_s)
         record_span(

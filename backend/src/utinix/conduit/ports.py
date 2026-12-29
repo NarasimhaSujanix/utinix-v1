@@ -88,6 +88,9 @@ class GatewayRequestRecord:
     latency_ms: int
     first_token_ms: int | None
     outcome: GatewayOutcome
+    # The chat answer this call served (Weave's message id; Shield's request_id). An id only,
+    # never content (I-1). None for calls outside a chat answer. Traces join on it (#560).
+    message_id: UUID | None = None
 
 
 class Clock(Protocol):
@@ -145,6 +148,8 @@ class GatewayPort(Protocol):
     ``new_question`` (POL-GW-01): an answer call counts as one question against the user's
     per-minute limit. A caller that tries again for the same question (Weave regenerates an
     answer that failed its checks) passes ``False``, so one question is counted once.
+
+    ``message_id`` names the chat answer the call serves; it is only stored on the request log.
     """
 
     def stream(  # noqa: PLR0913 - GatewayPort's keyword options
@@ -156,6 +161,7 @@ class GatewayPort(Protocol):
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
         new_question: bool = True,
+        message_id: UUID | None = None,
     ) -> AsyncIterator[ChatEvent]: ...
 
     async def complete(  # noqa: PLR0913 - GatewayPort's keyword options
@@ -167,6 +173,7 @@ class GatewayPort(Protocol):
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
         new_question: bool = True,
+        message_id: UUID | None = None,
     ) -> ChatResult: ...
 
 

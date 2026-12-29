@@ -69,6 +69,24 @@ async def test_storage_errors_raise(api_engine: AsyncEngine) -> None:
         await repo.write(dup)
 
 
+async def test_the_chat_message_id_is_stored(
+    api_engine: AsyncEngine, migrated_engine: Engine
+) -> None:
+    """#560: traces join a chat answer to its model calls by this id."""
+    org, message_id = uuid.uuid4(), uuid.uuid4()
+    sink: GatewayRequestSink = vault.create_gateway_request_repository(api_engine, org)
+    with_id, without = record(message_id=message_id), record()
+    await sink.write(with_id)
+    await sink.write(without)
+    with migrated_engine.connect() as c:
+        found = c.execute(
+            text("SELECT request_id, message_id FROM gateway.gateway_request WHERE org_id = :o"),
+            {"o": org},
+        ).all()
+    rows = {r.request_id: r.message_id for r in found}
+    assert rows == {with_id.request_id: message_id, without.request_id: None}
+
+
 # ---- the admin reader (#622) -----------------------------------------------------------------
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import uuid
 from collections import Counter
 from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 from typing import Any, cast
@@ -900,3 +901,45 @@ async def test_prompt_beyond_the_context_window_is_400_not_502(
         await drain(gw, messages=too_long)
 
     assert len(model.calls) == 1
+
+
+# ------------------------------------------------------------------ chat message id (#560)
+async def test_the_chat_message_id_is_stored_on_the_row(
+    make_gateway: MakeGateway, sink: FakeRequestSink
+) -> None:
+    """Traces join model calls to their chat answer by this id, not by user + time window."""
+    message_id = uuid.uuid4()
+
+    await drain(make_gateway(), message_id=message_id)
+
+    (rec,) = sink.records
+    assert rec.message_id == message_id
+
+
+async def test_a_refused_call_still_carries_the_message_id(
+    make_gateway: MakeGateway, sink: FakeRequestSink
+) -> None:
+    message_id = uuid.uuid4()
+
+    with pytest.raises(InvalidRequest):
+        await drain(make_gateway(), messages=[], message_id=message_id)
+
+    assert sink.records[0].message_id == message_id
+
+
+async def test_complete_passes_the_message_id_through(
+    make_gateway: MakeGateway, sink: FakeRequestSink
+) -> None:
+    message_id = uuid.uuid4()
+
+    await make_gateway().complete(USER, ChatAlias.REASON, MSGS, message_id=message_id)
+
+    assert sink.records[0].message_id == message_id
+
+
+async def test_calls_outside_a_chat_answer_have_no_message_id(
+    make_gateway: MakeGateway, sink: FakeRequestSink
+) -> None:
+    await drain(make_gateway())
+
+    assert sink.records[0].message_id is None

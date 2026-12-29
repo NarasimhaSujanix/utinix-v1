@@ -2530,7 +2530,39 @@ components:
         size: { type: integer }
         status: { type: string, enum: [pending, ingesting, ready, failed, quarantined] }
         chunks: { type: [integer, "null"], description: set when ready }
-        error: { type: [string, "null"], description: a reason code when failed or quarantined }
+        error:
+          type: [string, "null"]
+          description: |
+            Why the file is failed or quarantined; null otherwise. The Lens refusal reasons
+            (as IngestionFailure.reason in admin.yaml) and the worker's own last four. Show a
+            message for the code, and a general one for a code this build does not know.
+          enum:
+            - unsupported_type
+            - empty_document
+            - corrupt
+            - encrypted
+            - too_large
+            - undecodable
+            - injection_suspected
+            - extraction_failed
+            - dependency_unavailable
+            - malware_found
+            - scanner_unavailable
+            - signatures_stale
+            - type_not_allowed
+            - type_mismatch
+            - macros_present
+            - too_many_pages
+            - archive_not_supported
+            - no_text_found
+            - low_quality
+            - timeout
+            - personal_data
+            - blocked_by_scan
+            - file_missing
+            - file_corrupt
+            - chunk_invalid
+            - null
 
 security:
   - session: []

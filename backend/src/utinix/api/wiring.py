@@ -865,6 +865,8 @@ class GatewayGenerator:
     answer_format: AnswerFormat = "string"
     _labels: dict[str, str] = field(default_factory=dict[str, str])
     _language: Lang = "en"
+    # One instance serves one question: a regenerated answer is not a new question (POL-GW-01).
+    _asked: bool = False
 
     def stream(  # noqa: PLR0913 - the Weave port's signature
         self,
@@ -906,7 +908,10 @@ class GatewayGenerator:
     async def _tokens(
         self, messages: Sequence[Message], output: OutputSchema
     ) -> AsyncIterator[GenToken]:
-        async for event in self.gateway.stream(self.caller, self.alias, messages, output=output):
+        new_question, self._asked = not self._asked, True
+        async for event in self.gateway.stream(
+            self.caller, self.alias, messages, output=output, new_question=new_question
+        ):
             if isinstance(event, TextDelta):
                 yield GenToken(kind="text", delta=event.text)
             else:  # ChatEvent is exactly TextDelta | Finished

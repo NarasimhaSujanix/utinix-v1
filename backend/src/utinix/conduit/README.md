@@ -72,9 +72,9 @@ tokens refunded and the question given back).
 | `request_too_large` | 413 | Needs more tokens than the bucket can ever hold |
 | `alias_not_allowed` | 403 | Alias not on the route |
 | `policy_unavailable` | 503 | Policy lookup failed or returned a bad value |
-| `rate_limited` | 429 | User or department token bucket empty, or the user's 30 questions a minute used (POL-GW-01); has `retry_after_s` |
+| `rate_limited` | 429 | User or department token bucket empty, or the user's 30 questions a minute used (POL-GW-01: one per answer; a regenerated answer passes `new_question=False` and is not counted again); has `retry_after_s` |
 | `overloaded` | 429 | 32 generations running, an alias at its own cap (Claude: 8), or Cortex shed load; has `retry_after_s` |
-| `model_unavailable` | 503 | Circuit open (has `retry_after_s`) or model server down |
+| `model_unavailable` | 503 | Circuit open (has `retry_after_s`), model server down, or an outside model (Claude) while the last request-log row failed to write: paused until a row is written again (ADR 0030) |
 | `model_timeout` | 504 | Cortex deadline or the 330 s backstop passed |
 | `model_bad_output` | 502 | Model answered in the wrong shape, or cut off or invalid JSON when a schema was asked |
 | `model_error` | 502 | Any other model failure |

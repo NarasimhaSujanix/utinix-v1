@@ -114,6 +114,14 @@ class UpstreamUnavailable(GatewayError):
     message = "The model service is unavailable."
 
 
+class RequestLogUnavailable(UpstreamUnavailable):
+    """An outside model (Claude) is refused while the request log cannot be written: a question
+    that leaves the premises must leave a record (ADR 0030). Same wire code as the model being
+    unavailable, so the chat needs no change."""
+
+    message = "Outside models are paused while the request log cannot be written."
+
+
 class UpstreamBadOutput(GatewayError):
     code = "model_bad_output"
     http_status = 502

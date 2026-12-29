@@ -141,9 +141,13 @@ class GatewayPort(Protocol):
 
     Admission failures raise a ``GatewayError`` before the first event; upstream failures raise
     one mid-stream. The stream yields Cortex's events unchanged: text, then one ``Finished``.
+
+    ``new_question`` (POL-GW-01): an answer call counts as one question against the user's
+    per-minute limit. A caller that tries again for the same question (Weave regenerates an
+    answer that failed its checks) passes ``False``, so one question is counted once.
     """
 
-    def stream(
+    def stream(  # noqa: PLR0913 - GatewayPort's keyword options
         self,
         caller: Caller,
         alias: ChatAlias,
@@ -151,9 +155,10 @@ class GatewayPort(Protocol):
         *,
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
+        new_question: bool = True,
     ) -> AsyncIterator[ChatEvent]: ...
 
-    async def complete(
+    async def complete(  # noqa: PLR0913 - GatewayPort's keyword options
         self,
         caller: Caller,
         alias: ChatAlias,
@@ -161,6 +166,7 @@ class GatewayPort(Protocol):
         *,
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
+        new_question: bool = True,
     ) -> ChatResult: ...
 
 

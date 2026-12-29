@@ -22,6 +22,7 @@ from utinix.conduit.errors import (
     PolicyUnavailable,
     RateLimited,
     RequestLimited,
+    RequestLogUnavailable,
     RequestTooLarge,
     Unauthenticated,
     UpstreamBadOutput,
@@ -305,6 +306,16 @@ async def test_the_31st_question_in_a_minute_is_429_and_swift_calls_are_not_coun
     assert sink.records[-1].outcome == "ok"
 
 
+async def test_a_regenerated_answer_is_not_a_second_question(make_gateway: MakeGateway) -> None:
+    gw = make_gateway()
+    for _ in range(30):
+        await drain(gw)  # the first answer to a question: counted
+        await drain(gw, new_question=False)  # Weave regenerates it: the same question
+
+    with pytest.raises(RequestLimited):
+        await drain(gw)
+
+
 async def test_a_question_refused_before_it_is_sent_is_given_back(
     make_gateway: MakeGateway, policy: FakePolicy
 ) -> None:
@@ -347,6 +358,34 @@ async def test_the_9th_claude_answer_at_once_is_shed_and_our_models_are_not(
     assert Counter(r.outcome for r in sink.records) == {"ok": 9, "overloaded": 1}
     assert gw.in_flight == 0
     await drain(gw, caller=FakeCaller("c-9", department="ops"), alias=ChatAlias.CLAUDE)
+
+
+async def test_claude_pauses_while_the_request_log_cannot_be_written(
+    make_gateway: MakeGateway, sink: FakeRequestSink, clock: FakeClock
+) -> None:
+    gw = make_gateway(route=general_route(external=True), external_models=True)
+    claude = FakeCaller("c-1", department="ops")
+    sink.broken = True
+    await drain(gw, caller=claude)  # our own model: served; its row is lost
+
+    with pytest.raises(RequestLogUnavailable) as info:  # nothing leaves without a record
+        await drain(gw, caller=claude, alias=ChatAlias.CLAUDE)
+
+    assert (info.value.code, info.value.http_status) == ("model_unavailable", 503)
+    assert info.value.retry_after_s == 30  # a hint: one breaker cooldown
+    await drain(gw, caller=claude)  # our own model still answers
+    clock.advance(3600)
+    with pytest.raises(RequestLogUnavailable):  # time alone does not end the pause
+        await drain(gw, caller=claude, alias=ChatAlias.CLAUDE)
+
+    sink.broken = False
+    with pytest.raises(RequestLogUnavailable):  # still refused, but this refusal's row is written
+        await drain(gw, caller=claude, alias=ChatAlias.CLAUDE)
+    await drain(gw, caller=claude, alias=ChatAlias.CLAUDE)  # so the pause is over
+    assert [(r.alias, r.outcome) for r in sink.records] == [
+        ("claude", "unavailable"),
+        ("claude", "ok"),
+    ]
 
 
 # ------------------------------------------------------------------ load shedding (P0 "done")

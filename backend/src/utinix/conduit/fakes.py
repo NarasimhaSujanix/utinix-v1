@@ -139,8 +139,10 @@ class FakeGateway:
     model: ChatModelPort = field(default_factory=FakeChatModel)
     deny: GatewayError | None = None
     calls: list[tuple[str, ChatAlias]] = field(default_factory=list[tuple[str, ChatAlias]])
+    # ``new_question`` of each call, in order, for tests of who counts a question (POL-GW-01).
+    questions: list[bool] = field(default_factory=list[bool])
 
-    async def stream(
+    async def stream(  # noqa: PLR0913 - GatewayPort's keyword options
         self,
         caller: Caller,
         alias: ChatAlias,
@@ -148,16 +150,18 @@ class FakeGateway:
         *,
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
+        new_question: bool = True,
     ) -> AsyncIterator[ChatEvent]:
         if not _verified(caller):
             raise Unauthenticated
         self.calls.append((caller.user_id, alias))
+        self.questions.append(new_question)
         if self.deny is not None:
             raise self.deny
         async for event in self.model.stream(alias, messages, output=output, max_tokens=max_tokens):
             yield event
 
-    async def complete(
+    async def complete(  # noqa: PLR0913 - GatewayPort's keyword options
         self,
         caller: Caller,
         alias: ChatAlias,
@@ -165,11 +169,17 @@ class FakeGateway:
         *,
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
+        new_question: bool = True,
     ) -> ChatResult:
         parts: list[str] = []
         finished: Finished | None = None
         async for event in self.stream(
-            caller, alias, messages, output=output, max_tokens=max_tokens
+            caller,
+            alias,
+            messages,
+            output=output,
+            max_tokens=max_tokens,
+            new_question=new_question,
         ):
             if isinstance(event, TextDelta):
                 parts.append(event.text)

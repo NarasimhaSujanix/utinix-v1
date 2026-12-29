@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, cast
 
-from utinix.conduit.config import GatewayConfig
+from utinix.conduit.config import EXTERNAL_ALIASES, GatewayConfig
 from utinix.conduit.errors import (
     AliasNotAllowed,
     CircuitOpen,
@@ -30,6 +30,7 @@ from utinix.conduit.errors import (
     Overloaded,
     RateLimited,
     RequestLimited,
+    RequestLogUnavailable,
     RequestTooLarge,
     Unauthenticated,
     UpstreamBadOutput,
@@ -238,6 +239,8 @@ class Gateway:
             cooldown_s=config.circuit_cooldown_s,
         )
         self._pending: set[asyncio.Task[bool]] = set()
+        # The last request-log write failed: outside models wait until a row is written again.
+        self._log_down = False
 
     @property
     def in_flight(self) -> int:
@@ -248,7 +251,7 @@ class Gateway:
         if self._pending:
             await asyncio.gather(*self._pending, return_exceptions=True)
 
-    async def stream(
+    async def stream(  # noqa: PLR0913 - GatewayPort's keyword options
         self,
         caller: Caller,
         alias: ChatAlias,
@@ -256,6 +259,7 @@ class Gateway:
         *,
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
+        new_question: bool = True,
     ) -> AsyncIterator[ChatEvent]:
         user_id = _verified_user(caller)
         if user_id is None:
@@ -269,7 +273,9 @@ class Gateway:
         )
         upstream: AsyncIterator[ChatEvent] | None = None
         try:
-            alias_ok, output_cap = await self._admit(attempt, alias, messages, max_tokens)
+            alias_ok, output_cap = await self._admit(
+                attempt, alias, messages, max_tokens, new_question=new_question
+            )
             if output is not None:
                 attempt.structured_text = []
             attempt.dispatched = True
@@ -310,11 +316,12 @@ class Gateway:
                     self._sink, record, logger, timeout_s=self._config.request_log_timeout_s
                 )
             )
+            persist.add_done_callback(self._note_log_write)
             if isinstance(upstream, AsyncGenerator):
                 await _close_quietly(cast("AsyncGenerator[ChatEvent]", upstream))
             await asyncio.shield(persist)
 
-    async def complete(
+    async def complete(  # noqa: PLR0913 - GatewayPort's keyword options
         self,
         caller: Caller,
         alias: ChatAlias,
@@ -322,11 +329,17 @@ class Gateway:
         *,
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
+        new_question: bool = True,
     ) -> ChatResult:
         parts: list[str] = []
         finished: Finished | None = None
         async for event in self.stream(
-            caller, alias, messages, output=output, max_tokens=max_tokens
+            caller,
+            alias,
+            messages,
+            output=output,
+            max_tokens=max_tokens,
+            new_question=new_question,
         ):
             if isinstance(event, TextDelta):
                 parts.append(event.text)
@@ -342,17 +355,21 @@ class Gateway:
         alias: ChatAlias,
         messages: Sequence[Message],
         max_tokens: int | None,
+        *,
+        new_question: bool,
     ) -> tuple[ChatAlias, int]:
         """Run every admission check in order; return the alias and output cap to dispatch."""
         known = attempt.alias = _known_alias(alias)
         if known is None:
             raise InvalidRequest
+        if known in EXTERNAL_ALIASES:
+            self._check_log_up()
         output_cap = attempt.output_cap = self._check_request(known, messages, max_tokens)
         attempt.prompt_estimate = estimate_prompt_tokens(messages)
         if attempt.prompt_estimate + output_cap > self._config.max_context_tokens:
             raise InvalidRequest  # vLLM would answer 400 and Cortex would surface a bare error
         limits = await self._limits.get(attempt.department)
-        if known in self._config.request_counted_aliases:
+        if new_question and known in self._config.request_counted_aliases:
             attempt.request_reservation = self._reserve_question(attempt, limits)
         attempt.reservation = self._reserve(attempt, limits, attempt.prompt_estimate + output_cap)
         attempt.permit = self._permits.try_acquire()
@@ -367,6 +384,20 @@ class Gateway:
         if wait is not None:
             raise CircuitOpen(retry_after_s=wait)
         return known, output_cap
+
+    def _check_log_up(self) -> None:
+        """Refuse an outside model while the request log is failing (ADR 0030, fail closed).
+
+        A refused call still writes its own row, so the pause ends with the first row that is
+        written. Only the call that finds the log down can leave without a row: the write
+        happens after the answer, and no earlier write had failed.
+        """
+        if self._log_down:
+            raise RequestLogUnavailable(retry_after_s=self._config.circuit_cooldown_s)
+
+    def _note_log_write(self, task: asyncio.Task[bool]) -> None:
+        """After each request-log write, whichever model it was for: down until one succeeds."""
+        self._log_down = task.cancelled() or task.exception() is not None or not task.result()
 
     def _observe(self, attempt: _Attempt, event: ChatEvent) -> None:
         if isinstance(event, TextDelta):

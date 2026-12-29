@@ -18,6 +18,7 @@ from utinix.conduit.errors import (
     PolicyUnavailable,
     RateLimited,
     RequestLimited,
+    RequestLogUnavailable,
     RequestTooLarge,
     Unauthenticated,
     UpstreamBadOutput,
@@ -42,6 +43,7 @@ WIRE: dict[type[GatewayError], tuple[str, int]] = {
     CircuitOpen: ("model_unavailable", 503),
     UpstreamTimeout: ("model_timeout", 504),
     UpstreamUnavailable: ("model_unavailable", 503),
+    RequestLogUnavailable: ("model_unavailable", 503),  # the chat shows "try again"
     UpstreamBadOutput: ("model_bad_output", 502),
     UpstreamError: ("model_error", 502),
 }

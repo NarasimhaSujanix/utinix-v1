@@ -70,9 +70,10 @@ class NewMessage(BaseModel):
 
     The question arrives as ``content`` (the CLI and the original contract) or ``text`` (the
     chat SPA's field name); exactly one key is required and it must not be null. The optional
-    SPA fields are recorded on the answer run; ``modelId`` does not switch models yet (P0
-    generates through the ``reason`` alias). Fields Weave cannot honour yet (files, research,
-    styleId, connectors) are rejected, never silently dropped.
+    SPA fields are recorded on the answer run. ``modelId`` picks the alias that writes the
+    answer: ``claude`` when the server has it switched on (ADR 0030), our ``reason`` otherwise.
+    Fields Weave cannot honour yet (files, research, styleId, connectors) are rejected, never
+    silently dropped.
     """
 
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True, protected_namespaces=())
@@ -353,6 +354,38 @@ def _buffered(event: WeaveEvent) -> BufferedEvent:
     return BufferedEvent(seq=event.seq, event_type=event.type, payload=payload)
 
 
+# The model menu (ADR 0030). ``contextLen`` is the gateway's window, the same for every model.
+_OUR_MODEL: dict[str, object] = {
+    "id": "reason",
+    "name": "Utinix Reason",
+    "desc": "Our own model, on our servers",
+    "contextLen": 32_768,
+    "enabled": True,
+    "external": False,
+}
+_CLAUDE_MODEL: dict[str, object] = {
+    "id": "claude",
+    "name": "Claude Haiku (Anthropic)",
+    "desc": "Interim: the question and passages are sent to Anthropic",
+    "contextLen": 32_768,
+    "enabled": True,
+    "external": True,
+}
+
+
+@router.get("/api/v1/models", operation_id="listModels")
+async def list_models(request: Request) -> Response:
+    """The models a user may pick in the composer. Claude is listed only when switched on."""
+    services: ChatServices | None = getattr(request.app.state, "chat", None)
+    if services is None:
+        return problem(503, "chat_unavailable", "Chat is not configured on this server")
+    principal = await authenticate(request)  # Keystone's session, or the dev principal (I-2)
+    if isinstance(principal, JSONResponse):
+        return principal
+    models = [_OUR_MODEL, _CLAUDE_MODEL] if services.claude_enabled else [_OUR_MODEL]
+    return JSONResponse(models, headers={"Cache-Control": "no-store"})
+
+
 @router.post("/api/v1/chats/{chat_id}/messages", operation_id="postChatMessage")
 async def post_chat_message(chat_id: str, request: Request) -> Response:
     services: ChatServices | None = getattr(request.app.state, "chat", None)
@@ -366,6 +399,9 @@ async def post_chat_message(chat_id: str, request: Request) -> Response:
         body = NewMessage.model_validate_json(await request.body())
     except (ValueError, ValidationError):
         return problem(400, "invalid_request", "The chat id or the message is not valid")
+    alias = services.answer_alias(body.model_id)
+    if alias is None:  # Claude picked, but off on this server: refuse, never answer with another
+        return problem(400, "model_unavailable", "That model is not switched on on this server")
 
     message_id = uuid4()
     # The caller's own name (from the verified session, I-2) is the one name a self-introduction
@@ -397,11 +433,12 @@ async def post_chat_message(chat_id: str, request: Request) -> Response:
         user_hash=services.user_hash(principal),
         actor_hmac=services.actor_hmac(principal),
         groups=principal.groups,
-        model_alias=body.model_id or "reason",
+        model_alias=alias.value,
         history=history,
     )
     events = run_chat_answer(
-        request=answer, ports=services.ports_for(principal, request_id=message_id)
+        request=answer,
+        ports=services.ports_for(principal, request_id=message_id, answer_alias=alias),
     )
     buffer: Buffer | None = None
     if services.events is not None and services.chats is not None:

@@ -210,10 +210,55 @@ models() {
 # switch on is separate: UTINIX_GATEWAY_ENGINE=litellm, then `utinix restart api`.
 LITELLM_URL="http://172.30.27.10:4000"
 LITELLM_ENGINE_FILE="${UTINIX_DEV_STATE:-$HOME/.local/state/utinix-dev}/gateway-engine"
-litellm_compose() {
+# Claude in the model menu (ADR 0030): `utinix litellm claude on|off` saves the mode here. The key
+# is a file the lead writes (mode 600); this script never prints it and no agent types it.
+LITELLM_CLAUDE_FILE="${UTINIX_DEV_STATE:-$HOME/.local/state/utinix-dev}/claude"
+ANTHROPIC_KEY_FILE="${UTINIX_DEV_STATE:-$HOME/.local/state/utinix-dev}/anthropic-api-key"
+claude_mode() { [[ "$(cat "$LITELLM_CLAUDE_FILE" 2>/dev/null)" == on ]]; }
+litellm_compose() (
+  # A subshell: the keys live only for this one docker compose call.
+  files=(-f "$ROOT/deploy/litellm/docker-compose.yaml")
+  if claude_mode; then
+    files+=(-f "$ROOT/deploy/litellm/docker-compose.claude.yaml")
+    ANTHROPIC_API_KEY="$(cat "$ANTHROPIC_KEY_FILE")"
+    export ANTHROPIC_API_KEY
+  fi
   LITELLM_MASTER_KEY="$(uv --directory "$ROOT/backend" run --quiet python -c \
-    'from utinix_synth.db import secret; print(secret("litellm-master-key"))')" \
-    docker compose -f "$ROOT/deploy/litellm/docker-compose.yaml" "$@"
+    'from utinix_synth.db import secret; print(secret("litellm-master-key"))')"
+  export LITELLM_MASTER_KEY
+  docker compose "${files[@]}" "$@"
+)
+
+claude_key_ok() {
+  local f="$ANTHROPIC_KEY_FILE"
+  if [[ ! -s "$f" ]]; then
+    cat >&2 <<HELP
+No Anthropic key yet. The lead writes it once, typed where nobody sees it:
+  install -m 600 /dev/null $f
+  read -rs KEY && printf '%s' "\$KEY" > $f && unset KEY
+HELP
+    return 1
+  fi
+  [[ "$(stat -c %a "$f")" == 600 ]] || { echo "$f must be mode 600: chmod 600 $f" >&2; return 1; }
+}
+
+litellm_claude() {
+  case "${1:-status}" in
+    on) claude_key_ok || return 1
+        printf 'litellm\n' > "$LITELLM_ENGINE_FILE"
+        printf 'on\n' > "$LITELLM_CLAUDE_FILE"
+        litellm_compose up -d --wait && litellm_logs_start && chat restart \
+          && echo "Claude is in the model menu. Only a question asked with it goes to Anthropic." \
+          && echo "(\`utinix litellm claude off\` to remove it)" ;;
+    off) printf 'off\n' > "$LITELLM_CLAUDE_FILE"
+         litellm_compose up -d --wait --remove-orphans && chat restart \
+           && echo "Claude is off: the proxy has no Claude entry and no way out again." ;;
+    status) if claude_mode; then echo "claude: on (in the model menu; the proxy has a way out to api.anthropic.com only)"
+            else echo "claude: off"; fi
+            [[ -s "$ANTHROPIC_KEY_FILE" ]] && echo "anthropic key: present (not shown)" \
+              || echo "anthropic key: missing" ;;
+    *) usage ;;
+  esac
 }
 
 # The log shipper: the proxy's request and error lines, without content, into Pulse (Grafana).
@@ -250,9 +295,11 @@ litellm() {
     status) curl -sf -m 3 "$LITELLM_URL/health/readiness" >/dev/null \
               && echo "litellm up: $LITELLM_URL" || echo "litellm down"
             echo "API engine: $(cat "$LITELLM_ENGINE_FILE" 2>/dev/null || echo vllm) (saved; applies at the next API start)"
+            litellm_claude status
             [[ -n "$(litellm_log_pids)" ]] && echo "log shipper: running (Grafana > Utinix / LiteLLM)" \
               || echo "log shipper: stopped (\`utinix litellm up\` starts it)" ;;
     logs) docker logs --tail "${2:-100}" utinix-litellm ;;
+    claude) shift; litellm_claude "$@" ;;
     *) usage ;;
   esac
 }
@@ -322,7 +369,7 @@ containers_of() {
     dev-db) echo "$DEV_DB" ;;
     sources-db) echo "$SOURCES_DB" ;;
     keycloak) echo utinix-keycloak ;;
-    litellm) printf '%s\n' utinix-litellm utinix-litellm-relay ;;
+    litellm) printf '%s\n' utinix-litellm utinix-litellm-relay utinix-litellm-anthropic-relay ;;
     pulse) docker ps -a --filter "label=com.docker.compose.project=utinix-pulse" --format '{{.Names}}' ;;
   esac
 }
@@ -458,6 +505,8 @@ Parts
                         request and error lines (no content) to Grafana > Utinix / LiteLLM
   litellm on|off        send the API's answer generation through LiteLLM, or straight to vLLM
                         (saved; restarts the API; UTINIX_GATEWAY_ENGINE overrides it)
+  litellm claude on|off|status   Claude (Anthropic) in the chat's model menu (ADR 0030): only a
+                        question asked with it leaves; needs the lead's key file first
   pulse  up|down|status|check|alert-test|logs NAME [N]       (NAME: grafana, prometheus, ...)
   api    start|stop|restart|status|logs [N]
   console start|stop|restart|status|open|logs [N]            (http://127.0.0.1:13080)

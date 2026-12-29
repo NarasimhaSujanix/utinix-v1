@@ -450,3 +450,32 @@ async def test_without_proxy_auth_no_key_is_sent(
 def test_proxy_auth_needs_a_key(catalogue: Catalogue) -> None:
     with pytest.raises(ValueError, match="key"):
         VLLMCortex(catalogue, proxy_auth=(PROXY, ""))
+
+
+# ------------------------------------------------------------------ external (ADR 0030)
+async def test_claude_goes_to_the_proxy_with_plain_openai_fields(
+    catalogue: Catalogue, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("UTINIX_CORTEX_URL_CLAUDE", "http://172.30.27.10:4000")
+    seen: list[tuple[str, dict[str, Any]]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((str(request.url), json.loads(request.content)))
+        return stream_response(sse(chunk("Yes."), chunk(finish="stop"), chunk(usage=(30, 2))))
+
+    result = await make(catalogue, handler).complete(ChatAlias.CLAUDE, MSGS)
+    assert result.text == "Yes."
+    url, body = seen[0]
+    assert url == "http://172.30.27.10:4000/v1/chat/completions"
+    assert body["model"] == "claude"  # the proxy's model name; it maps it to Anthropic
+    assert "chat_template_kwargs" not in body  # vLLM's field, not for an outside model
+    assert "thinking_token_budget" not in body
+    assert body["max_tokens"] == catalogue.aliases["claude"].max_tokens
+
+
+async def test_claude_without_the_proxy_address_is_never_called(catalogue: Catalogue) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:  # pragma: no cover - must not run
+        raise AssertionError(request.url)
+
+    with pytest.raises(CortexError, match="only through the LiteLLM proxy"):
+        await make(catalogue, handler).complete(ChatAlias.CLAUDE, MSGS)

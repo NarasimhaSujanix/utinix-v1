@@ -3,6 +3,9 @@
 ``deploy/cortex/catalogue.yaml`` names every model server (model, pinned revision, licence, memory
 share, engine flags) and every alias (which server, which generation settings, which deadlines).
 Loading it validates the shape and the memory budget; an invalid catalogue never reaches traffic.
+
+``external`` lists chat models that are not ours (ADR 0030): reached only through the LiteLLM
+proxy, never started here, and outside the memory budget, the manifests and the health checks.
 """
 
 from __future__ import annotations
@@ -30,6 +33,12 @@ class ServerKind(StrEnum):
     CHAT = "chat"
     EMBED = "embed"
     RERANK = "rerank"
+
+
+class Provider(StrEnum):
+    """Who serves an external model. Every value means: the prompt leaves the premises."""
+
+    ANTHROPIC = "anthropic"
 
 
 class _Strict(BaseModel):
@@ -90,6 +99,32 @@ class Server(_Strict):
         return v
 
 
+_ALLOWED_EXTERNAL: dict[Provider, str] = {Provider.ANTHROPIC: "claude-haiku-"}
+
+
+class External(_Strict):
+    """A chat model served by an outside provider through the LiteLLM proxy (ADR 0030).
+
+    It has no port, memory share or revision: nothing of it runs on the box. Cortex reaches it
+    only at ``UTINIX_CORTEX_URL_<NAME>``, which the gateway-engine switch points at the proxy;
+    without that override there is no address, so the alias cannot be called by accident.
+    """
+
+    kind: Literal[ServerKind.CHAT] = ServerKind.CHAT
+    provider: Provider
+    model: str = Field(min_length=1)  # the provider's own id, e.g. claude-haiku-5-5
+    max_model_len: int = Field(gt=0)
+
+    @model_validator(mode="after")
+    def _only_the_allowed_tier(self) -> External:
+        # Lead's rule (28 Dec 2026): whatever a user picks, the only outside model we call is
+        # Claude Haiku. A larger model is a code change with an ADR, never a config edit.
+        prefix = _ALLOWED_EXTERNAL[self.provider]
+        if not self.model.startswith(prefix):
+            raise ValueError(f"external model {self.model!r} is not allowed: only {prefix}* is")
+        return self
+
+
 class Alias(_Strict):
     server: str
     # generation (chat aliases)
@@ -126,18 +161,21 @@ class Catalogue(_Strict):
     engine: Engine
     budget: Budget
     servers: dict[str, Server]
+    external: dict[str, External] = Field(default_factory=dict[str, External])
     aliases: dict[str, Alias]
 
     @model_validator(mode="after")
     def _consistent(self) -> Self:
-        for name in self.servers:
-            if not _NAME.fullmatch(name):
-                raise ValueError(f"server name {name!r} must be lowercase, digits or '-'")
+        self._check_names()
         missing = REQUIRED_ALIASES - self.aliases.keys()
         if missing:
             raise ValueError(f"missing aliases: {sorted(missing)}")
         chat_names = {a.value for a in ChatAlias}
         for name, alias in self.aliases.items():
+            external = self.external.get(alias.server)
+            if external is not None:
+                self._check_external_alias(name, alias)
+                continue
             server = self.servers.get(alias.server)
             if server is None:
                 raise ValueError(f"alias {name!r} points at unknown server {alias.server!r}")
@@ -169,22 +207,54 @@ class Catalogue(_Strict):
             raise ValueError("two servers share a port")
         return self
 
+    def _check_names(self) -> None:
+        for name in (*self.servers, *self.external):
+            if not _NAME.fullmatch(name):
+                raise ValueError(f"server name {name!r} must be lowercase, digits or '-'")
+        clash = self.servers.keys() & self.external.keys()
+        if clash:
+            raise ValueError(f"{sorted(clash)} named both as a server and as an external model")
+
+    @staticmethod
+    def _check_external_alias(name: str, alias: Alias) -> None:
+        if name in REQUIRED_ALIASES or name == ChatAlias.GUARD:
+            # Answers, retrieval and the safety check must never depend on an outside provider.
+            raise ValueError(f"alias {name!r} must be served on the box, not by an external model")
+        if alias.thinking:
+            # The hidden-thinking fields are vLLM's; an external model gets none of them.
+            raise ValueError(f"alias {name!r} on an external model cannot think")
+        if alias.max_tokens is None:
+            raise ValueError(f"alias {name!r} on an external model must set max_tokens")
+        if alias.first_token_timeout_s > alias.total_timeout_s:
+            raise ValueError(f"alias {name!r}: first_token_timeout_s exceeds total_timeout_s")
+
+    def is_external(self, name: str) -> bool:
+        """True when ``name`` is an outside provider's model: its prompts leave the premises."""
+        return name in self.external
+
     @property
     def production_servers(self) -> dict[str, Server]:
         """Servers that run in production: everything except evaluation candidates."""
         return {n: s for n, s in self.servers.items() if not s.candidate}
 
-    def server_for(self, alias: str) -> tuple[str, Server, Alias]:
+    def server_for(self, alias: str) -> tuple[str, Server | External, Alias]:
         a = self.aliases.get(alias)
         if a is None:
             raise CatalogueError(f"unknown alias {alias!r}")
-        return a.server, self.servers[a.server], a
+        return a.server, self.external.get(a.server) or self.servers[a.server], a
 
     def base_url(self, server_name: str) -> str:
-        """``UTINIX_CORTEX_URL_<NAME>`` overrides the in-cluster address (local runs, tests)."""
+        """``UTINIX_CORTEX_URL_<NAME>`` overrides the in-cluster address (local runs, tests).
+
+        An external model has no in-cluster address: only the override (the LiteLLM proxy) reaches
+        it, and without one this refuses rather than guess.
+        """
         override = os.environ.get(f"UTINIX_CORTEX_URL_{server_name.upper().replace('-', '_')}")
         if override:
             return override.rstrip("/")
+        if server_name in self.external:
+            msg = f"external model {server_name!r} is reached only through the LiteLLM proxy"
+            raise CatalogueError(msg)
         server = self.servers[server_name]
         return self.service_url_template.format(name=server_name, port=server.port).rstrip("/")
 

@@ -1,0 +1,38 @@
+# Claude through the LiteLLM proxy (ADR 0030). An override, used only by `utinix litellm claude on`:
+#
+#   docker compose -f docker-compose.yaml -f docker-compose.claude.yaml up -d --wait
+#
+# Without this file the proxy serves our own models only and has no way out. With it:
+#   - the proxy reads litellm-config.claude.yaml, which adds the `claude` model (generated from the
+#     catalogue's `external` section);
+#   - it gets the Anthropic key from the environment (a file the lead writes, never the repo);
+#   - `api.anthropic.com` resolves, inside the container only, to the relay below, which forwards
+#     that one TLS name and refuses every other. The internal network stays `internal: true`.
+services:
+  litellm:
+    volumes:
+      - ./litellm-config.claude.yaml:/etc/litellm/config.yaml:ro   # replaces the default mount
+    environment:
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:?set ANTHROPIC_API_KEY (utinix litellm claude on reads it)}"
+      # The certificate is still Anthropic's: only the port differs, so the relay needs no root.
+      ANTHROPIC_API_BASE: "https://api.anthropic.com:8443"
+    extra_hosts:
+      - "api.anthropic.com:172.30.27.1"
+
+  anthropic-relay:
+    container_name: utinix-litellm-anthropic-relay
+    image: nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
+    network_mode: host   # to reach the internet; it listens on 172.30.27.1:8443 only
+    command: ["nginx", "-c", "/etc/nginx/relay.conf", "-g", "daemon off;"]
+    volumes:
+      - ./anthropic-relay.conf:/etc/nginx/relay.conf:ro
+    user: "65532:65532"
+    read_only: true
+    tmpfs:
+      - /tmp:size=8m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 64m
+    pids_limit: 32
+    depends_on: [litellm]   # the network (and so 172.30.27.1) exists first
+    restart: unless-stopped

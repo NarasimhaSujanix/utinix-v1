@@ -116,6 +116,18 @@ def litellm_on() -> bool:
     return os.environ.get(gateway_engine.ENGINE_ENV, "vllm") == "litellm"
 
 
+# `utinix litellm claude on|off` writes the Claude mode here (ADR 0030).
+CLAUDE_FILE = RUNTIME / "claude"
+
+
+def claude_on() -> bool:
+    """True when Claude is in the model menu; ``UTINIX_CLAUDE`` wins over the saved mode."""
+    if gateway_engine.CLAUDE_ENV not in os.environ and CLAUDE_FILE.exists():
+        saved = CLAUDE_FILE.read_text(encoding="utf-8").strip()
+        os.environ[gateway_engine.CLAUDE_ENV] = saved or "off"
+    return os.environ.get(gateway_engine.CLAUDE_ENV, "off") == "on"
+
+
 def local_cortex() -> None:
     """Point Cortex at the Forge servers on this machine, as ``cli/console.py`` does.
 
@@ -124,6 +136,7 @@ def local_cortex() -> None:
     unless set: ``cli/utinix litellm up`` starts the proxy with the same key.
     """
     raw = yaml.safe_load((ROOT / "deploy/cortex/catalogue.yaml").read_text(encoding="utf-8"))
+    claude_on()  # copies the saved mode into the environment; the API checks it at start-up
     if litellm_on():
         os.environ.setdefault(gateway_engine.KEY_ENV, secret("litellm-master-key"))
     for name, spec in raw["servers"].items():

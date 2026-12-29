@@ -4,8 +4,14 @@ The proxy config is generated, never hand-edited, so the served models live in o
 (``deploy/cortex/catalogue.yaml``). Regenerate with:
 
     uv run python -m utinix_server.litellm_config > ../deploy/litellm/litellm-config.yaml
+    uv run python -m utinix_server.litellm_config --claude \
+        > ../deploy/litellm/litellm-config.claude.yaml
 
-A unit test fails if the committed file drifts from this output.
+A unit test fails if either committed file drifts from this output.
+
+The default file serves our own models only. The ``--claude`` file adds the catalogue's external
+models (ADR 0030); the proxy reads it only when started with ``docker-compose.claude.yaml``, which
+also brings the provider key and the one way out (an SNI relay to ``api.anthropic.com``).
 
 Only the gateway's chat server(s) are listed: Cortex sends the *server* name as the model for
 every generation alias, so reason/draft/swift are one entry, and the per-alias vLLM fields
@@ -56,12 +62,17 @@ _ROUTER_SETTINGS: dict[str, object] = {
 # requests at vLLM (queues briefly, then 429); `general_settings.global_max_parallel_requests` and
 # `general_settings.max_parallel_requests` are ignored. In-memory, so --num_workers 1.
 _MAX_PARALLEL_PER_DEPLOYMENT = 32
+# Calls to an outside provider at once: a small fair share, so testers can't run up a bill fast.
+_MAX_PARALLEL_EXTERNAL = 8
+# The provider's key and address come from the compose override's environment, never this file.
+_PROVIDER_ENV = {"anthropic": "ANTHROPIC"}
 
 
-def render_litellm_config(cat: Catalogue) -> dict[str, object]:
-    """The proxy config for the gateway's chat servers in ``cat``."""
+def render_litellm_config(cat: Catalogue, *, external: bool = False) -> dict[str, object]:
+    """The proxy config for the gateway's chat servers in ``cat``; with ``external``, also the
+    catalogue's outside models (ADR 0030)."""
     servers = sorted(name for name in set(CATALOGUE_SERVER.values()) if name in cat.servers)
-    model_list = [
+    model_list: list[dict[str, object]] = [
         {
             "model_name": name,
             "litellm_params": {
@@ -73,24 +84,50 @@ def render_litellm_config(cat: Catalogue) -> dict[str, object]:
         }
         for name in servers
     ]
-    return {
+    config: dict[str, object] = {
         "version": "1",
         "model_list": model_list,
         "litellm_settings": dict(_LITELLM_SETTINGS),
         "general_settings": dict(_GENERAL_SETTINGS),
         "router_settings": dict(_ROUTER_SETTINGS),
     }
+    if external:
+        for name, ext in sorted(cat.external.items()):
+            env = _PROVIDER_ENV[ext.provider.value]
+            model_list.append(
+                {
+                    "model_name": name,
+                    "litellm_params": {
+                        "model": f"{ext.provider.value}/{ext.model}",
+                        "api_key": f"os.environ/{env}_API_KEY",
+                        "api_base": f"os.environ/{env}_API_BASE",  # the SNI relay, not the provider
+                        "max_parallel_requests": _MAX_PARALLEL_EXTERNAL,
+                    },
+                    # The 5-minute background check sends a real prompt: to a provider that is
+                    # egress and a bill with no user asking. Conduit's breaker covers failures.
+                    "model_info": {"disable_background_health_check": True},
+                }
+            )
+        # No router override here: the pinned settings above (no retry, which would be a second
+        # bill at a provider; no cooldown; the 360 s timeout) already apply to every config.
+    return config
 
 
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
-    path = Path(args[0]) if args else _DEFAULT_CATALOGUE
+    external = "--claude" in args
+    paths = [a for a in args if a != "--claude"]
+    path = Path(paths[0]) if paths else _DEFAULT_CATALOGUE
+    flag, out = ("", "litellm-config.yaml")
+    if external:
+        flag, out = (" --claude", "litellm-config.claude.yaml")
     sys.stdout.write(
-        "# GENERATED from deploy/cortex/catalogue.yaml - do not edit (ADR 0027).\n"
-        "# Regenerate: uv run python -m utinix_server.litellm_config > "
-        "../deploy/litellm/litellm-config.yaml\n"
+        "# GENERATED from deploy/cortex/catalogue.yaml - do not edit (ADR 0027, ADR 0030).\n"
+        f"# Regenerate: uv run python -m utinix_server.litellm_config{flag} > "
+        f"../deploy/litellm/{out}\n"
     )
-    text: str = yaml.safe_dump(render_litellm_config(load_catalogue(path)), sort_keys=False)  # pyright: ignore[reportUnknownMemberType] - stub overloads
+    config = render_litellm_config(load_catalogue(path), external=external)
+    text: str = yaml.safe_dump(config, sort_keys=False)  # pyright: ignore[reportUnknownMemberType] - stub overloads
     sys.stdout.write(text)
     return 0
 

@@ -11,6 +11,10 @@ and so does an operator-set ``UTINIX_CORTEX_URL_REASON`` that points elsewhere (
 The proxy refuses calls without its master key. ``proxy_auth`` reads it (``UTINIX_LITELLM_KEY``)
 and the composition root hands ``(proxy URL, key)`` to ``VLLMCortex(proxy_auth=...)``; Cortex
 sends it to the proxy's origin only. No HTTP code lives here (the httpx wall).
+
+``UTINIX_CLAUDE=on`` (ADR 0030) also points the catalogue's external ``claude`` model at the proxy,
+so the ``claude`` alias has an address. It is refused unless the engine is ``litellm``: Claude is
+reached only through the proxy. Off (the default), the alias has no address at all.
 """
 
 from __future__ import annotations
@@ -24,6 +28,8 @@ PROXY_URL_ENV = "UTINIX_LITELLM_PROXY_URL"
 DEFAULT_PROXY_URL = "http://172.30.27.10:4000"  # fixed address on the internal network (compose)
 REASON_OVERRIDE_ENV = "UTINIX_CORTEX_URL_REASON"
 KEY_ENV = "UTINIX_LITELLM_KEY"
+CLAUDE_ENV = "UTINIX_CLAUDE"
+CLAUDE_URL_ENV = "UTINIX_CORTEX_URL_CLAUDE"
 
 type Engine = Literal["vllm", "litellm"]
 
@@ -35,16 +41,36 @@ def apply_gateway_engine(env: Mapping[str, str]) -> Engine:
         return "vllm"
     if engine == "litellm":
         proxy = _proxy_url(env)
-        current = os.environ.get(REASON_OVERRIDE_ENV)
-        if current is not None and current.rstrip("/") != proxy:
-            msg = (
-                f"{REASON_OVERRIDE_ENV} is set to {current!r}; unset it to use {ENGINE_ENV}=litellm"
-            )
-            raise ValueError(msg)
-        os.environ[REASON_OVERRIDE_ENV] = proxy
+        overrides = [REASON_OVERRIDE_ENV]
+        if claude_enabled(env):
+            overrides.append(CLAUDE_URL_ENV)
+        for name in overrides:
+            current = os.environ.get(name)
+            if current is not None and current.rstrip("/") != proxy:
+                msg = f"{name} is set to {current!r}; unset it to use {ENGINE_ENV}=litellm"
+                raise ValueError(msg)
+        for name in overrides:
+            os.environ[name] = proxy
         return "litellm"
     msg = f"{ENGINE_ENV} must be 'vllm' or 'litellm', not {engine!r}"
     raise ValueError(msg)
+
+
+def claude_enabled(env: Mapping[str, str]) -> bool:
+    """True when ``UTINIX_CLAUDE=on``: the model menu may offer Claude (ADR 0030).
+
+    Anything but ``on`` or ``off`` fails start-up, and so does ``on`` without the LiteLLM engine.
+    """
+    value = env.get(CLAUDE_ENV, "off")
+    if value == "off":
+        return False
+    if value != "on":
+        msg = f"{CLAUDE_ENV} must be 'on' or 'off', not {value!r}"
+        raise ValueError(msg)
+    if env.get(ENGINE_ENV, "vllm") != "litellm":
+        msg = f"{CLAUDE_ENV}=on needs {ENGINE_ENV}=litellm: Claude is reached only via the proxy"
+        raise ValueError(msg)
+    return True
 
 
 def proxy_auth(env: Mapping[str, str]) -> tuple[str, str] | None:

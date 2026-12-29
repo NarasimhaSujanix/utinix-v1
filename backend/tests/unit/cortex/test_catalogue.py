@@ -13,6 +13,8 @@ from utinix.cortex.budget import main as budget_main
 from utinix.cortex.catalogue import (
     REQUIRED_ALIASES,
     Catalogue,
+    External,
+    Provider,
     ServerKind,
     check_budget,
     load_catalogue,
@@ -210,3 +212,64 @@ def test_candidate_limits_are_still_checked(tmp_path: Path, catalogue_raw: dict[
     data["servers"]["gemma-e4b"]["memory_limit_gib"] = 5
     with pytest.raises(CatalogueError, match="gemma-e4b: memory limit"):
         load_catalogue(_write(tmp_path, data))
+
+
+# ----------------------------------------------------------------------------- external models
+
+
+def test_claude_is_an_external_model_outside_the_box(catalogue: Catalogue) -> None:
+    name, model, alias = catalogue.server_for("claude")
+    assert name == "claude"
+    assert isinstance(model, External)
+    assert model.provider is Provider.ANTHROPIC
+    assert catalogue.is_external("claude")
+    assert not catalogue.is_external("reason")
+    assert alias.thinking is False
+    # Nothing of it runs here: not a server, so not in the budget, the manifests or ready().
+    assert "claude" not in catalogue.servers
+    assert "claude" not in catalogue.production_servers
+
+
+@pytest.mark.parametrize("alias", ["reason", "swift", "draft", "guard"])
+def test_answers_and_the_safety_check_never_move_to_an_external_model(
+    tmp_path: Path, catalogue_raw: dict[str, Any], alias: str
+) -> None:
+    data = copy.deepcopy(catalogue_raw)
+    data["aliases"][alias]["server"] = "claude"
+    with pytest.raises(CatalogueError, match="must be served on the box"):
+        load_catalogue(_write(tmp_path, data))
+
+
+def test_an_external_alias_cannot_think(tmp_path: Path, catalogue_raw: dict[str, Any]) -> None:
+    data = copy.deepcopy(catalogue_raw)
+    data["aliases"]["claude"].update(thinking=True, thinking_budget=512)
+    with pytest.raises(CatalogueError, match="cannot think"):
+        load_catalogue(_write(tmp_path, data))
+
+
+def test_an_external_model_cannot_share_a_server_name(
+    tmp_path: Path, catalogue_raw: dict[str, Any]
+) -> None:
+    data = copy.deepcopy(catalogue_raw)
+    data["external"]["reason"] = data["external"]["claude"]
+    with pytest.raises(CatalogueError, match="both as a server and as an external model"):
+        load_catalogue(_write(tmp_path, data))
+
+
+def test_an_unknown_provider_is_refused(tmp_path: Path, catalogue_raw: dict[str, Any]) -> None:
+    data = copy.deepcopy(catalogue_raw)
+    data["external"]["claude"]["provider"] = "openai"
+    with pytest.raises(CatalogueError):
+        load_catalogue(_write(tmp_path, data))
+
+
+def test_the_only_outside_model_is_claude_haiku(
+    tmp_path: Path, catalogue: Catalogue, catalogue_raw: dict[str, Any]
+) -> None:
+    """Lead's rule: whatever a user picks, we call Haiku. A larger model cannot be configured."""
+    assert catalogue.external["claude"].model.startswith("claude-haiku-")
+    for bigger in ("claude-opus-5-5", "claude-fable-5-2", "claude-sonnet-5-5"):
+        data = copy.deepcopy(catalogue_raw)
+        data["external"]["claude"]["model"] = bigger
+        with pytest.raises(CatalogueError, match="only claude-haiku-"):
+            load_catalogue(_write(tmp_path, data))

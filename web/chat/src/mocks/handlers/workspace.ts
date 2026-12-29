@@ -28,6 +28,8 @@ export const workspaceHandlers = [
     HttpResponse.json({ members: users.map((u) => ({ user: u, role: u.role ?? "member" })) }),
   ),
   http.get(api("/workspaces/:id/models"), () => HttpResponse.json({ models })),
+  // GET /api/v1/models: the composer's menu (ADR 0030). The mock serves our own model only.
+  http.get(api("/models"), () => HttpResponse.json(models.filter((m) => m.id === "reason"))),
   http.get(api("/workspaces/:id/styles"), () => HttpResponse.json({ styles })),
   http.get(api("/workspaces/:id/policies"), () =>
     HttpResponse.json({

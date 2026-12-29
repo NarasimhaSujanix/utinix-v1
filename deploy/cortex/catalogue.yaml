@@ -147,6 +147,16 @@ servers:
     kv_cache_gib: 1.0
     args: [--max-num-batched-tokens, "8192", --shutdown-timeout, "60"]
 
+# ---- external: chat models that are not ours (ADR 0030). Reached only through the LiteLLM proxy
+# started with its Claude override (`utinix litellm claude on`); never started here, outside the
+# budget, the manifests and the health checks. An alias on one is used only when a user picks it
+# in the chat's model menu and the API runs with UTINIX_CLAUDE=on. Its prompts leave the box.
+external:
+  claude:
+    provider: anthropic
+    model: claude-haiku-5-5   # Haiku only: the catalogue refuses any other Claude model (ADR 0030)
+    max_model_len: 200000
+
 aliases:
   reason:   # grounded answers: first word fast
     server: reason
@@ -185,3 +195,10 @@ aliases:
     temperature: 0.0
     first_token_timeout_s: 10
     total_timeout_s: 20
+  claude:   # answers written by Claude when the user picks it: the same job as reason (ADR 0030)
+    server: claude
+    thinking: false
+    max_tokens: 2048               # the answer JSON; Conduit caps every alias the same way
+    temperature: 0.1
+    first_token_timeout_s: 30      # a round trip to the provider, then its first word
+    total_timeout_s: 120

@@ -32,7 +32,7 @@ from utinix.api.wiring import (
     answer_format_from_env,
 )
 from utinix.conduit.api import Gateway
-from utinix.conduit.config import GatewayConfig
+from utinix.conduit.config import GatewayConfig, general_route
 from utinix.cortex.catalogue import Catalogue, load_catalogue
 from utinix.cortex.client import VLLMCortex
 from utinix.keystone import (
@@ -52,7 +52,7 @@ from utinix.shield import api as shield
 from utinix.shield.ports import DecisionRecord, RailMode
 from utinix.vault import api as vault
 from utinix.vault.ports import AuditRepository, HeldReview, ObjectStore
-from utinix_server.gateway_engine import apply_gateway_engine, proxy_auth
+from utinix_server.gateway_engine import apply_gateway_engine, claude_enabled, proxy_auth
 from utinix_server.lens_worker import default_object_root
 
 _log = logging.getLogger("utinix.server")
@@ -288,13 +288,16 @@ def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
     engine = vault.create_engine(database_url)
     cat = load_catalogue(catalogue)
     auth = proxy_auth(env)  # ADR 0027: Cortex sends the proxy key, to the proxy only
+    claude = claude_enabled(env)  # ADR 0030: off unless UTINIX_CLAUDE=on, with the litellm engine
     apply_gateway_engine(env)  # ADR 0027: optionally route the reason server via the LiteLLM proxy
     cortex = VLLMCortex(cat) if auth is None else VLLMCortex(cat, proxy_auth=auth)
     hmac_key = load_hmac_key(env)
     audit_repo = audit_repository_from_env(env)
     sink = vault.create_gateway_request_repository(engine, org_id) if org_id is not None else None
     gateway = Gateway(
-        GatewayConfig(hmac_key=hmac_key),
+        GatewayConfig(
+            hmac_key=hmac_key, route=general_route(external=claude), external_models=claude
+        ),
         model=cortex,
         policy=DevLimits(),
         sink=sink if sink is not None else _NoSink(),
@@ -313,6 +316,7 @@ def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
         shield_engine=_build_shield(cortex, cat),
         objects=object_stores_from_env(engine, env),
         answer_format=answer_format_from_env(env),
+        claude_enabled=claude,
     )
 
 

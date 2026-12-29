@@ -1067,6 +1067,21 @@ class ChatServices:
     # UTINIX_S3_ENDPOINT is set, else the local folder. ``None``: uploads answer 503.
     objects: Callable[[UUID], ObjectStore] | None = None
     answer_format: AnswerFormat = "string"  # ADR 0026's server-side switch
+    # ADR 0030: the model menu may offer Claude, and a question asked with it is answered by the
+    # ``claude`` alias. Set only when the server runs with UTINIX_CLAUDE=on.
+    claude_enabled: bool = False
+
+    def answer_alias(self, model_id: str | None) -> ChatAlias | None:
+        """The alias that writes the answer for the model the user picked.
+
+        Any Claude pick (``claude``, ``claude-haiku``, ``claude-fable``, ...) is the one
+        ``claude`` alias, which the catalogue pins to Claude Haiku: a screen that lists other
+        Claude models still gets Haiku, never a larger one. It is ``None`` (refuse) while Claude
+        is off: never a silent swap to our model. Anything else, or nothing, is our ``reason``.
+        """
+        if model_id is not None and model_id.strip().lower().startswith(ChatAlias.CLAUDE.value):
+            return ChatAlias.CLAUDE if self.claude_enabled else None
+        return ChatAlias.REASON
 
     def caller_for(self, principal: Principal) -> Caller:
         return principal
@@ -1092,7 +1107,15 @@ class ChatServices:
 
         return base64.urlsafe_b64encode(self.user_hash(principal)).rstrip(b"=").decode("ascii")
 
-    def ports_for(self, principal: Principal, *, request_id: UUID) -> WeavePorts:
+    def ports_for(
+        self,
+        principal: Principal,
+        *,
+        request_id: UUID,
+        answer_alias: ChatAlias = ChatAlias.REASON,
+    ) -> WeavePorts:
+        """Weave's ports for one request. ``answer_alias`` writes the answer (grounded or
+        general); the small steps (lane, rewrite) and the safety check stay on our models."""
         caller = self.caller_for(principal)
         audit_sink: AuditSink
         if self.audit is not None:
@@ -1119,12 +1142,16 @@ class ChatServices:
                 clock=self.clock,
             ),
             generator=GatewayGenerator(
-                self.gateway, caller, usage=usage, answer_format=self.answer_format
+                self.gateway,
+                caller,
+                alias=answer_alias,
+                usage=usage,
+                answer_format=self.answer_format,
             ),
             verifier=WeaveQuoteVerifier(),
             clock=self.clock,
             audit=audit_sink,
-            general=GatewayGeneralResponder(self.gateway, caller, usage=usage),
+            general=GatewayGeneralResponder(self.gateway, caller, alias=answer_alias, usage=usage),
             rewriter=GatewayQueryRewriter(
                 self.gateway, caller, usage=usage, own_name=principal.display_name or None
             ),

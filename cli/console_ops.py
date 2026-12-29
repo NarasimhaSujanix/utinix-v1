@@ -373,6 +373,16 @@ def _engine() -> str:
     return os.environ.get("UTINIX_GATEWAY_ENGINE") or saved or "vllm"
 
 
+def _claude() -> str:
+    """Claude in the model menu (ADR 0030), as `utinix litellm claude on|off` saved it."""
+    state = Path(os.environ.get("UTINIX_DEV_STATE") or Path.home() / ".local/state/utinix-dev")
+    try:
+        saved = (state / "claude").read_text(encoding="utf-8").strip()
+    except OSError:
+        saved = ""
+    return os.environ.get("UTINIX_CLAUDE") or saved or "off"
+
+
 def definitions() -> list[ServiceDef]:
     """Every service, in the order a question meets them, then what watches and feeds them."""
     local = "http://127.0.0.1"
@@ -419,7 +429,8 @@ def definitions() -> list[ServiceDef]:
     ]  # fmt: skip
     fixed.append(
         ServiceDef(
-            "conduit.litellm", "conduit", f"LiteLLM proxy (ADR 0027): API engine {_engine()}",
+            "conduit.litellm", "conduit",
+            f"LiteLLM proxy (ADR 0027): API engine {_engine()} · Claude {_claude()}",
             "Carries answer generation to the reason model when UTINIX_GATEWAY_ENGINE=litellm; "
             "internal network only, no internet, no host port",
             "compose", "Dasharatha", 4000, "/health/readiness", None,

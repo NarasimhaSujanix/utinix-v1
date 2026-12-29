@@ -61,3 +61,14 @@ def test_unknown_parser_label_is_other() -> None:
     assert 'utinix_lens_parse_total{outcome="ok",parser="other"} 1.0' in text
     assert 'utinix_lens_sandbox_restarts_total{cause="other"} 1.0' in text
     assert "ravi" not in text
+
+
+def test_claude_calls_are_counted_under_their_own_alias() -> None:
+    """ADR 0030: Grafana must show how many calls and tokens went to the outside model."""
+    m = Metrics()
+    m.model_call(
+        ModelCall(alias="claude", outcome="ok", seconds=2.0, input_tokens=900, output_tokens=120)
+    )
+    text = generate_latest(m.registry).decode()
+    assert 'utinix_model_calls_total{alias="claude",outcome="ok"} 1.0' in text
+    assert 'alias="other"' not in text

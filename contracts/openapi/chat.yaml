@@ -279,6 +279,7 @@ paths:
     get:
       tags: [workspace]
       operationId: listModels
+      summary: The models the composer may offer; Claude only while the server has it on (ADR 0030)
       responses: { "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Model' } } } } } }
 
   # ----- chats ----------------------------------------------------------
@@ -458,7 +459,9 @@ paths:
                 type: string
                 description: Events validated by contracts/sse/events.schema.json
         "400":
-          description: The chat id or the body is not valid
+          description: >
+            The chat id or the body is not valid (code invalid_request), or the picked model is
+            not switched on on this server (code model_unavailable)
           content:
             application/problem+json:
               schema:
@@ -1170,7 +1173,7 @@ components:
       description: >
         The question, as `content` (the original field) or `text` (the chat SPA's field name);
         exactly one of the two is required. The optional SPA fields are recorded on the answer
-        run; `modelId` does not switch models yet (P0 generates through the `reason` alias).
+        run; `modelId` picks the model that writes the answer (ADR 0030).
         Fields Weave cannot honour yet (files, research, styleId, connectors) are rejected.
         The question is never logged (I-1).
       oneOf:
@@ -1191,8 +1194,12 @@ components:
           type: string
           maxLength: 64
           description: >
-            The model the SPA shows as selected. Recorded on the answer run; P0 routes every
-            generation through the `reason` alias, so this does not switch models yet.
+            The model the SPA shows as selected, from listModels. Any value that starts with
+            `claude` writes the answer with Claude Haiku (Anthropic), whichever Claude model
+            was named, when the server has it switched on, and is refused with
+            400 `model_unavailable` when it does not; any other value, or none, answers with
+            our own `reason`. The lane and rewrite steps and the safety check always run on our
+            own models. Recorded on the answer run as `model_alias`.
         assistantId:
           type: string
           maxLength: 64
@@ -1391,6 +1398,12 @@ components:
         desc: { type: string }
         contextLen: { type: integer }
         enabled: { type: boolean }
+        external:
+          type: boolean
+          default: false
+          description: >
+            True when an outside provider writes the answer, so the question and the passages
+            leave the premises (ADR 0030). The composer must say so next to the model.
     ChatSummary:
       type: object
       required: [id, title, when, updatedAt]

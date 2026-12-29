@@ -316,7 +316,8 @@ def chat_aliases() -> dict[str, dict[str, Any]]:
             "port": cat["servers"][alias["server"]]["port"] + OFFSET,
         }
         for name, alias in cat["aliases"].items()
-        if cat["servers"][alias["server"]].get("kind") == "chat"
+        # External models (ADR 0030) run nowhere on the box, so they have no port to try here.
+        if cat["servers"].get(alias["server"], {}).get("kind") == "chat"
     }
     for name, spec in cat["servers"].items():
         if spec.get("candidate") and spec.get("kind") == "chat":

@@ -14,6 +14,7 @@ from utinix_server.litellm_config import PROXY_TIMEOUT_S, render_litellm_config
 REPO = Path(__file__).resolve().parents[3]
 CAT = REPO / "deploy" / "cortex" / "catalogue.yaml"
 COMMITTED = REPO / "deploy" / "litellm" / "litellm-config.yaml"
+COMMITTED_CLAUDE = REPO / "deploy" / "litellm" / "litellm-config.claude.yaml"
 
 
 def _cfg() -> dict[str, Any]:
@@ -60,3 +61,63 @@ def test_the_proxy_never_retries_never_parks_a_model_and_gives_up_last() -> None
 
 def test_committed_config_matches_generator() -> None:
     assert yaml.safe_load(COMMITTED.read_text(encoding="utf-8")) == _cfg()
+
+
+# ----------------------------------------------------------------------------- Claude (ADR 0030)
+
+
+def _claude_cfg() -> dict[str, Any]:
+    return render_litellm_config(load_catalogue(CAT), external=True)
+
+
+def test_the_default_config_has_no_outside_model() -> None:
+    model_list = cast(list[dict[str, Any]], _cfg()["model_list"])
+    assert all(not m["litellm_params"]["model"].startswith("anthropic/") for m in model_list)
+
+
+def test_the_claude_config_adds_claude_and_keeps_our_model_identical() -> None:
+    local = cast(list[dict[str, Any]], _cfg()["model_list"])
+    model_list = cast(list[dict[str, Any]], _claude_cfg()["model_list"])
+    assert model_list[: len(local)] == local  # reason still goes to our vLLM, unchanged
+    (claude,) = [m for m in model_list if m["model_name"] == "claude"]
+    params = claude["litellm_params"]
+    assert params["model"] == "anthropic/claude-haiku-5-5"
+    # Key and address come from the compose override's environment, never this file.
+    assert params["api_key"] == "os.environ/ANTHROPIC_API_KEY"
+    assert params["api_base"] == "os.environ/ANTHROPIC_API_BASE"
+    assert params["max_parallel_requests"] == 8
+    # No prompt every 5 minutes to a provider no user asked.
+    assert claude["model_info"] == {"disable_background_health_check": True}
+
+
+def test_the_claude_config_never_retries_and_keeps_the_sovereign_settings() -> None:
+    cfg = _claude_cfg()
+    # The same pinned settings as our own config: no retry (a second bill), no cooldown, and a
+    # timeout that gives up only after Conduit's backstop.
+    assert cfg["router_settings"] == _cfg()["router_settings"]
+    assert cfg["router_settings"]["num_retries"] == 0
+    assert cfg["general_settings"] == _cfg()["general_settings"]  # no background prompt
+    assert cfg["litellm_settings"] == _cfg()["litellm_settings"]  # content logging stays off
+
+
+def test_committed_claude_config_matches_generator() -> None:
+    assert yaml.safe_load(COMMITTED_CLAUDE.read_text(encoding="utf-8")) == _claude_cfg()
+
+
+def test_the_claude_override_is_the_only_way_out() -> None:
+    compose = yaml.safe_load((REPO / "deploy/litellm/docker-compose.yaml").read_text("utf-8"))
+    override = yaml.safe_load(
+        (REPO / "deploy/litellm/docker-compose.claude.yaml").read_text("utf-8")
+    )
+    assert compose["networks"]["litellm"]["internal"] is True  # the default has no way out
+    litellm = override["services"]["litellm"]
+    assert "networks" not in litellm  # the override adds no network: still internal only
+    assert litellm["extra_hosts"] == ["api.anthropic.com:172.30.27.1"]
+    relay = override["services"]["anthropic-relay"]
+    assert relay["read_only"] is True
+    assert relay["cap_drop"] == ["ALL"]
+    assert "@sha256:" in relay["image"]
+    conf = (REPO / "deploy/litellm/anthropic-relay.conf").read_text("utf-8")
+    assert "listen 172.30.27.1:8443;" in conf
+    assert "api.anthropic.com  api.anthropic.com:443;" in conf
+    assert "default            unix:/tmp/refused.sock;" in conf

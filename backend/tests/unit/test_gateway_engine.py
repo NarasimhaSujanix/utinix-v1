@@ -9,18 +9,27 @@ from pathlib import Path
 import pytest
 
 from utinix.cortex.catalogue import Catalogue, load_catalogue
+from utinix.cortex.errors import CortexError
 from utinix_server.gateway_engine import (
+    CLAUDE_ENV,
+    CLAUDE_URL_ENV,
     DEFAULT_PROXY_URL,
     ENGINE_ENV,
     KEY_ENV,
     PROXY_URL_ENV,
     REASON_OVERRIDE_ENV,
     apply_gateway_engine,
+    claude_enabled,
     proxy_auth,
 )
 
 CAT = Path(__file__).resolve().parents[3] / "deploy" / "cortex" / "catalogue.yaml"
-_TOUCHED = (REASON_OVERRIDE_ENV, "UTINIX_CORTEX_URL_EMBED", "UTINIX_CORTEX_URL_GUARD")
+_TOUCHED = (
+    REASON_OVERRIDE_ENV,
+    CLAUDE_URL_ENV,
+    "UTINIX_CORTEX_URL_EMBED",
+    "UTINIX_CORTEX_URL_GUARD",
+)
 
 
 @pytest.fixture(autouse=True)
@@ -95,3 +104,41 @@ def test_litellm_engine_requires_the_key() -> None:
 def test_litellm_engine_returns_proxy_url_and_key() -> None:
     env = {ENGINE_ENV: "litellm", KEY_ENV: "sk-test", PROXY_URL_ENV: "http://proxy:4000/"}
     assert proxy_auth(env) == ("http://proxy:4000", "sk-test")
+
+
+# ----------------------------------------------------------------------------- Claude (ADR 0030)
+
+
+def test_claude_is_off_by_default_and_gets_no_address(catalogue: Catalogue) -> None:
+    env = {ENGINE_ENV: "litellm"}
+    assert claude_enabled(env) is False
+    apply_gateway_engine(env)
+    assert CLAUDE_URL_ENV not in os.environ
+    with pytest.raises(CortexError, match="only through the LiteLLM proxy"):
+        catalogue.base_url("claude")
+
+
+def test_claude_on_points_only_the_claude_model_at_the_proxy(catalogue: Catalogue) -> None:
+    env = {ENGINE_ENV: "litellm", CLAUDE_ENV: "on"}
+    assert claude_enabled(env) is True
+    apply_gateway_engine(env)
+    assert catalogue.base_url("claude") == DEFAULT_PROXY_URL
+    assert catalogue.base_url("reason") == DEFAULT_PROXY_URL
+    assert "UTINIX_CORTEX_URL_GUARD" not in os.environ  # the safety model never moves
+
+
+def test_claude_needs_the_litellm_engine() -> None:
+    for env in ({CLAUDE_ENV: "on"}, {ENGINE_ENV: "vllm", CLAUDE_ENV: "on"}):
+        with pytest.raises(ValueError, match="needs UTINIX_GATEWAY_ENGINE=litellm"):
+            claude_enabled(env)
+
+
+def test_an_unknown_claude_value_fails_startup() -> None:
+    with pytest.raises(ValueError, match="'on' or 'off'"):
+        claude_enabled({ENGINE_ENV: "litellm", CLAUDE_ENV: "yes"})
+
+
+def test_an_operator_claude_url_elsewhere_is_never_overridden() -> None:
+    os.environ[CLAUDE_URL_ENV] = "https://api.anthropic.com"
+    with pytest.raises(ValueError, match=CLAUDE_URL_ENV):
+        apply_gateway_engine({ENGINE_ENV: "litellm", CLAUDE_ENV: "on"})

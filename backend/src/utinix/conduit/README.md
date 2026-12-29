@@ -4,8 +4,8 @@ Owner: **Dasharatha** · Team: `@SujanixPvtLtd/conduit`
 
 The in-process AI gateway: the single front door every model call passes through. It checks who is
 calling, applies quotas and budgets, routes to the right model alias, and logs the request. It is a
-module inside the API, not a separate service, and it replaces LiteLLM, which is excluded
-(two 2026 supply-chain compromises; see ADR 0002 and plan 01 "Conduit").
+module inside the API, not a separate service. It decides; the LiteLLM proxy (ADR 0027) only
+carries the call to the model. Claude is one more alias, used only when a user picks it (ADR 0030).
 
 ## Where you work
 

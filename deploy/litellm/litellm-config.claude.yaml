@@ -1,0 +1,31 @@
+# GENERATED from deploy/cortex/catalogue.yaml - do not edit (ADR 0027, ADR 0030).
+# Regenerate: uv run python -m utinix_server.litellm_config --claude > ../deploy/litellm/litellm-config.claude.yaml
+version: '1'
+model_list:
+- model_name: reason
+  litellm_params:
+    model: openai/reason
+    api_base: os.environ/FORGE_REASON_BASE
+    api_key: sk-no-auth
+    max_parallel_requests: 32
+- model_name: claude
+  litellm_params:
+    model: anthropic/claude-haiku-5-5
+    api_key: os.environ/ANTHROPIC_API_KEY
+    api_base: os.environ/ANTHROPIC_API_BASE
+    max_parallel_requests: 8
+  model_info:
+    disable_background_health_check: true
+litellm_settings:
+  turn_off_message_logging: true
+  telemetry: false
+  success_callback: []
+  failure_callback: []
+  callbacks: []
+  drop_params: true
+general_settings:
+  background_health_checks: false
+router_settings:
+  num_retries: 0
+  disable_cooldowns: true
+  timeout: 360

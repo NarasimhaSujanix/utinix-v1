@@ -21,7 +21,7 @@ from typing import Any, Literal, cast
 
 import httpx
 
-from utinix.cortex.catalogue import Alias, Catalogue, Server, ServerKind
+from utinix.cortex.catalogue import Alias, Catalogue, External, Server, ServerKind
 from utinix.cortex.errors import (
     CortexError,
     InvalidModelOutput,
@@ -154,7 +154,7 @@ class VLLMCortex:
             await self._http.aclose()
 
     # ------------------------------------------------------------------ helpers
-    def _resolve(self, alias: str, kind: ServerKind) -> tuple[str, Server, Alias]:
+    def _resolve(self, alias: str, kind: ServerKind) -> tuple[str, Server | External, Alias]:
         try:
             name, server, cfg = self._cat.server_for(alias)
         except CortexError as exc:
@@ -191,8 +191,11 @@ class VLLMCortex:
             "messages": [{"role": m.role, "content": m.content} for m in messages],
             "stream": True,
             "stream_options": {"include_usage": True},
-            "chat_template_kwargs": {"enable_thinking": cfg.thinking},
         }
+        if not self._cat.is_external(name):
+            # vLLM's own field; an external model through the proxy gets plain OpenAI fields only
+            # (the catalogue refuses a thinking alias on an external model).
+            body["chat_template_kwargs"] = {"enable_thinking": cfg.thinking}
         limit = max_tokens if max_tokens is not None else cfg.max_tokens
         if cfg.thinking and cfg.thinking_budget is not None:
             if limit is not None and limit <= cfg.thinking_budget:

@@ -21,6 +21,7 @@ CATALOGUE_MAX_TOKENS: Mapping[ChatAlias, int] = {  # aliases.*.max_tokens
     ChatAlias.REASON: 1024,
     ChatAlias.DRAFT: 8192,
     ChatAlias.SWIFT: 256,
+    ChatAlias.CLAUDE: 2048,
 }
 CATALOGUE_THINKING_BUDGET: Mapping[ChatAlias, int] = {  # aliases.*.thinking_budget
     ChatAlias.DRAFT: 2048,
@@ -29,17 +30,28 @@ CATALOGUE_SERVER: Mapping[ChatAlias, str] = {  # aliases.*.server
     ChatAlias.REASON: "reason",
     ChatAlias.DRAFT: "reason",
     ChatAlias.SWIFT: "reason",
+    ChatAlias.CLAUDE: "claude",  # external.claude: an outside model via the proxy (ADR 0030)
 }
-CATALOGUE_CONTEXT_TOKENS = 32_768  # servers.reason.max_model_len
+# servers.reason.max_model_len. Applied to every alias, Claude's too: its own window is larger,
+# and one limit keeps a prompt valid whichever model the user picks.
+CATALOGUE_CONTEXT_TOKENS = 32_768
 
-# The gateway routes the user-facing generation aliases (all on the reason server). The guard
-# alias is Shield's safety model, called straight through Cortex and never the gateway, so it is
-# deliberately not routable here and has no entry in the catalogue-mirror maps above.
-GATEWAY_ALIASES: frozenset[ChatAlias] = frozenset(CATALOGUE_MAX_TOKENS)
+# Aliases whose model is not ours: the prompt leaves the premises (ADR 0030). They are on the
+# route only when the deployment allows external models.
+EXTERNAL_ALIASES: frozenset[ChatAlias] = frozenset({ChatAlias.CLAUDE})
+# The gateway routes the user-facing generation aliases. The guard alias is Shield's safety model,
+# called straight through Cortex and never the gateway, so it is deliberately not routable here and
+# has no entry in the catalogue-mirror maps above.
+GATEWAY_ALIASES: frozenset[ChatAlias] = frozenset(CATALOGUE_MAX_TOKENS) - EXTERNAL_ALIASES
+
+
+def general_route(*, external: bool = False) -> Route:
+    """AD-GW-02's one route; with ``external``, it also serves the outside aliases (ADR 0030)."""
+    return Route(GENERAL_ROUTE, GATEWAY_ALIASES | EXTERNAL_ALIASES if external else GATEWAY_ALIASES)
 
 
 def _general_route() -> Route:
-    return Route(GENERAL_ROUTE, GATEWAY_ALIASES)
+    return general_route()
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,6 +86,9 @@ class GatewayConfig:
     circuit_cooldown_s: float = 30.0
     sovereign_mode: Literal[True] = True
     retention_days: Literal[180] = RETENTION_DAYS
+    # ADR 0030: an outside alias (Claude) may be on the route only when this is set, explicitly,
+    # by a deployment that has switched it on. The Sovereign edition never sets it.
+    external_models: bool = False
 
     def __post_init__(self) -> None:
         if len(self.hmac_key) < MIN_HMAC_KEY_BYTES:
@@ -84,6 +99,8 @@ class GatewayConfig:
             raise ValueError(f"request-log retention is fixed at {RETENTION_DAYS} days (AD-GW-11)")
         if not self.route.aliases:
             raise ValueError("the route must allow at least one alias")
+        if self.route.aliases & EXTERNAL_ALIASES and not self.external_models:
+            raise ValueError("an external alias needs external_models=True (ADR 0030)")
         if not self.route.aliases <= self.max_output_tokens.keys():
             raise ValueError("every routed alias needs a max_output_tokens entry")
         if any(v <= 0 for v in self.max_output_tokens.values()):

@@ -88,6 +88,8 @@ export interface Model {
   desc?: string;
   contextLen: number;
   enabled: boolean;
+  /** An outside provider writes the answer: the question leaves the premises (ADR 0030). */
+  external?: boolean;
 }
 export interface Suggestions {
   starters: Array<{ text: string; label?: string; icon?: string }>;

@@ -1,4 +1,4 @@
-# GENERATED from deploy/cortex/catalogue.yaml - do not edit (ADR 0027).
+# GENERATED from deploy/cortex/catalogue.yaml - do not edit (ADR 0027, ADR 0030).
 # Regenerate: uv run python -m utinix_server.litellm_config > ../deploy/litellm/litellm-config.yaml
 version: '1'
 model_list:

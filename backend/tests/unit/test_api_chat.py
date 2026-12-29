@@ -1157,3 +1157,75 @@ def test_the_feedback_endpoint_is_in_the_contract() -> None:
     operation = spec["paths"]["/api/v1/messages/{mid}:feedback"]["post"]
     assert operation["operationId"] == "submitFeedback"
     assert set(operation["responses"]) == {"204", "400", "401", "404"}
+
+
+# ----------------------------------------------------------------------------- Claude (ADR 0030)
+
+
+async def _get_models(chat: ChatServices | None) -> httpx.Response:
+    transport = httpx.ASGITransport(app=create_app(chat))
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        return await client.get("/api/v1/models")
+
+
+async def test_the_model_menu_lists_only_our_model_while_claude_is_off() -> None:
+    response = await _get_models(await services())
+    assert response.status_code == 200
+    assert [m["id"] for m in response.json()] == ["reason"]
+    assert response.json()[0]["external"] is False
+
+
+async def test_the_model_menu_lists_claude_as_external_when_switched_on() -> None:
+    chat = await services()
+    chat.claude_enabled = True
+    models = (await _get_models(chat)).json()
+    assert [m["id"] for m in models] == ["reason", "claude"]
+    assert models[1]["external"] is True
+    spec = yaml.safe_load((REPO / "contracts/openapi/chat.yaml").read_text(encoding="utf-8"))
+    for model in models:
+        jsonschema.validate(model, spec["components"]["schemas"]["Model"])
+
+
+async def test_the_model_menu_needs_a_session() -> None:
+    response = await _get_models(await services(principal=False))
+    assert response.status_code == 401
+
+
+async def test_picking_claude_while_it_is_off_is_refused_and_never_answered_locally() -> None:
+    chat = await services(LANE, answer())
+    response = await post(chat, {"text": QUESTION, "modelId": "claude"})
+    assert response.status_code == 400
+    assert response.json()["code"] == "model_unavailable"
+    assert cast("FakeGateway", chat.gateway).calls == []  # no model was called at all
+
+
+async def test_picking_claude_writes_the_answer_with_claude_and_the_rest_stays_local() -> None:
+    chat = await services(LANE, answer())
+    chat.claude_enabled = True
+    got = events(await post(chat, {"text": QUESTION, "modelId": "claude"}))
+    assert got[0]["model_alias"] == "claude"
+    assert got[-1]["outcome"] == "answered"
+    aliases = [alias for _user, alias in cast("FakeGateway", chat.gateway).calls]
+    # The lane is decided by our swift model; only the answer goes to Claude.
+    assert aliases == [ChatAlias.SWIFT, ChatAlias.CLAUDE]
+
+
+async def test_any_other_model_id_answers_with_our_model() -> None:
+    chat = await services(LANE, answer())
+    chat.claude_enabled = True
+    got = events(await post(chat, {"text": QUESTION, "modelId": "vision"}))
+    assert got[0]["model_alias"] == "reason"
+    assert [a for _u, a in cast("FakeGateway", chat.gateway).calls][-1] == ChatAlias.REASON
+
+
+@pytest.mark.parametrize(
+    "picked", ["claude-haiku", "claude-fable", "claude-opus-5-5", "Claude-Sonnet"]
+)
+async def test_every_claude_pick_is_the_one_claude_alias(picked: str) -> None:
+    """A screen may list several Claude models; all of them are the Haiku-pinned alias."""
+    chat = await services(LANE, answer())
+    assert chat.answer_alias(picked) is None  # off: refused, whichever Claude was picked
+    chat.claude_enabled = True
+    got = events(await post(chat, {"text": QUESTION, "modelId": picked}))
+    assert got[0]["model_alias"] == "claude"
+    assert [a for _u, a in cast("FakeGateway", chat.gateway).calls][-1] == ChatAlias.CLAUDE

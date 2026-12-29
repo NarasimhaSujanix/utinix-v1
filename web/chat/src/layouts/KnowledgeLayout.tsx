@@ -6,13 +6,16 @@ import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 import { Icon } from "@iconify/react";
 import StatusChip from "components/common/StatusChip";
-import { RoleChip } from "components/sections/knowledge/KnowledgeCard";
+import { documentsText, RoleChip } from "components/sections/knowledge/KnowledgeCard";
+import { knowledgeActions } from "config";
 import { paths } from "routes/paths";
 import type { KnowledgeItem } from "services/api/knowledge";
 
 export type KnowledgeTab = "documents" | "review" | "quality" | "about";
 
-export const knowledgeTabs: readonly KnowledgeTab[] = ["documents", "review", "quality", "about"];
+export const knowledgeTabs: readonly KnowledgeTab[] = knowledgeActions
+  ? ["documents", "review", "quality", "about"]
+  : ["documents", "quality"];
 
 export interface KnowledgeLayoutProps {
   id: string;
@@ -40,7 +43,7 @@ const KnowledgeLayout = ({
   const label = (t: KnowledgeTab): JSX.Element => {
     if (t === "documents") return <>Documents <StatusChip tone="neutral" label={String(docCount)} /></>;
     if (t === "review") return <>Review {(c?.reviewCount ?? 0) > 0 && <StatusChip tone="warn" label={String(c?.reviewCount ?? 0)} />}</>;
-    return <>{t === "quality" ? "Reading quality" : "About"}</>;
+    return <>{t === "quality" ? "Read quality" : "About"}</>;
   };
 
   return (
@@ -69,12 +72,12 @@ const KnowledgeLayout = ({
             </Typography>
             {c !== undefined && (
               <Typography sx={{ mt: 0.5, color: "text.secondary" }}>
-                {(c.count ?? 0).toLocaleString("en-IN")} documents - owner {c.owner?.name ?? ""}
+                {[documentsText(c.count), c.owner && `owner ${c.owner.name}`].filter(Boolean).join(" - ")}
               </Typography>
             )}
           </Box>
         </Stack>
-        {c !== undefined && c.role !== "none" && (
+        {knowledgeActions && c !== undefined && c.role !== "none" && (
           <Stack direction="row" spacing={1}>
             <Button variant="outlined" color="inherit" onClick={onAddToAssistant} startIcon={<Icon icon="material-symbols:auto-awesome-outline-rounded" width={18} />}>
               Add to my assistant

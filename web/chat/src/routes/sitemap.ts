@@ -43,21 +43,21 @@ export const allRailItems: SitemapItem[] = [
   { key: "connectors", label: "Connectors", icon: "material-symbols:power-outline-rounded", path: "/connectors", group: "data" },
 ];
 
-// P0 serves chat only; every other section waits for its backend (DNR-06, ADR 0019), unless
+// Sections whose backend exists; every other one waits for its own (DNR-06, ADR 0019), unless
 // VITE_FEATURE_SECTIONS shows it ahead of time (ADR 0029).
-const P0_SECTIONS: ReadonlySet<SectionKey> = new Set<SectionKey>(["new", "chats", "settings"]);
+const LIVE_SECTIONS: ReadonlySet<SectionKey> = new Set<SectionKey>(["new", "chats", "knowledge", "settings"]);
 
 export interface SectionFlags {
   mock: boolean;
   sections: "all" | ReadonlySet<string>;
 }
 
-/** Whether an out-of-phase section is switched on; P0 sections are not this flag's business. */
+/** Whether an out-of-phase section is switched on; live sections are not this flag's business. */
 export const previewed = (key: SectionKey, flags: SectionFlags): boolean =>
-  flags.mock || flags.sections === "all" || (!P0_SECTIONS.has(key) && flags.sections.has(key));
+  flags.mock || flags.sections === "all" || (!LIVE_SECTIONS.has(key) && flags.sections.has(key));
 
 export const visibleRail = (items: readonly SitemapItem[], flags: SectionFlags): SitemapItem[] =>
-  items.filter((i) => P0_SECTIONS.has(i.key) || previewed(i.key, flags));
+  items.filter((i) => LIVE_SECTIONS.has(i.key) || previewed(i.key, flags));
 
 export const sectionFlags: SectionFlags = { mock: mockEnabled, sections: previewSections };
 

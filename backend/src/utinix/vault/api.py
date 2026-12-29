@@ -39,6 +39,7 @@ from utinix.vault.internal.ingestion import (
     PostgresKnowledgeIntake,
 )
 from utinix.vault.internal.objects import LocalObjectStore, S3ObjectStore, ensure_buckets, s3_client
+from utinix.vault.internal.readings import PostgresReadingReview, PostgresReadingStore
 from utinix.vault.internal.retrieval import PostgresRetrieval
 from utinix.vault.internal.scanning import ClamdScanner, scan_pending
 from utinix.vault.internal.tool_policy import PostgresToolPolicyStore
@@ -63,6 +64,8 @@ from utinix.vault.ports import (
     MessageEventBuffer,
     MessageRepository,
     ObjectStore,
+    ReadingReview,
+    ReadingStore,
     RetrievalPort,
     ScannerStore,
     SessionStore,
@@ -126,6 +129,18 @@ def create_collection_admin(engine: AsyncEngine) -> CollectionAdmin:
     """Knowledge collections for the admin console (AD-KN-01/02/03). The engine's user must be
     in `utinix_api`; each call takes the verified caller, and row-level security decides."""
     return PostgresCollectionAdmin(engine)
+
+
+def create_reading_store(engine: AsyncEngine, org_id: uuid.UUID) -> ReadingStore:
+    """Where the Lens worker keeps how well each file was read. The engine's user must be in
+    `utinix_worker`."""
+    return PostgresReadingStore(engine, org_id)
+
+
+def create_reading_review(engine: AsyncEngine) -> ReadingReview:
+    """Read Quality for the people who answer it. The engine's user must be in `utinix_api`;
+    each call takes the verified caller, and the database checks the roles."""
+    return PostgresReadingReview(engine)
 
 
 def create_gateway_request_repository(

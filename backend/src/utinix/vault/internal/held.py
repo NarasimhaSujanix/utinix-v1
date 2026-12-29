@@ -33,7 +33,7 @@ _DECIDE: Final[dict[_Decision, str]] = {
 
 
 @asynccontextmanager
-async def _as(engine: AsyncEngine, caller: Caller) -> AsyncGenerator[AsyncConnection]:
+async def as_caller(engine: AsyncEngine, caller: Caller) -> AsyncGenerator[AsyncConnection]:
     with outages_as_connection_error():
         async with engine.begin() as conn:
             await conn.execute(
@@ -48,7 +48,7 @@ class PostgresHeldReview:
         self._engine = engine
 
     async def held(self, caller: Caller, limit: int) -> list[IngestionJobRow]:
-        async with _as(self._engine, caller) as conn:
+        async with as_caller(self._engine, caller) as conn:
             rows = await conn.execute(
                 sql(
                     "SELECT * FROM knowledge.ingestion_job WHERE status = 'held' "
@@ -59,7 +59,7 @@ class PostgresHeldReview:
             return [job_row(r) for r in rows.mappings()]
 
     async def get(self, caller: Caller, job_id: UUID) -> IngestionJobRow | None:
-        async with _as(self._engine, caller) as conn:
+        async with as_caller(self._engine, caller) as conn:
             row = (
                 (
                     await conn.execute(
@@ -79,7 +79,7 @@ class PostgresHeldReview:
 
     async def _decide(self, caller: Caller, job_id: UUID, decision: _Decision) -> ReviewOutcome:
         try:
-            async with _as(self._engine, caller) as conn:
+            async with as_caller(self._engine, caller) as conn:
                 outcome = (await conn.execute(sql(_DECIDE[decision]), {"j": job_id})).scalar_one()
         except DBAPIError as error:
             if getattr(error.orig, "sqlstate", None) == _INSUFFICIENT_PRIVILEGE:

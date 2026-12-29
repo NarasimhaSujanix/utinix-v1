@@ -218,6 +218,74 @@ def test_a_title_never_shows_a_placeholder(stored: str, shown: str) -> None:
     assert shown_title(stored) == shown
 
 
+async def test_a_chat_is_renamed_and_starred() -> None:
+    """#161: PATCH honours title and starred, alone or together, and returns the summary."""
+    chat = await stored()
+    chat_id = await new_chat(chat)
+    renamed = await call(chat, "PATCH", f"/api/v1/chats/{chat_id}", {"title": "My new title"})
+    assert renamed.status_code == 200
+    assert renamed.json()["title"] == "My new title"
+    assert renamed.json()["starred"] is False
+
+    starred = await call(chat, "PATCH", f"/api/v1/chats/{chat_id}", {"starred": True})
+    assert starred.status_code == 200
+    assert starred.json()["starred"] is True
+
+    both = await call(
+        chat, "PATCH", f"/api/v1/chats/{chat_id}", {"title": "Second title", "starred": False}
+    )
+    assert both.status_code == 200
+    assert (both.json()["title"], both.json()["starred"]) == ("Second title", False)
+
+    reopened = (await call(chat, "GET", f"/api/v1/chats/{chat_id}")).json()
+    assert reopened["title"] == "Second title"
+    assert reopened["starred"] is False
+
+
+async def test_a_rename_is_masked() -> None:
+    chat = await stored()
+    chat_id = await new_chat(chat)
+    renamed = await call(
+        chat, "PATCH", f"/api/v1/chats/{chat_id}", {"title": "Call 9876543210 back"}
+    )
+    assert renamed.status_code == 200
+    assert "9876543210" not in renamed.json()["title"]
+
+
+async def test_a_patch_rejects_what_p0_does_not_honour() -> None:
+    """#161: projectId waits for Projects (#166); unknown and empty fields are a typed 400."""
+    chat = await stored()
+    chat_id = await new_chat(chat)
+    for body in [
+        {},
+        {"projectId": "p1"},
+        {"projectId": None},
+        {"keepActive": True},
+        {"title": ""},
+        {"title": 7},
+        {"starred": "yes"},
+        {"nope": 1},
+        {"title": "ok", "nope": 1},
+    ]:
+        response = await call(chat, "PATCH", f"/api/v1/chats/{chat_id}", body)
+        assert response.status_code == 400, body
+        assert response.json()["code"] == "invalid_request"
+
+
+async def test_another_users_patch_is_not_found() -> None:
+    alice = await stored()
+    chat_id = await new_chat(alice)
+    bob = as_user(alice, "user-2")
+    response = await call(bob, "PATCH", f"/api/v1/chats/{chat_id}", {"starred": True})
+    assert response.status_code == 404
+    assert response.json()["code"] == "chat_not_found"
+    assert (await call(alice, "GET", f"/api/v1/chats/{chat_id}")).json()["starred"] is False
+    unknown = await call(bob, "PATCH", f"/api/v1/chats/{uuid4()}", {"starred": True})
+    assert unknown.status_code == 404
+    malformed = await call(bob, "PATCH", "/api/v1/chats/not-a-uuid", {"starred": True})
+    assert malformed.status_code == 404
+
+
 async def test_without_storage_the_chat_routes_answer_503() -> None:
     chat = await services()
     for method, path in [("POST", "/api/v1/chats"), ("GET", "/api/v1/chats")]:
@@ -239,6 +307,11 @@ def test_the_chat_routes_are_in_the_contract() -> None:
     assert paths["/api/v1/chats"]["get"]["operationId"] == "listChats"
     assert paths["/api/v1/chats/{id}"]["get"]["operationId"] == "getChat"
     assert "404" in paths["/api/v1/chats/{id}"]["get"]["responses"]
+    assert paths["/api/v1/chats/{id}"]["patch"]["operationId"] == "patchChat"  # #161
+    assert paths["/api/v1/chats/{id}"]["patch"]["responses"]["400"]
+    patch_schema = spec["components"]["schemas"]["ChatPatch"]
+    assert patch_schema["additionalProperties"] is False
+    assert set(patch_schema["properties"]) == {"title", "starred"}
     assert "404" in paths["/api/v1/chats/{chat_id}/messages"]["post"]["responses"]
 
 

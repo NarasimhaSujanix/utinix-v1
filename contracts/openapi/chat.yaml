@@ -332,8 +332,19 @@ paths:
     patch:
       tags: [chats]
       operationId: patchChat
+      summary: Rename or star the caller's chat (#161)
+      description: |
+        P0 accepts `title` and `starred`, at least one required. `projectId` and `keepActive`
+        are rejected with 400 until the Projects layer lands (#166): the SPA shows a typed
+        error rather than a silently ignored field. Ownership is enforced by RLS: another
+        user's chat answers 404 (CH-35). The new title is masked by Shield before it is
+        stored (I-6).
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ChatPatch' } } } }
-      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/ChatSummary' } } } } }
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/ChatSummary' } } } }
+        "400": { description: The body is not valid, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "401": { description: No valid session, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "404": { description: No such chat for this user (CH-35), content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
     delete:
       tags: [chats]
       operationId: deleteChat
@@ -1444,10 +1455,14 @@ components:
               additionalProperties: { $ref: '#/components/schemas/Source' }
     ChatPatch:
       type: object
+      description: |
+        P0 surface (#161): `title` and `starred`, at least one. `projectId` arrives with the
+        Projects layer (#166) and is rejected with 400 until then; unknown fields are rejected.
+      additionalProperties: false
+      minProperties: 1
       properties:
-        title: { type: string }
+        title: { type: string, minLength: 1, maxLength: 200 }
         starred: { type: boolean }
-        projectId: { type: string, nullable: true }
     ChatPage:
       type: object
       required: [items]

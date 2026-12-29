@@ -4,7 +4,7 @@ Contract: ``contracts/openapi/chat.yaml`` (createChat, listChats, getChat, delet
 server picks a chat's id; every later call names it. Ownership is enforced by Vault's row-level
 security on the session user (I-2, I-5): another user's chat looks exactly like no chat, so it
 answers 404. Titles are masked by Shield before they are stored (I-6). Nothing here logs text
-(I-1). Archive, rename and star are #161 and #162; tab=archived lists nothing until then.
+(I-1). Rename and star are #161; archive is #162 and tab=archived lists nothing until then.
 
 Contract first drafted by Madhan in PR #142.
 
@@ -17,13 +17,13 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, Self
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from utinix.api.auth import authenticate
 from utinix.api.chat import problem
@@ -46,6 +46,7 @@ router = APIRouter()
 
 _LOCAL = ZoneInfo("Asia/Kolkata")  # "today" and "yesterday" are the utility's days
 _TITLE_CHARS = 60
+_RENAME_CHARS = 200  # conversation.chat's title CHECK; a rename may use the full column
 _UNTITLED = "New chat"
 # Vault's refusal reasons, as the SSE ``refusal_type`` names them (see chat.py's storing).
 _REFUSAL_TYPES = {
@@ -66,6 +67,26 @@ class NewChat(BaseModel):
     project_id: str | None = Field(default=None, max_length=64, alias="projectId")
     tools: Sequence[str] = Field(default=(), max_length=32)
     attachments: Sequence[str] = Field(default=(), max_length=32)
+
+
+class ChatPatchBody(BaseModel):
+    """patchChat's body (#161): `title` and `starred`, at least one required.
+
+    `projectId` and `keepActive` are rejected until the Projects layer lands (#166), so the
+    SPA gets a typed 400 instead of a field that is silently ignored.
+    """
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    starred: bool | None = None
+
+    @model_validator(mode="after")
+    def _at_least_one_field(self) -> Self:
+        if self.title is None and self.starred is None:
+            msg = "at least one of title or starred is required"
+            raise ValueError(msg)
+        return self
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,6 +133,20 @@ def title_from(text: str) -> MaskedText | None:
     if len(words) > _TITLE_CHARS:
         cut = words[:_TITLE_CHARS].rsplit(" ", 1)[0] or words[:_TITLE_CHARS]
         words = cut.rstrip(" ,.;:") + "…"
+    return MaskedText(words)
+
+
+def rename_title(text: str) -> MaskedText | None:
+    """A user's new title (#161): masked first (I-6), then cut at a word inside Vault's column.
+
+    ``None`` when nothing survives masking; the route then rejects the patch.
+    """
+    words = " ".join(shield.mask(text).value.split())
+    if not words:
+        return None
+    if len(words) > _RENAME_CHARS:
+        cut = words[:_RENAME_CHARS].rsplit(" ", 1)[0] or words[:_RENAME_CHARS]
+        words = cut.rstrip(" ,.;:")
     return MaskedText(words)
 
 
@@ -475,6 +510,44 @@ async def redeem_shared_chat(token: str, request: Request) -> Response:
             "messages": [_shared_message_json(m) for m in history],
         }
     )
+
+
+async def _apply_patch(
+    bound: _Bound, who: Requester, chat_id: UUID, body: ChatPatchBody
+) -> JSONResponse | None:
+    """Apply the honoured fields (#161); the problem response when the patch cannot be applied."""
+    if body.title is not None:
+        title = rename_title(body.title)
+        if title is None:
+            return problem(400, "invalid_request", "The new title is empty")
+        if not await bound.chats.rename(who, chat_id, title):
+            return problem(404, "chat_not_found", "No such chat")
+    if body.starred is not None and not await bound.chats.pin(who, chat_id, body.starred):
+        return problem(404, "chat_not_found", "No such chat")
+    return None
+
+
+@router.patch("/api/v1/chats/{chat_id}", operation_id="patchChat")
+async def patch_chat(chat_id: str, request: Request) -> Response:
+    """Rename and/or star the caller's chat (#161). Another user's chat answers 404 (RLS)."""
+    bound = await _bind(request)
+    if isinstance(bound, JSONResponse):
+        return bound
+    try:
+        body = ChatPatchBody.model_validate_json(await request.body() or b"{}")
+    except ValidationError:
+        return problem(400, "invalid_request", "The chat patch is not valid")
+    wanted = _chat_id(chat_id)
+    if wanted is None:
+        return problem(404, "chat_not_found", "No such chat")
+    who = bound.services.requester_for(bound.principal)
+    failed = await _apply_patch(bound, who, wanted, body)
+    if failed is not None:
+        return failed
+    chat = await bound.chats.get(who, wanted)
+    if chat is None:  # RLS hid a row this transaction wrote: a wiring bug, fail closed
+        return problem(503, "chat_unavailable", "The chat could not be stored")
+    return JSONResponse(summary_json(chat, bound.services.clock.now()))
 
 
 @router.delete("/api/v1/chats/{chat_id}", operation_id="deleteChat")

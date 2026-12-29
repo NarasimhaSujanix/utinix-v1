@@ -224,6 +224,81 @@ def test_verify_citations_strips_list_markers_at_line_start() -> None:
     assert verify_citations([Citation(ref=1, chunk_id="c1", quote=quote)], [_chunk(text=chunk)]).ok
 
 
+#
+# #510 item 3 — table-row quotes. EX-02 ("Compare all the leave types") retrieves the
+# comparison table from the HR Leave Rules chunk; the model quotes one or more whole
+# rows and, before this PR, verify failed with ``invalid_citation`` on both attempts.
+# These regressions cover the real shapes the model emits against a chunk shaped like
+# ``utinix_synth.corpus.templates.hr._comparison_table`` output.
+#
+
+_EX_02_TABLE_CHUNK = (
+    "A table of leave entitlements by staff category:\n"
+    "\n"
+    "| Leave type | Regular staff | Contract staff | Entitlement | Accumulation |\n"
+    "|---|---|---|---|---|\n"
+    "| Earned Leave (EL) | Yes | No | 30 days a year | Up to 300 days |\n"
+    "| Casual Leave (CL) | Yes | No | 12 days in a calendar year | Not accumulated |\n"
+    "| Maternity Leave (ML) | Yes | Yes | 180 days per occasion | Not accumulated |\n"
+)
+
+
+def test_verify_citations_accepts_one_whole_table_row_as_quote() -> None:
+    """EX-02: the model quotes a single row of the comparison table."""
+    quote = "| Earned Leave (EL) | Yes | No | 30 days a year | Up to 300 days |"
+    assert verify_citations(
+        [Citation(ref=1, chunk_id="c1", quote=quote)],
+        [_chunk(text=_EX_02_TABLE_CHUNK)],
+    ).ok
+
+
+def test_verify_citations_accepts_two_adjacent_table_rows_as_one_quote() -> None:
+    """EX-02: the model quotes two rows that sit next to each other in the chunk."""
+    quote = (
+        "| Earned Leave (EL) | Yes | No | 30 days a year | Up to 300 days |\n"
+        "| Casual Leave (CL) | Yes | No | 12 days in a calendar year | Not accumulated |"
+    )
+    assert verify_citations(
+        [Citation(ref=1, chunk_id="c1", quote=quote)],
+        [_chunk(text=_EX_02_TABLE_CHUNK)],
+    ).ok
+
+
+def test_verify_citations_rejects_non_adjacent_table_rows_as_one_quote() -> None:
+    """A quote must not fabricate adjacency: rows 1 and 3 with row 2 between them is a
+    verify fail, not a silent pass — the model cannot sew together an answer by dropping
+    an intermediate row (I-4)."""
+    quote = (
+        "| Earned Leave (EL) | Yes | No | 30 days a year | Up to 300 days |\n"
+        "| Maternity Leave (ML) | Yes | Yes | 180 days per occasion | Not accumulated |"
+    )
+    assert not verify_citations(
+        [Citation(ref=1, chunk_id="c1", quote=quote)],
+        [_chunk(text=_EX_02_TABLE_CHUNK)],
+    ).ok
+
+
+def test_verify_citations_accepts_table_row_quote_without_outer_pipes() -> None:
+    """Some models emit the row's cell text without the outer ``|``; after pipe-to-space
+    normalisation the content is the same, so verify must still accept."""
+    quote = "Earned Leave (EL) | Yes | No | 30 days a year | Up to 300 days"
+    assert verify_citations(
+        [Citation(ref=1, chunk_id="c1", quote=quote)],
+        [_chunk(text=_EX_02_TABLE_CHUNK)],
+    ).ok
+
+
+def test_verify_citations_treats_backslash_escaped_pipe_as_a_plain_pipe() -> None:
+    """CommonMark allows ``\\|`` inside a table cell for a literal pipe; the verifier
+    must strip the backslash so a quote without the escape still matches."""
+    chunk_text = "| Note | Escape a pipe as \\| in the cell | See §4 |"
+    quote = "| Note | Escape a pipe as | in the cell | See §4 |"
+    assert verify_citations(
+        [Citation(ref=1, chunk_id="c1", quote=quote)],
+        [_chunk(text=chunk_text)],
+    ).ok
+
+
 def test_verify_citations_reports_invalid_refs_for_mixed_valid_and_invalid() -> None:
     """``verify_citations`` reports WHICH refs failed, so the FSM can drop uncited ones (#77)."""
     evidence = [

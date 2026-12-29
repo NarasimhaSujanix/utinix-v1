@@ -40,6 +40,10 @@ _DASH_MAP = str.maketrans(
 # Markdown emphasis and table pipes a chunker leaves in the body; the verifier strips them
 # so the model's quote of the running sentence matches the chunk (#77).
 _MARKDOWN_MAP = str.maketrans({"*": "", "_": "", "|": " ", "~": ""})
+# Markdown backslash-escapes for the characters above. CommonMark renders ``\|`` as a literal
+# pipe inside a table cell, so the verifier drops the backslash and lets the usual map decide
+# the character (#510 item 3: a cell written as ``A \| B`` must match the chunk's ``A | B``).
+_MARKDOWN_ESCAPE_RE = re.compile(r"\\([|*_~])")
 # Markers that start a list item on a line. Stripped per-line before the whitespace collapse.
 _LIST_MARKER_RE = re.compile(r"^\s*(?:[-*+]|\d+\.)\s+")
 # A bullet the model kept after joining a list onto one line ("Energy charge: - First 50"),
@@ -81,30 +85,33 @@ def fold_char(ch: str) -> str:
 def normalize_for_verify(s: str) -> str:
     """Normalize a string so verifier substring matching is stable (#77).
 
-    Nine passes, in this order:
+    Ten passes, in this order:
 
     1. Unicode NFKC normalization (composes accents and folds ligatures such as ``ﬁ`` → ``fi``).
     2. Remove zero-width joiners (ZWJ, ZWNJ, ZWSP), the soft hyphen and other `Cf` format
        controls — none are shown to the reader on either side, but they break substring
        matching without warning.
-    3. Strip markdown emphasis (``**``, ``_``, ``~``) and table pipes, and the list marker
+    3. Drop the backslash from markdown escapes (``\\|``, ``\\*``, ``\\_``, ``\\~``) so a
+       cell written as ``A \\| B`` matches the chunk's ``A | B`` (#510 item 3).
+    4. Strip markdown emphasis (``**``, ``_``, ``~``) and table pipes, and the list marker
        at the start of each line, so a chunker that left formatting in the body does not
        stop a correct quote from matching. After the dash fold, a lone ``-`` or ``+`` bullet
        inside a line and a table separator cell (``---``) go too: the model joins a list onto
        one line and miscounts separator cells, and both refused answers on Spark A.
-    4. Curly quote fold to ASCII ``"`` and ``'``.
-    5. Dash fold (en-dash, em-dash, minus) to ASCII hyphen.
-    6. Fold Devanagari danda ``।`` and double danda ``॥`` to ``.``.
-    7. Collapse any ``\\s+`` run to a single space, strip ends.
-    8. Strip trailing punctuation (``.,;:!?।॥``) so the model's "sentence." matches the
+    5. Curly quote fold to ASCII ``"`` and ``'``.
+    6. Dash fold (en-dash, em-dash, minus) to ASCII hyphen.
+    7. Fold Devanagari danda ``।`` and double danda ``॥`` to ``.``.
+    8. Collapse any ``\\s+`` run to a single space, strip ends.
+    9. Strip trailing punctuation (``.,;:!?।॥``) so the model's "sentence." matches the
        chunk's "sentence" even when the chunker left it joined to the next line.
-    9. Casefold — policy quotes compare without regard to case, since a mid-sentence quote
-       often capitalises its first letter and the chunk's running text does not.
+    10. Casefold — policy quotes compare without regard to case, since a mid-sentence quote
+        often capitalises its first letter and the chunk's running text does not.
 
     Called on both the stored chunk text and the model's quote before substring comparison.
     """
     out = unicodedata.normalize("NFKC", s)
     out = "".join(ch for ch in out if not _is_stripped_control(ch))
+    out = _MARKDOWN_ESCAPE_RE.sub(r"\1", out)
     lines = [_LIST_MARKER_RE.sub("", line) for line in out.splitlines()]
     out = "\n".join(lines).translate(_MARKDOWN_MAP)
     out = out.translate(_QUOTE_MAP).translate(_DASH_MAP).translate(_DANDA_MAP)

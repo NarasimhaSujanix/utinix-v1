@@ -44,6 +44,7 @@ from __future__ import annotations
 import io
 import itertools
 import json
+import math
 import os
 import re
 import sys
@@ -336,6 +337,42 @@ def read_page(model: Callable[..., dict], picture: Any) -> dict:
     return whole
 
 
+# ------------------------------------------------------------------ how sure the model was
+
+UNSURE_TOKEN = math.log(0.5)  # a token the model gave less than an even chance
+
+
+class Certainty:
+    """Counts the tokens the vision model doubted while it read one page.
+
+    PaddleOCR-VL returns no confidence, and its text looks as sure when it guesses at
+    handwriting as when it reads print. vLLM can say how likely each token was, but PaddleOCR
+    asks for that nowhere and drops it, so `counted` wraps the client's call. Only two numbers
+    are kept, never a token (I-1). One reader reads one page at a time, on one thread, so the
+    counts between two `take`s are one reading's.
+    """
+
+    def __init__(self) -> None:
+        self._tokens = self._unsure = 0
+
+    def counted(self, create: Callable[..., Any]) -> Callable[..., Any]:
+        async def ask(client: Any, **options: Any) -> Any:
+            answer = await create(client, **options, logprobs=True)
+            given = answer.choices[0].logprobs
+            for token in (given and given.content) or ():
+                self._tokens += 1
+                self._unsure += token.logprob < UNSURE_TOKEN
+            return answer
+
+        return ask
+
+    def take(self) -> dict[str, int] | None:
+        """The counts since the last call, or None when the server gave no probabilities."""
+        tokens, unsure = self._tokens, self._unsure
+        self._tokens = self._unsure = 0
+        return {"tokens": tokens, "unsure": unsure} if tokens else None
+
+
 # ------------------------------------------------------------------------------ the models
 
 
@@ -411,8 +448,11 @@ def check_lite(predict: Callable[[Any], dict]) -> None:
 
 
 def build_vlm() -> Callable[[Any], dict]:
+    from openai.resources.chat.completions import AsyncCompletions
     from paddleocr import PaddleOCRVL
 
+    certainty = Certainty()
+    AsyncCompletions.create = certainty.counted(AsyncCompletions.create)
     layout = "PP-DocLayoutV4"
     model = PaddleOCRVL(
         layout_detection_model_name=layout,
@@ -425,7 +465,9 @@ def build_vlm() -> Callable[[Any], dict]:
     )
 
     def once(picture: Any, **options: Any) -> dict:
-        return next(iter(model.predict(picture, **options))).json["res"]
+        certainty.take()  # what a reading that failed half-way left behind
+        page = next(iter(model.predict(picture, **options))).json["res"]
+        return {**page, "certainty": certainty.take()}
 
     return lambda picture: read_page(once, picture)
 

@@ -196,6 +196,7 @@ async def run(env: Mapping[str, str]) -> None:
         # A document whose table numbers two readers disagree on is kept as a draft for a
         # knowledge owner to accept or reject, and is not refused outright (ADR 0032).
         held=vault.create_held_versions(engine),
+        readings=vault.create_reading_store(engine, org_id),
     )
     chat_files = (
         ChatFileReader(

@@ -37,6 +37,7 @@ from utinix.api.knowledge_uploads import KnowledgeFiles, StoresFor, build_upload
 from utinix.api.monitoring import router as monitoring_router
 from utinix.api.monitoring_usage import build_router as build_monitoring_usage_router
 from utinix.api.problems import problem_response
+from utinix.api.read_quality import build_router as build_read_quality_router
 from utinix.api.suggestions import router as suggestions_router
 from utinix.api.uploads import router as uploads_router
 from utinix.api.wiring import ChatServices, build_ingestion_deps
@@ -49,6 +50,7 @@ from utinix.vault.ports import (
     KnowledgeReader,
     KnowledgeSuggestions,
     MonitoringStore,
+    ReadingReview,
 )
 
 health = APIRouter()
@@ -160,6 +162,7 @@ def create_app(  # noqa: PLR0913 - keyword-only; one injectable store per group 
     stores_for: StoresFor | None = None,
     held_review: HeldReview | None = None,
     files: FileServices | None = None,
+    readings: ReadingReview | None = None,
     gateway_admin: GatewayAdmin | None = None,
     collections: CollectionAdmin | None = None,
     knowledge: KnowledgeReader | None = None,
@@ -178,6 +181,7 @@ def create_app(  # noqa: PLR0913 - keyword-only; one injectable store per group 
     reject them; omitted, those routes answer 503.
     routes a job store scoped to each caller's organisation and roles. Without `files`, the
     /api/v1/files routes answer 503 `files_disabled` (capability off).
+    `readings` is Vault's Read Quality, for the routes that show and answer it; omitted, 503.
     `gateway_admin` is what the AI gateway admin routes read (#622); omitted, they answer 503.
     `collections` is Vault's store of knowledge collections, for the admin collection routes
     (AD-KN-01/02/03); omitted, they answer 503.
@@ -222,6 +226,8 @@ def create_app(  # noqa: PLR0913 - keyword-only; one injectable store per group 
         )
     )
     app.include_router(build_upload_router(KnowledgeFiles(stores_for)))
+    app.include_router(build_read_quality_router(readings))
+    app.include_router(build_upload_router(stores_for))
     app.include_router(files_router)
     app.include_router(build_gateway_admin_router(gateway_admin))
     app.include_router(build_collections_router(collections))

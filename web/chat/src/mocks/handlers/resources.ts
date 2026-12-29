@@ -37,7 +37,7 @@ export const resourceHandlers = [
     const items = mockKnowledge
       .filter((k) => q === "" || k.name.toLowerCase().includes(q) || k.dept.toLowerCase().includes(q))
       .map((k) => toKnowledgeItem(k, false));
-    return HttpResponse.json({ items });
+    return HttpResponse.json(items); // a plain list, as in chat.yaml
   }),
 
   // Connectors (list root only; detail and actions live in connectors.ts)

@@ -18,6 +18,8 @@ import StatusChip from "components/common/StatusChip";
 import IngestionStageChip, {
   type IngestionStage,
 } from "components/sections/assistants/IngestionStageChip";
+import { effectiveText, toLookAt } from "components/sections/knowledge/readQuality";
+import { knowledgeActions } from "config";
 import type { KnowledgeDocItem } from "services/api/knowledge";
 
 export interface KnowledgeDocumentsProps {
@@ -54,12 +56,13 @@ const StatusCell = ({ d, canEdit, onMask }: { d: KnowledgeDocItem; canEdit: bool
   if (d.status === "review") return <StatusChip tone="warn" label="Waiting for review" />;
   if (d.status === "rejected") return <StatusChip tone="rejected" label="Not added" />;
   if (d.status === "superseded") return <StatusChip tone="superseded" label="Superseded" />;
-  if ((d.quality ?? 100) < 95 && d.reason !== undefined) return <StatusChip tone="warn" label="Live - some pages unclear" />;
+  if (d.concerns === undefined ? (d.quality ?? 100) < 95 && d.reason !== undefined : toLookAt(d) !== undefined) return <StatusChip tone="warn" label="Live - some pages unclear" />;
   return <StatusChip tone="live" label="Live" />;
 };
 
-const QualityBar = ({ q }: { q: number | undefined }): JSX.Element =>
-  q === undefined || q === 0 ? (
+// No figure for a file that is still being read or was never measured; 0% is a real answer.
+const QualityBar = ({ d: { quality: q, status } }: { d: KnowledgeDocItem }): JSX.Element =>
+  q === undefined || status === "processing" ? (
     <Typography variant="caption" sx={{ color: "var(--color-text3)" }}>-</Typography>
   ) : (
     <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
@@ -125,7 +128,7 @@ const KnowledgeDocuments = ({
           </Box>
           <Button size="small" type="button" onClick={(e) => { e.preventDefault(); onUseSamples(); }}>Use sample files</Button>
         </Paper>
-      ) : (
+      ) : knowledgeActions && (
         <Paper elevation={0} sx={{ p: 2, borderRadius: 3, bgcolor: "var(--color-bg2)" }}>
           <Stack direction="row" spacing={2} sx={{ alignItems: "center" }}>
             <Icon icon="material-symbols:info-outline-rounded" width={20} />
@@ -155,7 +158,7 @@ const KnowledgeDocuments = ({
           <TableHead>
             <TableRow>
               <TableCell sx={{ width: "34%" }}>Document</TableCell>
-              <TableCell>Added by</TableCell>
+              {knowledgeActions && <TableCell>Added by</TableCell>}
               <TableCell>Effective</TableCell>
               <TableCell>Read quality</TableCell>
               <TableCell>Status</TableCell>
@@ -167,27 +170,27 @@ const KnowledgeDocuments = ({
               <TableRow key={d.id} hover sx={{ opacity: d.status === "superseded" || d.status === "rejected" ? 0.6 : 1 }}>
                 <TableCell>
                   <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
-                    <Box sx={{ width: 30, height: 30, borderRadius: 1, display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 9.5, fontWeight: 700, flexShrink: 0, bgcolor: d.type === "XLS" ? "var(--color-ok-l)" : d.type === "DOC" ? "var(--color-secondary-l)" : "var(--color-primary-l)", color: d.type === "XLS" ? "var(--color-ok-t)" : d.type === "DOC" ? "var(--color-secondary-t)" : "var(--color-primary-t)" }}>
-                      {d.type ?? "PDF"}
+                    <Box sx={{ width: 30, height: 30, borderRadius: 1, display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 9.5, fontWeight: 700, flexShrink: 0, bgcolor: d.type?.startsWith("XLS") === true ? "var(--color-ok-l)" : d.type?.startsWith("DOC") === true ? "var(--color-secondary-l)" : "var(--color-primary-l)", color: d.type?.startsWith("XLS") === true ? "var(--color-ok-t)" : d.type?.startsWith("DOC") === true ? "var(--color-secondary-t)" : "var(--color-primary-t)" }}>
+                      {d.type ?? "FILE"}
                     </Box>
                     <Box sx={{ minWidth: 0 }}>
                       <Typography variant="body2">{d.name}</Typography>
-                      {d.status === "live" && d.reason !== undefined && (
-                        <Typography variant="caption" sx={{ color: "text.secondary" }}>{d.reason}</Typography>
+                      {d.status === "live" && (d.reason ?? toLookAt(d)) !== undefined && (
+                        <Typography variant="caption" sx={{ color: "text.secondary" }}>{d.reason ?? toLookAt(d)}</Typography>
                       )}
                     </Box>
                   </Stack>
                 </TableCell>
-                <TableCell>
+                {knowledgeActions && <TableCell>
                   {d.by !== undefined && (
                     <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
                       <AvatarBubble name={d.by.name} size={22} bg={d.by.colorBg ?? "var(--color-primary-l)"} fg={d.by.colorFg ?? "var(--color-primary-t)"} />
                       <Typography variant="body2">{d.by.name.split(" ")[0]}</Typography>
                     </Stack>
                   )}
-                </TableCell>
-                <TableCell>{d.effectiveAt}</TableCell>
-                <TableCell><QualityBar q={d.quality} /></TableCell>
+                </TableCell>}
+                <TableCell>{effectiveText(d.effectiveAt)}</TableCell>
+                <TableCell><QualityBar d={d} /></TableCell>
                 <TableCell><StatusCell d={d} canEdit={canEdit} onMask={() => { onMask(d); }} /></TableCell>
                 {canEdit && (
                   <TableCell align="right">

@@ -846,6 +846,7 @@ export interface KnowledgeCollection {
   editors?: UserRef[];
   sensitivity?: "internal" | "restricted";
   noAccess?: boolean;
+  role?: "owner" | "editor" | "reader" | "none";
   count?: number;
   quality?: number[];
   docs?: KnowledgeDoc[];
@@ -860,8 +861,16 @@ export interface KnowledgeDoc {
   status: "live" | "superseded" | "review" | "held" | "rejected" | "processing";
   quality?: number;
   pages?: number;
+  version?: number;
+  concerns?: KnowledgeConcern[];
+  checked?: boolean;
   stage?: string;
   reason?: string;
+}
+export type KnowledgeProblem = "not_read" | "script_not_read" | "unsure" | "table_numbers" | "table_unchecked" | "picture_not_read";
+export interface KnowledgeConcern {
+  page?: number;
+  problem: KnowledgeProblem;
 }
 export interface KnowledgeSearchHit {
   snippet: string;

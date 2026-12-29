@@ -18,6 +18,8 @@ export const RoleChip = ({ role }: { role: KnowledgeRole }): JSX.Element | null 
     />
   );
 
+export const documentsText = (count = 0): string => `${count.toLocaleString("en-IN")} document${count === 1 ? "" : "s"}`;
+
 const KnowledgeCard = ({ k }: { k: KnowledgeItem }): JSX.Element => (
   <Paper
     component={RouterLink}
@@ -57,18 +59,19 @@ const KnowledgeCard = ({ k }: { k: KnowledgeItem }): JSX.Element => (
     </Stack>
     <Typography sx={{ fontWeight: 600, fontSize: 15.5 }}>{k.name}</Typography>
     <Typography variant="caption" sx={{ color: "text.secondary" }}>
-      {k.dept} - {(k.count ?? 0).toLocaleString("en-IN")} documents - owner {k.owner?.name ?? ""}
+      {[k.dept, documentsText(k.count), k.owner && `owner ${k.owner.name}`].filter(Boolean).join(" - ")}
     </Typography>
     <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexWrap: "wrap", alignItems: "center", color: "text.secondary", fontSize: 12 }}>
-      {k.sources.map((s, i) => (
+      {k.quality?.[0] !== undefined && <span>Read quality {k.quality[0]}%</span>}
+      {k.sources?.map((s, i) => (
         <Stack key={s.name} direction="row" spacing={0.5} sx={{ alignItems: "center" }}>
-          {i > 0 && <span>-</span>}
+          {(i > 0 || k.quality?.[0] !== undefined) && <span>-</span>}
           <Icon icon={s.icon} width={14} />
           <span>{s.name}</span>
         </Stack>
       ))}
     </Stack>
-    {k.role === "owner" && k.reviewCount > 0 && (
+    {k.role === "owner" && (k.reviewCount ?? 0) > 0 && (
       <Box sx={{ alignSelf: "flex-start" }}>
         <StatusChip tone="warn" label={`${String(k.reviewCount)} waiting for review`} />
       </Box>

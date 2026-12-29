@@ -19,6 +19,7 @@ import SuggestDocDialog from "components/sections/knowledge/SuggestDocDialog";
 import ConfirmDialog from "components/sections/projects/ConfirmDialog";
 import FilePreviewDrawer, { type PreviewFile } from "components/sections/projects/FilePreviewDrawer";
 import { useAuth } from "providers/AuthProvider";
+import { knowledgeActions } from "config";
 import { paths } from "routes/paths";
 import {
   addDocs,
@@ -95,7 +96,7 @@ const KnowledgeDetailPage = (): JSX.Element => {
   }
 
   const docs = k?.docs ?? [];
-  const canEdit = k?.role === "owner" || k?.role === "editor";
+  const canEdit = knowledgeActions && (k?.role === "owner" || k?.role === "editor");
   const ownerName = k?.owner?.name ?? "the owner";
 
   const upload = (files: File[], replaces?: string): void => {
@@ -127,7 +128,7 @@ const KnowledgeDetailPage = (): JSX.Element => {
             docs={docs}
             canEdit={canEdit}
             ownerName={ownerName}
-            mySuggestions={k.mySuggestions}
+            mySuggestions={k.mySuggestions ?? []}
             onPickFiles={(files) => { upload(files); }}
             onUseSamples={() => void run(() => addSampleDocs(id), "3 sample files uploading")}
             onSuggest={() => { setSuggestOpen(true); }}
@@ -150,8 +151,8 @@ const KnowledgeDetailPage = (): JSX.Element => {
       case "quality":
         return (
           <KnowledgeQuality
-            pagesCleanPct={k.quality?.[0] ?? 0}
-            tablesPct={k.quality?.[1] ?? 0}
+            pagesCleanPct={k.quality?.[0]}
+            tablesPct={k.quality?.[1]}
             docs={docs}
             canEdit={canEdit}
             onReplace={(d) => { setReplaceTarget(d); replaceInput.current?.click(); }}
@@ -161,11 +162,11 @@ const KnowledgeDetailPage = (): JSX.Element => {
         return (
           <KnowledgeAbout
             sensitivity={k.sensitivity ?? "internal"}
-            sources={k.sources}
+            sources={k.sources ?? []}
             owner={k.owner}
             editors={k.editors ?? []}
             currentUserId={user?.id ?? ""}
-            usedBy={k.usedBy}
+            usedBy={k.usedBy ?? []}
           />
         );
     }
@@ -185,7 +186,12 @@ const KnowledgeDetailPage = (): JSX.Element => {
       onAddToAssistant={() => { setAssistantOpen(true); }}
     >
       {body}
-      {k !== undefined && (
+      {!knowledgeActions && docs.length < (k?.count ?? 0) && (
+        <Typography variant="body2" sx={{ mt: 2, color: "text.secondary" }}>
+          Showing the first {docs.length.toLocaleString("en-IN")} of {(k?.count ?? 0).toLocaleString("en-IN")} documents, by name.
+        </Typography>
+      )}
+      {knowledgeActions && k !== undefined && (
         <AddToAssistantDialog open={assistantOpen} onClose={() => { setAssistantOpen(false); }} collection={k} />
       )}
       <input

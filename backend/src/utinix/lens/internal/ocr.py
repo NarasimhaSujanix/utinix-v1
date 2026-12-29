@@ -35,6 +35,7 @@ from typing import Final, cast
 from utinix.lens.internal.docir import MAX_TABLE_COLUMNS, DocBlock, DocKind, DocTable
 from utinix.lens.internal.extractors.rows import MAX_HEADER_ROWS, subheader_rows
 from utinix.lens.internal.model import PageRoute
+from utinix.lens.internal.ocr_marks import drop_marks
 from utinix.lens.internal.wire import INT4_MAX
 from utinix.lens.ports import MAX_OCR_REGIONS, OcrPage, OcrRegion
 
@@ -670,7 +671,8 @@ def _fraction(
 def docir_blocks(page: OcrPage, route: PageRoute, *, start_order: int = 0) -> tuple[DocBlock, ...]:
     """An OCR page as DocIR blocks in reading order, boxes as fractions of the page.
 
-    Line regions are grouped into paragraphs first. A table's HTML becomes its grid; one that
+    Line regions are grouped into paragraphs first; the vision model's lose what is a signature
+    or a logo and not writing (`ocr_marks`). A table's HTML becomes its grid; one that
     cannot be read as a grid keeps its text as a table block with no cells, which the quality
     gate then refuses (`table_shape`) so the page escalates instead of indexing a table whose
     columns are lost. The page's tables are expanded within one budget (`MAX_TABLE_CHARS`
@@ -678,7 +680,9 @@ def docir_blocks(page: OcrPage, route: PageRoute, *, start_order: int = 0) -> tu
     """
     check_page(page)
     regions = (
-        group_lines(page) if any(r.label == LINE_LABEL for r in page.regions) else page.regions
+        group_lines(page)
+        if any(r.label == LINE_LABEL for r in page.regions)
+        else drop_marks(page.regions)
     )
     blocks: list[DocBlock] = []
     left = MAX_TABLE_CHARS  # one budget for the page's tables: a reply may hold thousands

@@ -17,6 +17,7 @@ const liveRoutes: readonly string[] = [
   "/collection/:id/overview",
   "/collection/:id/documents",
   "/knowledge/ingestions",
+  "/knowledge/quality",
   "/knowledge/quarantine",
 ];
 

@@ -1,0 +1,178 @@
+// Knowledge › Read quality (/knowledge/quality). Live: the /admin/v1/read-quality routes. How sure
+// the readers were of each file, which pages to compare with the original, and an owner's two
+// answers: accept it, or have the file read again. Counts and codes only, never document text (I-1).
+import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import LinearProgress from "@mui/material/LinearProgress";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router";
+import { isSettled } from "../../api/live/ingestions";
+import {
+  acceptReading, getCollectionReadQuality, listReadQuality, rereadDocument,
+  type ReadQualityCollection, type ReadQualityDocument,
+} from "../../api/live/readQuality";
+import type { Column } from "../../components";
+import {
+  Callout, DataTable, KeyValues, Loadable, PageHeader, Panel, RichCell, RowTable, Section, SidePanel, StatusChip, Text, useNotify,
+} from "../../components";
+import { failureText, stateLabel } from "./IngestionLabels";
+import { byProblem, kindLabel, problemLabel } from "./ReadQualityLabels";
+
+const LIMIT = 500;
+type CollectionRow = ReadQualityCollection & { id: string };
+type DocumentRow = ReadQualityDocument & { id: string };
+
+// The file name first: a scan has no title of its own, and several can be "Untitled document".
+const titleOf = (d: ReadQualityDocument) => d.file_name ?? d.title ?? "Unnamed file";
+const standing = (d: ReadQualityDocument) =>
+  [d.file_name === undefined ? undefined : d.title, d.in_force ? `Version ${String(d.version_no ?? 1)} in force` : "Not searchable"].filter(Boolean).join(" · ");
+const outOf = (clean: number, all: number) => (all === 0 ? "None" : `${String(clean)} of ${String(all)}`);
+const needsCheck = (d: ReadQualityDocument) =>
+  d.reading !== undefined && d.reading.concerns.length > 0 && d.reading.accepted_at === undefined;
+
+function Quality({ value }: { value: number | undefined }) {
+  if (value === undefined) return <Text muted>Not measured</Text>;
+  return (
+    <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+      <LinearProgress variant="determinate" value={value} color={value < 95 ? "warning" : "primary"} aria-label="Read quality" sx={{ flex: 1, minWidth: 48, maxWidth: 90, height: 6, borderRadius: 3 }} />
+      <Box component="span" sx={{ fontVariantNumeric: "tabular-nums", fontWeight: 600 }}>{`${String(value)}%`}</Box>
+    </Box>
+  );
+}
+
+function CheckChip({ document: d }: { document: ReadQualityDocument }) {
+  if (d.reading === undefined) return <Text muted>—</Text>;
+  if (d.reading.concerns.length === 0) return <StatusChip label="Nothing to check" tone="ok" />;
+  if (d.reading.accepted_at !== undefined) return <StatusChip label="Accepted" tone="mut" />;
+  return <StatusChip label="Pages to check" tone="warn" />;
+}
+
+const collectionColumns: Column<CollectionRow>[] = [
+  { label: "Collection", width: "32%", render: (c) => <RichCell text={c.name} bold /> },
+  { label: "Read quality", width: "24%", render: (c) => <Quality value={c.quality} /> },
+  { label: "Documents", width: "14%", align: "right", render: (c) => c.documents },
+  { label: "Tables read cleanly", width: "16%", align: "right", render: (c) => outOf(c.tables_clean, c.tables) },
+  { label: "To check", width: "14%", align: "right", render: (c) => (c.to_check > 0 ? <StatusChip label={String(c.to_check)} tone="warn" /> : "0") },
+];
+
+const documentColumns: Column<DocumentRow>[] = [
+  { label: "Document", width: "36%", render: (d) => <RichCell text={titleOf(d)} bold note={standing(d)} /> },
+  { label: "Read quality", width: "22%", render: (d) => <Quality value={d.reading?.quality} /> },
+  { label: "Pages", width: "10%", align: "right", render: (d) => d.reading?.pages ?? "—" },
+  { label: "Latest file", width: "16%", render: (d) => <StatusChip label={stateLabel[d.job.state].label} tone={stateLabel[d.job.state].tone} /> },
+  { label: "Check", width: "16%", render: (d) => <CheckChip document={d} /> },
+];
+
+function DocumentPanel({ document: d, onClose }: { document: DocumentRow; onClose: () => void }) {
+  const notify = useNotify();
+  const client = useQueryClient();
+  const refresh = () => client.invalidateQueries({ queryKey: ["readQuality"] });
+  const failed = (e: Error) => { notify(e.message, "error"); };
+  const accept = useMutation({
+    mutationFn: acceptReading,
+    onSuccess: async () => { notify("Reading accepted"); await refresh(); },
+    onError: failed,
+  });
+  const reread = useMutation({
+    mutationFn: rereadDocument,
+    // A new job stands for the document now, so this panel has nothing left to show.
+    onSuccess: async () => { notify("Queued to be read again"); onClose(); await refresh(); },
+    onError: failed,
+  });
+  const r = d.reading;
+  const waiting = !isSettled(d.job.state) || d.job.state === "held";
+  return (
+    <SidePanel
+      open
+      onClose={onClose}
+      title={titleOf(d)}
+      sub={standing(d)}
+      footer={
+        <>
+          <Button color="inherit" disabled={waiting} loading={reread.isPending} onClick={() => { reread.mutate(d.job.job_id); }}>Read again</Button>
+          {r && needsCheck(d) ? <Button variant="contained" loading={accept.isPending} onClick={() => { accept.mutate(r.job_id); }}>Accept reading</Button> : null}
+        </>
+      }
+    >
+      {d.job.failures.map((f, i) => <Callout key={i} severity="error">{`Latest file: ${failureText(f)}`}</Callout>)}
+      {d.job.state === "held" ? <Callout>This file is held for a decision on its table numbers. It cannot be read again until then.</Callout> : null}
+      {r === undefined ? <Text muted>There is no measurement for this file. Files read before Read quality was added have none; read it again to get one.</Text> : (
+        <>
+          <Quality value={r.quality} />
+          <KeyValues items={[
+            { label: "Kind", value: kindLabel[r.kind] },
+            { label: r.pages === undefined ? "Parts read cleanly" : "Pages and pictures read cleanly", value: outOf(r.clean, r.parts) },
+            { label: "Tables read cleanly", value: outOf(r.tables_clean, r.tables) },
+            { label: "Scripts", value: r.scripts.map((s) => s.replaceAll("_", " ")).join(", ") || "None found" },
+          ]} />
+          <Box component="section" aria-label="Pages to check">
+            {r.concerns.length === 0 ? <Text>The readers had no doubt about any page.</Text> : byProblem(r.concerns).map(({ problem, where }) => (
+              <Box key={problem} sx={{ py: 1.25, borderTop: 1, borderColor: "divider" }}>
+                <Box sx={{ display: "flex", justifyContent: "space-between", gap: 2 }}>
+                  <Text bold>{problemLabel[problem].label}</Text>
+                  <Box component="span" sx={{ fontVariantNumeric: "tabular-nums", textAlign: "right" }}>{where}</Box>
+                </Box>
+                <Text muted>{problemLabel[problem].help}</Text>
+              </Box>
+            ))}
+          </Box>
+          {needsCheck(d) ? <Text muted>Accepting takes this file off the list to check. It does not change the text people search.</Text> : null}
+        </>
+      )}
+    </SidePanel>
+  );
+}
+
+function Documents({ collection }: { collection: ReadQualityCollection }) {
+  const [openId, setOpenId] = useState<string | null>(null);
+  const query = useQuery({
+    queryKey: ["readQuality", "documents", collection.collection_id],
+    queryFn: () => getCollectionReadQuality(collection.collection_id, LIMIT),
+    // Files being read finish on their own: follow them until they have.
+    refetchInterval: (q) => (q.state.data?.items.some((d) => !isSettled(d.job.state)) ? 3000 : false),
+    select: (d) => ({ items: d.items.map((x) => ({ ...x, id: x.job.job_id })), total: d.items.length }),
+  });
+  const reading = query.data?.items.some((d) => !isSettled(d.job.state)) ?? false;
+  const client = useQueryClient();
+  useEffect(() => {
+    // Files have just finished: the collection's totals above are out of date.
+    if (!reading) void client.invalidateQueries({ queryKey: ["readQuality", "collections"] });
+  }, [reading, client]);
+  const open = query.data?.items.find((d) => d.id === openId);
+  return (
+    <Panel title={`Documents in ${collection.name}`}>
+      <DataTable query={query} columns={documentColumns} paged onRowClick={(d) => { setOpenId(d.id); }} empty="No documents in this collection yet" />
+      {open ? <DocumentPanel document={open} onClose={() => { setOpenId(null); }} /> : null}
+    </Panel>
+  );
+}
+
+export default function KnowledgeQualityPage() {
+  const [params, setParams] = useSearchParams();
+  const query = useQuery({ queryKey: ["readQuality", "collections"], queryFn: listReadQuality });
+  return (
+    <Section>
+      <PageHeader
+        title="Read quality"
+        subtitle="How sure the readers were of each file, and which pages to compare with the original. A high figure means no doubt was found; it is not a measured accuracy."
+      />
+      <Loadable query={query}>
+        {({ items }) => {
+          const chosen = items.find((c) => c.collection_id === params.get("collection")) ?? items[0];
+          return (
+            <>
+              <RowTable
+                rows={items.map((c) => ({ ...c, id: c.collection_id }))}
+                columns={collectionColumns}
+                onRowClick={(c) => { setParams({ collection: c.id }); }}
+                empty="No collections yet"
+              />
+              {chosen ? <Documents key={chosen.collection_id} collection={chosen} /> : null}
+            </>
+          );
+        }}
+      </Loadable>
+    </Section>
+  );
+}

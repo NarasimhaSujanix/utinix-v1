@@ -31,12 +31,14 @@ is more than 10 % of characters wrong, "well read" at most 5 %.
 
 | Pages | Badly read, flagged | Well read, flagged |
 |---|---|---|
-| Printed English, handwriting in English and Hindi, print with handwriting (192). The 1 % was chosen on part of these | 50 of 56 | 18 of 82 |
+| Printed English, handwriting in English and Hindi, print with handwriting (192). The 1 % was chosen on part of these | 51 of 57 | 19 of 84 |
 | of which printed English (46) | none was badly read | 0 of 46 |
-| 23 languages, printed (136). Not used to choose the 1 % | 55 of 64 | 27 of 57 |
+| 23 languages, printed (235). Not used to choose the 1 % | 87 of 109 | 45 of 99 |
 
-So a page called clean is usually well read, not always: about one badly read page in eight is not
-flagged. Most of those miss text altogether, which certainty cannot show. In Indic scripts about
-half of the well-read pages are flagged too, and an owner can accept them.
+So a page called clean is usually well read, not always: in English one badly read page in ten is
+not flagged, over all languages one in five. Certainty cannot show text the reader left out, nor a
+script it does not know and takes for another: 10 of the 22 misses in the last row are pages of
+Manipuri. For those a deployment has to say in its language hints that it holds them. In Indic
+scripts nearly half of the well-read pages are flagged too, and an owner can accept them.
 
 The page gate (`judge_page`) does not use this number: it warns, and refuses nothing.

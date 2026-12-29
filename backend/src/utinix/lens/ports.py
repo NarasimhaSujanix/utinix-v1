@@ -144,6 +144,9 @@ class IngestionJob:
     declared_media_type: str | None = None
     """The Content-Type the client sent, if any. Never trusted: it can only add a refusal
     (`declared_type_mismatch`), never admit a file the bytes do not support."""
+    replaces_version: str | None = None
+    """Set when an owner asked for a file to be read again: the version whose passages the new
+    reading replaces, whatever its text is. The version keeps its period in force."""
 
 
 @runtime_checkable
@@ -231,7 +234,7 @@ class ChunkStorePort(Protocol):
         """
         ...
 
-    async def refresh(
+    async def refresh(  # noqa: PLR0913 - one document's write, every argument a keyword
         self,
         *,
         collection_id: str,
@@ -239,12 +242,15 @@ class ChunkStorePort(Protocol):
         meta: DocumentMeta,
         chunks: Sequence[StoredChunk],
         content_sha256: str,
+        version: str | None = None,
     ) -> None:
-        """Replace the passages of the version that holds this text (`OUTDATED`).
+        """Replace the passages of the version that holds this text (`OUTDATED`), or of
+        `version` whatever its text is (a re-read an owner asked for).
 
         The version keeps its identity and its period: the dates in `meta` are not used. If no
         version holds the text any more, nothing is written and `ConnectionError` is raised, so
-        that the retry compares again.
+        that the retry compares again. A `version` that is no longer in force is a typed
+        refusal: no retry brings it back.
         """
         ...
 

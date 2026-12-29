@@ -44,7 +44,7 @@ SURE_LINE: Final = 0.90
 MAX_UNSURE_SHARE: Final = 0.10
 MAX_UNSURE_TOKENS: Final = 0.01
 """Above this share of tokens given less than an even chance, the vision model was guessing. On
-192 marked pages it caught 50 of the 56 with more than 10 % of characters wrong, and none of the
+192 marked pages it caught 51 of the 57 with more than 10 % of characters wrong, and none of the
 46 printed ones, whose worst was 0.004 (docs/lens/read-quality.md)."""
 MAX_GARBLED_SHARE: Final = 0.05
 MAX_FOREIGN_SHARE: Final = 0.30

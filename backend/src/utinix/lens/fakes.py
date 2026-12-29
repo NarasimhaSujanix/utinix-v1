@@ -196,6 +196,8 @@ class FakeChunkStore:
 
     def __init__(self) -> None:
         self.writes: list[ChunkWrite] = []
+        self.replaced: list[str] = []
+        """The versions a re-read replaced the passages of."""
 
     async def write(
         self,
@@ -239,7 +241,7 @@ class FakeChunkStore:
         same = _passages(self.writes[index].chunks) == _passages(chunks)
         return StoredMatch.CURRENT if same else StoredMatch.OUTDATED
 
-    async def refresh(
+    async def refresh(  # noqa: PLR0913 - one document's write, every argument a keyword
         self,
         *,
         collection_id: str,
@@ -247,12 +249,20 @@ class FakeChunkStore:
         meta: DocumentMeta,
         chunks: Sequence[StoredChunk],
         content_sha256: str,
+        version: str | None = None,
     ) -> None:
         del meta  # the version keeps its own
-        index = self._held(collection_id, doc_family_id, content_sha256)
-        if index is None:
+        if version is not None:  # the fake has no version ids: the family's latest is meant
+            family = [(w.collection_id, w.doc_family_id) for w in self.writes]
+            index = max(i for i, key in enumerate(family) if key == (collection_id, doc_family_id))
+            self.replaced.append(version)
+        elif (found := self._held(collection_id, doc_family_id, content_sha256)) is None:
             raise ConnectionError("no version holds this text")
-        self.writes[index] = replace(self.writes[index], chunks=tuple(chunks))
+        else:
+            index = found
+        self.writes[index] = replace(
+            self.writes[index], chunks=tuple(chunks), content_sha256=content_sha256
+        )
 
     def stored_chunks(self) -> tuple[StoredChunk, ...]:
         return tuple(chunk for write in self.writes for chunk in write.chunks)

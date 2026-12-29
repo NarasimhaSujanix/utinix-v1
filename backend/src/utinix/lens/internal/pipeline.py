@@ -55,6 +55,10 @@ passages are also what would be written now. Otherwise they are replaced in plac
 version keeps its period. Other text is always a new version, never a replacement: nothing here
 can tell a better reading of a file from a worse one.
 
+The exception is a re-read an owner asked for (`IngestionJob.replaces_version`): a person has
+judged the old reading, so the new one takes its place in the same version. Its period stays, and
+if the new reading fails, or its table numbers are in doubt, the old passages stay too.
+
 **The request's dates win; text dates only fill gaps.** The ingestion request is the system of
 record for version metadata, so dates found in the document ("with effect from ...") are used
 only where the request has none. Two different dates on one side are ambiguous and set nothing.
@@ -535,9 +539,17 @@ async def _embed_and_store(  # noqa: PLR0913 - one document's write and why it m
         job.effective_from, job.effective_to, document.meta
     )
     meta = replace(document.meta, effective_from=effective_from, effective_to=effective_to)
-    if refresh or not findings:
-        save = deps.chunks.refresh if refresh else deps.chunks.write
-        await save(
+    if refresh:
+        await deps.chunks.refresh(
+            collection_id=job.collection_id,
+            doc_family_id=document_family(job),
+            meta=meta,
+            chunks=_stored(chunks, embeddings),
+            content_sha256=content_sha256,
+            version=job.replaces_version,
+        )
+    elif not findings:
+        await deps.chunks.write(
             collection_id=job.collection_id,
             doc_family_id=document_family(job),
             meta=meta,
@@ -764,7 +776,7 @@ async def _pipeline(
             effective_to=document.meta.effective_to or found_to,
         ),
     )
-    if job.effective_to is None:
+    if job.effective_to is None and job.replaces_version is None:  # a re-read keeps its period
         _, text_end = resolve_window(job.effective_from, None, document.meta)
         if text_end is not None and text_end < deps.today():
             # The last day in force is already behind us. Request dates win, so only a
@@ -791,6 +803,13 @@ async def _pipeline(
 
     # The same text has the same numbers, and they are published already: nothing to hold.
     refresh = match is StoredMatch.OUTDATED
+    if job.replaces_version is not None:
+        if findings and not refresh:
+            # New numbers, and in doubt. What people search now stays; the owner sees the pages.
+            raise IngestionError(
+                FailureReason.LOW_QUALITY, "digit_mismatch", pages=_held_pages(findings)
+            )
+        refresh = True
     with _dependency("embed_or_store"):
         await _embed_and_store(
             deps, job, masked, chunks, content_sha256, findings=findings, refresh=refresh

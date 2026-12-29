@@ -17,6 +17,8 @@ every other page keeps its native text. For each named page:
    passes and holds more; otherwise the small one stands, because a divider page really does
    hold only a number, and a second reader's noise is no evidence against it. Where the page
    has one route only, a small reading of a page with a full text layer is a failure.
+   So is a reading line OCR was unsure of in places (`has_unsure_lines`): that is handwriting,
+   Hindi or a formula among the print. It stands only when the vision model does no better.
 4. When no route's reading passes, the ink on the readings decides (`MIN_CONTENT_CHARS`):
    the characters that are neither whitespace nor punctuation. A reading with that much ink
    is content, and the page is a failed page whatever the other route said: keeping it as
@@ -66,6 +68,7 @@ from utinix.lens.internal.ocr import docir_blocks
 from utinix.lens.internal.ocr_quality import (
     KNOWN_LANGUAGES,
     OcrVerdict,
+    has_unsure_lines,
     judge_page,
     unreadable_hint_scripts,
 )
@@ -254,6 +257,13 @@ def _blank_or_refuse(
         outcome.route, outcome.empty, outcome.engine = blank, True, seen[blank].engine
 
 
+def _why_unread(unread: str, ink: Mapping[PageRoute, int], native_chars: int) -> str:
+    """Why a page no reading was taken for failed; empty when it may be a blank page."""
+    if unread or not ink:
+        return unread or "ocr_bad_reply"
+    return "text_layer_not_read" if native_chars >= MIN_CONTENT_CHARS else ""
+
+
 async def _climb(
     deps: OcrDeps,
     settings: ProfileSettings,
@@ -267,6 +277,7 @@ async def _climb(
     ink: dict[PageRoute, int] = {}  # of each reading that was not taken
     unread = ""  # why a reading that holds content did not pass
     small: PageOutcome | None = None  # a reading that passed with almost nothing in it
+    unsure: PageOutcome | None = None  # one that passed and was a guess in places
     for attempt, route in enumerate(routes):
         outcome.escalated = attempt > 0
         _stop_if_cancelled()
@@ -284,21 +295,21 @@ async def _climb(
                 continue
             outcome.route, outcome.blocks, outcome.score = route, blocks, verdict.score
             outcome.engine = page.engine
-            break
+            if route is routes[-1] or not has_unsure_lines(r.confidence for r in page.regions):
+                break
+            unsure, outcome = outcome, PageOutcome(image.page)
+            continue
         ink[route] = _ink(blocks)
         if ink[route] >= MIN_CONTENT_CHARS:
             # "Empty" to the gate is no words; marks with no words in them are still content.
             unread = verdict.reason if not verdict.ok else "marks_without_words"
     # With one route, no second reading confirms that a page with a full text layer holds so little.
     confirmed = len(routes) > 1 or native_chars < THIN_LAYER_CHARS
-    if outcome.route is None and small is not None and confirmed:
-        outcome = small
     if outcome.route is None:
-        if unread or not ink:
-            outcome.failed = unread or "ocr_bad_reply"
-        elif native_chars >= MIN_CONTENT_CHARS:
-            outcome.failed = "text_layer_not_read"
-        else:
+        outcome = unsure or (small if confirmed else None) or outcome
+    if outcome.route is None:
+        outcome.failed = _why_unread(unread, ink, native_chars)
+        if not outcome.failed:
             _blank_or_refuse(outcome, deps, ink, seen)
         return outcome
     if _wants_cross_check(settings, outcome):

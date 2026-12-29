@@ -237,6 +237,18 @@ def check_page(page: OcrPage) -> None:
     _check_total(page.regions)
 
 
+def _unsure_share(certainty: object) -> float | None:
+    """The share of tokens the model doubted, from the OCR service's two counts. A count that
+    makes no sense is no count: it only feeds a report, so it is no reason to lose the page."""
+    if not isinstance(certainty, dict):
+        return None
+    counts = cast("dict[str, object]", certainty)
+    tokens, unsure = counts.get("tokens"), counts.get("unsure")
+    if not isinstance(tokens, int) or not isinstance(unsure, int) or not 0 <= unsure <= tokens:
+        return None
+    return unsure / tokens if tokens else None
+
+
 def parse_paddleocr_vl(result: object, *, page: int, engine: str = "paddleocr-vl") -> OcrPage:
     """One page of a PaddleOCR-VL result (`*_res.json`) as an `OcrPage`.
 
@@ -260,7 +272,14 @@ def parse_paddleocr_vl(result: object, *, page: int, engine: str = "paddleocr-vl
             )
         )
     _check_total(regions)
-    return OcrPage(page=page, width=width, height=height, regions=tuple(regions), engine=engine)
+    return OcrPage(
+        page=page,
+        width=width,
+        height=height,
+        regions=tuple(regions),
+        engine=engine,
+        unsure=_unsure_share(root.get("certainty")),
+    )
 
 
 def parse_paddleocr_lines(

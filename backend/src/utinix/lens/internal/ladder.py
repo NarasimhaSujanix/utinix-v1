@@ -22,7 +22,10 @@ every other page keeps its native text. For each named page:
    is content, and the page is a failed page whatever the other route said: keeping it as
    blank would drop that content with no trace. Less is noise (specks on a blank back side,
    the rules of an empty form), and a page whose readings are all empty or noise is a blank
-   page: kept, with no text. Ink is counted, not words: lines whose spaces were lost are few
+   page: kept, with no text. The exception is a deployment configured for a script no engine
+   reads (Santali, Manipuri): there such a page is refused (`script_not_read`) instead, because
+   it may hold that unreadable script and a silent blank would drop it with no trace (ADR 0034).
+   Ink is counted, not words: lines whose spaces were lost are few
    words and a full page, and five specks are five words and nothing. Two pages are failed
    and not blank: one no route answered for with a reply that could be understood, since
    nothing says it is blank, and one whose own text layer holds that much ink. That layer
@@ -50,7 +53,7 @@ from __future__ import annotations
 
 import asyncio
 import unicodedata
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Final
 
@@ -60,7 +63,12 @@ from utinix.lens.internal.failures import FailureReason, IngestionError
 from utinix.lens.internal.intake import IMAGE_MEDIA_TYPES
 from utinix.lens.internal.model import Block, PageRoute, ParsedDocument
 from utinix.lens.internal.ocr import docir_blocks
-from utinix.lens.internal.ocr_quality import KNOWN_LANGUAGES, OcrVerdict, judge_page
+from utinix.lens.internal.ocr_quality import (
+    KNOWN_LANGUAGES,
+    OcrVerdict,
+    judge_page,
+    unreadable_hint_scripts,
+)
 from utinix.lens.internal.profiles import ProfileSettings
 from utinix.lens.internal.quality import BROKEN_HINDI, THIN_LAYER_CHARS, ocr_reasons
 from utinix.lens.ports import OcrPage, OcrPort, PageImage, PageRenderPort, PictureReadPort
@@ -72,6 +80,10 @@ DEFAULT_DPI: Final = 200
 MIN_CONTENT_CHARS: Final = 20
 """Ink (`_ink`) at which a reading that did not pass is content the page would lose, not
 noise. A short line of a real page is past it; specks and stray letters are not."""
+SCRIPT_NOT_READ: Final = "script_not_read"
+"""A page nothing could read, in a deployment configured for a script no engine reads (Santali,
+Manipuri). It refuses rather than passing as a blank page: the page may hold that script, and an
+owner must see the gap, not a silent hole (ADR 0034)."""
 
 _BAD_REPLY: Final = (ValueError, OverflowError, RecursionError)
 """What reading a hostile reply can raise, from the adapter that parses it to the checks that
@@ -213,6 +225,35 @@ async def _line_reading(
     return reading[0]
 
 
+def _refusal_detail(failures: Iterable[str]) -> str:
+    """The one detail code for a document a page failed in. The most actionable reason wins when
+    pages failed for different reasons: a script no engine reads is a deployment gap, not a bad
+    scan, and a digit mismatch is not a generic low-quality page."""
+    codes = set(failures)
+    if SCRIPT_NOT_READ in codes:
+        return SCRIPT_NOT_READ
+    if "digit_mismatch" in codes:
+        return "digit_mismatch"
+    return "ocr_quality"
+
+
+def _blank_or_refuse(
+    outcome: PageOutcome,
+    deps: OcrDeps,
+    ink: Mapping[PageRoute, int],
+    seen: Mapping[PageRoute, OcrPage],
+) -> None:
+    """A page no route read, with no usable text layer: a blank page, or a typed refusal when
+    the deployment is configured for a script no engine reads. Such a page may hold that script,
+    so refuse it rather than drop it as blank; a genuinely blank sheet refuses too, since the
+    deployment has no reader for its own script and the owner must see that gap (ADR 0034, #611)."""
+    if unreadable_hint_scripts(deps.language_hints, deps.ocr.routes):
+        outcome.failed = SCRIPT_NOT_READ
+    else:
+        blank = min(ink, key=ink.__getitem__)  # the emptiest reading; the first on a tie
+        outcome.route, outcome.empty, outcome.engine = blank, True, seen[blank].engine
+
+
 async def _climb(
     deps: OcrDeps,
     settings: ProfileSettings,
@@ -258,8 +299,7 @@ async def _climb(
         elif native_chars >= MIN_CONTENT_CHARS:
             outcome.failed = "text_layer_not_read"
         else:
-            blank = min(ink, key=ink.__getitem__)  # the emptiest reading; the first on a tie
-            outcome.route, outcome.empty, outcome.engine = blank, True, seen[blank].engine
+            _blank_or_refuse(outcome, deps, ink, seen)
         return outcome
     if _wants_cross_check(settings, outcome):
         lite = await _line_reading(deps, image, seen)
@@ -410,12 +450,8 @@ async def read_pages(
         METRICS.lens_quality_finding("ocr_page_empty", empty)
     if failed:
         METRICS.lens_quality_finding("low_ocr_confidence", len(failed))
-        mismatch = any(o.failed == "digit_mismatch" for o in outcomes)
-        raise IngestionError(
-            FailureReason.LOW_QUALITY,
-            "digit_mismatch" if mismatch else "ocr_quality",
-            pages=tuple(failed),
-        )
+        detail = _refusal_detail(o.failed for o in outcomes if o.failed)
+        raise IngestionError(FailureReason.LOW_QUALITY, detail, pages=tuple(failed))
     held = tuple(check for o in read if o.held for check in o.checks if check.mismatch)
     if held:
         METRICS.lens_quality_finding("digit_mismatch_held", len({check.page for check in held}))

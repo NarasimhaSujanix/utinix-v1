@@ -102,6 +102,14 @@ def test_the_claude_config_never_retries_and_keeps_the_sovereign_settings() -> N
     assert cfg["litellm_settings"] == _cfg()["litellm_settings"]  # content logging stays off
 
 
+def test_no_user_id_reaches_the_outside_provider() -> None:
+    """ADR 0030 / #578: the proxy keeps the user HMAC for budgets; the Claude call drops it."""
+    (claude,) = [m for m in _claude_cfg()["model_list"] if m["model_name"] == "claude"]
+    assert claude["litellm_params"]["additional_drop_params"] == ["user"]
+    ours = _cfg()["model_list"]
+    assert all("additional_drop_params" not in m["litellm_params"] for m in ours)
+
+
 def test_committed_claude_config_matches_generator() -> None:
     assert yaml.safe_load(COMMITTED_CLAUDE.read_text(encoding="utf-8")) == _claude_cfg()
 

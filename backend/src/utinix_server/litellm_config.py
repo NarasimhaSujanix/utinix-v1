@@ -115,6 +115,10 @@ def render_litellm_config(cat: Catalogue, *, external: bool = False) -> dict[str
                             "api_key": f"os.environ/{env}_API_KEY",
                             "api_base": f"os.environ/{env}_API_BASE",  # the SNI relay
                             "max_parallel_requests": _MAX_PARALLEL_EXTERNAL,
+                            # ADR 0030: no identity leaves the premises. Conduit's `user` field
+                            # (the HMAC, #578) stays at the proxy for budgets; the provider call
+                            # drops it, so Anthropic never gets a per-user id.
+                            "additional_drop_params": ["user"],
                         },
                         ext.price,
                     ),

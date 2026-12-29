@@ -17,7 +17,7 @@ from utinix.pulse.tracing import current_ids
 # shows exactly how many calls and tokens left the premises.
 ALIASES = frozenset({"reason", "draft", "swift", "claude", "embed", "rerank", "ocr", "ocr_lite"})
 OUTCOMES = frozenset(
-    {"ok", "timeout", "overloaded", "unavailable", "bad_output", "cancelled", "error"}
+    {"ok", "timeout", "overloaded", "unavailable", "bad_output", "cancelled", "refused", "error"}
 )
 METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"})
 ANSWER_OUTCOMES = frozenset({"answered", "refused", "error"})

@@ -14,6 +14,8 @@ model_list:
     api_key: os.environ/ANTHROPIC_API_KEY
     api_base: os.environ/ANTHROPIC_API_BASE
     max_parallel_requests: 8
+    additional_drop_params:
+    - user
   model_info:
     disable_background_health_check: true
 litellm_settings:

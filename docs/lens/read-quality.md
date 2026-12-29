@@ -2,7 +2,8 @@
 
 Every file read into Knowledge gets a report (`utinix.lens.internal.read_report`). Knowledge
 owners see it in the Admin app under Knowledge > Read quality, where they accept a reading or have the
-file read again. The Employee app does not show it yet.
+file read again. In the Employee app, Knowledge shows the same figures to the people a collection
+is for, with the pages to compare, for the files their searches can find: to look at, not to answer.
 
 **Read Quality = parts read with nothing in doubt / parts to read, rounded down.** A part is a
 page, or the file itself when it has no pages, or a picture inside it.

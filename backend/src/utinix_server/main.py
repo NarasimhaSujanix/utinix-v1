@@ -58,6 +58,7 @@ from utinix.vault.ports import (
     CollectionAdmin,
     FileSpace,
     HeldReview,
+    KnowledgeReader,
     ObjectStore,
     ReadingReview,
 )
@@ -436,6 +437,15 @@ def readings_from_env(env: Mapping[str, str]) -> ReadingReview | None:
     return vault.create_reading_review(vault.create_engine(database_url))
 
 
+def knowledge_from_env(env: Mapping[str, str]) -> KnowledgeReader | None:
+    """What employees may see of Knowledge, or None with no database. One store serves every
+    request: the database lists by each caller's groups."""
+    database_url = env.get("UTINIX_DATABASE_URL")
+    if not database_url:
+        return None
+    return vault.create_knowledge_reader(vault.create_engine(database_url))
+
+
 def knowledge_stores_from_env(
     env: Mapping[str, str],
 ) -> Callable[[Principal], ObjectStore] | None:
@@ -504,6 +514,7 @@ def main() -> None:
         collections=collection_admin_from_env(os.environ),
         files=files_from_env(os.environ),
         readings=readings_from_env(os.environ),
+        knowledge=knowledge_from_env(os.environ),
         gateway_admin=None if services is None else services.gateway_admin,
     )
     # log_config=None keeps Pulse's logging; the access log would print query strings.

@@ -30,6 +30,7 @@ from utinix.api.gateway_admin import GatewayAdmin
 from utinix.api.gateway_admin import build_router as build_gateway_admin_router
 from utinix.api.ingestion import JobsFor
 from utinix.api.ingestion import build_router as build_ingestion_router
+from utinix.api.knowledge import build_router as build_knowledge_router
 from utinix.api.knowledge_uploads import StoresFor, build_upload_router
 from utinix.api.problems import problem_response
 from utinix.api.read_quality import build_router as build_read_quality_router
@@ -39,7 +40,7 @@ from utinix.api.wiring import ChatServices, build_ingestion_deps
 from utinix.keystone import Keystone
 from utinix.lens.api import IngestionDeps
 from utinix.pulse import TelemetryMiddleware
-from utinix.vault.ports import CollectionAdmin, HeldReview, ReadingReview
+from utinix.vault.ports import CollectionAdmin, HeldReview, KnowledgeReader, ReadingReview
 
 health = APIRouter()
 
@@ -151,6 +152,7 @@ def create_app(  # noqa: PLR0913 - keyword-only; one injectable store per group 
     held_review: HeldReview | None = None,
     files: FileServices | None = None,
     readings: ReadingReview | None = None,
+    knowledge: KnowledgeReader | None = None,
     gateway_admin: GatewayAdmin | None = None,
     collections: CollectionAdmin | None = None,
 ) -> FastAPI:
@@ -167,6 +169,7 @@ def create_app(  # noqa: PLR0913 - keyword-only; one injectable store per group 
     routes a job store scoped to each caller's organisation and roles. Without `files`, the
     /api/v1/files routes answer 503 `files_disabled` (capability off).
     `readings` is Vault's Read Quality, for the routes that show and answer it; omitted, 503.
+    `knowledge` is what an employee may see of the collections; omitted, those routes answer 503.
     `gateway_admin` is what the AI gateway admin routes read (#622); omitted, they answer 503.
     `collections` is Vault's store of knowledge collections, for the admin collection routes
     (AD-KN-01/02/03); omitted, they answer 503.
@@ -203,6 +206,7 @@ def create_app(  # noqa: PLR0913 - keyword-only; one injectable store per group 
         build_ingestion_router(ingestion_deps or build_ingestion_deps(), jobs_for, held_review)
     )
     app.include_router(build_read_quality_router(readings))
+    app.include_router(build_knowledge_router(knowledge))
     app.include_router(build_upload_router(stores_for))
     app.include_router(files_router)
     app.include_router(build_gateway_admin_router(gateway_admin))

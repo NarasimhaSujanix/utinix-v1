@@ -14,6 +14,47 @@ when the worker's `UTINIX_LENS_OCR` flag is on ([deploy/lens](../../../../deploy
 A chat attachment is read with one call, `lens.api.read_attachment`. What is built, what is not and who each gap waits on:
 [docs/lens/two-lane-ingestion.md](../../../../docs/lens/two-lane-ingestion.md).
 
+## OCR language and script coverage (ADR 0034)
+
+Lens declares the 22 Eighth-Schedule languages and English — 23 codes, in
+`internal/ocr_quality.py` (`KNOWN_LANGUAGES`); a deployment names its own with
+`UTINIX_OCR_LANGUAGES`. The table below records which OCR engine reads which **script**: line
+OCR (PP-OCRv5, the Chat lane's first reader) and the vision model (PaddleOCR-VL, Knowledge's
+first reader). `ocr_quality.ROUTE_SCRIPTS` is the machine-readable form of this table; a change
+to one must change the other, and `tests/unit/lens/test_language_coverage.py` enforces the codes.
+
+| Script | Languages (of the 23) | Line OCR (PP-OCRv5) | Vision model (PaddleOCR-VL) | Basis |
+|---|---|---|---|---|
+| Latin | en, and romanised Indic | reads · 0.66 % CER | reads · 0.21 % CER | measured¹ |
+| Devanagari | hi, mr, ne, sa, kok, brx, doi, mai | not read · ~100 % wrong | reads · 0.07 % CER | measured¹ |
+| Bengali | bn, as | not read | reads | listed² |
+| Gurmukhi | pa | not read | reads | listed² |
+| Gujarati | gu | not read | reads | listed² |
+| Oriya | or | not read · ~100 % wrong | **poor · ~36 % CER** | measured¹ |
+| Tamil | ta | not read | reads | listed² |
+| Telugu | te | not read | reads | listed² |
+| Kannada | kn | not read | reads | listed² |
+| Malayalam | ml | not read | reads | listed² |
+| Perso-Arabic | ur, ks, sd | not read | reads | listed² |
+| Ol Chiki | sat | not read | **not read** | no engine³ |
+| Meetei Mayek | mni | not read | **not read** | no engine³ |
+| digits (every script) | — | reads · ~1 % | reads · 0.00 % | measured¹ |
+
+¹ [docs/lens/ocr-accuracy-synthetic.md](../../../../docs/lens/ocr-accuracy-synthetic.md): one
+Windows PC (RTX 5080), 2026-12-24/25, one page per script, synthetic scans. Not yet re-run on
+the Spark (#557). Line OCR reads Latin and digits only; it gets every Devanagari and Odia
+character wrong, so broken Devanagari pages go to the vision model alone.
+² In PaddleOCR-VL 1.8's documented language list, so the model reads the script, but Lens has
+**not measured** it on a native-correct page: a verified answer key per script does not exist
+yet (ADR 0034 keeps fallback languages until native-speaker corpora are ready). Fill these cells
+by running the accuracy harness once a per-script key exists.
+³ Not in either reader's language list. A deployment configured for one of these scripts refuses
+a page that OCR returns nothing for (`ladder.SCRIPT_NOT_READ`, `low_quality`, with the page
+number): the page may hold the unreadable script, so it is never indexed as an empty page. The
+remaining risk is a non-Latin page the line reader writes as Latin gibberish, which the script
+check cannot catch (Latin is always accepted); the vision model is the reader for every Indic
+script for that reason.
+
 ## Where you work
 
 - `lens/`: parser adapters, clause tree, breadcrumbs, contextual chunk headers, reranking, packing.

@@ -9,12 +9,15 @@ import pytest
 import yaml
 
 from utinix.conduit.config import (
+    ALIAS_MAX_CONCURRENT,
     CATALOGUE_CONTEXT_TOKENS,
     CATALOGUE_MAX_TOKENS,
     CATALOGUE_SERVER,
     CATALOGUE_THINKING_BUDGET,
     EXTERNAL_ALIASES,
+    EXTERNAL_MAX_CONCURRENT,
     HMAC_KEY_ENV,
+    QUESTION_ALIASES,
     GatewayConfig,
     general_route,
 )
@@ -174,3 +177,19 @@ def test_from_env_refuses_a_missing_or_short_key(env: dict[str, str]) -> None:
 def test_from_env_refuses_a_non_hex_key() -> None:
     with pytest.raises(ValueError, match="must be hex"):
         GatewayConfig.from_env({HMAC_KEY_ENV: "not-hex" * 10})
+
+
+def test_outside_models_have_their_own_tighter_cap() -> None:
+    assert ALIAS_MAX_CONCURRENT == {ChatAlias.CLAUDE: EXTERNAL_MAX_CONCURRENT}
+    assert EXTERNAL_MAX_CONCURRENT == 8
+    assert GatewayConfig(hmac_key=KEY).alias_max_concurrent == ALIAS_MAX_CONCURRENT
+    with pytest.raises(ValueError, match="alias cap"):
+        GatewayConfig(hmac_key=KEY, alias_max_concurrent={ChatAlias.CLAUDE: 0})
+    with pytest.raises(ValueError, match="alias cap"):  # above the global 32 it would never bind
+        GatewayConfig(hmac_key=KEY, alias_max_concurrent={ChatAlias.CLAUDE: 33})
+
+
+def test_only_answer_calls_count_as_questions() -> None:
+    """POL-GW-01 counts questions: the sorting and rewrite call (swift) is not a second one."""
+    assert GatewayConfig(hmac_key=KEY).request_counted_aliases == QUESTION_ALIASES
+    assert {ChatAlias.REASON, ChatAlias.DRAFT, ChatAlias.CLAUDE} == QUESTION_ALIASES

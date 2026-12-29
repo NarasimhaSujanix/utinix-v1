@@ -80,6 +80,12 @@ class RateLimited(GatewayError):
     message = "Token limit reached; retry later."
 
 
+class RequestLimited(RateLimited):
+    """POL-GW-01: too many questions this minute. Same code and outcome as the token limit."""
+
+    message = "Request limit reached; retry later."
+
+
 class Overloaded(GatewayError):
     code = "overloaded"
     http_status = 429

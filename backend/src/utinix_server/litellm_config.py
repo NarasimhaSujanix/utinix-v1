@@ -26,7 +26,7 @@ from pathlib import Path
 
 import yaml
 
-from utinix.conduit.config import CATALOGUE_SERVER
+from utinix.conduit.config import CATALOGUE_SERVER, EXTERNAL_MAX_CONCURRENT
 from utinix.cortex.catalogue import Catalogue, load_catalogue
 
 _DEFAULT_CATALOGUE = Path(__file__).resolve().parents[3] / "deploy" / "cortex" / "catalogue.yaml"
@@ -62,8 +62,9 @@ _ROUTER_SETTINGS: dict[str, object] = {
 # requests at vLLM (queues briefly, then 429); `general_settings.global_max_parallel_requests` and
 # `general_settings.max_parallel_requests` are ignored. In-memory, so --num_workers 1.
 _MAX_PARALLEL_PER_DEPLOYMENT = 32
-# Calls to an outside provider at once: a small fair share, so testers can't run up a bill fast.
-_MAX_PARALLEL_EXTERNAL = 8
+# Calls to an outside provider at once. Conduit's own cap (the same value) refuses the next one
+# at once; this per-deployment cap is only the backstop, so the two never disagree.
+_MAX_PARALLEL_EXTERNAL = EXTERNAL_MAX_CONCURRENT
 # The provider's key and address come from the compose override's environment, never this file.
 _PROVIDER_ENV = {"anthropic": "ANTHROPIC"}
 

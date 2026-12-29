@@ -1,4 +1,7 @@
-"""Token limits from Policy (``gateway.limits``), cached briefly and denied on any doubt.
+"""Limits from Policy (``gateway.limits``), cached briefly and denied on any doubt.
+
+Two kinds, both per minute: tokens (per user and per department) and questions (per user,
+POL-GW-01: 30 a minute by default).
 
 A failed, slow or malformed lookup raises ``PolicyUnavailable``. Failures are never cached and
 an expired entry is never served, so a broken policy store denies requests instead of running
@@ -32,6 +35,8 @@ _log = logging.getLogger(__name__)
 class GatewayLimits:
     user: BucketSpec
     department: BucketSpec
+    # Questions per user: one per answer call (``GatewayConfig.request_counted_aliases``).
+    user_requests: BucketSpec
 
 
 def _positive_int(raw: Mapping[str, object], key: str) -> int:
@@ -58,7 +63,13 @@ def parse_limits(raw: Mapping[str, object]) -> GatewayLimits:
             capacity=_positive_int(raw, "department_burst_tokens"),
             refill_per_s=_positive_int(raw, "department_tokens_per_minute") / 60,
         ),
+        user_requests=_per_minute(_positive_int(raw, "user_requests_per_minute")),
     )
+
+
+def _per_minute(count: int) -> BucketSpec:
+    """``count`` a minute, and at most a minute's worth at once."""
+    return BucketSpec(capacity=count, refill_per_s=count / 60)
 
 
 def department_scope(department: str | None) -> str:

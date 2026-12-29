@@ -22,6 +22,7 @@ VALID: dict[str, object] = {
     "user_burst_tokens": 12_000,
     "department_tokens_per_minute": 60_000,
     "department_burst_tokens": 120_000,
+    "user_requests_per_minute": 30,
 }
 
 
@@ -30,6 +31,8 @@ def test_parse_valid_limits() -> None:
     assert limits == GatewayLimits(
         user=BucketSpec(capacity=12_000, refill_per_s=100.0),
         department=BucketSpec(capacity=120_000, refill_per_s=1_000.0),
+        # POL-GW-01: 30 questions a minute, at most a minute's worth at once.
+        user_requests=BucketSpec(capacity=30, refill_per_s=0.5),
     )
 
 

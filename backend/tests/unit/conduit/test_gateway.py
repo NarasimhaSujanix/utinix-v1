@@ -12,6 +12,7 @@ import pytest
 
 from tests.unit.conduit.conftest import KEY, MakeGateway, ScriptedModel, SlowSink, log_lines
 from utinix.conduit.api import Gateway, estimate_prompt_tokens, estimate_text_tokens
+from utinix.conduit.config import general_route
 from utinix.conduit.errors import (
     AliasNotAllowed,
     CircuitOpen,
@@ -20,6 +21,7 @@ from utinix.conduit.errors import (
     Overloaded,
     PolicyUnavailable,
     RateLimited,
+    RequestLimited,
     RequestTooLarge,
     Unauthenticated,
     UpstreamBadOutput,
@@ -275,6 +277,76 @@ async def test_department_bucket_is_shared_and_all_or_nothing(
     await drain(gw, caller=FakeCaller("dave"))  # no department: the shared "unassigned" pool
     with pytest.raises(RateLimited):
         await drain(gw, caller=FakeCaller("erin", department=None))
+
+
+# ------------------------------------------------------------------ questions a minute (POL-GW-01)
+
+
+async def test_the_31st_question_in_a_minute_is_429_and_swift_calls_are_not_counted(
+    make_gateway: MakeGateway, clock: FakeClock, sink: FakeRequestSink
+) -> None:
+    gw = make_gateway()
+    for _ in range(30):
+        await drain(gw, alias=ChatAlias.SWIFT)  # sorting and rewrite: part of the question
+        await drain(gw)  # the answer: one question
+
+    with pytest.raises(RequestLimited) as info:
+        await drain(gw)
+
+    # Same code and "retry in N s" as the token limit: 30 a minute refills one every 2 s.
+    assert (info.value.http_status, info.value.retry_after_s) == (429, 2)
+    assert info.value.code == "rate_limited"
+    assert sink.records[-1].outcome == "rate_limited"
+    assert sink.records[-1].reserved_tokens == 0  # refused before any token was reserved
+    await drain(gw, alias=ChatAlias.SWIFT)  # not a question, so still served
+    await drain(gw, caller=FakeCaller("u-2", department="billing"))  # per user, not shared
+    clock.advance(2)
+    await drain(gw)
+    assert sink.records[-1].outcome == "ok"
+
+
+async def test_a_question_refused_before_it_is_sent_is_given_back(
+    make_gateway: MakeGateway, policy: FakePolicy
+) -> None:
+    set_limits(policy, user_rpm=1, user_burst=PROMPT_ESTIMATE + 100)  # the clock is frozen
+    gw = make_gateway()
+    for _ in range(3):
+        with pytest.raises(RequestTooLarge):  # 1024 output tokens never fit: never sent
+            await drain(gw)
+
+    await drain(gw, max_tokens=100)  # the one question this minute is still there
+    with pytest.raises(RequestLimited):
+        await drain(gw, max_tokens=100)
+
+
+# ------------------------------------------------------------------ outside models (ADR 0030)
+
+
+async def test_the_9th_claude_answer_at_once_is_shed_and_our_models_are_not(
+    make_gateway: MakeGateway, model: ScriptedModel, sink: FakeRequestSink
+) -> None:
+    gate = asyncio.Event()
+    model.gate, model.started_target = gate, 8
+    gw = make_gateway(route=general_route(external=True), external_models=True)
+    claude = [
+        asyncio.create_task(
+            drain(gw, caller=FakeCaller(f"c-{i}", department="ops"), alias=ChatAlias.CLAUDE)
+        )
+        for i in range(8)
+    ]
+    await asyncio.wait_for(model.started.wait(), timeout=5)
+
+    with pytest.raises(Overloaded) as info:  # refused at once, not queued at the proxy
+        await drain(gw, caller=FakeCaller("c-9", department="ops"), alias=ChatAlias.CLAUDE)
+
+    assert info.value.retry_after_s == 2
+    assert gw.in_flight == 8
+    gate.set()
+    await drain(gw, caller=FakeCaller("r-1", department="ops"))  # our model: not Claude's cap
+    await asyncio.gather(*claude)
+    assert Counter(r.outcome for r in sink.records) == {"ok": 9, "overloaded": 1}
+    assert gw.in_flight == 0
+    await drain(gw, caller=FakeCaller("c-9", department="ops"), alias=ChatAlias.CLAUDE)
 
 
 # ------------------------------------------------------------------ load shedding (P0 "done")

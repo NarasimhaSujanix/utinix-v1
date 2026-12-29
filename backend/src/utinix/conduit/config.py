@@ -39,6 +39,18 @@ CATALOGUE_CONTEXT_TOKENS = 32_768
 # Aliases whose model is not ours: the prompt leaves the premises (ADR 0030). They are on the
 # route only when the deployment allows external models.
 EXTERNAL_ALIASES: frozenset[ChatAlias] = frozenset({ChatAlias.CLAUDE})
+# Outside-model answers at once: a small fair share, so a few users cannot run up a bill fast.
+# The one source for both caps: Conduit refuses the next one at once, and the LiteLLM proxy's
+# per-deployment cap (generated from this value) is only the backstop.
+EXTERNAL_MAX_CONCURRENT = 8
+ALIAS_MAX_CONCURRENT: Mapping[ChatAlias, int] = dict.fromkeys(
+    EXTERNAL_ALIASES, EXTERNAL_MAX_CONCURRENT
+)
+# POL-GW-01's "requests per user" counts questions: the call that writes the answer. The lane and
+# rewrite call (swift) is part of the same question, so it is not counted twice.
+QUESTION_ALIASES: frozenset[ChatAlias] = frozenset(
+    {ChatAlias.REASON, ChatAlias.DRAFT, ChatAlias.CLAUDE}
+)
 # The gateway routes the user-facing generation aliases. The guard alias is Shield's safety model,
 # called straight through Cortex and never the gateway, so it is deliberately not routable here and
 # has no entry in the catalogue-mirror maps above.
@@ -75,6 +87,12 @@ class GatewayConfig:
     alias_server: Mapping[ChatAlias, str] = field(default_factory=lambda: dict(CATALOGUE_SERVER))
     max_context_tokens: int = CATALOGUE_CONTEXT_TOKENS
     max_concurrent_generations: int = 32
+    # Tighter caps for some aliases, inside the global one (Claude: 8, ADR 0030).
+    alias_max_concurrent: Mapping[ChatAlias, int] = field(
+        default_factory=lambda: dict(ALIAS_MAX_CONCURRENT)
+    )
+    # The calls that count against the per-user request limit (POL-GW-01).
+    request_counted_aliases: frozenset[ChatAlias] = QUESTION_ALIASES
     overload_retry_after_s: int = 2
     max_messages: int = 64
     max_input_chars: int = 200_000
@@ -126,6 +144,12 @@ class GatewayConfig:
         )
         if any(v <= 0 for v in positive):
             raise ValueError("limits, timeouts and thresholds must be positive")
+        self._check_alias_caps()
+
+    def _check_alias_caps(self) -> None:
+        caps = self.alias_max_concurrent.values()
+        if any(not 0 < cap <= self.max_concurrent_generations for cap in caps):
+            raise ValueError("an alias cap must be positive and within max_concurrent_generations")
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> GatewayConfig:

@@ -7,7 +7,7 @@ from typing import Any, cast
 
 import yaml
 
-from utinix.conduit.config import GatewayConfig
+from utinix.conduit.config import EXTERNAL_MAX_CONCURRENT, GatewayConfig
 from utinix.cortex.catalogue import load_catalogue
 from utinix_server.litellm_config import PROXY_TIMEOUT_S, render_litellm_config
 
@@ -85,7 +85,9 @@ def test_the_claude_config_adds_claude_and_keeps_our_model_identical() -> None:
     # Key and address come from the compose override's environment, never this file.
     assert params["api_key"] == "os.environ/ANTHROPIC_API_KEY"
     assert params["api_base"] == "os.environ/ANTHROPIC_API_BASE"
-    assert params["max_parallel_requests"] == 8
+    # The same number as Conduit's own Claude cap: Conduit refuses the 9th at once, so this
+    # backstop never disagrees with it (29 Dec review).
+    assert params["max_parallel_requests"] == EXTERNAL_MAX_CONCURRENT == 8
     # No prompt every 5 minutes to a provider no user asked.
     assert claude["model_info"] == {"disable_background_health_check": True}
 

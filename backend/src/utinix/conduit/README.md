@@ -51,8 +51,10 @@ Decided in [ADR 0012](../../../../docs/adr/0012-conduit-in-process-gateway.md): 
 fail-closed rules, token settling and switch triggers.
 
 Admission order, denied at the first failing step: caller (401), input limits (400), alias on the
-route (403), policy limits (503), token reservation (429/413), one of 32 permits (429), then the
-circuit breaker last, just before dispatch (503; the permit is released and tokens refunded).
+route (403), policy limits (503), one question from the user's request bucket (429; answer calls
+only, POL-GW-01), token reservation (429/413), one of 32 permits (429), the alias's own cap
+(Claude: 8, 429), then the circuit breaker last, just before dispatch (503; permits are released,
+tokens refunded and the question given back).
 
 | Module | Holds |
 |---|---|
@@ -70,8 +72,8 @@ circuit breaker last, just before dispatch (503; the permit is released and toke
 | `request_too_large` | 413 | Needs more tokens than the bucket can ever hold |
 | `alias_not_allowed` | 403 | Alias not on the route |
 | `policy_unavailable` | 503 | Policy lookup failed or returned a bad value |
-| `rate_limited` | 429 | User or department token bucket empty; has `retry_after_s` |
-| `overloaded` | 429 | 32 generations running, or Cortex shed load; has `retry_after_s` |
+| `rate_limited` | 429 | User or department token bucket empty, or the user's 30 questions a minute used (POL-GW-01); has `retry_after_s` |
+| `overloaded` | 429 | 32 generations running, an alias at its own cap (Claude: 8), or Cortex shed load; has `retry_after_s` |
 | `model_unavailable` | 503 | Circuit open (has `retry_after_s`) or model server down |
 | `model_timeout` | 504 | Cortex deadline or the 330 s backstop passed |
 | `model_bad_output` | 502 | Model answered in the wrong shape, or cut off or invalid JSON when a schema was asked |

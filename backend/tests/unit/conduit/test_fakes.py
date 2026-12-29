@@ -84,6 +84,7 @@ async def test_fake_policy_serves_limits_for_any_scope() -> None:
     limits = parse_limits(await policy.get(LIMITS_KEY, "department:hr"))
     assert limits.user.capacity == 50
     assert limits.user.refill_per_s == 10
+    assert limits.user_requests.capacity == 30  # POL-GW-01's default
     assert policy.calls == [(LIMITS_KEY, "department:hr")]
 
 

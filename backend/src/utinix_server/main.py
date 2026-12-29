@@ -154,6 +154,7 @@ class DevLimits:
             "user_burst_tokens": 200_000,
             "department_tokens_per_minute": 2_000_000,
             "department_burst_tokens": 2_000_000,
+            "user_requests_per_minute": 30,  # POL-GW-01's default
         }
 
 

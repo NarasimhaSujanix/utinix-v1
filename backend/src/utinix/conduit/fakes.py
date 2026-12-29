@@ -59,13 +59,14 @@ class FakeCaller:
 
 
 def _limits(
-    user_tpm: int, user_burst: int, department_tpm: int, department_burst: int
+    user_tpm: int, user_burst: int, department_tpm: int, department_burst: int, user_rpm: int
 ) -> dict[str, object]:
     return {
         "user_tokens_per_minute": user_tpm,
         "user_burst_tokens": user_burst,
         "department_tokens_per_minute": department_tpm,
         "department_burst_tokens": department_burst,
+        "user_requests_per_minute": user_rpm,
     }
 
 
@@ -78,7 +79,7 @@ class FakePolicy:
     """
 
     limits: Mapping[str, object] = field(
-        default_factory=lambda: _limits(100_000, 100_000, 1_000_000, 1_000_000)
+        default_factory=lambda: _limits(100_000, 100_000, 1_000_000, 1_000_000, 30)
     )
     overrides: dict[str, Mapping[str, object]] = field(
         default_factory=dict[str, Mapping[str, object]]
@@ -95,8 +96,9 @@ class FakePolicy:
         user_burst: int = 100_000,
         department_tpm: int = 1_000_000,
         department_burst: int = 1_000_000,
+        user_rpm: int = 30,
     ) -> FakePolicy:
-        return cls(limits=_limits(user_tpm, user_burst, department_tpm, department_burst))
+        return cls(limits=_limits(user_tpm, user_burst, department_tpm, department_burst, user_rpm))
 
     async def get(self, key: str, scope: str) -> Mapping[str, object]:
         self.calls.append((key, scope))

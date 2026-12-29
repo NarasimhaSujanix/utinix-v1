@@ -49,6 +49,8 @@ chunker, the normaliser, the OCR adapters, the structure rules."""
 
 CHAT_MAX_BYTES: Final = 25 * _MIB
 CHAT_MAX_PAGES: Final = 50
+CHAT_MAX_CHUNKS: Final = 2000
+"""What a chat can store for one file (`vault.ports.MAX_CHAT_FILE_CHUNKS`, #575)."""
 
 _DOCUMENT_TYPES: Final = frozenset(
     {
@@ -108,6 +110,9 @@ class ProfileSettings:
     # full of photos cannot use up the minute its text was read in; `max_ocr_pages` bounds how
     # many pictures are read as well.
     picture_seconds: float | None = None
+    # The most passages one file may become; None is no cap. More is refused before any of them
+    # is embedded, so a huge sheet does not use up the lane's time for nothing.
+    max_chunks: int | None = None
 
     def __post_init__(self) -> None:
         if not (math.isfinite(self.deadline_seconds) and self.deadline_seconds > 0):
@@ -118,6 +123,8 @@ class ProfileSettings:
             raise ValueError("profile settings: the OCR ladder lists each OCR route at most once")
         if self.max_ocr_pages is not None and self.max_ocr_pages < 1:
             raise ValueError("profile settings: max_ocr_pages must be positive or None")
+        if self.max_chunks is not None and self.max_chunks < 1:
+            raise ValueError("profile settings: max_chunks must be positive or None")
         if self.picture_seconds is not None and not (
             math.isfinite(self.picture_seconds) and self.picture_seconds > 0
         ):
@@ -142,6 +149,7 @@ CHAT: Final = ProfileSettings(
     join_pages=False,
     cross_check_digits=False,
     picture_seconds=25.0,
+    max_chunks=CHAT_MAX_CHUNKS,
 )
 
 KNOWLEDGE: Final = ProfileSettings(

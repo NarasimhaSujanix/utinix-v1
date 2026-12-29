@@ -3,6 +3,7 @@ contract `HttpOcrReader` reads, so each is pinned here against fake readers on l
 
 from __future__ import annotations
 
+import asyncio
 import http.client
 import importlib.util
 import io
@@ -12,7 +13,7 @@ import threading
 from collections.abc import Callable, Iterator
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
@@ -474,3 +475,44 @@ def test_paddle_is_the_default_engine_and_others_are_refused(
     monkeypatch.setenv("OCR_ENGINE", "torch")
     with pytest.raises(ValueError, match="OCR_ENGINE"):
         service._device()
+
+
+# ------------------------------------------------------------------ how sure the model was
+
+
+def _answer(*logprobs: float) -> Any:
+    tokens = [SimpleNamespace(token=SECRET, logprob=value) for value in logprobs]
+    return SimpleNamespace(choices=[SimpleNamespace(logprobs=SimpleNamespace(content=tokens))])
+
+
+def _asked(certainty: Any, *answers: Any) -> list[dict[str, Any]]:
+    """Send one chat completion per answer through the counter; the arguments vLLM was sent."""
+    sent: list[dict[str, Any]] = []
+    left = list(answers)
+
+    async def create(_: object, **options: Any) -> Any:
+        sent.append(options)
+        return left.pop(0)
+
+    async def ask() -> None:
+        for expected in answers:
+            assert await certainty.counted(create)(None, model="vlm") is expected
+
+    asyncio.run(ask())
+    return sent
+
+
+def test_the_tokens_the_model_doubted_are_counted_per_reading() -> None:
+    certainty = service.Certainty()
+
+    sent = _asked(certainty, _answer(-0.01, -0.02), _answer(-0.9, -0.1))
+
+    assert [options["logprobs"] for options in sent] == [True, True]
+    assert certainty.take() == {"tokens": 4, "unsure": 1}  # numbers only: no token, no text
+    assert certainty.take() is None  # the next reading starts from nothing
+
+
+def test_a_server_that_gives_no_probabilities_reports_nothing() -> None:
+    certainty = service.Certainty()
+    _asked(certainty, SimpleNamespace(choices=[SimpleNamespace(logprobs=None)]))
+    assert certainty.take() is None

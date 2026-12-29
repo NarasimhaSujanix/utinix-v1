@@ -1,0 +1,33 @@
+# The two web apps and the API behind them, one origin each, so the session cookie and the sign-in
+# callback stay on the page's own origin. Runs in the API's network namespace: the API listens on
+# 127.0.0.1 only, and this is its only way in.
+{
+	admin off
+	auto_https off
+}
+(app) {
+	encode zstd gzip
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy same-origin
+		X-Frame-Options DENY
+		-Server
+	}
+	@api path /api/* /auth/* /admin/v1/*
+	handle @api {
+		reverse_proxy 127.0.0.1:8000 {
+			flush_interval -1
+		}
+	}
+	handle {
+		root * {args[0]}
+		try_files {path} /index.html
+		file_server
+	}
+}
+:8080 {
+	import app /srv/chat
+}
+:8081 {
+	import app /srv/admin
+}

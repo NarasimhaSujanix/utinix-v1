@@ -1,0 +1,30 @@
+# See compose.forge.yaml. No access log: a request holds text (I-1).
+{
+	admin off
+	auto_https off
+	persist_config off
+}
+(forge) {
+	bind 172.30.28.1
+	@model path /v1/* /health /rerank /score /pooling /tokenize
+	handle @model {
+		reverse_proxy 127.0.0.1:{args[0]} {
+			flush_interval -1
+		}
+	}
+	handle {
+		respond 404
+	}
+}
+:28000 {
+	import forge 18000
+}
+:28001 {
+	import forge 18001
+}
+:28002 {
+	import forge 18002
+}
+:28006 {
+	import forge 18006
+}

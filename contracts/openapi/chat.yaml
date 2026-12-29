@@ -1040,13 +1040,26 @@ paths:
     get:
       tags: [knowledge]
       operationId: listKnowledge
-      responses: { "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/KnowledgeCollection' } } } } } }
+      description: >-
+        The active collections whose audience shares a group with the caller's session, by name,
+        without `docs`. A role opens nothing that search would not find.
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/KnowledgeCollection' } } } } }
+        "401": { description: No valid session, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "503": { description: Knowledge cannot be read now (code knowledge_unavailable), content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /api/v1/knowledge/{id}:
     parameters: [{ $ref: '#/components/parameters/IdPath' }]
     get:
       tags: [knowledge]
       operationId: getKnowledge
-      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/KnowledgeCollection' } } } } }
+      description: >-
+        One collection with, in `docs`, the files in force that the caller's searches can find,
+        by name, at most 500; `count` is all of them.
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/KnowledgeCollection' } } } }
+        "401": { description: No valid session, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "404": { description: "No such collection, or not for this caller: the two look the same (code collection_not_found)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "503": { description: Knowledge cannot be read now (code knowledge_unavailable), content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /api/v1/knowledge/{id}/search:
     parameters: [{ $ref: '#/components/parameters/IdPath' }]
     get:
@@ -1713,12 +1726,6 @@ components:
       required: [jobId]
       properties:
         jobId: { type: string }
-    Suggestions:
-      type: object
-      properties:
-        starters: { type: array, items: { type: object, required: [text], properties: { text: { type: string }, icon: { type: string } } } }
-        recentProjects: { type: array, items: { $ref: '#/components/schemas/ProjectSummary' } }
-        recentArtifacts: { type: array, items: { $ref: '#/components/schemas/ArtifactSummary' } }
     Banner:
       type: object
       required: [id, tone, text]
@@ -2303,8 +2310,16 @@ components:
         editors: { type: array, items: { $ref: '#/components/schemas/UserRef' } }
         sensitivity: { type: string, enum: [internal, restricted] }
         noAccess: { type: boolean }
+        role: { type: string, enum: [owner, editor, reader, none], description: What the caller is to this collection }
         count: { type: integer }
-        quality: { type: array, items: { type: number } }
+        quality:
+          type: array
+          items: { type: number }
+          maxItems: 2
+          description: >-
+            Read Quality, in percent, rounded down: first the pages and pictures read with nothing
+            in doubt, then the tables with no doubt about their numbers. How sure the readers were,
+            not a measured accuracy. Absent when no file has a reading; one item when no table was found.
         docs: { type: array, items: { $ref: '#/components/schemas/KnowledgeDoc' } }
         review: { type: array, items: { $ref: '#/components/schemas/KnowledgeDoc' } }
     KnowledgeDoc:
@@ -2317,10 +2332,22 @@ components:
         by: { $ref: '#/components/schemas/UserRef' }
         effectiveAt: { type: string, format: date-time }
         status: { type: string, enum: [live, superseded, review, held, rejected, processing] }
-        quality: { type: number }
+        quality: { type: number, description: "Read Quality in percent, as the collection's; absent for a file without a reading" }
         pages: { type: integer }
+        version: { type: integer }
+        concerns:
+          type: array
+          description: What to compare with the original file. Page numbers and codes, never text.
+          items: { $ref: '#/components/schemas/KnowledgeConcern' }
+        checked: { type: boolean, description: A knowledge owner compared the reading with the file and accepted it }
         stage: { type: string }
         reason: { type: string }
+    KnowledgeConcern:
+      type: object
+      required: [problem]
+      properties:
+        page: { type: integer, minimum: 1, description: Absent when the file has no pages to name }
+        problem: { type: string, enum: [not_read, script_not_read, unsure, table_numbers, table_unchecked, picture_not_read] }
     KnowledgeSearchHit:
       type: object
       required: [snippet, docId]

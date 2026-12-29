@@ -1277,6 +1277,198 @@ paths:
         "503":
           description: Usage and feedback cannot be read or changed now (`monitoring_unavailable`)
           content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+  /admin/v1/read-quality/collections:
+    get:
+      operationId: listReadQuality
+      summary: How well the files of each collection were read
+      description: |
+        One item per active collection, its documents' readings added up (KN-06). Read Quality
+        is how sure the readers were, not a measured accuracy: see docs/lens/read-quality.md.
+        Needs the knowledge owner, platform admin or auditor role.
+      responses:
+        "200":
+          description: The collections, by name
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReadQualityCollections"
+        "401":
+          description: Nobody is signed in
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: The caller lacks the role
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: "Read Quality cannot be read or answered now (`read_quality_unavailable`)"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /admin/v1/read-quality/collections/{collection_id}:
+    get:
+      operationId: getCollectionReadQuality
+      summary: How well each document of a collection was read, and which pages to check
+      description: |
+        One item per document, last ingested first: its newest job, and how the version people
+        search was read. A newer file that was refused shows as the job; it does not hide the
+        reading of what is in force. Counts, page numbers and codes, with the document's title
+        and masked file name; never its text (invariant I-1). Needs the knowledge owner, platform admin or auditor
+        role.
+      parameters:
+        - name: collection_id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 200
+      responses:
+        "200":
+          description: The collection's documents
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReadQualityDocuments"
+        "401":
+          description: Nobody is signed in
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: The caller lacks the role
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "No such collection in the caller's organisation (`collection_not_found`)"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "422":
+          description: limit is outside 1..500
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: "Read Quality cannot be read or answered now (`read_quality_unavailable`)"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /admin/v1/read-quality/jobs/{job_id}/accept:
+    post:
+      operationId: acceptReading
+      summary: Say that a reading was looked at and is good enough
+      description: |
+        Takes the document off the list to check. Its Read Quality and what people search do
+        not change. `job_id` is the reading's. Who accepted comes from the session, and the
+        request has no body (invariant I-2); the first acceptance is audited, a repeat changes
+        nothing. A held document is not published by this: see `acceptHeldIngestion`.
+      parameters:
+        - name: job_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Accepted
+        "401":
+          description: Nobody is signed in
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: The caller is not a knowledge owner or platform admin, or the CSRF token is missing or wrong
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "No such reading in the caller's organisation (`job_not_found`)"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: "Read Quality cannot be read or answered now (`read_quality_unavailable`)"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /admin/v1/read-quality/jobs/{job_id}/reread:
+    post:
+      operationId: rereadDocument
+      summary: Read a document's file again
+      description: |
+        Queues the file of a finished job once more. When the job had published, the new
+        reading takes the place of its passages in the same version, which keeps its number and
+        dates; until then, and if the new reading fails, people search the old ones. A refused
+        file is simply tried again. Audited. Idempotent by state: a repeat answers 409
+        `document_busy` while the first is under way.
+      parameters:
+        - name: job_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "202":
+          description: "Queued. `job_id` is the new job, to follow with `getIngestion`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IngestionAccepted"
+        "401":
+          description: Nobody is signed in
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: The caller is not a knowledge owner or platform admin, or the CSRF token is missing or wrong
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "No such job in the caller's organisation (`job_not_found`)"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: |
+            Not queued. `code` says why: `document_busy` when a file of this document is waiting,
+            being read or held; `version_ended` when what this job published is no longer in
+            force.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: "Read Quality cannot be read or answered now (`read_quality_unavailable`)"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
 components:
   securitySchemes:
     session:
@@ -1656,6 +1848,124 @@ components:
           maxItems: 500
           items:
             $ref: "#/components/schemas/HeldFinding"
+    ReadQualityCollections:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReadQualityCollection"
+    ReadQualityCollection:
+      type: object
+      additionalProperties: false
+      required: [collection_id, name, documents, parts, clean, tables, tables_clean, to_check]
+      properties:
+        collection_id: { type: string }
+        name: { type: string }
+        documents: { type: integer, minimum: 0 }
+        quality:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: Read Quality in percent, clean / parts rounded down. Absent with no reading.
+        parts:
+          type: integer
+          minimum: 0
+          description: Pages and pictures there were to read.
+        clean:
+          type: integer
+          minimum: 0
+          description: Of those, how many were read with nothing in doubt.
+        tables: { type: integer, minimum: 0 }
+        tables_clean: { type: integer, minimum: 0 }
+        to_check:
+          type: integer
+          minimum: 0
+          description: Documents with a page in doubt that nobody has accepted.
+    ReadQualityConcern:
+      type: object
+      description: One place to look at. Never a word of it (invariant I-1).
+      additionalProperties: false
+      required: [problem]
+      properties:
+        page:
+          type: integer
+          minimum: 1
+          description: Absent when the file has no pages to name.
+        problem:
+          type: string
+          description: |
+            `not_read`: nothing could be read. `script_not_read`: a writing system no reader
+            knows. `unsure`: the reader doubted its own words. `table_numbers`: two readers saw
+            different numbers. `table_unchecked`: only one reader saw the table.
+            `picture_not_read`: a picture on the page was not read.
+          enum: [not_read, script_not_read, unsure, table_numbers, table_unchecked, picture_not_read]
+    ReadQualityReading:
+      type: object
+      additionalProperties: false
+      required: [job_id, kind, quality, parts, clean, tables, tables_clean, scripts, concerns]
+      properties:
+        job_id:
+          type: string
+          description: The job that read the file; the one to accept.
+        kind:
+          type: string
+          enum: [typed, scanned, spreadsheet, document]
+        pages:
+          type: integer
+          minimum: 1
+          description: Absent for a file without pages.
+        quality: { type: integer, minimum: 0, maximum: 100 }
+        parts: { type: integer, minimum: 1 }
+        clean: { type: integer, minimum: 0 }
+        tables: { type: integer, minimum: 0 }
+        tables_clean: { type: integer, minimum: 0 }
+        scripts:
+          type: array
+          description: Writing systems found, from a closed list.
+          items: { type: string }
+        concerns:
+          type: array
+          description: The first 500; the counts are of all of them.
+          maxItems: 500
+          items:
+            $ref: "#/components/schemas/ReadQualityConcern"
+        accepted_at:
+          type: string
+          format: date-time
+          description: When an owner accepted it. Who did is in the audit trail, not here.
+    ReadQualityDocument:
+      type: object
+      additionalProperties: false
+      required: [job, in_force]
+      properties:
+        job:
+          description: The document's newest job.
+          $ref: "#/components/schemas/IngestionStatus"
+        title:
+          type: string
+          description: Absent when nothing was ever stored for the document.
+        file_name:
+          type: string
+          description: The newest file's name, masked at upload (invariant I-6). Absent when it had none.
+        version_no:
+          type: integer
+          minimum: 1
+          description: The version in force; absent when there is none.
+        in_force: { type: boolean }
+        reading:
+          $ref: "#/components/schemas/ReadQualityReading"
+    ReadQualityDocuments:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReadQualityDocument"
     GatewayRouting:
       type: object
       description: 'The one general route (AD-GW-02): its aliases, models, caps and deadlines, the engine

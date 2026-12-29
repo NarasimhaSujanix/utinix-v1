@@ -52,7 +52,11 @@ from utinix.weave.internal.blocks import blocks_markdown, text_blocks, without_p
 from utinix.weave.internal.events import EventEmitter, WeaveEvent
 from utinix.weave.internal.followup import refers_back
 from utinix.weave.internal.language import detect_language
-from utinix.weave.internal.verification import fold_char, normalize_for_verify
+from utinix.weave.internal.verification import (
+    fold_char,
+    normalize_for_verify,
+    repair_elided_citations,
+)
 from utinix.weave.ports import GatewayFailure, PortFailure
 
 # POL-KN-04: top rerank score below this → not_found, no generation.
@@ -281,6 +285,11 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                     regenerate_hint = "refs_quotes_mismatch"
                     continue
                 citations, answer_text, remap = resolved
+                # #418: repair quotes the model shortened with ``...`` by splicing them back
+                # to the chunk's own span. The replacement is word for word from the source,
+                # so I-4 still holds; a quote whose fragments are out of order or missing is
+                # passed through unchanged for the verifier to refuse.
+                citations = repair_elided_citations(citations, evidence)
 
                 verify_result = await ports.verifier.verify(citations, evidence)
                 if not verify_result.ok:

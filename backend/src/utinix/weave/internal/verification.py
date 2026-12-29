@@ -120,6 +120,111 @@ def normalize_for_verify(s: str) -> str:
     return out.casefold()
 
 
+# #418: the answer model shortens a long list clause with ``...`` or ``…``. If every piece of
+# the elided quote is found in the chunk in order within this many normalised characters, the
+# quote is repaired to the chunk's exact span before the verifier sees it; otherwise the quote
+# stays as it was and the verifier refuses. The window is generous but finite: a tariff clause
+# or a leave table fits well inside 400, and a quote that jumps the whole chunk is almost
+# always two unrelated clauses the model joined.
+_MAX_ELIDED_SPAN_NORM = 400
+_ELLIPSIS_RE = re.compile(r"\.{3,}|…")
+
+
+def _normalised_with_index(text: str) -> tuple[str, list[int]]:
+    """``normalize_for_verify(text)`` with a per-character index back to ``text``.
+
+    Each character of the returned string carries the original index it came from, so a match
+    at position ``k`` can be mapped back to ``text[index[k]]``. Deterministic; the folds are
+    the same ones ``normalize_for_verify`` applies, in the same order. See ``original_span``
+    in ``fsm.py`` for the same mapping used to show the full source span under a verified
+    quote; the two share logic that a later PR can dedupe.
+    """
+    chars: list[str] = []
+    index: list[int] = []
+    for i, ch in enumerate(text):
+        if ch.isspace():
+            if chars and chars[-1] != " ":
+                chars.append(" ")
+                index.append(i)
+            continue
+        folded = fold_char(ch)
+        if not folded:
+            continue
+        for sub in folded.casefold():
+            chars.append(sub)
+            index.append(i)
+    # Trim one leading space, if the input started with whitespace.
+    if chars and chars[0] == " ":
+        chars = chars[1:]
+        index = index[1:]
+    return "".join(chars), index
+
+
+def repair_elided_quote(quote: str, chunk_text: str) -> str:
+    """Return the chunk's exact span when ``quote`` is an ellipsis-joined excerpt of it.
+
+    The answer model shortens a long list clause ("...kW: Rs 25; ... 6 kW: Rs 150; ...") and
+    the verifier refuses the elided string; #418 sees this on 5 of 5 runs for tariff tables.
+    This function splits the quote on ``...`` / ``…``, normalises each fragment, and looks for
+    them in order inside the normalised chunk. When all fragments are found, with the first
+    and last within ``_MAX_ELIDED_SPAN_NORM`` normalised characters of each other, the span
+    from the first fragment's start to the last fragment's end in the original chunk is
+    returned. The replacement is word-for-word from the source, so I-4 still holds. When any
+    fragment is missing, out of order, or the span is wider than the window, the original
+    quote is returned and the verifier refuses as before.
+    """
+    if "..." not in quote and "…" not in quote:
+        return quote
+    fragments = [f for f in (p.strip() for p in _ELLIPSIS_RE.split(quote)) if f]
+    if len(fragments) < 2:
+        return quote
+    norm_chunk, index = _normalised_with_index(chunk_text)
+    cursor = 0
+    first_norm_start = -1
+    first_orig_start = -1
+    last_orig_end = -1
+    for i, fragment in enumerate(fragments):
+        needle = normalize_for_verify(fragment)
+        if not needle:
+            return quote
+        found = norm_chunk.find(needle, cursor)
+        if found < 0:
+            return quote
+        end_norm = found + len(needle)
+        if i == 0:
+            first_norm_start = found
+            first_orig_start = index[found]
+        last_orig_end = index[end_norm - 1] + 1
+        cursor = end_norm
+    if cursor - first_norm_start > _MAX_ELIDED_SPAN_NORM:
+        return quote
+    return chunk_text[first_orig_start:last_orig_end]
+
+
+def repair_elided_citations(
+    citations: Sequence[Citation], evidence: Sequence[EvidenceChunk]
+) -> tuple[Citation, ...]:
+    """Each citation with its elided quote replaced by the exact chunk span, when possible.
+
+    A citation whose quote has no ``...`` is passed through unchanged; a citation whose chunk
+    is not in the evidence is also passed through (the verifier then fails it). Called from
+    the FSM right before ``verifier.verify`` (#418).
+    """
+    by_id = {chunk.chunk_id: chunk for chunk in evidence}
+    out: list[Citation] = []
+    for citation in citations:
+        chunk = by_id.get(citation.chunk_id)
+        if chunk is None:
+            out.append(citation)
+            continue
+        repaired = repair_elided_quote(citation.quote, chunk.text)
+        if repaired == citation.quote:
+            out.append(citation)
+        else:
+            out.append(Citation(ref=citation.ref, chunk_id=citation.chunk_id, quote=repaired))
+    return tuple(out)
+
+
 def verify_citations(
     citations: Sequence[Citation], evidence: Sequence[EvidenceChunk]
 ) -> VerificationResult:

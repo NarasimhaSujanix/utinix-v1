@@ -121,7 +121,7 @@ def _concern(stored: dict[str, object]) -> ReadingConcern:
     return ReadingConcern(cast("int | None", stored["page"]), cast("ReadingProblem", problem))
 
 
-def _reading(m: RowMapping) -> Reading | None:
+def reading_row(m: RowMapping) -> Reading | None:
     if m["reading_job"] is None:
         return None
     kind = str(m["kind"])
@@ -146,7 +146,7 @@ def _document(m: RowMapping) -> DocumentReading:
         file_name=cast("str | None", m["file_name"]),
         version_no=cast("int | None", m["version_no"]),
         in_force=m["version_no"] is not None,
-        reading=_reading(m),
+        reading=reading_row(m),
         reading_job=cast("uuid.UUID | None", m["reading_job"]),
         accepted_at=cast("datetime | None", m["accepted_at"]),
     )

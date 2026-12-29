@@ -37,8 +37,13 @@ async def as_caller(engine: AsyncEngine, caller: Caller) -> AsyncGenerator[Async
     with outages_as_connection_error():
         async with engine.begin() as conn:
             await conn.execute(
-                sql("SELECT ops.set_request_context(:o, :u, '{}', :r)"),
-                {"o": caller.org_id, "u": caller.user_id, "r": sorted(caller.roles)},
+                sql("SELECT ops.set_request_context(:o, :u, :g, :r)"),
+                {
+                    "o": caller.org_id,
+                    "u": caller.user_id,
+                    "g": sorted(caller.groups),
+                    "r": sorted(caller.roles),
+                },
             )
             yield conn
 

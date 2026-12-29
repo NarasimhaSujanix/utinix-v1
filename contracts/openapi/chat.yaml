@@ -129,6 +129,18 @@ paths:
       responses:
         "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Me' } } } }
         "401": { description: No valid session, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/suggestions:
+    get:
+      tags: [me]
+      operationId: getSuggestions
+      summary: >
+        Starter questions and the caller's scope line, chosen by their verified groups (#542).
+        Nothing is read from the request body, a query, or the model (I-2). The home page and
+        a `not_found` refusal both read the same `scope_line`. The `starters` list is empty
+        until #133 lands the Proof case behind each entry.
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Suggestions' } } } }
+        "401": { description: No valid session, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /api/v1/me/profile:
     patch:
       tags: [me]
@@ -1348,6 +1360,32 @@ components:
         kind: { type: string, enum: [messages, research, model] }
         amount: { type: integer }
         reason: { type: string }
+    Suggestions:
+      type: object
+      additionalProperties: false
+      required: [starters, scope_line]
+      description: >
+        Starter questions and the caller's scope line (#542). `starters` holds at most five
+        entries chosen by group overlap with the caller's verified groups (I-2); it is empty
+        until #133 lands the Proof cases that back each starter. `scope_line` describes the
+        user's own groups, never the documents they can't see (I-5), and is empty when none
+        of the caller's groups map to a known audience label.
+      properties:
+        starters:
+          type: array
+          maxItems: 5
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, text]
+            properties:
+              id: { type: string, description: Stable id; Converse uses it as the React key. }
+              text: { type: string, description: The question text to show as a chip. }
+        scope_line:
+          type: string
+          description: >
+            One English sentence, e.g. "Your access covers HR and commercial documents."; empty
+            when the caller has no recognised groups.
     Memory:
       type: object
       required: [id, text, addedAt]

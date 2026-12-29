@@ -185,3 +185,15 @@ class OcrReaderPort(Protocol):
         """Raises `ModelUnavailable`, `ModelTimeout` or `ModelOverloaded` for an outage, and
         `InvalidModelOutput` when the reader answered but could not read this page."""
         ...
+
+
+@dataclass(frozen=True, slots=True)
+class LiteLLMTeam:
+    """One team as the proxy reports it. Budgets are in the proxy's spend unit (the
+    catalogue's price unit, rupees per million tokens: ADR 0033)."""
+
+    team_id: str
+    alias: str
+    models: tuple[str, ...]
+    max_budget: float | None
+    budget_duration: str | None

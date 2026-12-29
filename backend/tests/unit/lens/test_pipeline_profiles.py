@@ -165,6 +165,7 @@ def test_chat_accepts_up_to_25_mib_and_knowledge_has_no_limit() -> None:
     assert KNOWLEDGE.intake.max_bytes is None
     assert KNOWLEDGE.intake.max_pages is None
     assert KNOWLEDGE.max_ocr_pages is None
+    assert KNOWLEDGE.max_chunks is None
 
 
 def test_the_bomb_guards_stay_on_in_both_lanes() -> None:
@@ -199,6 +200,7 @@ def test_the_lanes_differ_only_where_the_plan_says() -> None:
         {"ocr_ladder": (PageRoute.NATIVE,)},
         {"ocr_ladder": (LITE, LITE)},
         {"max_ocr_pages": 0},
+        {"max_chunks": 0},
         {"ocr_seconds_per_page": -1.0},
         {"ocr_seconds_per_page": float("inf")},
     ],

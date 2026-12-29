@@ -59,6 +59,7 @@ from utinix.vault.fakes import (
 
 REPO = Path(__file__).resolve().parents[3]
 ADMIN = REPO / "contracts" / "openapi" / "admin.yaml"
+CHAT = REPO / "contracts" / "openapi" / "chat.yaml"
 
 GOOD_BODY = {"collection_id": "c1", "object_ref": "o1"}
 # admin.yaml constrains Idempotency-Key to 8..255 characters; every test uses a legal one.
@@ -201,6 +202,15 @@ def test_the_identifier_check_sees_through_refs_and_composition() -> None:
     spec: dict[str, Any] = {"components": {"schemas": {"Inner": inner, "Outer": outer}}}
     names = _request_names(spec, {"$ref": "#/components/schemas/Outer"}, set())
     assert "user_id" in names
+
+
+def test_a_chat_files_error_codes_match_the_contract() -> None:
+    """What the worker stores: a Lens refusal, or one of its own codes (ADR 0035)."""
+    chat = yaml.safe_load(CHAT.read_text(encoding="utf-8"))
+    declared = chat["components"]["schemas"]["ChatFile"]["properties"]["error"]["enum"]
+    own = {"blocked_by_scan", "file_missing", "file_corrupt", "chunk_invalid"}
+    codes = {reason.value for reason in FailureReason} | own
+    assert set(declared) == codes | {None}
 
 
 async def test_posting_an_ingestion_returns_202_and_a_job_id(client: httpx.AsyncClient) -> None:

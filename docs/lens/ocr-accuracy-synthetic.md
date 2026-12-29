@@ -1,7 +1,8 @@
 # OCR accuracy of the Lens pipeline on synthetic scans
 
 Measured on 2026-12-24 and 25 for KN-06, on one Windows PC with an RTX 5080 (16 GB). It has not
-been run on the Spark; that is issue #557.
+been run on the Spark; that is issue #557. Handwriting, real scans of every language and the ONNX
+readers: [ocr-accuracy-handwriting-languages.md](ocr-accuracy-handwriting-languages.md).
 
 **Result:** English, Hindi and number tables read almost perfectly through the vision model, which
 is the Knowledge lane's first reader. Odia is not read correctly by either reader. The Chat lane's

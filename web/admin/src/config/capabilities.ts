@@ -21,6 +21,7 @@ const liveRoutes: readonly string[] = [
   "/collection/:id/overview",
   "/collection/:id/documents",
   "/knowledge/ingestions",
+  "/knowledge/quality",
   "/knowledge/quarantine",
   // AI gateway (Conduit): read routes only, through src/api/live/gateway.ts.
   "/gateway/overview",

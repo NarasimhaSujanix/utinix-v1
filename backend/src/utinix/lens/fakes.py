@@ -32,6 +32,7 @@ from utinix.lens.ports import (
     OcrRegion,
     OcrUnavailable,
     PageImage,
+    ReadReport,
     StoredChunk,
     StoredMatch,
 )
@@ -382,6 +383,16 @@ class FakeAudit:
         self.events.append(entry)
 
 
+class FakeReadReports:
+    """Keeps the last report of each job, as Vault does."""
+
+    def __init__(self) -> None:
+        self.saved: dict[str, ReadReport] = {}
+
+    async def save(self, job_id: str, report: ReadReport) -> None:
+        self.saved[job_id] = report
+
+
 class FakeOcr:
     """OCR readers that answer from a script, keyed by (route, page).
 
@@ -396,8 +407,10 @@ class FakeOcr:
         pages: Mapping[tuple[PageRoute, int], Sequence[OcrRegion] | Exception] | None = None,
         *,
         routes: frozenset[PageRoute] = frozenset({PageRoute.OCR_LITE, PageRoute.OCR_VLM}),
+        unsure: Mapping[int, float] | None = None,
     ) -> None:
         self._pages = dict(pages or {})
+        self._unsure = dict(unsure or {})  # the vision model's doubted tokens, by page
         self._routes = routes
         self.calls: list[tuple[PageRoute, int]] = []
         self.hints: list[tuple[str, ...]] = []
@@ -422,6 +435,7 @@ class FakeOcr:
             height=image.height,
             regions=tuple(answer),
             engine=f"fake-{route.value}",
+            unsure=self._unsure.get(image.page) if route is PageRoute.OCR_VLM else None,
         )
 
 

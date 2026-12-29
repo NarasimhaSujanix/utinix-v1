@@ -1,43 +1,30 @@
-// Deployment › Updates (/deployment/updates).
-// Data: deployment.listUpdates, deployment.uploadOfflineBundle, deployment.promoteUpdate.
-// Generated from the utinix-admin mockup; edit freely, it is not regenerated.
+// Deployment › Updates (/deployment/updates): signed bundles, applied in staging first and promoted
+// after Proof passes. View only: the infrastructure team uploads and promotes bundles on the servers.
+// Data: deployment.listUpdates.
 import * as api from "../../api/endpoints/deployment";
 import { useApiQuery } from "../../api/hooks";
-import type { UpdatesRow } from "../../api/types/deployment";
-import type { Column } from "../../components";
-import { ActionButton, DataTable, Inline, PageHeader, RichCell, Section } from "../../components";
-
-const colsUpdates: Column<UpdatesRow>[] = [
-  { label: "Bundle", width: "12%", render: (r) => <RichCell text={r.bundle} code /> },
-  { label: "Released", width: "10%", render: (r) => <RichCell text={r.released} /> },
-  { label: "Signature", width: "12%", render: (r) => <RichCell status={r.signature} /> },
-  { label: "Contents", width: "46%", render: (r) => <RichCell text={r.contents} /> },
-  {
-    label: "Status",
-    width: "20%",
-    render: (r) => (
-      <Inline>
-        <RichCell status={r.status} />
-        <ActionButton ep={api.promoteUpdate} params={{ id: r.id }} label={"Promote"} variant="primary" />
-      </Inline>
-    ),
-  },
-];
+import { DeploymentViewOnly, Loadable, PageHeader, RowTable, Section, StatusChip, Text } from "../../components";
 
 export default function DeploymentUpdatesPage() {
-  const qUpdates = useApiQuery(api.listUpdates);
+  const q = useApiQuery(api.listUpdates);
   return (
     <Section>
-      <PageHeader
-        title={"Updates"}
-        subtitle={"Signed update bundles, applied in staging first and promoted after Proof passes."}
-        actions={
-          <>
-            <ActionButton ep={api.uploadOfflineBundle} label={"Upload offline bundle"} />
-          </>
-        }
-      />
-      <DataTable query={qUpdates} columns={colsUpdates} />
+      <PageHeader title="Updates" subtitle="Signed update bundles, applied in staging first and promoted after Proof passes." />
+      <DeploymentViewOnly />
+      <Loadable query={q}>
+        {(d) => (
+          <RowTable
+            rows={d.items}
+            columns={[
+              { label: "Bundle", width: "12%", render: (u) => <code style={{ fontSize: 13 }}>{u.bundle}</code> },
+              { label: "Released", width: "10%", render: (u) => u.released },
+              { label: "Signature", width: "12%", render: (u) => <StatusChip label={u.signature} /> },
+              { label: "Contents", width: "46%", render: (u) => <Text>{u.contents}</Text> },
+              { label: "Status", width: "20%", render: (u) => <StatusChip label={u.status} /> },
+            ]}
+          />
+        )}
+      </Loadable>
     </Section>
   );
 }

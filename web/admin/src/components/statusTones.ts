@@ -3,6 +3,12 @@
 import type { Tone } from "../theme";
 
 export const statusTones: Record<string, Tone> = {
+  "Waiting for sign-off": "warn",
+  Queued: "sec",
+  Retiring: "warn",
+  "Sent back": "warn",
+  Standby: "mut",
+  Draining: "warn",
   "12/14 controls": "warn",
   "16/22 controls": "warn",
   "17/18 controls": "warn",

@@ -35,7 +35,7 @@ export default function OverviewPage() {
               subtitle={"Everything running on the Utinix platform today · Production · primary data centre, India"}
               actions={
                 <>
-                  <NavButton to={"/monitoring/value"} label={"Value report"} />
+                  <NavButton to={"/monitoring/value"} label={"Value report"} icon="sparkle" />
                   <NavButton to={"/access/users"} label={"Invite users"} variant="primary" />
                 </>
               }

@@ -1,185 +1,96 @@
-// Generated from the utinix-admin mockup, then owned by hand. Names and numbers are illustrative.
-// Models & GPUs endpoints. Layer: cortex (see each endpoint for exceptions).
+// Models & GPUs endpoints (layer: cortex). Modelled on the utinix-admin mockup; owned by hand.
+// View only: models, GPUs and training jobs change through the change process, not the console.
 import { defineEndpoint } from "../endpoint";
-import type { ListResponse, ActionResult, ActionRequest } from "../types/common";
-import type {
-  AdaptersRow,
-  CapacitySettings,
-  CapacitySummary,
-  CatalogRow,
-  OriginSettings,
-  OriginSummary,
-  PublisherOriginsRow,
-  ServingRow,
-  ServingSummary,
-} from "../types/models";
+import type { ActionRequest, ActionResult } from "../types/common";
+import type { AdaptersView, CapacityPlan, ModelDetail, ModelsView, OriginPolicy, PoolDetail, ServingView } from "../types/models";
 
-export const listCatalog = defineEndpoint<ListResponse<CatalogRow>>({
-  id: "models.listCatalog",
+export const listModels = defineEndpoint<ModelsView>({
+  id: "models.listModels",
   method: "GET",
-  path: "/admin/v1/models/catalog",
+  path: "/admin/v1/models",
   layer: "cortex",
   kind: "list",
-  summary: 'Rows of the "Model register" table on Models & GPUs › Model register.',
-  response: "ListResponse<CatalogRow>",
-  mock: "models/catalog.list.json",
+  summary: "Every model with licence, version, checksum and approval record, and counts for the header.",
+  response: "ModelsView",
   usedBy: ["/models/catalog"],
 });
 
-export const exportRegister = defineEndpoint<ActionResult, ActionRequest>({
-  id: "models.exportRegister",
+export const getModel = defineEndpoint<ModelDetail, undefined, { modelId: string }>({
+  id: "models.getModel",
+  method: "GET",
+  path: "/admin/v1/models/{modelId}",
+  layer: "cortex",
+  kind: "get",
+  summary: "One model: package, checksum, where it runs, its review steps or approval record, the routes that use it and its benchmarks.",
+  response: "ModelDetail",
+  pathParams: ["modelId"],
+  usedBy: ["/models/catalog"],
+});
+
+export const exportModelRegister = defineEndpoint<ActionResult, ActionRequest>({
+  id: "models.exportModelRegister",
   method: "POST",
-  path: "/admin/v1/models/catalog/actions/export-register",
+  path: "/admin/v1/models/actions/export",
   layer: "cortex",
   kind: "action",
-  summary: '"Export register" on Models & GPUs › Model register.',
+  summary: "Export the model register for audit.",
   response: "ActionResult",
   request: "ActionRequest",
   usedBy: ["/models/catalog"],
 });
 
-export const addModelReview = defineEndpoint<ActionResult, ActionRequest>({
-  id: "models.addModelReview",
-  method: "POST",
-  path: "/admin/v1/models/catalog/actions/add-model-review",
-  layer: "cortex",
-  kind: "action",
-  summary: '"Add model for review" on Models & GPUs › Model register.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  usedBy: ["/models/catalog"],
-});
-
-export const getOriginSummary = defineEndpoint<OriginSummary>({
-  id: "models.getOriginSummary",
+export const getOriginPolicy = defineEndpoint<OriginPolicy>({
+  id: "models.getOriginPolicy",
   method: "GET",
-  path: "/admin/v1/models/origin/summary",
+  path: "/admin/v1/models/origin-policy",
   layer: "cortex",
   kind: "get",
-  summary: "Figures, charts, lists and settings shown on Models & GPUs › Origin policy.",
-  response: "OriginSummary",
-  mock: "models/origin.summary.json",
+  summary: "Which publisher origins may be registered, and the package rules.",
+  response: "OriginPolicy",
   usedBy: ["/models/origin"],
 });
 
-export const updateOriginSettings = defineEndpoint<OriginSettings, Partial<OriginSettings>>({
-  id: "models.updateOriginSettings",
-  method: "PATCH",
-  path: "/admin/v1/models/origin/settings",
-  layer: "cortex",
-  kind: "update",
-  summary: "Change one or more settings on Models & GPUs › Origin policy. Send only the fields that changed.",
-  response: "OriginSettings",
-  request: "Partial<OriginSettings>",
-  mock: "models/origin.summary.json",
-  usedBy: ["/models/origin"],
-});
-
-export const listPublisherOrigins = defineEndpoint<ListResponse<PublisherOriginsRow>>({
-  id: "models.listPublisherOrigins",
-  method: "GET",
-  path: "/admin/v1/models/origin/publisher-origins",
-  layer: "cortex",
-  kind: "list",
-  summary: 'Rows of the "Publisher origins" table on Models & GPUs › Origin policy.',
-  response: "ListResponse<PublisherOriginsRow>",
-  mock: "models/origin.publisher-origins.json",
-  usedBy: ["/models/origin"],
-});
-
-export const getServingSummary = defineEndpoint<ServingSummary>({
-  id: "models.getServingSummary",
-  method: "GET",
-  path: "/admin/v1/models/serving/summary",
-  layer: "forge",
-  kind: "get",
-  summary: "Figures, charts, lists and settings shown on Models & GPUs › GPU serving.",
-  response: "ServingSummary",
-  mock: "models/serving.summary.json",
-  usedBy: ["/models/serving"],
-});
-
-export const listServing = defineEndpoint<ListResponse<ServingRow>>({
-  id: "models.listServing",
+export const getServing = defineEndpoint<ServingView>({
+  id: "models.getServing",
   method: "GET",
   path: "/admin/v1/models/serving",
-  layer: "forge",
-  kind: "list",
-  summary: 'Rows of the "GPU serving" table on Models & GPUs › GPU serving.',
-  response: "ListResponse<ServingRow>",
-  mock: "models/serving.list.json",
-  usedBy: ["/models/serving"],
-});
-
-export const healthCheck = defineEndpoint<ActionResult, ActionRequest>({
-  id: "models.healthCheck",
-  method: "POST",
-  path: "/admin/v1/models/serving/actions/health-check",
-  layer: "forge",
-  kind: "action",
-  summary: '"Health check" on Models & GPUs › GPU serving.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  usedBy: ["/models/serving"],
-});
-
-export const getCapacitySummary = defineEndpoint<CapacitySummary>({
-  id: "models.getCapacitySummary",
-  method: "GET",
-  path: "/admin/v1/models/capacity/summary",
-  layer: "forge",
+  layer: "cortex",
   kind: "get",
-  summary: "Figures, charts, lists and settings shown on Models & GPUs › Capacity planner.",
-  response: "CapacitySummary",
-  mock: "models/capacity.summary.json",
+  summary: "GPU pools: hardware, models served, use, memory, queue, profile and health.",
+  response: "ServingView",
+  usedBy: ["/models/serving"],
+});
+
+export const getPool = defineEndpoint<PoolDetail, undefined, { poolId: string }>({
+  id: "models.getPool",
+  method: "GET",
+  path: "/admin/v1/models/pools/{poolId}",
+  layer: "cortex",
+  kind: "get",
+  summary: "One GPU pool, the use of each GPU and its busiest hours over the last 7 days.",
+  response: "PoolDetail",
+  pathParams: ["poolId"],
+  usedBy: ["/models/serving"],
+});
+
+export const planCapacity = defineEndpoint<CapacityPlan>({
+  id: "models.planCapacity",
+  method: "GET",
+  path: "/admin/v1/models/capacity",
+  layer: "cortex",
+  kind: "get",
+  summary: "Recommended profile and GPUs for ?users=, ?reasonShare= and ?voice=, against what is serving now, and the forecast peak.",
+  response: "CapacityPlan",
   usedBy: ["/models/capacity"],
 });
 
-export const updateCapacitySettings = defineEndpoint<CapacitySettings, Partial<CapacitySettings>>({
-  id: "models.updateCapacitySettings",
-  method: "PATCH",
-  path: "/admin/v1/models/capacity/settings",
-  layer: "forge",
-  kind: "update",
-  summary: "Change one or more settings on Models & GPUs › Capacity planner. Send only the fields that changed.",
-  response: "CapacitySettings",
-  request: "Partial<CapacitySettings>",
-  mock: "models/capacity.summary.json",
-  usedBy: ["/models/capacity"],
-});
-
-export const sendInfrastructure = defineEndpoint<ActionResult, ActionRequest>({
-  id: "models.sendInfrastructure",
-  method: "POST",
-  path: "/admin/v1/models/capacity/actions/send-infrastructure",
-  layer: "forge",
-  kind: "action",
-  summary: '"Send to infrastructure" on Models & GPUs › Capacity planner.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  usedBy: ["/models/capacity"],
-});
-
-export const listAdapters = defineEndpoint<ListResponse<AdaptersRow>>({
+export const listAdapters = defineEndpoint<AdaptersView>({
   id: "models.listAdapters",
   method: "GET",
   path: "/admin/v1/models/adapters",
-  layer: "forge",
+  layer: "cortex",
   kind: "list",
-  summary: 'Rows of the "Customisation" table on Models & GPUs › Customisation.',
-  response: "ListResponse<AdaptersRow>",
-  mock: "models/adapters.list.json",
-  usedBy: ["/models/adapters"],
-});
-
-export const createTrainingJob = defineEndpoint<ActionResult, ActionRequest>({
-  id: "models.createTrainingJob",
-  method: "POST",
-  path: "/admin/v1/models/adapters/actions/new-training-job",
-  layer: "forge",
-  kind: "action",
-  summary: '"New training job" on Models & GPUs › Customisation.',
-  response: "ActionResult",
-  request: "ActionRequest",
+  summary: "Adapters with where their training data came from, how it was cleaned, results on held-back examples and where each is used; training jobs; and the training data sources.",
+  response: "AdaptersView",
   usedBy: ["/models/adapters"],
 });

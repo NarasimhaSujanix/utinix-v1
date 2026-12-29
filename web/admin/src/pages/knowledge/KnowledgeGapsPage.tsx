@@ -1,11 +1,12 @@
 // Knowledge › Content gaps (/knowledge/gaps).
 // Data: knowledge.listGaps, knowledge.exportAction, knowledge.assignGap.
 // Generated from the utinix-admin mockup; edit freely, it is not regenerated.
+import Button from "@mui/material/Button";
 import * as api from "../../api/endpoints/knowledge";
-import { useApiQuery } from "../../api/hooks";
+import { useApiQuery, useApiSend } from "../../api/hooks";
 import type { GapsRow } from "../../api/types/knowledge";
 import type { Column } from "../../components";
-import { ActionButton, DataTable, Inline, PageHeader, RichCell, Section } from "../../components";
+import { ActionButton, DataTable, Icon, Inline, PageHeader, RichCell, Section, downloadText } from "../../components";
 
 const colsGaps: Column<GapsRow>[] = [
   { label: "Question theme", width: "32%", render: (r) => <RichCell text={r.questionTheme} bold /> },
@@ -26,6 +27,12 @@ const colsGaps: Column<GapsRow>[] = [
 
 export default function KnowledgeGapsPage() {
   const qGaps = useApiQuery(api.listGaps);
+  const exp = useApiSend(api.exportAction);
+  const csv = () => {
+    const cell = (v: string) => `"${v.replace(/"/g, '""')}"`;
+    const rows = (qGaps.data?.items ?? []).map((r) => [r.questionTheme, r.assistant, r.asked, r.likelyCause, r.owner].map(cell).join(","));
+    downloadText("content-gaps.csv", ["Question theme,Assistant,Asked,Likely cause,Owner", ...rows].join("\n"));
+  };
   return (
     <Section>
       <PageHeader
@@ -35,7 +42,7 @@ export default function KnowledgeGapsPage() {
         }
         actions={
           <>
-            <ActionButton ep={api.exportAction} label={"Export"} />
+            <Button startIcon={<Icon name="dl" fontSize="small" />} disabled={!qGaps.data} loading={exp.pending} onClick={() => { exp.send({}, { done: (r) => r.message, then: csv }); }}>Export</Button>
           </>
         }
       />

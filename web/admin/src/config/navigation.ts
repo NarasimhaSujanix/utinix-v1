@@ -70,6 +70,11 @@ export const navSections: NavSection[] = [
         label: "Collections",
       },
       {
+        key: "sources",
+        icon: "plug",
+        label: "Sources",
+      },
+      {
         key: "gaps",
         icon: "search",
         label: "Content gaps",
@@ -170,7 +175,7 @@ export const navSections: NavSection[] = [
       {
         key: "tools",
         icon: "plug",
-        label: "Tool permissions",
+        label: "Connectors",
       },
       {
         key: "audit",
@@ -296,6 +301,12 @@ export const navSections: NavSection[] = [
         group: "People",
       },
       {
+        key: "departments",
+        icon: "grid",
+        label: "Departments",
+        group: "Permissions",
+      },
+      {
         key: "groups",
         icon: "layers",
         label: "Groups",
@@ -395,8 +406,13 @@ export const navSections: NavSection[] = [
     pages: [
       {
         key: "installed",
-        icon: "check",
-        label: "Installed",
+        icon: "plug",
+        label: "Connectors",
+      },
+      {
+        key: "tools",
+        icon: "sliders",
+        label: "All tools",
       },
       {
         key: "catalog",

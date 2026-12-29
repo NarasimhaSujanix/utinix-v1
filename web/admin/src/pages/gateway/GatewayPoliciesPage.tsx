@@ -1,106 +1,29 @@
-// AI gateway › Gateway policies (/gateway/policies).
-// Data: gateway.getPoliciesSummary, gateway.updatePoliciesSettings.
-// Generated from the utinix-admin mockup; edit freely, it is not regenerated.
+// AI gateway › Policies (/gateway/policies): limits and rules on every call, whichever app sends it.
+// Sovereign mode is shown locked: changing it needs two security admins, not this page.
+// Data: gateway.getGatewayPolicies, gateway.updateGatewayPolicies.
 import * as api from "../../api/endpoints/gateway";
 import { useApiQuery } from "../../api/hooks";
-import {
-  ItemList,
-  Loadable,
-  PageHeader,
-  Panel,
-  Section,
-  SettingInput,
-  SettingRow,
-  SettingSelect,
-  SettingSwitch,
-} from "../../components";
+import { Loadable, PageHeader, Panel, Section, SettingInput, SettingRow, SettingSelect, SettingSwitch, StatusChip } from "../../components";
 
 export default function GatewayPoliciesPage() {
-  const summary = useApiQuery(api.getPoliciesSummary);
+  const q = useApiQuery(api.getGatewayPolicies);
+  const p = { ep: api.updateGatewayPolicies };
   return (
     <Section>
-      <Loadable query={summary}>
+      <PageHeader title="Gateway policies" subtitle="Limits and rules applied to every call, whichever app sends it." />
+      <Loadable query={q}>
         {(d) => (
-          <>
-            <PageHeader
-              title={"Gateway policies"}
-              subtitle={"Limits and rules applied to every call, whichever app sends it."}
-            />
-            <Panel>
-              <ItemList items={d.items} />
-              <SettingRow label={"Per-user rate limit"} note={"Requests per minute"}>
-                <SettingInput
-                  ep={api.updatePoliciesSettings}
-                  field="perUserRateLimit"
-                  value={d.settings.perUserRateLimit}
-                  label={"Per-user rate limit"}
-                />
-              </SettingRow>
-              <SettingRow label={"Maximum tokens per request"}>
-                <SettingInput
-                  ep={api.updatePoliciesSettings}
-                  field="maximumTokensPerRequest"
-                  value={d.settings.maximumTokensPerRequest}
-                  label={"Maximum tokens per request"}
-                />
-              </SettingRow>
-              <SettingRow label={"Store prompts in the request log"} note={"Masked by Shield before storage"}>
-                <SettingSelect
-                  ep={api.updatePoliciesSettings}
-                  field="storePromptsRequestLog"
-                  value={d.settings.storePromptsRequestLog}
-                  label={"Store prompts in the request log"}
-                  options={["Masked", "Metadata only", "Off"]}
-                />
-              </SettingRow>
-              <SettingRow label={"Keep request log for"} note={"CERT-In requires at least 180 days"}>
-                <SettingSelect
-                  ep={api.updatePoliciesSettings}
-                  field="keepRequestLog"
-                  value={d.settings.keepRequestLog}
-                  label={"Keep request log for"}
-                  options={["180 days", "1 year", "2 years"]}
-                />
-              </SettingRow>
-              <SettingRow label={"Block requests from unknown apps"} note={"Only apps with a key may call the gateway"}>
-                <SettingSwitch
-                  ep={api.updatePoliciesSettings}
-                  field="blockRequestsUnknownApps"
-                  value={d.settings.blockRequestsUnknownApps}
-                  label={"Block requests from unknown apps"}
-                />
-              </SettingRow>
-              <SettingRow label={"IP allowlist"} note={"Only these internal ranges may reach the gateway"}>
-                <SettingInput
-                  ep={api.updatePoliciesSettings}
-                  field="ipAllowlist"
-                  value={d.settings.ipAllowlist}
-                  label={"IP allowlist"}
-                />
-              </SettingRow>
-              <SettingRow label={"Maximum request size"} note={"Protects the gateway from runaway payloads"}>
-                <SettingSelect
-                  ep={api.updatePoliciesSettings}
-                  field="maximumRequestSize"
-                  value={d.settings.maximumRequestSize}
-                  label={"Maximum request size"}
-                  options={["10 MB", "25 MB", "50 MB"]}
-                />
-              </SettingRow>
-              <SettingRow
-                label={"Default guardrail profile for API apps"}
-                note={"Apps can be given a stricter profile on their key"}
-              >
-                <SettingSelect
-                  ep={api.updatePoliciesSettings}
-                  field="defaultGuardrailProfileApi"
-                  value={d.settings.defaultGuardrailProfileApi}
-                  label={"Default guardrail profile for API apps"}
-                  options={["Standard (staff)", "Strict (consumer-facing)"]}
-                />
-              </SettingRow>
-            </Panel>
-          </>
+          <Panel outlined>
+            <SettingRow label="Sovereign mode" note="External AI providers are disabled. Changing this needs two security admins."><StatusChip label="Locked on" tone="sec" /></SettingRow>
+            <SettingRow label="Per-user rate limit" note="Requests per minute"><SettingInput {...p} field="perUserRate" label="Per-user rate limit" value={String(d.perUserRate)} /></SettingRow>
+            <SettingRow label="Maximum tokens per request"><SettingInput {...p} field="maxTokens" label="Maximum tokens" value={String(d.maxTokens)} /></SettingRow>
+            <SettingRow label="Store prompts in the request log" note="Masked by Shield before storage"><SettingSelect {...p} field="storePrompts" label="Store prompts" value={d.storePrompts} options={["Masked", "Metadata only", "Off"]} /></SettingRow>
+            <SettingRow label="Keep request log for" note="CERT-In requires at least 180 days"><SettingSelect {...p} field="retention" label="Retention" value={d.retention} options={["180 days", "1 year", "2 years"]} /></SettingRow>
+            <SettingRow label="Block requests from unknown apps" note="Only apps with a key may call the gateway"><SettingSwitch {...p} field="blockUnknownApps" label="Block unknown apps" value={d.blockUnknownApps} /></SettingRow>
+            <SettingRow label="IP allowlist" note="Only these internal ranges may reach the gateway"><SettingInput {...p} field="ipAllowlist" label="IP allowlist" value={d.ipAllowlist} /></SettingRow>
+            <SettingRow label="Maximum request size" note="Protects the gateway from runaway payloads"><SettingSelect {...p} field="maxRequestSize" label="Maximum request size" value={d.maxRequestSize} options={["10 MB", "25 MB", "50 MB"]} /></SettingRow>
+            <SettingRow label="Default guardrail profile for API apps" note="Apps can be given a stricter profile on their key"><SettingSelect {...p} field="defaultProfile" label="Default profile" value={d.defaultProfile} options={["Standard (staff)", "Strict (consumer-facing)"]} /></SettingRow>
+          </Panel>
         )}
       </Loadable>
     </Section>

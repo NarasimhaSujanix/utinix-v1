@@ -3,68 +3,30 @@
 import { defineEndpoint } from "../endpoint";
 import type { ListResponse, ActionResult, ActionRequest } from "../types/common";
 import type {
-  CollectionAccessSettings,
-  CollectionAccessView,
-  CollectionDocumentsRow,
-  CollectionDocumentsSettings,
-  CollectionDocumentsView,
-  CollectionKindDocumentRow,
-  CollectionOverviewView,
-  CollectionPagesThatNeedAttentionRow,
-  CollectionQualityView,
-  CollectionSettingsSettings,
-  CollectionSettingsView,
-  CollectionSourcesView,
-  CollectionSyncsRow,
-  CollectionSyncsView,
-  CollectionWaitingReviewRow,
-  CollectionsRow,
-  CollectionsSummary,
+  CollectionCreate,
+  CollectionDetail,
+  CollectionRow,
+  CollectionUpdate,
+  CollectionWizard,
+  CollectionsView,
+  DocumentAction,
+  DocumentsUpload,
+  DriveConnect,
   GapsRow,
-  NewSettings,
-  NewSummary,
+  KnowledgeSourceConnect,
+  KnowledgeSourcesView,
+  QualityAction,
   RetrievalSettings,
   RetrievalSummary,
+  RetrievalTestResult,
   SensitiveRow,
   SensitiveSettings,
   SensitiveSummary,
+  SourceAdd,
+  SourceTest,
+  SourceTestResult,
+  SourceUpdate,
 } from "../types/knowledge";
-
-export const getCollectionsSummary = defineEndpoint<CollectionsSummary>({
-  id: "knowledge.getCollectionsSummary",
-  method: "GET",
-  path: "/admin/v1/knowledge/collections/summary",
-  layer: "vault",
-  kind: "get",
-  summary: "Figures, charts, lists and settings shown on Knowledge › Collections.",
-  response: "CollectionsSummary",
-  mock: "knowledge/collections.summary.json",
-  usedBy: ["/knowledge/collections"],
-});
-
-export const listCollections = defineEndpoint<ListResponse<CollectionsRow>>({
-  id: "knowledge.listCollections",
-  method: "GET",
-  path: "/admin/v1/knowledge/collections",
-  layer: "vault",
-  kind: "list",
-  summary: 'Rows of the "Collections" table on Knowledge › Collections.',
-  response: "ListResponse<CollectionsRow>",
-  mock: "knowledge/collections.list.json",
-  usedBy: ["/knowledge/collections"],
-});
-
-export const createCollection = defineEndpoint<ActionResult, ActionRequest>({
-  id: "knowledge.createCollection",
-  method: "POST",
-  path: "/admin/v1/knowledge/collections/actions/new-collection",
-  layer: "vault",
-  kind: "action",
-  summary: '"New collection" on Knowledge › Collections.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  usedBy: ["/knowledge/collections"],
-});
 
 export const listGaps = defineEndpoint<ListResponse<GapsRow>>({
   id: "knowledge.listGaps",
@@ -140,14 +102,14 @@ export const testSave = defineEndpoint<ActionResult, ActionRequest>({
   usedBy: ["/knowledge/retrieval"],
 });
 
-export const search = defineEndpoint<ActionResult, ActionRequest>({
+export const search = defineEndpoint<RetrievalTestResult, ActionRequest>({
   id: "knowledge.search",
   method: "POST",
   path: "/admin/v1/knowledge/retrieval/actions/search",
   layer: "lens",
   kind: "action",
-  summary: '"Search" on Knowledge › Search settings.',
-  response: "ActionResult",
+  summary: '"Search" on Knowledge › Search settings: the passages a person would get, searched with their permissions.',
+  response: "RetrievalTestResult",
   request: "ActionRequest",
   usedBy: ["/knowledge/retrieval"],
 });
@@ -201,735 +163,252 @@ export const scanNow = defineEndpoint<ActionResult, ActionRequest>({
   usedBy: ["/knowledge/sensitive"],
 });
 
-export const getNewSummary = defineEndpoint<NewSummary>({
-  id: "knowledge.getNewSummary",
+export const listCollections = defineEndpoint<CollectionsView>({
+  id: "knowledge.listCollections",
   method: "GET",
-  path: "/admin/v1/knowledge/new/summary",
+  path: "/admin/v1/collections",
+  layer: "vault",
+  kind: "list",
+  summary: "Every collection, its owner, sources, refresh schedule and sync state.",
+  response: "CollectionsView",
+  usedBy: ["/knowledge/collections"],
+});
+
+export const getCollectionWizard = defineEndpoint<CollectionWizard>({
+  id: "knowledge.getCollectionWizard",
+  method: "GET",
+  path: "/admin/v1/collections/wizard",
   layer: "vault",
   kind: "get",
-  summary: "Figures, charts, lists and settings shown on Knowledge › new.",
-  response: "NewSummary",
-  mock: "knowledge/new.summary.json",
+  summary: "What the new-collection wizard offers: source types and their connectors, owners, groups and reading choices.",
+  response: "CollectionWizard",
   usedBy: ["/knowledge/new"],
 });
 
-export const updateNewSettings = defineEndpoint<NewSettings, Partial<NewSettings>>({
-  id: "knowledge.updateNewSettings",
-  method: "PATCH",
-  path: "/admin/v1/knowledge/new/settings",
-  layer: "vault",
-  kind: "update",
-  summary: "Change one or more settings on Knowledge › new. Send only the fields that changed.",
-  response: "NewSettings",
-  request: "Partial<NewSettings>",
-  mock: "knowledge/new.summary.json",
-  usedBy: ["/knowledge/new"],
-});
-
-export const cancel = defineEndpoint<ActionResult, ActionRequest>({
-  id: "knowledge.cancel",
+export const testCollectionSource = defineEndpoint<SourceTestResult, SourceTest>({
+  id: "knowledge.testCollectionSource",
   method: "POST",
-  path: "/admin/v1/knowledge/new/actions/cancel",
+  path: "/admin/v1/collections/source-tests",
   layer: "vault",
   kind: "action",
-  summary: '"Cancel" on Knowledge › new.',
-  response: "ActionResult",
-  request: "ActionRequest",
+  summary: "Check that Utinix can read a source before it is added. Read-only.",
+  response: "SourceTestResult",
+  request: "SourceTest",
   usedBy: ["/knowledge/new"],
 });
 
-export const n1Basics = defineEndpoint<ActionResult, ActionRequest>({
-  id: "knowledge.n1Basics",
+export const connectGoogleDrive = defineEndpoint<ActionResult, DriveConnect>({
+  id: "knowledge.connectGoogleDrive",
   method: "POST",
-  path: "/admin/v1/knowledge/new/actions/1-basics",
+  path: "/admin/v1/connectors/google-drive/actions/connect",
   layer: "vault",
   kind: "action",
-  summary: '"1 Basics" on Knowledge › new.',
+  summary: "Connect Google Drive for the organisation, read-only. Done once by an admin.",
   response: "ActionResult",
-  request: "ActionRequest",
+  request: "DriveConnect",
   usedBy: ["/knowledge/new"],
 });
 
-export const n2Sources = defineEndpoint<ActionResult, ActionRequest>({
-  id: "knowledge.n2Sources",
+export const createCollection = defineEndpoint<CollectionRow, CollectionCreate>({
+  id: "knowledge.createCollection",
   method: "POST",
-  path: "/admin/v1/knowledge/new/actions/2-sources",
+  path: "/admin/v1/collections",
   layer: "vault",
   kind: "action",
-  summary: '"2 Sources" on Knowledge › new.',
-  response: "ActionResult",
-  request: "ActionRequest",
+  summary: "Create a collection with its sources, access and reading choices, and start the first read.",
+  response: "CollectionRow",
+  request: "CollectionCreate",
   usedBy: ["/knowledge/new"],
 });
 
-export const n3Include = defineEndpoint<ActionResult, ActionRequest>({
-  id: "knowledge.n3Include",
-  method: "POST",
-  path: "/admin/v1/knowledge/new/actions/3-include",
-  layer: "vault",
-  kind: "action",
-  summary: '"3 What to include" on Knowledge › new.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  usedBy: ["/knowledge/new"],
-});
-
-export const n4Access = defineEndpoint<ActionResult, ActionRequest>({
-  id: "knowledge.n4Access",
-  method: "POST",
-  path: "/admin/v1/knowledge/new/actions/4-access",
-  layer: "vault",
-  kind: "action",
-  summary: '"4 Access" on Knowledge › new.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  usedBy: ["/knowledge/new"],
-});
-
-export const n5ReadingRefresh = defineEndpoint<ActionResult, ActionRequest>({
-  id: "knowledge.n5ReadingRefresh",
-  method: "POST",
-  path: "/admin/v1/knowledge/new/actions/5-reading-refresh",
-  layer: "vault",
-  kind: "action",
-  summary: '"5 Reading & refresh" on Knowledge › new.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  usedBy: ["/knowledge/new"],
-});
-
-export const n6Review = defineEndpoint<ActionResult, ActionRequest>({
-  id: "knowledge.n6Review",
-  method: "POST",
-  path: "/admin/v1/knowledge/new/actions/6-review",
-  layer: "vault",
-  kind: "action",
-  summary: '"6 Review" on Knowledge › new.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  usedBy: ["/knowledge/new"],
-});
-
-export const nextSources = defineEndpoint<ActionResult, ActionRequest>({
-  id: "knowledge.nextSources",
-  method: "POST",
-  path: "/admin/v1/knowledge/new/actions/next-sources",
-  layer: "vault",
-  kind: "action",
-  summary: '"Next: Sources" on Knowledge › new.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  usedBy: ["/knowledge/new"],
-});
-
-export const getCollectionOverview = defineEndpoint<CollectionOverviewView, undefined, { collectionId: string }>({
-  id: "knowledge.getCollectionOverview",
+export const getCollection = defineEndpoint<CollectionDetail, undefined, { collectionId: string }>({
+  id: "knowledge.getCollection",
   method: "GET",
   path: "/admin/v1/collections/{collectionId}",
   layer: "vault",
   kind: "get",
-  summary: "Figures, charts, lists and settings shown on Collection › overview.",
-  response: "CollectionOverviewView",
+  summary: "One collection: first-read progress, sources, documents, reading quality, syncs, access and settings.",
+  response: "CollectionDetail",
   pathParams: ["collectionId"],
-  mock: "knowledge/collection-overview.summary.json",
   usedBy: ["/collection/:id"],
 });
 
-export const listCollectionWaitingReview = defineEndpoint<
-  ListResponse<CollectionWaitingReviewRow>,
-  undefined,
-  { collectionId: string }
->({
-  id: "knowledge.listCollectionWaitingReview",
-  method: "GET",
-  path: "/admin/v1/collections/{collectionId}/waiting-review",
+export const updateCollection = defineEndpoint<ActionResult, CollectionUpdate, { collectionId: string }>({
+  id: "knowledge.updateCollection",
+  method: "PATCH",
+  path: "/admin/v1/collections/{collectionId}",
   layer: "vault",
-  kind: "list",
-  summary: 'Rows of the "Waiting for review" table on Collection › overview.',
-  response: "ListResponse<CollectionWaitingReviewRow>",
+  kind: "update",
+  summary: "Change who can find a collection's documents, its personal-data rule, reading profile or refresh.",
+  response: "ActionResult",
+  request: "CollectionUpdate",
   pathParams: ["collectionId"],
-  mock: "knowledge/collection-overview.waiting-review.json",
-  usedBy: ["/collection/:id"],
+  usedBy: ["/collection/:id/access", "/collection/:id/settings"],
 });
 
-export const syncNow = defineEndpoint<ActionResult, ActionRequest, { collectionId: string }>({
-  id: "knowledge.syncNow",
-  method: "POST",
-  path: "/admin/v1/collections/{collectionId}/actions/sync-now",
+export const deleteCollection = defineEndpoint<ActionResult, undefined, { collectionId: string }>({
+  id: "knowledge.deleteCollection",
+  method: "DELETE",
+  path: "/admin/v1/collections/{collectionId}",
   layer: "vault",
   kind: "action",
-  summary: '"Sync now" on Collection › overview.',
+  summary: "Remove all copies and passages from Utinix. Nothing is deleted at the sources.",
   response: "ActionResult",
-  request: "ActionRequest",
   pathParams: ["collectionId"],
-  usedBy: ["/collection/:id"],
+  usedBy: ["/collection/:id/settings"],
 });
 
-export const addDocuments = defineEndpoint<ActionResult, ActionRequest, { collectionId: string }>({
-  id: "knowledge.addDocuments",
-  method: "POST",
-  path: "/admin/v1/collections/{collectionId}/actions/add-documents",
-  layer: "vault",
-  kind: "action",
-  summary: '"Add documents" on Collection › overview.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["collectionId"],
-  usedBy: ["/collection/:id"],
-});
-
-export const sync = defineEndpoint<ActionResult, ActionRequest, { collectionId: string }>({
-  id: "knowledge.sync",
+export const syncCollection = defineEndpoint<ActionResult, ActionRequest, { collectionId: string }>({
+  id: "knowledge.syncCollection",
   method: "POST",
   path: "/admin/v1/collections/{collectionId}/actions/sync",
   layer: "vault",
   kind: "action",
-  summary: '"Sync" on Collection › overview.',
+  summary: "Sync every source of a collection now.",
   response: "ActionResult",
   request: "ActionRequest",
   pathParams: ["collectionId"],
   usedBy: ["/collection/:id"],
 });
 
-export const uploadFiles = defineEndpoint<ActionResult, ActionRequest, { collectionId: string }>({
-  id: "knowledge.uploadFiles",
+export const uploadDocuments = defineEndpoint<ActionResult, DocumentsUpload, { collectionId: string }>({
+  id: "knowledge.uploadDocuments",
   method: "POST",
-  path: "/admin/v1/collections/{collectionId}/actions/upload-files",
-  layer: "vault",
-  kind: "action",
-  summary: '"Upload files" on Collection › overview.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["collectionId"],
-  usedBy: ["/collection/:id"],
-});
-
-export const rejectWaitingReview = defineEndpoint<ActionResult, ActionRequest, { collectionId: string; id: string }>({
-  id: "knowledge.rejectWaitingReview",
-  method: "POST",
-  path: "/admin/v1/collections/{collectionId}/waiting-review/{id}/actions/reject",
-  layer: "vault",
-  kind: "action",
-  summary: '"Reject" on Collection › overview (one row).',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["collectionId", "id"],
-  usedBy: ["/collection/:id"],
-});
-
-export const approveWaitingReview = defineEndpoint<ActionResult, ActionRequest, { collectionId: string; id: string }>({
-  id: "knowledge.approveWaitingReview",
-  method: "POST",
-  path: "/admin/v1/collections/{collectionId}/waiting-review/{id}/actions/approve",
-  layer: "vault",
-  kind: "action",
-  summary: '"Approve" on Collection › overview (one row).',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["collectionId", "id"],
-  usedBy: ["/collection/:id"],
-});
-
-export const maskIndexWaitingReview = defineEndpoint<ActionResult, ActionRequest, { collectionId: string; id: string }>(
-  {
-    id: "knowledge.maskIndexWaitingReview",
-    method: "POST",
-    path: "/admin/v1/collections/{collectionId}/waiting-review/{id}/actions/mask-index",
-    layer: "vault",
-    kind: "action",
-    summary: '"Mask and index" on Collection › overview (one row).',
-    response: "ActionResult",
-    request: "ActionRequest",
-    pathParams: ["collectionId", "id"],
-    usedBy: ["/collection/:id"],
-  },
-);
-
-export const getCollectionDocuments = defineEndpoint<CollectionDocumentsView, undefined, { collectionId: string }>({
-  id: "knowledge.getCollectionDocuments",
-  method: "GET",
   path: "/admin/v1/collections/{collectionId}/documents",
   layer: "vault",
-  kind: "get",
-  summary: "Figures, charts, lists and settings shown on Collection › documents.",
-  response: "CollectionDocumentsView",
+  kind: "action",
+  summary: "Upload files; each is read, checked and indexed.",
+  response: "ActionResult",
+  request: "DocumentsUpload",
   pathParams: ["collectionId"],
-  mock: "knowledge/collection-documents.summary.json",
-  usedBy: ["/collection/:id/documents"],
+  usedBy: ["/collection/:id"],
 });
 
-export const updateCollectionSettings = defineEndpoint<
-  CollectionDocumentsSettings,
-  Partial<CollectionDocumentsSettings>,
-  { collectionId: string }
->({
-  id: "knowledge.updateCollectionSettings",
-  method: "PATCH",
-  path: "/admin/v1/collections/{collectionId}/documents/settings",
-  layer: "vault",
-  kind: "update",
-  summary: "Change one or more settings on Collection › documents. Send only the fields that changed.",
-  response: "CollectionDocumentsSettings",
-  request: "Partial<CollectionDocumentsSettings>",
-  pathParams: ["collectionId"],
-  mock: "knowledge/collection-documents.summary.json",
-  usedBy: ["/collection/:id/documents"],
-});
-
-export const listCollectionDocuments = defineEndpoint<
-  ListResponse<CollectionDocumentsRow>,
-  undefined,
-  { collectionId: string }
->({
-  id: "knowledge.listCollectionDocuments",
-  method: "GET",
-  path: "/admin/v1/collections/{collectionId}/documents/documents",
-  layer: "vault",
-  kind: "list",
-  summary: 'Rows of the "collection-documents" table on Collection › documents.',
-  response: "ListResponse<CollectionDocumentsRow>",
-  pathParams: ["collectionId"],
-  mock: "knowledge/collection-documents.documents.json",
-  usedBy: ["/collection/:id/documents"],
-});
-
-export const syncNow2 = defineEndpoint<ActionResult, ActionRequest, { collectionId: string }>({
-  id: "knowledge.syncNow2",
+export const documentAction = defineEndpoint<ActionResult, DocumentAction, { collectionId: string; docIndex: string }>({
+  id: "knowledge.documentAction",
   method: "POST",
-  path: "/admin/v1/collections/{collectionId}/documents/actions/sync-now",
+  path: "/admin/v1/collections/{collectionId}/documents/{docIndex}/actions",
   layer: "vault",
   kind: "action",
-  summary: '"Sync now" on Collection › documents.',
+  summary: "Approve, reject, mask and index, mark superseded, or re-read a document.",
   response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["collectionId"],
+  request: "DocumentAction",
+  pathParams: ["collectionId", "docIndex"],
   usedBy: ["/collection/:id/documents"],
 });
 
-export const addDocuments2 = defineEndpoint<ActionResult, ActionRequest, { collectionId: string }>({
-  id: "knowledge.addDocuments2",
+export const addCollectionSource = defineEndpoint<ActionResult, SourceAdd, { collectionId: string }>({
+  id: "knowledge.addCollectionSource",
   method: "POST",
-  path: "/admin/v1/collections/{collectionId}/documents/actions/add-documents",
-  layer: "vault",
-  kind: "action",
-  summary: '"Add documents" on Collection › documents.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["collectionId"],
-  usedBy: ["/collection/:id/documents"],
-});
-
-export const uploadFiles2 = defineEndpoint<ActionResult, ActionRequest, { collectionId: string }>({
-  id: "knowledge.uploadFiles2",
-  method: "POST",
-  path: "/admin/v1/collections/{collectionId}/documents/actions/upload-files",
-  layer: "vault",
-  kind: "action",
-  summary: '"Upload files" on Collection › documents.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["collectionId"],
-  usedBy: ["/collection/:id/documents"],
-});
-
-export const getCollectionSources = defineEndpoint<CollectionSourcesView, undefined, { collectionId: string }>({
-  id: "knowledge.getCollectionSources",
-  method: "GET",
   path: "/admin/v1/collections/{collectionId}/sources",
   layer: "vault",
-  kind: "get",
-  summary: "Figures, charts, lists and settings shown on Collection › sources.",
-  response: "CollectionSourcesView",
-  pathParams: ["collectionId"],
-  mock: "knowledge/collection-sources.summary.json",
-  usedBy: ["/collection/:id/sources"],
-});
-
-export const syncNow3 = defineEndpoint<ActionResult, ActionRequest, { collectionId: string }>({
-  id: "knowledge.syncNow3",
-  method: "POST",
-  path: "/admin/v1/collections/{collectionId}/sources/actions/sync-now",
-  layer: "vault",
   kind: "action",
-  summary: '"Sync now" on Collection › sources.',
+  summary: "Add a source to a collection and read its files.",
   response: "ActionResult",
-  request: "ActionRequest",
+  request: "SourceAdd",
   pathParams: ["collectionId"],
   usedBy: ["/collection/:id/sources"],
 });
 
-export const addDocuments3 = defineEndpoint<ActionResult, ActionRequest, { collectionId: string }>({
-  id: "knowledge.addDocuments3",
-  method: "POST",
-  path: "/admin/v1/collections/{collectionId}/sources/actions/add-documents",
-  layer: "vault",
-  kind: "action",
-  summary: '"Add documents" on Collection › sources.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["collectionId"],
-  usedBy: ["/collection/:id/sources"],
-});
-
-export const sync2 = defineEndpoint<ActionResult, ActionRequest, { collectionId: string }>({
-  id: "knowledge.sync2",
-  method: "POST",
-  path: "/admin/v1/collections/{collectionId}/sources/actions/sync",
-  layer: "vault",
-  kind: "action",
-  summary: '"Sync" on Collection › sources.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["collectionId"],
-  usedBy: ["/collection/:id/sources"],
-});
-
-export const addSource = defineEndpoint<ActionResult, ActionRequest, { collectionId: string }>({
-  id: "knowledge.addSource",
-  method: "POST",
-  path: "/admin/v1/collections/{collectionId}/sources/actions/add-source",
-  layer: "vault",
-  kind: "action",
-  summary: '"Add a source" on Collection › sources.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["collectionId"],
-  usedBy: ["/collection/:id/sources"],
-});
-
-export const getCollectionQuality = defineEndpoint<CollectionQualityView, undefined, { collectionId: string }>({
-  id: "knowledge.getCollectionQuality",
-  method: "GET",
-  path: "/admin/v1/collections/{collectionId}/quality",
-  layer: "vault",
-  kind: "get",
-  summary: "Figures, charts, lists and settings shown on Collection › quality.",
-  response: "CollectionQualityView",
-  pathParams: ["collectionId"],
-  mock: "knowledge/collection-quality.summary.json",
-  usedBy: ["/collection/:id/quality"],
-});
-
-export const listCollectionPagesThatNeed = defineEndpoint<
-  ListResponse<CollectionPagesThatNeedAttentionRow>,
-  undefined,
-  { collectionId: string }
->({
-  id: "knowledge.listCollectionPagesThatNeed",
-  method: "GET",
-  path: "/admin/v1/collections/{collectionId}/quality/pages-that-need-attention",
-  layer: "vault",
-  kind: "list",
-  summary: 'Rows of the "Pages that need attention" table on Collection › quality.',
-  response: "ListResponse<CollectionPagesThatNeedAttentionRow>",
-  pathParams: ["collectionId"],
-  mock: "knowledge/collection-quality.pages-that-need-attention.json",
-  usedBy: ["/collection/:id/quality"],
-});
-
-export const listCollectionKindDocument = defineEndpoint<
-  ListResponse<CollectionKindDocumentRow>,
-  undefined,
-  { collectionId: string }
->({
-  id: "knowledge.listCollectionKindDocument",
-  method: "GET",
-  path: "/admin/v1/collections/{collectionId}/quality/kind-document",
-  layer: "vault",
-  kind: "list",
-  summary: 'Rows of the "By kind of document" table on Collection › quality.',
-  response: "ListResponse<CollectionKindDocumentRow>",
-  pathParams: ["collectionId"],
-  mock: "knowledge/collection-quality.kind-document.json",
-  usedBy: ["/collection/:id/quality"],
-});
-
-export const syncNow4 = defineEndpoint<ActionResult, ActionRequest, { collectionId: string }>({
-  id: "knowledge.syncNow4",
-  method: "POST",
-  path: "/admin/v1/collections/{collectionId}/quality/actions/sync-now",
-  layer: "vault",
-  kind: "action",
-  summary: '"Sync now" on Collection › quality.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["collectionId"],
-  usedBy: ["/collection/:id/quality"],
-});
-
-export const addDocuments4 = defineEndpoint<ActionResult, ActionRequest, { collectionId: string }>({
-  id: "knowledge.addDocuments4",
-  method: "POST",
-  path: "/admin/v1/collections/{collectionId}/quality/actions/add-documents",
-  layer: "vault",
-  kind: "action",
-  summary: '"Add documents" on Collection › quality.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["collectionId"],
-  usedBy: ["/collection/:id/quality"],
-});
-
-export const acceptPagesThatNeedAttention = defineEndpoint<
-  ActionResult,
-  ActionRequest,
-  { collectionId: string; id: string }
->({
-  id: "knowledge.acceptPagesThatNeedAttention",
-  method: "POST",
-  path: "/admin/v1/collections/{collectionId}/quality/pages-that-need-attention/{id}/actions/accept",
-  layer: "vault",
-  kind: "action",
-  summary: '"Accept as is" on Collection › quality (one row).',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["collectionId", "id"],
-  usedBy: ["/collection/:id/quality"],
-});
-
-export const askReScanPagesThatNeedAttention = defineEndpoint<
-  ActionResult,
-  ActionRequest,
-  { collectionId: string; id: string }
->({
-  id: "knowledge.askReScanPagesThatNeedAttention",
-  method: "POST",
-  path: "/admin/v1/collections/{collectionId}/quality/pages-that-need-attention/{id}/actions/ask-re-scan",
-  layer: "vault",
-  kind: "action",
-  summary: '"Ask for a re-scan" on Collection › quality (one row).',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["collectionId", "id"],
-  usedBy: ["/collection/:id/quality"],
-});
-
-export const reReadTablePagesThatNeedAttention = defineEndpoint<
-  ActionResult,
-  ActionRequest,
-  { collectionId: string; id: string }
->({
-  id: "knowledge.reReadTablePagesThatNeedAttention",
-  method: "POST",
-  path: "/admin/v1/collections/{collectionId}/quality/pages-that-need-attention/{id}/actions/re-read-table",
-  layer: "vault",
-  kind: "action",
-  summary: '"Re-read as table" on Collection › quality (one row).',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["collectionId", "id"],
-  usedBy: ["/collection/:id/quality"],
-});
-
-export const reReadPagesThatNeedAttention = defineEndpoint<
-  ActionResult,
-  ActionRequest,
-  { collectionId: string; id: string }
->({
-  id: "knowledge.reReadPagesThatNeedAttention",
-  method: "POST",
-  path: "/admin/v1/collections/{collectionId}/quality/pages-that-need-attention/{id}/actions/re-read",
-  layer: "vault",
-  kind: "action",
-  summary: '"Re-read" on Collection › quality (one row).',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["collectionId", "id"],
-  usedBy: ["/collection/:id/quality"],
-});
-
-export const getCollectionSyncs = defineEndpoint<CollectionSyncsView, undefined, { collectionId: string }>({
-  id: "knowledge.getCollectionSyncs",
-  method: "GET",
-  path: "/admin/v1/collections/{collectionId}/syncs",
-  layer: "vault",
-  kind: "get",
-  summary: "Figures, charts, lists and settings shown on Collection › syncs.",
-  response: "CollectionSyncsView",
-  pathParams: ["collectionId"],
-  mock: "knowledge/collection-syncs.summary.json",
-  usedBy: ["/collection/:id/syncs"],
-});
-
-export const listCollectionSyncs = defineEndpoint<
-  ListResponse<CollectionSyncsRow>,
-  undefined,
-  { collectionId: string }
->({
-  id: "knowledge.listCollectionSyncs",
-  method: "GET",
-  path: "/admin/v1/collections/{collectionId}/syncs/syncs",
-  layer: "vault",
-  kind: "list",
-  summary: 'Rows of the "collection-syncs" table on Collection › syncs.',
-  response: "ListResponse<CollectionSyncsRow>",
-  pathParams: ["collectionId"],
-  mock: "knowledge/collection-syncs.syncs.json",
-  usedBy: ["/collection/:id/syncs"],
-});
-
-export const syncNow5 = defineEndpoint<ActionResult, ActionRequest, { collectionId: string }>({
-  id: "knowledge.syncNow5",
-  method: "POST",
-  path: "/admin/v1/collections/{collectionId}/syncs/actions/sync-now",
-  layer: "vault",
-  kind: "action",
-  summary: '"Sync now" on Collection › syncs.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["collectionId"],
-  usedBy: ["/collection/:id/syncs"],
-});
-
-export const addDocuments5 = defineEndpoint<ActionResult, ActionRequest, { collectionId: string }>({
-  id: "knowledge.addDocuments5",
-  method: "POST",
-  path: "/admin/v1/collections/{collectionId}/syncs/actions/add-documents",
-  layer: "vault",
-  kind: "action",
-  summary: '"Add documents" on Collection › syncs.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["collectionId"],
-  usedBy: ["/collection/:id/syncs"],
-});
-
-export const getCollectionAccess = defineEndpoint<CollectionAccessView, undefined, { collectionId: string }>({
-  id: "knowledge.getCollectionAccess",
-  method: "GET",
-  path: "/admin/v1/collections/{collectionId}/access",
-  layer: "vault",
-  kind: "get",
-  summary: "Figures, charts, lists and settings shown on Collection › access.",
-  response: "CollectionAccessView",
-  pathParams: ["collectionId"],
-  mock: "knowledge/collection-access.summary.json",
-  usedBy: ["/collection/:id/access"],
-});
-
-export const updateCollectionSettings2 = defineEndpoint<
-  CollectionAccessSettings,
-  Partial<CollectionAccessSettings>,
-  { collectionId: string }
->({
-  id: "knowledge.updateCollectionSettings2",
+export const updateCollectionSource = defineEndpoint<ActionResult, SourceUpdate, { collectionId: string; sourceIndex: string }>({
+  id: "knowledge.updateCollectionSource",
   method: "PATCH",
-  path: "/admin/v1/collections/{collectionId}/access/settings",
+  path: "/admin/v1/collections/{collectionId}/sources/{sourceIndex}",
   layer: "vault",
   kind: "update",
-  summary: "Change one or more settings on Collection › access. Send only the fields that changed.",
-  response: "CollectionAccessSettings",
-  request: "Partial<CollectionAccessSettings>",
-  pathParams: ["collectionId"],
-  mock: "knowledge/collection-access.summary.json",
-  usedBy: ["/collection/:id/access"],
+  summary: "Change a source's location or refresh, or pause and resume its syncing.",
+  response: "ActionResult",
+  request: "SourceUpdate",
+  pathParams: ["collectionId", "sourceIndex"],
+  usedBy: ["/collection/:id/sources"],
 });
 
-export const syncNow6 = defineEndpoint<ActionResult, ActionRequest, { collectionId: string }>({
-  id: "knowledge.syncNow6",
+export const syncCollectionSource = defineEndpoint<ActionResult, ActionRequest, { collectionId: string; sourceIndex: string }>({
+  id: "knowledge.syncCollectionSource",
   method: "POST",
-  path: "/admin/v1/collections/{collectionId}/access/actions/sync-now",
+  path: "/admin/v1/collections/{collectionId}/sources/{sourceIndex}/actions/sync",
   layer: "vault",
   kind: "action",
-  summary: '"Sync now" on Collection › access.',
+  summary: "Sync one source now.",
   response: "ActionResult",
   request: "ActionRequest",
-  pathParams: ["collectionId"],
-  usedBy: ["/collection/:id/access"],
+  pathParams: ["collectionId", "sourceIndex"],
+  usedBy: ["/collection/:id/sources"],
 });
 
-export const addDocuments6 = defineEndpoint<ActionResult, ActionRequest, { collectionId: string }>({
-  id: "knowledge.addDocuments6",
-  method: "POST",
-  path: "/admin/v1/collections/{collectionId}/access/actions/add-documents",
+export const removeCollectionSource = defineEndpoint<ActionResult, undefined, { collectionId: string; sourceIndex: string }>({
+  id: "knowledge.removeCollectionSource",
+  method: "DELETE",
+  path: "/admin/v1/collections/{collectionId}/sources/{sourceIndex}",
   layer: "vault",
   kind: "action",
-  summary: '"Add documents" on Collection › access.',
+  summary: "Remove a source; its documents leave the collection at the next sync.",
   response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["collectionId"],
-  usedBy: ["/collection/:id/access"],
+  pathParams: ["collectionId", "sourceIndex"],
+  usedBy: ["/collection/:id/sources"],
 });
 
-export const addGroup = defineEndpoint<ActionResult, ActionRequest, { collectionId: string }>({
-  id: "knowledge.addGroup",
+export const qualityAction = defineEndpoint<ActionResult, QualityAction, { collectionId: string; itemIndex: string }>({
+  id: "knowledge.qualityAction",
   method: "POST",
-  path: "/admin/v1/collections/{collectionId}/access/actions/add-group",
+  path: "/admin/v1/collections/{collectionId}/quality/{itemIndex}/actions",
   layer: "vault",
   kind: "action",
-  summary: '"Add group" on Collection › access.',
+  summary: "Accept a hard-to-read page as it is, or ask for a re-scan or re-read.",
   response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["collectionId"],
-  usedBy: ["/collection/:id/access"],
+  request: "QualityAction",
+  pathParams: ["collectionId", "itemIndex"],
+  usedBy: ["/collection/:id/quality"],
 });
 
-export const getCollectionSettings = defineEndpoint<CollectionSettingsView, undefined, { collectionId: string }>({
-  id: "knowledge.getCollectionSettings",
+
+// ---------- knowledge sources ----------
+
+export const listKnowledgeSources = defineEndpoint<KnowledgeSourcesView>({
+  id: "knowledge.listKnowledgeSources",
   method: "GET",
-  path: "/admin/v1/collections/{collectionId}/settings",
+  path: "/admin/v1/knowledge/sources",
   layer: "vault",
-  kind: "get",
-  summary: "Figures, charts, lists and settings shown on Collection › settings.",
-  response: "CollectionSettingsView",
-  pathParams: ["collectionId"],
-  mock: "knowledge/collection-settings.summary.json",
-  usedBy: ["/collection/:id/settings"],
+  kind: "list",
+  summary: "The systems collections copy documents from, the read-only account each is read with, and the collections using it.",
+  response: "KnowledgeSourcesView",
+  usedBy: ["/knowledge/sources", "/knowledge/new"],
 });
 
-export const updateCollectionSettings3 = defineEndpoint<
-  CollectionSettingsSettings,
-  Partial<CollectionSettingsSettings>,
-  { collectionId: string }
->({
-  id: "knowledge.updateCollectionSettings3",
-  method: "PATCH",
-  path: "/admin/v1/collections/{collectionId}/settings/settings",
+export const testKnowledgeSource = defineEndpoint<SourceTestResult, KnowledgeSourceConnect, { kind: string }>({
+  id: "knowledge.testKnowledgeSource",
+  method: "POST",
+  path: "/admin/v1/knowledge/sources/{kind}/actions/test",
+  layer: "vault",
+  kind: "action",
+  summary: "Test read-only access with the given account, or with the saved one. Nothing is saved.",
+  response: "SourceTestResult",
+  request: "KnowledgeSourceConnect",
+  pathParams: ["kind"],
+  usedBy: ["/knowledge/sources"],
+});
+
+export const connectKnowledgeSource = defineEndpoint<ActionResult, KnowledgeSourceConnect, { kind: string }>({
+  id: "knowledge.connectKnowledgeSource",
+  method: "PUT",
+  path: "/admin/v1/knowledge/sources/{kind}",
   layer: "vault",
   kind: "update",
-  summary: "Change one or more settings on Collection › settings. Send only the fields that changed.",
-  response: "CollectionSettingsSettings",
-  request: "Partial<CollectionSettingsSettings>",
-  pathParams: ["collectionId"],
-  mock: "knowledge/collection-settings.summary.json",
-  usedBy: ["/collection/:id/settings"],
+  summary: "Connect a source system, or change its sign-in, after a successful test. The secret goes to the secrets vault.",
+  response: "ActionResult",
+  request: "KnowledgeSourceConnect",
+  pathParams: ["kind"],
+  usedBy: ["/knowledge/sources"],
 });
 
-export const syncNow7 = defineEndpoint<ActionResult, ActionRequest, { collectionId: string }>({
-  id: "knowledge.syncNow7",
-  method: "POST",
-  path: "/admin/v1/collections/{collectionId}/settings/actions/sync-now",
+export const disconnectKnowledgeSource = defineEndpoint<ActionResult, undefined, { kind: string }>({
+  id: "knowledge.disconnectKnowledgeSource",
+  method: "DELETE",
+  path: "/admin/v1/knowledge/sources/{kind}",
   layer: "vault",
   kind: "action",
-  summary: '"Sync now" on Collection › settings.',
+  summary: "Disconnect a source system. Its collections stop syncing; documents already copied stay searchable.",
   response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["collectionId"],
-  usedBy: ["/collection/:id/settings"],
-});
-
-export const addDocuments7 = defineEndpoint<ActionResult, ActionRequest, { collectionId: string }>({
-  id: "knowledge.addDocuments7",
-  method: "POST",
-  path: "/admin/v1/collections/{collectionId}/settings/actions/add-documents",
-  layer: "vault",
-  kind: "action",
-  summary: '"Add documents" on Collection › settings.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["collectionId"],
-  usedBy: ["/collection/:id/settings"],
-});
-
-export const deleteCollection = defineEndpoint<ActionResult, ActionRequest, { collectionId: string }>({
-  id: "knowledge.deleteCollection",
-  method: "POST",
-  path: "/admin/v1/collections/{collectionId}/settings/actions/delete-collection",
-  layer: "vault",
-  kind: "action",
-  summary: '"Delete collection" on Collection › settings.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["collectionId"],
-  usedBy: ["/collection/:id/settings"],
+  pathParams: ["kind"],
+  usedBy: ["/knowledge/sources"],
 });

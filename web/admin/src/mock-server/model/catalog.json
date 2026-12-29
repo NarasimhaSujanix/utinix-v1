@@ -1,0 +1,1102 @@
+{
+"Identity and access": {
+"n": 11,
+"d": "Sign in with the accounts staff already have, and keep users and groups in step.",
+"items": [
+[
+"Microsoft Active Directory",
+[
+"Sign-in"
+]
+],
+[
+"Microsoft Entra ID",
+[
+"Sign-in"
+]
+],
+[
+"Any LDAP directory",
+[
+"Sign-in"
+]
+],
+[
+"Google Workspace",
+[
+"Sign-in"
+]
+],
+[
+"Okta",
+[
+"Sign-in"
+]
+],
+[
+"Ping Identity",
+[
+"Sign-in"
+]
+],
+[
+"OneLogin",
+[
+"Sign-in"
+]
+],
+[
+"Any SAML 2.0 provider",
+[
+"Sign-in"
+]
+],
+[
+"Any OpenID Connect provider",
+[
+"Sign-in"
+]
+],
+[
+"SCIM 2.0 provisioning",
+[
+"Sign-in"
+]
+],
+[
+"CyberArk",
+[
+"Sign-in"
+]
+]
+]
+},
+"Files and storage": {
+"n": 13,
+"d": "Policies, manuals, circulars and scans wherever they live today.",
+"items": [
+[
+"SharePoint Online",
+[
+"Search",
+"Lookup",
+"Actions"
+]
+],
+[
+"SharePoint Server",
+[
+"Search",
+"Lookup"
+]
+],
+[
+"OneDrive",
+[
+"Search",
+"Lookup"
+]
+],
+[
+"Google Drive",
+[
+"Search",
+"Lookup"
+]
+],
+[
+"Box",
+[
+"Search",
+"Lookup"
+]
+],
+[
+"Dropbox",
+[
+"Search",
+"Lookup"
+]
+],
+[
+"Windows file shares",
+[
+"Search"
+]
+],
+[
+"Network file shares",
+[
+"Search"
+]
+],
+[
+"Amazon S3",
+[
+"Search",
+"Export"
+]
+],
+[
+"Azure Blob Storage",
+[
+"Search",
+"Export"
+]
+],
+[
+"Google Cloud Storage",
+[
+"Search",
+"Export"
+]
+],
+[
+"S3-compatible object stores",
+[
+"Search",
+"Export"
+]
+],
+[
+"SFTP servers",
+[
+"Search"
+]
+]
+]
+},
+"Document and records management": {
+"n": 8,
+"d": "Controlled documents with their versions and access rules intact.",
+"items": [
+[
+"OpenText Documentum",
+[
+"Search",
+"Lookup"
+]
+],
+[
+"OpenText Content Server",
+[
+"Search",
+"Lookup"
+]
+],
+[
+"IBM FileNet",
+[
+"Search",
+"Lookup"
+]
+],
+[
+"M-Files",
+[
+"Search",
+"Lookup"
+]
+],
+[
+"Laserfiche",
+[
+"Search",
+"Lookup"
+]
+],
+[
+"Hyland OnBase",
+[
+"Search",
+"Lookup"
+]
+],
+[
+"Newgen OmniDocs",
+[
+"Search",
+"Lookup"
+]
+],
+[
+"NIC e-Office",
+[
+"Search",
+"Lookup"
+]
+]
+]
+},
+"Email and calendar": {
+"n": 8,
+"d": "Find what was agreed by mail, and see who is free.",
+"items": [
+[
+"Microsoft Outlook and Exchange Online",
+[
+"Search",
+"Lookup",
+"Actions",
+"Channel"
+]
+],
+[
+"Microsoft Exchange Server",
+[
+"Search",
+"Lookup"
+]
+],
+[
+"Gmail",
+[
+"Search",
+"Lookup",
+"Actions"
+]
+],
+[
+"Google Calendar",
+[
+"Lookup",
+"Actions"
+]
+],
+[
+"Outlook Calendar",
+[
+"Lookup",
+"Actions"
+]
+],
+[
+"Zimbra mail",
+[
+"Search",
+"Lookup"
+]
+],
+[
+"Mail archives (IMAP and PST)",
+[
+"Search"
+]
+],
+[
+"SMTP email",
+[
+"Notify"
+]
+]
+]
+},
+"Chat, meetings and collaboration": {
+"n": 13,
+"d": "Use the assistant where people already talk, and turn meetings into minutes.",
+"items": [
+[
+"Microsoft Teams",
+[
+"Search",
+"Channel",
+"Notify",
+"Actions"
+]
+],
+[
+"Slack",
+[
+"Search",
+"Channel",
+"Notify",
+"Actions"
+]
+],
+[
+"Google Chat",
+[
+"Channel",
+"Notify"
+]
+],
+[
+"Webex",
+[
+"Channel",
+"Notify"
+]
+],
+[
+"Zoom",
+[
+"Search"
+]
+],
+[
+"Teams meeting recordings",
+[
+"Search"
+]
+],
+[
+"Google Meet recordings",
+[
+"Search"
+]
+],
+[
+"Confluence",
+[
+"Search",
+"Lookup"
+]
+],
+[
+"Notion",
+[
+"Search",
+"Lookup"
+]
+],
+[
+"Asana",
+[
+"Lookup",
+"Actions"
+]
+],
+[
+"Trello",
+[
+"Lookup",
+"Actions"
+]
+],
+[
+"Monday.com",
+[
+"Lookup",
+"Actions"
+]
+],
+[
+"Smartsheet",
+[
+"Lookup",
+"Actions"
+]
+]
+]
+},
+"IT service and support": {
+"n": 8,
+"d": "Answer how-to questions, check status and raise tickets.",
+"items": [
+[
+"ServiceNow",
+[
+"Search",
+"Lookup",
+"Actions"
+]
+],
+[
+"Jira Service Management",
+[
+"Search",
+"Lookup",
+"Actions"
+]
+],
+[
+"BMC Helix",
+[
+"Search",
+"Lookup",
+"Actions"
+]
+],
+[
+"ManageEngine ServiceDesk Plus",
+[
+"Search",
+"Lookup",
+"Actions"
+]
+],
+[
+"Freshservice",
+[
+"Search",
+"Lookup",
+"Actions"
+]
+],
+[
+"Zendesk",
+[
+"Search",
+"Lookup",
+"Actions"
+]
+],
+[
+"Freshdesk",
+[
+"Search",
+"Lookup",
+"Actions"
+]
+],
+[
+"Salesforce Service Cloud",
+[
+"Search",
+"Lookup",
+"Actions"
+]
+]
+]
+},
+"HR and payroll": {
+"n": 9,
+"d": "Leave balances, pay slips, policies and applications.",
+"items": [
+[
+"SAP SuccessFactors",
+[
+"Lookup",
+"Actions"
+]
+],
+[
+"SAP HCM",
+[
+"Lookup",
+"Actions"
+]
+],
+[
+"Oracle HCM Cloud",
+[
+"Lookup",
+"Actions"
+]
+],
+[
+"Workday",
+[
+"Lookup",
+"Actions"
+]
+],
+[
+"Darwinbox",
+[
+"Lookup",
+"Actions"
+]
+],
+[
+"Keka",
+[
+"Lookup",
+"Actions"
+]
+],
+[
+"greytHR",
+[
+"Lookup",
+"Actions"
+]
+],
+[
+"Zoho People",
+[
+"Lookup",
+"Actions"
+]
+],
+[
+"ADP",
+[
+"Lookup"
+]
+]
+]
+},
+"ERP and finance": {
+"n": 8,
+"d": "Purchase orders, invoices, payments and budgets, read safely.",
+"items": [
+[
+"SAP S/4HANA",
+[
+"Lookup",
+"Actions"
+]
+],
+[
+"SAP ECC",
+[
+"Lookup"
+]
+],
+[
+"Oracle E-Business Suite",
+[
+"Lookup"
+]
+],
+[
+"Oracle Fusion Cloud ERP",
+[
+"Lookup",
+"Actions"
+]
+],
+[
+"Microsoft Dynamics 365 Finance",
+[
+"Lookup",
+"Actions"
+]
+],
+[
+"Infor",
+[
+"Lookup"
+]
+],
+[
+"Tally Prime",
+[
+"Lookup"
+]
+],
+[
+"Zoho Books",
+[
+"Lookup"
+]
+]
+]
+},
+"Procurement, contracts and signatures": {
+"n": 7,
+"d": "Tenders, bids, contracts and signed documents.",
+"items": [
+[
+"SAP Ariba",
+[
+"Search",
+"Lookup"
+]
+],
+[
+"Coupa",
+[
+"Search",
+"Lookup"
+]
+],
+[
+"Government e-Marketplace (GeM)",
+[
+"Lookup"
+]
+],
+[
+"Central and state e-procurement portals",
+[
+"Search",
+"Lookup"
+]
+],
+[
+"DocuSign",
+[
+"Lookup",
+"Actions"
+]
+],
+[
+"Aadhaar-based eSign providers",
+[
+"Actions"
+]
+],
+[
+"Contract repositories",
+[
+"Search"
+]
+]
+]
+},
+"CRM and contact centre": {
+"n": 8,
+"d": "Consumer and customer context for every answer.",
+"items": [
+[
+"Salesforce",
+[
+"Search",
+"Lookup",
+"Actions"
+]
+],
+[
+"Microsoft Dynamics 365 Customer Service",
+[
+"Search",
+"Lookup",
+"Actions"
+]
+],
+[
+"Zoho CRM",
+[
+"Lookup",
+"Actions"
+]
+],
+[
+"HubSpot",
+[
+"Lookup",
+"Actions"
+]
+],
+[
+"LeadSquared",
+[
+"Lookup",
+"Actions"
+]
+],
+[
+"Genesys",
+[
+"Channel",
+"Notify"
+]
+],
+[
+"Avaya",
+[
+"Channel",
+"Notify"
+]
+],
+[
+"Ameyo",
+[
+"Channel",
+"Notify"
+]
+]
+]
+},
+"Utility operations and billing": {
+"n": 12,
+"d": "The systems a distribution utility runs on, connected read-only first.",
+"items": [
+[
+"SAP IS-U",
+[
+"Lookup",
+"Actions"
+]
+],
+[
+"Oracle Utilities Customer Care and Billing",
+[
+"Lookup",
+"Actions"
+]
+],
+[
+"Meter data management systems",
+[
+"Lookup"
+]
+],
+[
+"AMI head-end systems (read-only copy)",
+[
+"Lookup"
+]
+],
+[
+"Spot billing applications",
+[
+"Lookup"
+]
+],
+[
+"Prepaid metering platforms",
+[
+"Lookup"
+]
+],
+[
+"Esri ArcGIS",
+[
+"Lookup"
+]
+],
+[
+"Outage management systems",
+[
+"Lookup"
+]
+],
+[
+"Plant historians (read-only copy)",
+[
+"Lookup"
+]
+],
+[
+"IBM Maximo",
+[
+"Lookup",
+"Actions"
+]
+],
+[
+"SAP Plant Maintenance",
+[
+"Lookup",
+"Actions"
+]
+],
+[
+"Energy accounting systems",
+[
+"Lookup"
+]
+]
+]
+},
+"Databases and analytics": {
+"n": 13,
+"d": "Ask questions of your data in plain words, read-only, with the query shown.",
+"items": [
+[
+"Oracle Database",
+[
+"Lookup"
+]
+],
+[
+"Microsoft SQL Server",
+[
+"Lookup"
+]
+],
+[
+"PostgreSQL",
+[
+"Lookup"
+]
+],
+[
+"MySQL",
+[
+"Lookup"
+]
+],
+[
+"IBM Db2",
+[
+"Lookup"
+]
+],
+[
+"SAP HANA",
+[
+"Lookup"
+]
+],
+[
+"SAP BW",
+[
+"Lookup"
+]
+],
+[
+"Snowflake",
+[
+"Lookup"
+]
+],
+[
+"Databricks",
+[
+"Lookup"
+]
+],
+[
+"Google BigQuery",
+[
+"Lookup"
+]
+],
+[
+"Amazon Redshift",
+[
+"Lookup"
+]
+],
+[
+"Microsoft Power BI",
+[
+"Lookup",
+"Search"
+]
+],
+[
+"Tableau",
+[
+"Lookup",
+"Search"
+]
+]
+]
+},
+"Engineering and code": {
+"n": 7,
+"d": "For in-house developers, with code kept inside.",
+"items": [
+[
+"GitHub",
+[
+"Search",
+"Lookup"
+]
+],
+[
+"GitHub Enterprise Server",
+[
+"Search",
+"Lookup"
+]
+],
+[
+"GitLab",
+[
+"Search",
+"Lookup"
+]
+],
+[
+"Bitbucket",
+[
+"Search",
+"Lookup"
+]
+],
+[
+"Azure DevOps",
+[
+"Search",
+"Lookup",
+"Actions"
+]
+],
+[
+"Jira Software",
+[
+"Search",
+"Lookup",
+"Actions"
+]
+],
+[
+"Jenkins",
+[
+"Lookup"
+]
+]
+]
+},
+"Security and monitoring": {
+"n": 7,
+"d": "Every answer and action, visible to your security team.",
+"items": [
+[
+"Splunk",
+[
+"Export"
+]
+],
+[
+"IBM QRadar",
+[
+"Export"
+]
+],
+[
+"Microsoft Sentinel",
+[
+"Export"
+]
+],
+[
+"ArcSight",
+[
+"Export"
+]
+],
+[
+"Any syslog receiver",
+[
+"Export"
+]
+],
+[
+"Datadog",
+[
+"Export"
+]
+],
+[
+"Prometheus-compatible monitoring",
+[
+"Export"
+]
+]
+]
+},
+"Messaging and notifications": {
+"n": 5,
+"d": "Reach staff and consumers on the channels they use.",
+"items": [
+[
+"WhatsApp Business Platform",
+[
+"Channel",
+"Notify"
+]
+],
+[
+"SMS gateways",
+[
+"Notify"
+]
+],
+[
+"Email notifications",
+[
+"Notify"
+]
+],
+[
+"Mobile push notifications",
+[
+"Notify"
+]
+],
+[
+"IVR and voice platforms",
+[
+"Channel",
+"Notify"
+]
+]
+]
+},
+"Payments and public digital services": {
+"n": 7,
+"d": "India’s shared digital infrastructure, where your processes touch it.",
+"items": [
+[
+"Bharat Bill Payment System",
+[
+"Lookup"
+]
+],
+[
+"UPI payment service providers",
+[
+"Lookup"
+]
+],
+[
+"Payment gateways",
+[
+"Lookup"
+]
+],
+[
+"DigiLocker",
+[
+"Lookup"
+]
+],
+[
+"UMANG",
+[
+"Channel"
+]
+],
+[
+"Gazette and regulator websites",
+[
+"Search"
+]
+],
+[
+"Public websites and RSS feeds",
+[
+"Search"
+]
+]
+]
+},
+"Cloud platforms": {
+"n": 5,
+"d": "Run Utinix, or read from storage, on the cloud you already use.",
+"items": [
+[
+"Amazon Web Services",
+[
+"Search",
+"Export"
+]
+],
+[
+"Microsoft Azure",
+[
+"Search",
+"Export"
+]
+],
+[
+"Google Cloud",
+[
+"Search",
+"Export"
+]
+],
+[
+"MeitY-empanelled Indian clouds",
+[
+"Search",
+"Export"
+]
+],
+[
+"NIC MeghRaj",
+[
+"Search",
+"Export"
+]
+]
+]
+}
+}

@@ -1,102 +1,44 @@
-// AI gateway › Overview (/gateway/overview).
-// Data: gateway.getOverviewSummary, gateway.exportReport.
-// Generated from the utinix-admin mockup; edit freely, it is not regenerated.
+// AI gateway › Overview (/gateway/overview): today's traffic, requests by hour, model health, usage
+// by department and what needs attention. Data: gateway.getGatewayOverview, gateway.exportGatewayReport.
+import Box from "@mui/material/Box";
 import * as api from "../../api/endpoints/gateway";
 import { useApiQuery } from "../../api/hooks";
-import {
-  ActionButton,
-  BarChart,
-  Breakdown,
-  Columns,
-  Inline,
-  ItemList,
-  Loadable,
-  PageHeader,
-  Panel,
-  Section,
-  Split,
-  StatusChip,
-  Text,
-} from "../../components";
+import { ActionButton, BarChart, Breakdown, Columns, Icon, Loadable, PageHeader, Panel, Section, Split, StatGrid, StatusChip, Text } from "../../components";
 
 export default function GatewayOverviewPage() {
-  const summary = useApiQuery(api.getOverviewSummary);
+  const q = useApiQuery(api.getGatewayOverview);
   return (
     <Section>
-      <Loadable query={summary}>
+      <PageHeader
+        title="AI gateway"
+        subtitle="Every assistant and app calls one endpoint. Conduit picks the model, checks who is asking, applies budgets and records the cost."
+        actions={<><StatusChip label="No external AI providers · locked by policy" tone="sec" /><ActionButton ep={api.exportGatewayReport} label="Export report" icon="dl" /></>}
+      />
+      <Loadable query={q}>
         {(d) => (
           <>
-            <PageHeader
-              title={"AI gateway"}
-              subtitle={
-                "Every assistant and app calls one endpoint. Conduit picks the model, checks who is asking, applies budgets and records the cost."
-              }
-              actions={
-                <>
-                  <StatusChip label={"No external AI providers · locked by policy"} />
-                  <ActionButton ep={api.exportReport} label={"Export report"} />
-                </>
-              }
-            />
-            <Columns cols={4}>
-              <Panel>
-                <Text muted>{"Requests today"}</Text>
-                <Text>{"1,84,320"}</Text>
-                <Text muted>{"+12% vs last Wed"}</Text>
-              </Panel>
-              <Panel>
-                <Text muted>{"Tokens today"}</Text>
-                <Text>{"212 M"}</Text>
-                <Text muted>{"71% input, 29% output"}</Text>
-              </Panel>
-              <Panel>
-                <Text muted>{"p95 latency"}</Text>
-                <Text>{"1.8 s"}</Text>
-                <Text muted>{"Target 3.0 s"}</Text>
-              </Panel>
-              <Panel>
-                <Text muted>{"Errors"}</Text>
-                <Text>{"0.04%"}</Text>
-                <Text muted>{"38 retried, 0 failed"}</Text>
-              </Panel>
-            </Columns>
+            <StatGrid stats={d.stats} />
             <Split>
-              <Section dense>
-                <Panel
-                  title={"Requests by hour"}
-                  aside={
-                    <>
-                      <Text muted>{"thousands, today"}</Text>
-                    </>
-                  }
-                >
-                  <BarChart series={d.requestsHourSeries} />
-                </Panel>
-              </Section>
-              <Section dense>
-                <Panel title={"Model health"}>
-                  <ItemList items={d.modelHealthItems} />
-                </Panel>
-              </Section>
+              <Panel title="Requests by hour" aside={<Text muted>thousands, today</Text>}><BarChart series={d.hours} /></Panel>
+              <Panel title="Model health">
+                {d.health.map((m) => (
+                  <Box key={m.model} sx={{ display: "flex", alignItems: "center", gap: 1, fontSize: 13 }}>
+                    <Box sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: m.ok ? "success.main" : "warning.main" }} />
+                    <Box sx={{ flex: 1 }}><b>{m.model}</b> <Box component="span" sx={{ fontSize: 12, color: "text.secondary" }}>{m.pool}</Box></Box>
+                    <Box component="span" sx={{ fontWeight: m.ok ? 400 : 700, color: m.ok ? "text.secondary" : "text.primary" }}>{m.p95}</Box>
+                  </Box>
+                ))}
+              </Panel>
             </Split>
             <Columns cols={2}>
-              <Panel title={"Usage by department"}>
-                <Text muted>{"Share of tokens"}</Text>
-                <Breakdown items={d.usageDepartment} />
-              </Panel>
-              <Panel title={"Needs attention"}>
-                <Inline>
-                  <Text bold>{"Bhasha p95 above 2 s"}</Text>
-                  <Text muted>{"Queue building on Pool C since 14:05. Autoscale requested a third GPU."}</Text>
-                </Inline>
-                <Inline>
-                  <Text bold>{"Customer Care at 91% of monthly budget"}</Text>
-                  <Text muted>{"Day 11 of 31. Alert sent to the department head."}</Text>
-                </Inline>
-                <Inline>
-                  <Text bold>{"14 prompts blocked today"}</Text>
-                  <Text muted>{"By Shield before routing. See the decision log."}</Text>
-                </Inline>
+              <Panel title="Usage by department" aside={<Text muted>Share of tokens</Text>}><Breakdown items={d.departments} /></Panel>
+              <Panel title="Needs attention">
+                {d.attention.map((a) => (
+                  <Box key={a.title} sx={{ display: "flex", gap: 1, alignItems: "flex-start", fontSize: 13 }}>
+                    <Icon name="alert" fontSize="small" />
+                    <Box><b>{a.title}</b><Box sx={{ color: "text.secondary" }}>{a.note}</Box></Box>
+                  </Box>
+                ))}
               </Panel>
             </Columns>
           </>

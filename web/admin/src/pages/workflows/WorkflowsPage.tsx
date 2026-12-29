@@ -1,44 +1,49 @@
 // Workflows › All workflows (/workflows/all).
-// Data: workflows.listAll, workflows.createWorkflow2.
-// Generated from the utinix-admin mockup; edit freely, it is not regenerated.
+// Every workflow, who owns it and how it is doing, filtered by status.
+// Data: workflows.listWorkflows, workflows.createWorkflow.
+import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import { useState } from "react";
 import * as api from "../../api/endpoints/workflows";
 import { useApiQuery } from "../../api/hooks";
-import type { AllRow } from "../../api/types/workflows";
+import type { WorkflowRow } from "../../api/types/workflows";
 import type { Column } from "../../components";
-import { ActionButton, DataTable, Inline, PageHeader, RichCell, Section, Text } from "../../components";
+import { Icon, Loadable, NavLink, PageHeader, PersonAvatar, RowTable, SegmentFilter, Section, StatusChip, Text } from "../../components";
+import { NewWorkflow } from "./wfParts";
 
-const colsAll: Column<AllRow>[] = [
-  {
-    label: "Workflow",
-    width: "30%",
-    render: (r) => <RichCell text={r.workflow} note={r.workflowNote} to={r.workflowLink} />,
-  },
-  { label: "Department", width: "11%", render: (r) => <RichCell text={r.department} /> },
-  { label: "Owner", width: "15%", render: (r) => <RichCell text={r.owner} person={r.owner} to={r.ownerLink} /> },
-  { label: "Starts from", width: "16%", render: (r) => <RichCell text={r.starts} /> },
-  { label: "Runs (30d)", width: "9%", align: "right", render: (r) => <RichCell text={r.runs30d} /> },
-  { label: "On time", width: "8%", align: "right", render: (r) => <RichCell text={r.time} /> },
-  { label: "Status", width: "11%", render: (r) => <RichCell status={r.status} /> },
+const columns: Column<WorkflowRow>[] = [
+  { label: "Workflow", width: "30%", render: (w) => <Box><NavLink to={`/workflow/${w.id}/builder`}><b>{w.name}</b></NavLink><Box component="span" sx={{ display: "block", fontSize: 12, color: "text.secondary" }}>{w.stepCount} steps · v{w.version}</Box></Box> },
+  { label: "Department", width: "11%", render: (w) => w.department },
+  { label: "Owner", width: "15%", render: (w) => <Box sx={{ display: "flex", alignItems: "center", gap: 1, fontSize: 13 }}><PersonAvatar name={w.owner} size={24} /><NavLink to={`/user/${w.ownerId}`}>{w.owner}</NavLink></Box> },
+  { label: "Starts from", width: "16%", render: (w) => <Text>{w.starts}</Text> },
+  { label: "Runs (30d)", width: "9%", align: "right", render: (w) => w.runs.toLocaleString("en-IN") },
+  { label: "On time", width: "8%", align: "right", render: (w) => (w.runs ? `${String(w.onTime)}%` : "—") },
+  { label: "Status", width: "11%", render: (w) => <StatusChip label={w.status} /> },
 ];
 
 export default function WorkflowsPage() {
-  const qAll = useApiQuery(api.listAll);
+  const q = useApiQuery(api.listWorkflows);
+  const [status, setStatus] = useState("All");
+  const [creating, setCreating] = useState(false);
   return (
     <Section>
-      <PageHeader
-        title={"All workflows"}
-        subtitle={"Every workflow, who owns it and how it is doing."}
-        actions={
-          <>
-            <ActionButton ep={api.createWorkflow2} label={"New workflow"} variant="primary" />
-          </>
-        }
-      />
-      <Inline>
-        <Text>{"All Live Pilot In review Draft"}</Text>
-        <Text muted>{"8 workflows"}</Text>
-      </Inline>
-      <DataTable query={qAll} columns={colsAll} />
+      <PageHeader title="All workflows" subtitle="Every workflow, who owns it and how it is doing." actions={<Button variant="contained" startIcon={<Icon name="plus" fontSize="small" />} onClick={() => { setCreating(true); }}>New workflow</Button>} />
+      <Loadable query={q}>
+        {(v) => {
+          const rows = v.items.filter((w) => status === "All" || w.status === status);
+          return (
+            <>
+              <Box sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 1.5 }}>
+                <SegmentFilter label="Status" options={v.statuses} value={status} onChange={setStatus} />
+                <Box sx={{ flex: 1 }} />
+                <Text muted>{rows.length} workflows</Text>
+              </Box>
+              <RowTable rows={rows} columns={columns} empty="No workflows match" />
+            </>
+          );
+        }}
+      </Loadable>
+      {creating ? <NewWorkflow onClose={() => { setCreating(false); }} /> : null}
     </Section>
   );
 }

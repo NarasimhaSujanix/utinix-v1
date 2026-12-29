@@ -12,7 +12,7 @@ import TablePagination from "@mui/material/TablePagination";
 import TableRow from "@mui/material/TableRow";
 import TextField from "@mui/material/TextField";
 import type { UseQueryResult } from "@tanstack/react-query";
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Link as RouterLink } from "react-router";
 import type { ListResponse } from "../api/types/common";
 import { LevelLadder, Meter, PersonAvatar, StatusChip, Tags, Trend } from "./data";
@@ -33,22 +33,38 @@ function flatText(v: unknown): string {
   return "";
 }
 
-export function DataTable<T extends { id: string }>({ query, columns }: { query: UseQueryResult<ListResponse<T>>; columns: Column<T>[] }) {
+/** A table over a list query. With onRowClick, each row opens something (a side panel, usually) by click or Enter. */
+/** As in the design, a table shows every row; `paged` adds a search box and pages of 10 for long lists. */
+export function DataTable<T extends { id: string }>({ query, ...rest }: { query: UseQueryResult<ListResponse<T>> } & Omit<RowTableProps<T>, "rows">) {
+  if (query.isPending) return <Loading />;
+  if (query.isError) return <LoadError error={query.error} />;
+  return <RowTable rows={query.data.items} {...rest} />;
+}
+
+interface RowTableProps<T> {
+  rows: T[];
+  columns: Column<T>[];
+  onRowClick?: (row: T) => void;
+  rowLabel?: (row: T) => string;
+  paged?: boolean;
+  /** Shown when there are no rows. */
+  empty?: string;
+}
+
+/** The same table over rows the page already has (filtered or derived on the page). */
+export function RowTable<T extends { id: string }>({ rows, columns, onRowClick, rowLabel, paged: pagedOpt = false, empty = "Nothing to show" }: RowTableProps<T>) {
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
   const [perPage, setPerPage] = useState(10);
-  const rows = useMemo(() => query.data?.items ?? [], [query.data]);
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return q ? rows.filter((r) => flatText(r).toLowerCase().includes(q)) : rows;
   }, [rows, search]);
-  if (query.isPending) return <Loading />;
-  if (query.isError) return <LoadError error={query.error} />;
-  const paged = rows.length > 10;
+  const paged = pagedOpt && rows.length > 10;
   const shown = paged ? filtered.slice(page * perPage, page * perPage + perPage) : filtered;
   return (
     <Paper variant="outlined" sx={{ overflow: "hidden" }}>
-      {rows.length > 8 ? (
+      {pagedOpt && rows.length > 8 ? (
         <Box sx={{ p: 1.5, borderBottom: 1, borderColor: "divider" }}>
           <TextField
             size="small"
@@ -69,13 +85,26 @@ export function DataTable<T extends { id: string }>({ query, columns }: { query:
           </TableHead>
           <TableBody>
             {shown.map((r) => (
-              <TableRow key={r.id} hover>
+              <TableRow
+                key={r.id}
+                hover
+                {...(onRowClick
+                  ? {
+                      tabIndex: 0,
+                      role: "button",
+                      "aria-label": rowLabel?.(r),
+                      onClick: () => { onRowClick(r); },
+                      onKeyDown: (e: KeyboardEvent) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onRowClick(r); } },
+                      sx: { cursor: "pointer" },
+                    }
+                  : {})}
+              >
                 {columns.map((c, j) => (
                   <TableCell key={j} component={j === 0 ? "th" : "td"} scope={j === 0 ? "row" : undefined} align={c.align ?? "left"}>{c.render(r)}</TableCell>
                 ))}
               </TableRow>
             ))}
-            {shown.length === 0 ? <TableRow><TableCell colSpan={columns.length} align="center" sx={{ color: "text.secondary", py: 4 }}>Nothing to show</TableCell></TableRow> : null}
+            {shown.length === 0 ? <TableRow><TableCell colSpan={columns.length} align="center" sx={{ color: "text.secondary", py: 4 }}>{empty}</TableCell></TableRow> : null}
           </TableBody>
         </Table>
       </TableContainer>

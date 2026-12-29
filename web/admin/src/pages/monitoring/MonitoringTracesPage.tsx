@@ -1,59 +1,34 @@
-// Monitoring & audit › Traces (/monitoring/traces).
-// Data: monitoring.getTracesSummary, monitoring.find.
-// Generated from the utinix-admin mockup; edit freely, it is not regenerated.
+// Monitoring & audit › Traces (/monitoring/traces?request=…): every step of one request, with its
+// source and checks. Other pages link here with the request ID. Data: monitoring.getTrace.
+import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import TextField from "@mui/material/TextField";
+import { useState } from "react";
+import { useSearchParams } from "react-router";
 import * as api from "../../api/endpoints/monitoring";
 import { useApiQuery } from "../../api/hooks";
-import {
-  ActionButton,
-  Inline,
-  Loadable,
-  PageHeader,
-  Panel,
-  SearchBox,
-  Section,
-  StatusChip,
-  Text,
-  TraceWaterfall,
-} from "../../components";
+import { Loadable, PageHeader, Panel, Section, StatusChip, Text, TraceWaterfall } from "../../components";
 
 export default function MonitoringTracesPage() {
-  const summary = useApiQuery(api.getTracesSummary);
+  const [params, setParams] = useSearchParams();
+  const request = params.get("request") ?? "req_8f21c0";
+  const [draft, setDraft] = useState(request);
+  const q = useApiQuery(api.getTrace, { requestId: request });
   return (
     <Section>
-      <Loadable query={summary}>
-        {(d) => (
-          <>
-            <PageHeader
-              title={"Traces"}
-              subtitle={"Exactly why an answer came out the way it did – every step, source and check."}
-            />
-            <Inline>
-              <SearchBox placeholder={"Paste a request ID, e.g. req_8f21c0"} />
-              <ActionButton ep={api.find} label={"Find"} />
-            </Inline>
-            <Panel
-              title={"req_8f21c0 · Bill Explainer"}
-              aside={
-                <>
-                  <StatusChip label={d.req8f21c0BillExplainer} />
-                  <Text muted>{"Dec 11, 14:31:08 · 2.38 s · Commercial · Section Office 4"}</Text>
-                </>
-              }
-            >
-              <Panel>
-                <Text>{"Q: Why is the October bill for consumer CN-⟨tok_7f3a⟩ so high?"}</Text>
-              </Panel>
-              <TraceWaterfall spans={d.traceSpans} />
-              <Panel>
-                <Text bold>{"Answer:"}</Text>
-                <Text>
-                  {
-                    "August and September were billed on an estimate of 96 units each. October’s actual reading added 220 units, billed at current slab rates…"
-                  }
-                </Text>
-              </Panel>
-            </Panel>
-          </>
+      <PageHeader title="Traces" subtitle="Exactly why an answer came out the way it did – every step, source and check." />
+      <Box component="form" sx={{ display: "flex", gap: 1 }} onSubmit={(e) => { e.preventDefault(); setParams({ request: draft.trim() }); }}>
+        <TextField size="small" value={draft} onChange={(e) => { setDraft(e.target.value); }} placeholder="Paste a request ID, e.g. req_8f21c0" slotProps={{ htmlInput: { "aria-label": "Request ID" } }} sx={{ minWidth: 280 }} />
+        <Button type="submit" variant="outlined">Find</Button>
+      </Box>
+      <Loadable query={q}>
+        {(t) => (
+          <Panel outlined>
+            <Box sx={{ display: "flex", gap: 1.5, alignItems: "center", flexWrap: "wrap" }}><b style={{ flex: 1 }}>{t.request} · {t.assistant}</b><Text muted>{t.when} · {t.took} · {t.askedFrom}</Text><StatusChip label={t.decision} /></Box>
+            <Box sx={{ p: 1.25, borderRadius: 2, border: "1px solid", borderColor: "divider", fontSize: 13 }}>Q: {t.question}</Box>
+            <TraceWaterfall spans={t.spans} />
+            <Box sx={{ p: 1.25, borderRadius: 2, border: "1px solid", borderColor: "divider", fontSize: 13 }}><b>Answer:</b> {t.answer}</Box>
+          </Panel>
         )}
       </Loadable>
     </Section>

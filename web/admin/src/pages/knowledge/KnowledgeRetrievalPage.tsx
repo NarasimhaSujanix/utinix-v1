@@ -1,10 +1,16 @@
 // Knowledge › Search settings (/knowledge/retrieval).
 // Data: knowledge.getRetrievalSummary, knowledge.updateRetrievalSettings, knowledge.testSave, knowledge.search.
 // Generated from the utinix-admin mockup; edit freely, it is not regenerated.
+import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import { useState } from "react";
 import * as api from "../../api/endpoints/knowledge";
-import { useApiQuery } from "../../api/hooks";
+import { useApiQuery, useApiSend } from "../../api/hooks";
+import type { RetrievalTestResult } from "../../api/types/knowledge";
 import {
   ActionButton,
+  Icon,
+  StatusChip,
   Columns,
   Field,
   Loadable,
@@ -169,7 +175,7 @@ export default function KnowledgeRetrievalPage() {
                       label={"Question"}
                     />
                   </Field>
-                  <ActionButton ep={api.search} label={"Search"} />
+                  <TrySearch />
                 </Panel>
               </Section>
             </Split>
@@ -177,5 +183,28 @@ export default function KnowledgeRetrievalPage() {
         )}
       </Loadable>
     </Section>
+  );
+}
+
+/** Runs a test search as the chosen person and lists what they would get, best first. */
+function TrySearch() {
+  const run = useApiSend(api.search);
+  const [res, setRes] = useState<RetrievalTestResult | null>(null);
+  return (
+    <>
+      <Box><Button variant="outlined" startIcon={<Icon name="search" fontSize="small" />} loading={run.pending} onClick={() => { run.send({}, { then: setRes }); }}>Search</Button></Box>
+      {res ? (
+        <Box sx={{ display: "flex", flexDirection: "column", gap: 0.75 }}>
+          {res.hits.map((h, i) => (
+            <Box key={h.source} sx={{ display: "flex", gap: 1, alignItems: "flex-start", fontSize: 13 }}>
+              <b style={{ width: 18 }}>{i + 1}</b>
+              <Box sx={{ flex: 1 }}>{h.source}{h.note ? <> <StatusChip label={h.note} tone={h.included ? "ok" : "mut"} /></> : null}</Box>
+              <code style={{ fontSize: 12 }}>{h.score.toFixed(2)}</code>
+            </Box>
+          ))}
+          <Box sx={{ fontSize: 12, color: "text.secondary" }}>Searched as {res.as}: only passages they are allowed to see. Replaced and sensitive passages are shown here but never reach an answer.</Box>
+        </Box>
+      ) : null}
+    </>
   );
 }

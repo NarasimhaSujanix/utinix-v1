@@ -1,101 +1,104 @@
-// Generated from the utinix-admin mockup, then owned by hand. Names and numbers are illustrative.
-// Integrations endpoints. Layer: relay (see each endpoint for exceptions).
+// Integrations endpoints (layer: relay). Modelled on the utinix-admin mockup; owned by hand.
 import { defineEndpoint } from "../endpoint";
-import type { ListResponse, ActionResult, ActionRequest } from "../types/common";
+import type { ActionResult, ListResponse } from "../types/common";
 import type {
-  ApprovalsSummary,
-  AutomationRow,
-  AutomationSummary,
-  CatalogSummary,
-  ChannelsRow,
+  ApprovalDecision,
+  ApprovalItem,
+  AutomationView,
+  CatalogView,
+  ChannelUpdate,
   ChannelsSettings,
-  ChannelsSummary,
-  CustomRow,
-  InstalledRow,
-  InstalledSummary,
+  ChannelsView,
+  ConnectorAction,
+  ConnectorDetail,
+  ConnectorInstall,
+  McpReview,
+  McpServerDetail,
+  McpServerRow,
+  ProcedureRecord,
 } from "../types/integrations";
 
-export const getInstalledSummary = defineEndpoint<InstalledSummary>({
-  id: "integrations.getInstalledSummary",
+
+export const getInstalledSystem = defineEndpoint<ConnectorDetail, undefined, { connectorId: string }>({
+  id: "integrations.getInstalledSystem",
   method: "GET",
-  path: "/admin/v1/integrations/installed/summary",
+  path: "/admin/v1/integrations/connectors/{connectorId}",
   layer: "relay",
   kind: "get",
-  summary: "Figures, charts, lists and settings shown on Integrations › Installed.",
-  response: "InstalledSummary",
-  mock: "integrations/installed.summary.json",
+  summary: "One installed system that makes no tools (sign-in, knowledge source, log export): any problem, how it runs, its credentials.",
+  response: "ConnectorDetail",
+  pathParams: ["connectorId"],
   usedBy: ["/integrations/installed"],
 });
 
-export const listInstalled = defineEndpoint<ListResponse<InstalledRow>>({
-  id: "integrations.listInstalled",
-  method: "GET",
-  path: "/admin/v1/integrations/installed",
+export const connectorAction = defineEndpoint<ActionResult, ConnectorAction, { connectorId: string }>({
+  id: "integrations.connectorAction",
+  method: "POST",
+  path: "/admin/v1/integrations/connectors/{connectorId}/actions",
   layer: "relay",
-  kind: "list",
-  summary: 'Rows of the "Installed" table on Integrations › Installed.',
-  response: "ListResponse<InstalledRow>",
-  mock: "integrations/installed.list.json",
+  kind: "action",
+  summary: "Renew a token from the vault, test the connection, or disable or enable the connector.",
+  response: "ActionResult",
+  request: "ConnectorAction",
+  pathParams: ["connectorId"],
   usedBy: ["/integrations/installed"],
 });
 
-export const getCatalogSummary = defineEndpoint<CatalogSummary>({
-  id: "integrations.getCatalogSummary",
+export const getCatalog = defineEndpoint<CatalogView>({
+  id: "integrations.getCatalog",
   method: "GET",
-  path: "/admin/v1/integrations/catalog/summary",
+  path: "/admin/v1/integrations/catalog",
   layer: "relay",
   kind: "get",
-  summary: "Figures, charts, lists and settings shown on Integrations › Catalog (149).",
-  response: "CatalogSummary",
-  mock: "integrations/catalog.summary.json",
+  summary: "The connector catalogue by category. Filter with ?q= and ?category=.",
+  response: "CatalogView",
   usedBy: ["/integrations/catalog"],
 });
 
-export const getApprovalsSummary = defineEndpoint<ApprovalsSummary>({
-  id: "integrations.getApprovalsSummary",
-  method: "GET",
-  path: "/admin/v1/integrations/approvals/summary",
-  layer: "relay",
-  kind: "get",
-  summary: "Figures, charts, lists and settings shown on Integrations › Approval queue.",
-  response: "ApprovalsSummary",
-  mock: "integrations/approvals.summary.json",
-  usedBy: ["/integrations/approvals"],
-});
-
-export const reject = defineEndpoint<ActionResult, ActionRequest>({
-  id: "integrations.reject",
+export const installConnector = defineEndpoint<ActionResult, ConnectorInstall>({
+  id: "integrations.installConnector",
   method: "POST",
-  path: "/admin/v1/integrations/approvals/actions/reject",
+  path: "/admin/v1/integrations/connectors",
   layer: "relay",
   kind: "action",
-  summary: '"Reject" on Integrations › Approval queue.',
+  summary: "Add a connector from the catalogue. It starts with admins only; writes always wait for approval.",
   response: "ActionResult",
-  request: "ActionRequest",
+  request: "ConnectorInstall",
+  usedBy: ["/integrations/catalog"],
+});
+
+export const listApprovals = defineEndpoint<ListResponse<ApprovalItem>>({
+  id: "integrations.listApprovals",
+  method: "GET",
+  path: "/admin/v1/integrations/approvals",
+  layer: "relay",
+  kind: "list",
+  summary: "Writes the assistants prepared that the requester could not approve themselves.",
+  response: "ListResponse<ApprovalItem>",
   usedBy: ["/integrations/approvals"],
 });
 
-export const approve = defineEndpoint<ActionResult, ActionRequest>({
-  id: "integrations.approve",
+export const decideApproval = defineEndpoint<ActionResult, ApprovalDecision, { approvalId: string }>({
+  id: "integrations.decideApproval",
   method: "POST",
-  path: "/admin/v1/integrations/approvals/actions/approve",
+  path: "/admin/v1/integrations/approvals/{approvalId}/decision",
   layer: "relay",
   kind: "action",
-  summary: '"Approve" on Integrations › Approval queue.',
+  summary: "Approve or reject a prepared write. The requester can never approve their own.",
   response: "ActionResult",
-  request: "ActionRequest",
+  request: "ApprovalDecision",
+  pathParams: ["approvalId"],
   usedBy: ["/integrations/approvals"],
 });
 
-export const getChannelsSummary = defineEndpoint<ChannelsSummary>({
-  id: "integrations.getChannelsSummary",
+export const getChannels = defineEndpoint<ChannelsView>({
+  id: "integrations.getChannels",
   method: "GET",
-  path: "/admin/v1/integrations/channels/summary",
+  path: "/admin/v1/integrations/channels",
   layer: "relay",
   kind: "get",
-  summary: "Figures, charts, lists and settings shown on Integrations › Channels.",
-  response: "ChannelsSummary",
-  mock: "integrations/channels.summary.json",
+  summary: "Where staff can reach the assistants, and the low-bandwidth setting.",
+  response: "ChannelsView",
   usedBy: ["/integrations/channels"],
 });
 
@@ -105,81 +108,80 @@ export const updateChannelsSettings = defineEndpoint<ChannelsSettings, Partial<C
   path: "/admin/v1/integrations/channels/settings",
   layer: "relay",
   kind: "update",
-  summary: "Change one or more settings on Integrations › Channels. Send only the fields that changed.",
+  summary: "Turn low-bandwidth mode for field offices on or off.",
   response: "ChannelsSettings",
   request: "Partial<ChannelsSettings>",
-  mock: "integrations/channels.summary.json",
   usedBy: ["/integrations/channels"],
 });
 
-export const listChannels = defineEndpoint<ListResponse<ChannelsRow>>({
-  id: "integrations.listChannels",
-  method: "GET",
-  path: "/admin/v1/integrations/channels",
+export const updateChannel = defineEndpoint<ActionResult, ChannelUpdate, { channelId: string }>({
+  id: "integrations.updateChannel",
+  method: "PATCH",
+  path: "/admin/v1/integrations/channels/{channelId}",
   layer: "relay",
-  kind: "list",
-  summary: 'Rows of the "Channels" table on Integrations › Channels.',
-  response: "ListResponse<ChannelsRow>",
-  mock: "integrations/channels.list.json",
+  kind: "update",
+  summary: "Choose the assistants and languages on one channel.",
+  response: "ActionResult",
+  request: "ChannelUpdate",
+  pathParams: ["channelId"],
   usedBy: ["/integrations/channels"],
 });
 
-export const getAutomationSummary = defineEndpoint<AutomationSummary>({
-  id: "integrations.getAutomationSummary",
-  method: "GET",
-  path: "/admin/v1/integrations/automation/summary",
-  layer: "relay",
-  kind: "get",
-  summary: "Figures, charts, lists and settings shown on Integrations › Portal automation.",
-  response: "AutomationSummary",
-  mock: "integrations/automation.summary.json",
-  usedBy: ["/integrations/automation"],
-});
-
-export const listAutomation = defineEndpoint<ListResponse<AutomationRow>>({
-  id: "integrations.listAutomation",
+export const getAutomation = defineEndpoint<AutomationView>({
+  id: "integrations.getAutomation",
   method: "GET",
   path: "/admin/v1/integrations/automation",
   layer: "relay",
-  kind: "list",
-  summary: 'Rows of the "Portal automation" table on Integrations › Portal automation.',
-  response: "ListResponse<AutomationRow>",
-  mock: "integrations/automation.list.json",
+  kind: "get",
+  summary: "Portal automation flows and where each is on the five-step ladder.",
+  response: "AutomationView",
   usedBy: ["/integrations/automation"],
 });
 
-export const recordProcedure = defineEndpoint<ActionResult, ActionRequest>({
+export const recordProcedure = defineEndpoint<ActionResult, ProcedureRecord>({
   id: "integrations.recordProcedure",
   method: "POST",
-  path: "/admin/v1/integrations/automation/actions/record-procedure",
+  path: "/admin/v1/integrations/automation",
   layer: "relay",
   kind: "action",
-  summary: '"Record a procedure" on Integrations › Portal automation.',
+  summary: "Start a new written procedure for a portal with no API. It starts at step 1 of the ladder.",
   response: "ActionResult",
-  request: "ActionRequest",
+  request: "ProcedureRecord",
   usedBy: ["/integrations/automation"],
 });
 
-export const listCustom = defineEndpoint<ListResponse<CustomRow>>({
-  id: "integrations.listCustom",
+export const listMcpServers = defineEndpoint<ListResponse<McpServerRow>>({
+  id: "integrations.listMcpServers",
   method: "GET",
-  path: "/admin/v1/integrations/custom",
+  path: "/admin/v1/integrations/mcp-servers",
   layer: "relay",
   kind: "list",
-  summary: 'Rows of the "Custom MCP servers" table on Integrations › Custom MCP servers.',
-  response: "ListResponse<CustomRow>",
-  mock: "integrations/custom.list.json",
+  summary: "Custom MCP servers inside your network and the review state of their tools.",
+  response: "ListResponse<McpServerRow>",
   usedBy: ["/integrations/custom"],
 });
 
-export const registerMcpServer = defineEndpoint<ActionResult, ActionRequest>({
-  id: "integrations.registerMcpServer",
+export const getMcpServer = defineEndpoint<McpServerDetail, undefined, { serverId: string }>({
+  id: "integrations.getMcpServer",
+  method: "GET",
+  path: "/admin/v1/integrations/mcp-servers/{serverId}",
+  layer: "relay",
+  kind: "get",
+  summary: "One MCP server and its tools with their permission.",
+  response: "McpServerDetail",
+  pathParams: ["serverId"],
+  usedBy: ["/integrations/custom"],
+});
+
+export const reviewMcpServer = defineEndpoint<ActionResult, McpReview, { serverId: string }>({
+  id: "integrations.reviewMcpServer",
   method: "POST",
-  path: "/admin/v1/integrations/custom/actions/register-mcp-server",
+  path: "/admin/v1/integrations/mcp-servers/{serverId}/review",
   layer: "relay",
   kind: "action",
-  summary: '"Register MCP server" on Integrations › Custom MCP servers.',
+  summary: "Approve or reject the tools of a server waiting for review, or re-scan a reviewed one.",
   response: "ActionResult",
-  request: "ActionRequest",
+  request: "McpReview",
+  pathParams: ["serverId"],
   usedBy: ["/integrations/custom"],
 });

@@ -1,82 +1,69 @@
-// Generated from the utinix-admin mockup, then owned by hand. Names and numbers are illustrative.
-// Settings endpoints. Layer: converse-admin (see each endpoint for exceptions).
+// Settings endpoints (layer: converse-admin). Modelled on the utinix-admin mockup; owned by hand.
 import { defineEndpoint } from "../endpoint";
-import type { ListResponse, ActionResult, ActionRequest } from "../types/common";
+import type { ActionRequest, ActionResult, ListResponse } from "../types/common";
 import type {
-  ApiRow,
-  ApiSummary,
-  BannersRow,
+  ApiView,
+  BannerCreate,
   BrandingSettings,
-  BrandingSummary,
-  DataSettings,
-  DataSummary,
+  BrandingView,
+  DataView,
   EditionSummary,
-  LegalHoldsRow,
-  NotificationsRow,
+  EraseRequest,
+  HoldCreate,
+  NotificationRow,
+  NotificationUpdate,
   OrgSettings,
   OrgSummary,
-  PersonalDataRequestsDpdpRow,
   RetentionRow,
+  RetentionUpdate,
+  SearchRequest,
+  SupportCase,
+  WebhookCreate,
 } from "../types/settings";
 
 export const getOrgSummary = defineEndpoint<OrgSummary>({
   id: "settings.getOrgSummary",
   method: "GET",
-  path: "/admin/v1/settings/org/summary",
+  path: "/admin/v1/settings/org",
   layer: "converse-admin",
   kind: "get",
-  summary: "Figures, charts, lists and settings shown on Settings › Organisation.",
+  summary: "Organisation name, workspace address, default language and time zone.",
   response: "OrgSummary",
-  mock: "settings/org.summary.json",
   usedBy: ["/settings/org"],
 });
 
 export const updateOrgSettings = defineEndpoint<OrgSettings, Partial<OrgSettings>>({
   id: "settings.updateOrgSettings",
   method: "PATCH",
-  path: "/admin/v1/settings/org/settings",
+  path: "/admin/v1/settings/org",
   layer: "converse-admin",
   kind: "update",
-  summary: "Change one or more settings on Settings › Organisation. Send only the fields that changed.",
+  summary: "Change one or more organisation settings.",
   response: "OrgSettings",
   request: "Partial<OrgSettings>",
-  mock: "settings/org.summary.json",
-  usedBy: ["/settings/org"],
-});
-
-export const save = defineEndpoint<ActionResult, ActionRequest>({
-  id: "settings.save",
-  method: "POST",
-  path: "/admin/v1/settings/org/actions/save",
-  layer: "converse-admin",
-  kind: "action",
-  summary: '"Save" on Settings › Organisation.',
-  response: "ActionResult",
-  request: "ActionRequest",
   usedBy: ["/settings/org"],
 });
 
 export const getEditionSummary = defineEndpoint<EditionSummary>({
   id: "settings.getEditionSummary",
   method: "GET",
-  path: "/admin/v1/settings/edition/summary",
+  path: "/admin/v1/settings/edition",
   layer: "converse-admin",
   kind: "get",
-  summary: "Figures, charts, lists and settings shown on Settings › Edition & support.",
+  summary: "The three editions, which one you have, the subscription and open support cases.",
   response: "EditionSummary",
-  mock: "settings/edition.summary.json",
   usedBy: ["/settings/edition"],
 });
 
-export const contactSupport = defineEndpoint<ActionResult, ActionRequest>({
+export const contactSupport = defineEndpoint<ActionResult, SupportCase>({
   id: "settings.contactSupport",
   method: "POST",
-  path: "/admin/v1/settings/edition/actions/contact-support",
+  path: "/admin/v1/settings/edition/cases",
   layer: "converse-admin",
   kind: "action",
-  summary: '"Contact support" on Settings › Edition & support.',
+  summary: "Open a support case with your named support engineer.",
   response: "ActionResult",
-  request: "ActionRequest",
+  request: "SupportCase",
   usedBy: ["/settings/edition"],
 });
 
@@ -86,254 +73,151 @@ export const askAboutSovereign = defineEndpoint<ActionResult, ActionRequest>({
   path: "/admin/v1/settings/edition/actions/ask-about-sovereign",
   layer: "converse-admin",
   kind: "action",
-  summary: '"Ask about Sovereign" on Settings › Edition & support.',
+  summary: "Ask for the Sovereign edition comparison.",
   response: "ActionResult",
   request: "ActionRequest",
   usedBy: ["/settings/edition"],
 });
 
-export const getBrandingSummary = defineEndpoint<BrandingSummary>({
-  id: "settings.getBrandingSummary",
+export const getBranding = defineEndpoint<BrandingView>({
+  id: "settings.getBranding",
   method: "GET",
-  path: "/admin/v1/settings/branding/summary",
+  path: "/admin/v1/settings/branding",
   layer: "converse-admin",
   kind: "get",
-  summary: "Figures, charts, lists and settings shown on Settings › Branding & banners.",
-  response: "BrandingSummary",
-  mock: "settings/branding.summary.json",
+  summary: "Workspace name, sign-in message, disclaimer, accent colour, and banners to users.",
+  response: "BrandingView",
   usedBy: ["/settings/branding"],
 });
 
-export const updateBrandingSettings = defineEndpoint<BrandingSettings, Partial<BrandingSettings>>({
-  id: "settings.updateBrandingSettings",
+export const updateBranding = defineEndpoint<BrandingSettings, Partial<BrandingSettings>>({
+  id: "settings.updateBranding",
   method: "PATCH",
-  path: "/admin/v1/settings/branding/settings",
+  path: "/admin/v1/settings/branding",
   layer: "converse-admin",
   kind: "update",
-  summary: "Change one or more settings on Settings › Branding & banners. Send only the fields that changed.",
+  summary: "Change the branding.",
   response: "BrandingSettings",
   request: "Partial<BrandingSettings>",
-  mock: "settings/branding.summary.json",
   usedBy: ["/settings/branding"],
 });
 
-export const listBanners = defineEndpoint<ListResponse<BannersRow>>({
-  id: "settings.listBanners",
-  method: "GET",
-  path: "/admin/v1/settings/branding/banners",
-  layer: "converse-admin",
-  kind: "list",
-  summary: 'Rows of the "Banners" table on Settings › Branding & banners.',
-  response: "ListResponse<BannersRow>",
-  mock: "settings/branding.banners.json",
-  usedBy: ["/settings/branding"],
-});
-
-export const saveBranding = defineEndpoint<ActionResult, ActionRequest>({
-  id: "settings.saveBranding",
-  method: "POST",
-  path: "/admin/v1/settings/branding/actions/save-branding",
-  layer: "converse-admin",
-  kind: "action",
-  summary: '"Save branding" on Settings › Branding & banners.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  usedBy: ["/settings/branding"],
-});
-
-export const createBanner = defineEndpoint<ActionResult, ActionRequest>({
+export const createBanner = defineEndpoint<ActionResult, BannerCreate>({
   id: "settings.createBanner",
   method: "POST",
-  path: "/admin/v1/settings/branding/actions/new-banner",
+  path: "/admin/v1/settings/branding/banners",
   layer: "converse-admin",
   kind: "action",
-  summary: '"New banner" on Settings › Branding & banners.',
+  summary: "Publish a banner to everyone or one group.",
   response: "ActionResult",
-  request: "ActionRequest",
+  request: "BannerCreate",
   usedBy: ["/settings/branding"],
 });
 
-export const getDataSummary = defineEndpoint<DataSummary>({
-  id: "settings.getDataSummary",
+export const getDataPrivacy = defineEndpoint<DataView>({
+  id: "settings.getDataPrivacy",
   method: "GET",
-  path: "/admin/v1/settings/data/summary",
+  path: "/admin/v1/settings/data",
   layer: "converse-admin",
   kind: "get",
-  summary: "Figures, charts, lists and settings shown on Settings › Data & privacy.",
-  response: "DataSummary",
-  mock: "settings/data.summary.json",
+  summary: "Retention, legal holds, eDiscovery requests and DPDP personal data requests.",
+  response: "DataView",
   usedBy: ["/settings/data"],
 });
 
-export const updateDataSettings = defineEndpoint<DataSettings, Partial<DataSettings>>({
-  id: "settings.updateDataSettings",
-  method: "PATCH",
-  path: "/admin/v1/settings/data/settings",
-  layer: "converse-admin",
-  kind: "update",
-  summary: "Change one or more settings on Settings › Data & privacy. Send only the fields that changed.",
-  response: "DataSettings",
-  request: "Partial<DataSettings>",
-  mock: "settings/data.summary.json",
-  usedBy: ["/settings/data"],
-});
-
-export const listRetention = defineEndpoint<ListResponse<RetentionRow>>({
-  id: "settings.listRetention",
-  method: "GET",
-  path: "/admin/v1/settings/data/retention",
-  layer: "converse-admin",
-  kind: "list",
-  summary: 'Rows of the "Retention" table on Settings › Data & privacy.',
-  response: "ListResponse<RetentionRow>",
-  mock: "settings/data.retention.json",
-  usedBy: ["/settings/data"],
-});
-
-export const updateRetention = defineEndpoint<RetentionRow, Partial<RetentionRow>, { id: string }>({
+export const updateRetention = defineEndpoint<RetentionRow, RetentionUpdate, { retentionId: string }>({
   id: "settings.updateRetention",
   method: "PATCH",
-  path: "/admin/v1/settings/data/retention/{id}",
+  path: "/admin/v1/settings/data/retention/{retentionId}",
   layer: "converse-admin",
   kind: "update",
-  summary: 'Change a row of the "Retention" table (the toggles and choices in its cells).',
+  summary: "Change how long one kind of data is kept. Legal minimums cannot be shortened.",
   response: "RetentionRow",
-  request: "Partial<RetentionRow>",
-  pathParams: ["id"],
-  mock: "settings/data.retention.json",
+  request: "RetentionUpdate",
+  pathParams: ["retentionId"],
   usedBy: ["/settings/data"],
 });
 
-export const listLegalHolds = defineEndpoint<ListResponse<LegalHoldsRow>>({
-  id: "settings.listLegalHolds",
-  method: "GET",
-  path: "/admin/v1/settings/data/legal-holds",
-  layer: "converse-admin",
-  kind: "list",
-  summary: 'Rows of the "Legal holds" table on Settings › Data & privacy.',
-  response: "ListResponse<LegalHoldsRow>",
-  mock: "settings/data.legal-holds.json",
-  usedBy: ["/settings/data"],
-});
-
-export const listPersonalDataRequestsDpdp = defineEndpoint<ListResponse<PersonalDataRequestsDpdpRow>>({
-  id: "settings.listPersonalDataRequestsDpdp",
-  method: "GET",
-  path: "/admin/v1/settings/data/personal-data-requests-dpdp",
-  layer: "converse-admin",
-  kind: "list",
-  summary: 'Rows of the "Personal data requests (DPDP)" table on Settings › Data & privacy.',
-  response: "ListResponse<PersonalDataRequestsDpdpRow>",
-  mock: "settings/data.personal-data-requests-dpdp.json",
-  usedBy: ["/settings/data"],
-});
-
-export const createHold = defineEndpoint<ActionResult, ActionRequest>({
+export const createHold = defineEndpoint<ActionResult, HoldCreate>({
   id: "settings.createHold",
   method: "POST",
-  path: "/admin/v1/settings/data/actions/new-hold",
+  path: "/admin/v1/settings/data/holds",
   layer: "converse-admin",
   kind: "action",
-  summary: '"New hold" on Settings › Data & privacy.',
+  summary: "Put a legal hold on people or a group; held items are not deleted.",
   response: "ActionResult",
-  request: "ActionRequest",
+  request: "HoldCreate",
   usedBy: ["/settings/data"],
 });
 
-export const requestSearch = defineEndpoint<ActionResult, ActionRequest>({
+export const requestSearch = defineEndpoint<ActionResult, SearchRequest>({
   id: "settings.requestSearch",
   method: "POST",
-  path: "/admin/v1/settings/data/actions/request-search",
+  path: "/admin/v1/settings/data/searches",
   layer: "converse-admin",
   kind: "action",
-  summary: '"Request search" on Settings › Data & privacy.',
+  summary: "Request an eDiscovery search. It runs only after a second approver agrees.",
   response: "ActionResult",
-  request: "ActionRequest",
+  request: "SearchRequest",
   usedBy: ["/settings/data"],
 });
 
-export const erasePersonData = defineEndpoint<ActionResult, ActionRequest>({
+export const erasePersonData = defineEndpoint<ActionResult, EraseRequest>({
   id: "settings.erasePersonData",
   method: "POST",
-  path: "/admin/v1/settings/data/actions/erase-person-data",
+  path: "/admin/v1/settings/data/actions/erase",
   layer: "converse-admin",
   kind: "action",
-  summary: '"Erase a person’s data" on Settings › Data & privacy.',
+  summary: "Schedule erasure of one person's data. Needs a second approver.",
   response: "ActionResult",
-  request: "ActionRequest",
+  request: "EraseRequest",
   usedBy: ["/settings/data"],
 });
 
-export const listNotifications = defineEndpoint<ListResponse<NotificationsRow>>({
+export const listNotifications = defineEndpoint<ListResponse<NotificationRow>>({
   id: "settings.listNotifications",
   method: "GET",
   path: "/admin/v1/settings/notifications",
   layer: "converse-admin",
   kind: "list",
-  summary: 'Rows of the "Notifications" table on Settings › Notifications.',
-  response: "ListResponse<NotificationsRow>",
-  mock: "settings/notifications.list.json",
+  summary: "Where each kind of admin alert goes: email, Teams, SMS.",
+  response: "ListResponse<NotificationRow>",
   usedBy: ["/settings/notifications"],
 });
 
-export const updateNotification = defineEndpoint<NotificationsRow, Partial<NotificationsRow>, { id: string }>({
+export const updateNotification = defineEndpoint<NotificationRow, NotificationUpdate, { notificationId: string }>({
   id: "settings.updateNotification",
   method: "PATCH",
-  path: "/admin/v1/settings/notifications/{id}",
+  path: "/admin/v1/settings/notifications/{notificationId}",
   layer: "converse-admin",
   kind: "update",
-  summary: 'Change a row of the "Notifications" table (the toggles and choices in its cells).',
-  response: "NotificationsRow",
-  request: "Partial<NotificationsRow>",
-  pathParams: ["id"],
-  mock: "settings/notifications.list.json",
+  summary: "Turn a channel on or off for one kind of alert.",
+  response: "NotificationRow",
+  request: "NotificationUpdate",
+  pathParams: ["notificationId"],
   usedBy: ["/settings/notifications"],
 });
 
-export const save2 = defineEndpoint<ActionResult, ActionRequest>({
-  id: "settings.save2",
-  method: "POST",
-  path: "/admin/v1/settings/notifications/actions/save",
-  layer: "converse-admin",
-  kind: "action",
-  summary: '"Save" on Settings › Notifications.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  usedBy: ["/settings/notifications"],
-});
-
-export const getApiSummary = defineEndpoint<ApiSummary>({
-  id: "settings.getApiSummary",
-  method: "GET",
-  path: "/admin/v1/settings/api/summary",
-  layer: "converse-admin",
-  kind: "get",
-  summary: "Figures, charts, lists and settings shown on Settings › Admin API & webhooks.",
-  response: "ApiSummary",
-  mock: "settings/api.summary.json",
-  usedBy: ["/settings/api"],
-});
-
-export const listApi = defineEndpoint<ListResponse<ApiRow>>({
-  id: "settings.listApi",
+export const getApi = defineEndpoint<ApiView>({
+  id: "settings.getApi",
   method: "GET",
   path: "/admin/v1/settings/api",
   layer: "converse-admin",
-  kind: "list",
-  summary: 'Rows of the "Admin API & webhooks" table on Settings › Admin API & webhooks.',
-  response: "ListResponse<ApiRow>",
-  mock: "settings/api.list.json",
+  kind: "get",
+  summary: "Admin API examples, base URL, authentication, and webhooks.",
+  response: "ApiView",
   usedBy: ["/settings/api"],
 });
 
-export const addWebhook = defineEndpoint<ActionResult, ActionRequest>({
+export const addWebhook = defineEndpoint<ActionResult, WebhookCreate>({
   id: "settings.addWebhook",
   method: "POST",
-  path: "/admin/v1/settings/api/actions/add-webhook",
+  path: "/admin/v1/settings/api/webhooks",
   layer: "converse-admin",
   kind: "action",
-  summary: '"Add webhook" on Settings › Admin API & webhooks.',
+  summary: "Send chosen events to one of your own HTTPS endpoints.",
   response: "ActionResult",
-  request: "ActionRequest",
+  request: "WebhookCreate",
   usedBy: ["/settings/api"],
 });
+

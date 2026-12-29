@@ -1,7 +1,0 @@
-{
-  "settings": {
-    "onlyAllowModelsApproved": true,
-    "requireSignedPackageMalware": true,
-    "reTestAfterEvery": true
-  }
-}

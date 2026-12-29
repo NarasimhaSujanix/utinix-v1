@@ -72,14 +72,14 @@ export function StatGrid({ stats }: { stats: Stat[] | undefined }) {
   const theme = useTheme();
   if (!stats?.length) return null;
   return (
-    <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }}>
+    <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: "repeat(auto-fit, minmax(min(180px, 100%), 1fr))" }}>
       {stats.map((k) => {
         const [bg, fg] = toneColors(theme.palette.mode, k.tone);
         return (
           <Card key={k.label}>
             <CardContent sx={{ display: "flex", gap: 1.75, alignItems: "center" }}>
               <Box sx={{ width: 44, height: 44, borderRadius: "50%", bgcolor: bg, color: fg, display: "grid", placeItems: "center", flex: "none" }}>
-                <Icon name={statIcon[k.tone]} />
+                <Icon name={k.icon ?? statIcon[k.tone]} />
               </Box>
               <Box sx={{ minWidth: 0 }}>
                 <Typography sx={{ fontSize: 24, fontWeight: 700, lineHeight: 1.2 }}>{k.value}</Typography>
@@ -132,7 +132,8 @@ export function Breakdown({ items }: { items: BreakdownItem[] | undefined }) {
   );
 }
 
-export function KeyValues({ items }: { items: KeyValue[] | undefined }) {
+/** Label and value pairs (.kv). Values may be text or small elements such as links. */
+export function KeyValues({ items }: { items: (KeyValue | { label: string; value: ReactNode })[] | undefined }) {
   return (
     <Box component="dl" sx={{ display: "grid", gridTemplateColumns: "minmax(120px, auto) 1fr", columnGap: 2, rowGap: 1, m: 0 }}>
       {(items ?? []).map((kv) => (

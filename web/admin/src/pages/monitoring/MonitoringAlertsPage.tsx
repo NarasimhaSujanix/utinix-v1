@@ -1,92 +1,66 @@
-// Monitoring & audit › Alerts (/monitoring/alerts).
-// Data: monitoring.getAlertsSummary, monitoring.listRules, monitoring.createAlertRule, monitoring.acknowledge.
-// Generated from the utinix-admin mockup; edit freely, it is not regenerated.
+// Monitoring & audit › Alerts (/monitoring/alerts): open alerts to acknowledge, and alert rules.
+// Data: monitoring.listAlerts, monitoring.acknowledgeAlert, monitoring.createAlertRule.
+import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import MenuItem from "@mui/material/MenuItem";
+import TextField from "@mui/material/TextField";
+import { useState } from "react";
 import * as api from "../../api/endpoints/monitoring";
-import { useApiQuery } from "../../api/hooks";
-import type { RulesRow } from "../../api/types/monitoring";
-import type { Column } from "../../components";
-import {
-  ActionButton,
-  DataTable,
-  Heading,
-  Inline,
-  ItemList,
-  Loadable,
-  PageHeader,
-  Panel,
-  RichCell,
-  Section,
-  Text,
-} from "../../components";
+import { useApiQuery, useApiSend } from "../../api/hooks";
+import type { AlertRow, AlertsView } from "../../api/types/monitoring";
+import { Columns, Heading, Icon, Loadable, Modal, PageHeader, Panel, RowTable, Section, StatusChip, Text } from "../../components";
 
-const colsRules: Column<RulesRow>[] = [
-  { label: "Rule", width: "40%", render: (r) => <RichCell text={r.rule} /> },
-  { label: "Threshold", width: "25%", render: (r) => <RichCell text={r.threshold} /> },
-  { label: "Notify", width: "35%", render: (r) => <RichCell text={r.notify} /> },
-];
+function Alert({ a }: { a: AlertRow }) {
+  const send = useApiSend(api.acknowledgeAlert);
+  return (
+    <Panel outlined>
+      <Box sx={{ display: "flex", gap: 1.5, alignItems: "flex-start", flexWrap: "wrap" }}>
+        <Box sx={{ color: a.level === "crit" ? "error.main" : a.level === "warn" ? "warning.main" : "text.disabled" }}><Icon name={a.level === "info" ? "info" : "alert"} /></Box>
+        <Box sx={{ flex: "1 1 300px" }}><b style={{ fontSize: 13 }}>{a.title}</b><Box sx={{ fontSize: 13, color: "text.secondary" }}>{a.note}</Box></Box>
+        <Text muted>{a.time}</Text>
+        <StatusChip label={a.status} />
+        {a.status === "Open" ? <Button size="small" variant="outlined" loading={send.pending} onClick={() => { send.send({}, { params: { alertId: a.id }, done: (r) => r.message }); }}>Acknowledge</Button> : null}
+      </Box>
+    </Panel>
+  );
+}
+
+function NewRule({ view, onClose }: { view: AlertsView; onClose: () => void }) {
+  const send = useApiSend(api.createAlertRule);
+  const [watch, setWatch] = useState(view.watch[0] ?? "");
+  const [condition, setCondition] = useState("above 85%");
+  const [notify, setNotify] = useState(view.channels[0] ?? "");
+  return (
+    <Modal open onClose={onClose} title="New alert rule" footer={<><Button onClick={onClose}>Cancel</Button><Button variant="contained" disabled={!condition.trim()} loading={send.pending} onClick={() => { send.send({ watch, condition, notify }, { done: (r) => r.message, then: onClose }); }}>Create rule</Button></>}>
+      <TextField select label="Watch" value={watch} onChange={(e) => { setWatch(e.target.value); }}>{view.watch.map((w) => <MenuItem key={w} value={w}>{w}</MenuItem>)}</TextField>
+      <Columns cols={2}>
+        <TextField label="Condition" value={condition} onChange={(e) => { setCondition(e.target.value); }} />
+        <TextField select label="Notify" value={notify} onChange={(e) => { setNotify(e.target.value); }}>{view.channels.map((w) => <MenuItem key={w} value={w}>{w}</MenuItem>)}</TextField>
+      </Columns>
+    </Modal>
+  );
+}
 
 export default function MonitoringAlertsPage() {
-  const summary = useApiQuery(api.getAlertsSummary);
-  const qRules = useApiQuery(api.listRules);
+  const q = useApiQuery(api.listAlerts);
+  const [adding, setAdding] = useState(false);
   return (
     <Section>
-      <Loadable query={summary}>
+      <PageHeader title="Alerts" subtitle="Early warnings on GPUs, budgets, connectors, drift and failures." actions={<Button startIcon={<Icon name="plus" fontSize="small" />} onClick={() => { setAdding(true); }}>New alert rule</Button>} />
+      <Loadable query={q}>
         {(d) => (
           <>
-            <PageHeader
-              title={"Alerts"}
-              subtitle={"Early warnings on GPUs, budgets, connectors, drift and failures."}
-              actions={
-                <>
-                  <ActionButton ep={api.createAlertRule} label={"New alert rule"} />
-                </>
-              }
+            {d.alerts.map((a) => <Alert key={a.id} a={a} />)}
+            <Heading>Rules</Heading>
+            <RowTable
+              rows={d.rules}
+              columns={[
+                { label: "Rule", width: "40%", render: (r) => r.rule },
+                { label: "Threshold", width: "25%", render: (r) => <Text>{r.threshold}</Text> },
+                { label: "Notify", width: "35%", render: (r) => <Text>{r.notify}</Text> },
+              ]}
             />
-            <Panel>
-              <Inline>
-                <Text bold>{"Pool C queue above threshold"}</Text>
-                <Text muted>{"Bhasha speech p95 2.6 s (target 2.0 s). Autoscale requested a GPU."}</Text>
-              </Inline>
-              <Text muted>{"14:05"}</Text>
-              <ItemList items={d.items} />
-              <ActionButton ep={api.acknowledge} label={"Acknowledge"} />
-            </Panel>
-            <Panel>
-              <Inline>
-                <Text bold>{"Customer Care at 91% of monthly budget"}</Text>
-                <Text muted>{"Day 11 of 31. Department head notified."}</Text>
-              </Inline>
-              <Text muted>{"13:40"}</Text>
-              <ItemList items={d.items2} />
-              <ActionButton ep={api.acknowledge} label={"Acknowledge"} />
-            </Panel>
-            <Panel>
-              <Inline>
-                <Text bold>{"SAP IS-U token expired"}</Text>
-                <Text muted>{"Bill Explainer lookups failing over to “not available”."}</Text>
-              </Inline>
-              <Text muted>{"09:12"}</Text>
-              <ItemList items={d.items3} />
-            </Panel>
-            <Panel>
-              <Inline>
-                <Text bold>{"Groundedness retries up 18% on Regulatory Library"}</Text>
-                <Text muted>{"Likely cause: new circulars not yet indexed."}</Text>
-              </Inline>
-              <Text muted>{"Yesterday"}</Text>
-              <ItemList items={d.items4} />
-              <ActionButton ep={api.acknowledge} label={"Acknowledge"} />
-            </Panel>
-            <Panel>
-              <Inline>
-                <Text bold>{"Drift check passed for Reason v2.3"}</Text>
-                <Text muted>{"Weekly regression run: no change beyond tolerance."}</Text>
-              </Inline>
-              <Text muted>{"Dec 9"}</Text>
-              <ItemList items={d.items5} />
-            </Panel>
-            <Heading>{"Rules"}</Heading>
-            <DataTable query={qRules} columns={colsRules} />
+            {adding ? <NewRule view={d} onClose={() => { setAdding(false); }} /> : null}
           </>
         )}
       </Loadable>

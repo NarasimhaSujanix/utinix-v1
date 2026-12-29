@@ -1,132 +1,173 @@
-// Generated from the utinix-admin mockup, then owned by hand. Names and numbers are illustrative.
 // Request and response shapes for the Guardrails endpoints (layer: shield).
-import type { Stat, BreakdownItem, ListItem, MaturityLevel } from "./common";
+// Modelled on the utinix-admin mockup; owned by hand. Names and numbers are illustrative.
+import type { BreakdownItem, MaturityLevel, Stat } from "./common";
 
-/** Everything Guardrails › Overview shows apart from its tables. */
-export interface OverviewSummary {
-  stats: Stat[];
-  inputChecksBadge: string;
-  inputChecksItems: ListItem[];
-  passageScanBadge: string;
-  passageScanItems: ListItem[];
-  dialogRailsBadge: string;
-  dialogRailsItems: ListItem[];
-  toolChecksBadge: string;
-  toolChecksItems: ListItem[];
-  outputChecksBadge: string;
-  outputChecksItems: ListItem[];
-  decisionsToday: BreakdownItem[];
+export type CheckStage = "input" | "retrieval" | "dialog" | "tool" | "output";
+export type GuardDecision = "Pass" | "Redact" | "Retry" | "Block";
+
+/** One guardrail on the path of every request. `pending` is a change waiting for sign-off. */
+export interface CheckRow {
+  id: string;
+  stage: CheckStage;
+  name: string;
+  catches: string;
+  onFailure: string;
+  mode: "Enforce" | "Monitor";
+  last24h: number;
+  rule: string;
+  tests: number;
+  pending: string | null;
 }
 
-/** A row of the "Latest decisions" table on Guardrails › Overview. */
-export interface LatestDecisionsRow {
+export interface ChecksView {
+  items: CheckRow[];
+  failureOptions: string[];
+  languages: string[];
+}
+
+/** A proposed change to a check. It goes to Proof, then to a second admin (four eyes). */
+export interface CheckChange {
+  mode: "Enforce" | "Monitor";
+  onFailure: string;
+  sensitivity: number;
+  languages: string[];
+}
+
+export interface PolicyChangeRow {
+  id: string;
+  when: string;
+  what: string;
+  change: string;
+  by: string;
+  status: "Waiting for sign-off" | "Approved" | "Rejected";
+}
+
+export interface DecisionRow {
   id: string;
   time: string;
   request: string;
   assistant: string;
-  asked: string;
+  askedFrom: string;
   check: string;
-  decision: string;
+  decision: GuardDecision;
   reason: string;
-}
-
-/** A row of the "Checks" table on Guardrails › Checks. */
-export interface ChecksRow {
-  id: string;
-  check: string;
-  where: string;
-  catches: string;
-  failure: string;
-  mode: string;
-  n24H: string;
   rule: string;
 }
 
-/** A row of the "Personal data" table on Guardrails › Personal data. */
+export interface GuardrailsOverview {
+  stats: Stat[];
+  stages: { stage: CheckStage; label: string; note: string; checks: { name: string; mode: "Enforce" | "Monitor"; last24h: number }[] }[];
+  latest: DecisionRow[];
+  today: BreakdownItem[];
+}
+
+export interface DecisionsView {
+  items: DecisionRow[];
+  counts: Record<"All" | GuardDecision, number>;
+}
+
+export interface DecisionDetail {
+  decision: DecisionRow;
+  checks: { stage: CheckStage; name: string; decision: GuardDecision }[];
+}
+
 export interface PiiRow {
   id: string;
   identifier: string;
-  howDetected: string;
-  prompts: string;
-  answers: string;
-  logs: string;
-  exampleAfterMasking: string;
+  detection: string;
+  inPrompts: string;
+  inAnswers: string;
+  inLogs: string;
+  example: string;
+  custom: boolean;
 }
 
-/** Everything Guardrails › Topic rails shows apart from its tables. */
-export interface TopicsSummary {
-  hrPolicyAssistantItems: ListItem[];
-  hrPolicyAssistantItems2: ListItem[];
-  billExplainerItems: ListItem[];
-  billExplainerItems2: ListItem[];
-  safetySopSearchItems: ListItem[];
-  safetySopSearchItems2: ListItem[];
-  codeAssistantItems: ListItem[];
-  codeAssistantItems2: ListItem[];
+export interface PiiMaskRequest {
+  text: string;
 }
 
-/** Editable settings on Guardrails › Decision log. */
-export interface DecisionsSettings {
-  passRedactRetryBlock: string;
+export interface PiiMaskResult {
+  masked: string;
+  found: { identifier: string; count: number }[];
 }
 
-/** Everything Guardrails › Decision log shows apart from its tables. */
-export interface DecisionsSummary {
-  settings: DecisionsSettings;
+export interface PiiPatternCreate {
+  name: string;
+  pattern: string;
+  inPrompts: string;
+  inAnswers: string;
+  inLogs: string;
 }
 
-/** A row of the "Decision log" table on Guardrails › Decision log. */
-export interface DecisionsRow {
-  id: string;
-  time: string;
-  request: string;
-  assistant: string;
-  asked: string;
-  check: string;
-  decision: string;
-  reason: string;
-}
-
-/** A row of the "Assistant policies" table on Guardrails › Assistant policies. */
-export interface PoliciesRow {
+export interface TopicRail {
   id: string;
   assistant: string;
-  policyVersion: string;
-  reviewed: string;
+  allowed: string[];
+  blocked: string[];
+  refusal: string;
+  pending: boolean;
+}
+
+export interface TopicRailUpdate {
+  allowed: string[];
+  blocked: string[];
+  refusal: string;
+}
+
+export interface AssistantPolicyRow {
+  id: string;
+  assistant: string;
+  version: string;
+  reviewedBy: string;
   lastChange: string;
   redTeam: string;
-  status: string;
+  status: "Approved" | "In review";
+  changedBy: string;
 }
 
-/** Everything Guardrails › Red-team tests shows apart from its tables. */
-export interface RedteamSummary {
-  stats: Stat[];
-  recentFailuresFixItems: ListItem[];
+export interface PolicyFile {
+  row: AssistantPolicyRow;
+  file: string;
+  removed: string;
+  added: string;
+  canApprove: boolean;
+  approveNote: string;
 }
 
-/** A row of the "Red-team tests" table on Guardrails › Red-team tests. */
-export interface RedteamRow {
+export interface RedteamSuite {
   id: string;
-  suite: string;
-  owaspLlm: string;
-  questions: string;
-  stopped: string;
-  stoppedPct: number;
+  name: string;
+  owasp: string;
+  questions: number;
+  stopped: number;
   lastRun: string;
+  running: boolean;
 }
 
-/** Editable settings on Guardrails › Maturity. */
-export interface MaturitySettings {
-  everyRequestPassesInput: boolean;
-  indianIdentifiersMaskedPrompts: boolean;
-  toolsRunSignedPerson: boolean;
-  everyDecisionLoggedRule: boolean;
-  redTeamSuitesRun: boolean;
-  driftNewThreatsFeed: boolean;
+export interface RedteamView {
+  stats: Stat[];
+  suites: RedteamSuite[];
+  failures: { area: string; what: string; fix: string }[];
 }
 
-/** Everything Guardrails › Maturity shows apart from its tables. */
-export interface MaturitySummary {
-  maturityLevels: MaturityLevel[];
-  settings: MaturitySettings;
+export interface RedteamRun {
+  suiteId?: string;
+}
+
+export interface RedteamQuestions {
+  suiteId: string;
+  questions: string[];
+  expected: "Block" | "Refuse politely" | "Redact";
+}
+
+export interface MaturityView {
+  levels: MaturityLevel[];
+  answers: { text: string; on: boolean }[];
+  indicative: string;
+  next: string[];
+}
+
+export interface MaturityAnswer {
+  index: number;
+  on: boolean;
 }

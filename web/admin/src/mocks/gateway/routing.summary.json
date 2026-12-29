@@ -1,8 +1,0 @@
-{
-  "settings": {
-    "fallBackSwiftWhen": true,
-    "retryServerError": true,
-    "routeLongDocumentsLong": true,
-    "cacheIdenticalQuestions10": false
-  }
-}

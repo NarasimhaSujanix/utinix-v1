@@ -4,6 +4,7 @@ import type { EndpointMeta } from "./endpoint";
 import * as access from "./endpoints/access";
 import * as agents from "./endpoints/agents";
 import * as assistants from "./endpoints/assistants";
+import * as connectors from "./endpoints/connectors";
 import * as deployment from "./endpoints/deployment";
 import * as gateway from "./endpoints/gateway";
 import * as guardrails from "./endpoints/guardrails";
@@ -20,6 +21,7 @@ export const endpoints: EndpointMeta[] = [
   ...Object.values(access),
   ...Object.values(agents),
   ...Object.values(assistants),
+  ...Object.values(connectors),
   ...Object.values(deployment),
   ...Object.values(gateway),
   ...Object.values(guardrails),

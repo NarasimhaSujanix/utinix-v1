@@ -70,7 +70,8 @@ export function makeTheme(mode: Mode) {
       MuiCardContent: { styleOverrides: { root: { padding: 18, "&:last-child": { paddingBottom: 18 } } } },
       MuiPaper: { styleOverrides: { outlined: { borderColor: c.line, borderRadius: 12 } } },
       MuiButton: {
-        defaultProps: { disableElevation: true },
+        // As .btn: a bordered neutral button unless a page asks for the primary (contained) one.
+        defaultProps: { disableElevation: true, variant: "outlined" },
         styleOverrides: {
           root: { borderRadius: 8, height: 38, padding: "0 14px", whiteSpace: "nowrap" },
           sizeSmall: { height: 32, padding: "0 10px", fontSize: 13 },

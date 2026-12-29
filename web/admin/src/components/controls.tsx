@@ -19,6 +19,7 @@ import { apiFetch, buildPath } from "../api/client";
 import type { EndpointMeta } from "../api/endpoint";
 import type { ActionResult } from "../api/types/common";
 import { StatusChip } from "./data";
+import { Icon } from "./Icon";
 import { useNotify } from "./notify";
 
 type Variant = "primary" | "default" | "danger";
@@ -39,7 +40,7 @@ const muiVariant = (v: Variant) => (v === "primary" ? "contained" : "outlined");
 const muiColor = (v: Variant) => (v === "danger" ? "error" : "primary");
 
 /** Button that POSTs an action endpoint and shows the API's confirmation. */
-export function ActionButton({ ep, params, label, variant = "default", body }: { ep: EndpointMeta; params?: Params; label: string; variant?: Variant; body?: Record<string, unknown> }) {
+export function ActionButton({ ep, params, label, variant = "default", body, icon }: { ep: EndpointMeta; params?: Params; label: string; variant?: Variant; body?: Record<string, unknown>; icon?: string }) {
   const notify = useNotify();
   const send = useSend<ActionResult>(ep, params);
   return (
@@ -47,6 +48,7 @@ export function ActionButton({ ep, params, label, variant = "default", body }: {
       variant={muiVariant(variant)}
       color={muiColor(variant)}
       loading={send.isPending}
+      startIcon={icon ? <Icon name={icon} fontSize="small" /> : undefined}
       onClick={() => { send.mutate(body ?? {}, { onSuccess: (r) => { notify(r.message); } }); }}
     >
       {label}
@@ -54,8 +56,8 @@ export function ActionButton({ ep, params, label, variant = "default", body }: {
   );
 }
 
-export function NavButton({ to, label, variant = "default" }: { to: string; label: string; variant?: Variant }) {
-  return <Button component={RouterLink} to={to} variant={muiVariant(variant)} color={muiColor(variant)}>{label}</Button>;
+export function NavButton({ to, label, variant = "default", icon }: { to: string; label: string; variant?: Variant; icon?: string }) {
+  return <Button component={RouterLink} to={to} variant={muiVariant(variant)} color={muiColor(variant)} startIcon={icon ? <Icon name={icon} fontSize="small" /> : undefined}>{label}</Button>;
 }
 
 export function NavLink({ to, children }: { to: string; children: ReactNode }) {
@@ -119,7 +121,7 @@ export function SettingSlider({ ep, params, field, value, label, min = 0, max = 
 export function SettingRow({ label, note, children }: { label: string; note?: string; children: ReactNode }) {
   return (
     <Box sx={{ display: "flex", gap: 2, alignItems: "center", flexWrap: "wrap", py: 1.25, borderBottom: 1, borderColor: "divider" }}>
-      <Box sx={{ flex: "1 1 260px" }}>
+      <Box sx={{ flex: "1 1 160px", minWidth: 0 }}>
         <Typography variant="body2" sx={{ fontWeight: 700 }}>{label}</Typography>
         {note ? <Typography variant="caption" color="text.secondary">{note}</Typography> : null}
       </Box>
@@ -155,10 +157,12 @@ const segment = {
   "& .MuiToggleButton-root.Mui-selected": { bgcolor: "background.paper", color: "text.primary", fontWeight: 500, boxShadow: 1 },
 } as const;
 
-export function SegmentFilter({ options, label = "Filter" }: { options: string[]; label?: string }) {
-  const [value, setValue] = useState(options[0] ?? "");
+/** Segmented choice (.seg). Pass value and onChange to control it; otherwise it keeps its own state. */
+export function SegmentFilter({ options, label = "Filter", value: controlled, onChange }: { options: string[]; label?: string; value?: string; onChange?: (v: string) => void }) {
+  const [own, setOwn] = useState(options[0] ?? "");
+  const value = controlled ?? own;
   return (
-    <ToggleButtonGroup size="small" exclusive value={value} aria-label={label} onChange={(_, v: string | null) => { if (v) setValue(v); }} sx={segment}>
+    <ToggleButtonGroup size="small" exclusive value={value} aria-label={label} onChange={(_, v: string | null) => { if (v) { setOwn(v); onChange?.(v); } }} sx={segment}>
       {options.map((o) => <ToggleButton key={o} value={o}>{o}</ToggleButton>)}
     </ToggleButtonGroup>
   );

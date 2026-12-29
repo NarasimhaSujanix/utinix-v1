@@ -1,5 +1,5 @@
-// Generated from the utinix-admin mockup, then owned by hand. Names and numbers are illustrative.
 // Request and response shapes for the Settings endpoints (layer: converse-admin).
+// Modelled on the utinix-admin mockup; owned by hand. Names and numbers are illustrative.
 import type { KeyValue } from "./common";
 
 /** Editable settings on Settings › Organisation. */
@@ -10,34 +10,37 @@ export interface OrgSettings {
   timeZone: string;
 }
 
-/** Everything Settings › Organisation shows apart from its tables. */
 export interface OrgSummary {
   settings: OrgSettings;
 }
 
-/** Everything Settings › Edition & support shows apart from its tables. */
-export interface EditionSummary {
-  launchDetails: KeyValue[];
-  enterpriseBadge: string;
-  enterpriseDetails: KeyValue[];
-  sovereignDetails: KeyValue[];
-  detailsDetails: KeyValue[];
+export interface Edition {
+  name: string;
+  forWhom: string;
+  deployment: string;
+  support: string;
+  current: boolean;
 }
 
-/** Editable settings on Settings › Branding & banners. */
+export interface EditionSummary {
+  editions: Edition[];
+  details: KeyValue[];
+  openCases: { id: string; severity: string; summary: string; opened: string }[];
+}
+
+export interface SupportCase {
+  severity: string;
+  description: string;
+}
+
 export interface BrandingSettings {
   workspaceName: string;
-  signPageMessage: string;
-  disclaimerUnderEveryAnswer: string;
+  signInMessage: string;
+  disclaimer: string;
+  accent: string;
 }
 
-/** Everything Settings › Branding & banners shows apart from its tables. */
-export interface BrandingSummary {
-  settings: BrandingSettings;
-}
-
-/** A row of the "Banners" table on Settings › Branding & banners. */
-export interface BannersRow {
+export interface BannerRow {
   id: string;
   type: string;
   message: string;
@@ -46,39 +49,51 @@ export interface BannersRow {
   status: string;
 }
 
-/** Editable settings on Settings › Data & privacy. */
-export interface DataSettings {
-  peopleGroup: string;
-  keywords: string;
-  dates: string;
+export interface BrandingView {
+  settings: BrandingSettings;
+  accents: string[];
+  banners: BannerRow[];
+  audiences: string[];
 }
 
-/** Everything Settings › Data & privacy shows apart from its tables. */
-export interface DataSummary {
-  settings: DataSettings;
+export interface BannerCreate {
+  type: string;
+  audience: string;
+  message: string;
+  start?: string;
+  end?: string;
+  dismissible: boolean;
 }
 
-/** A row of the "Retention" table on Settings › Data & privacy. */
 export interface RetentionRow {
   id: string;
   data: string;
   keep: string;
+  options: string[];
   why: string;
+  /** Set when the law sets a floor; shorter choices are refused. */
+  minimum?: string;
 }
 
-/** A row of the "Legal holds" table on Settings › Data & privacy. */
-export interface LegalHoldsRow {
+export interface RetentionUpdate {
+  keep: string;
+}
+
+export interface LegalHoldRow {
   id: string;
   hold: string;
   covers: string;
   since: string;
-  requested: string;
+  requestedBy: string;
 }
 
-/** A row of the "Personal data requests (DPDP)" table on Settings › Data & privacy. */
-export interface PersonalDataRequestsDpdpRow {
+export interface HoldCreate {
+  name: string;
+  covers: string;
+}
+
+export interface DsrRow {
   id: string;
-  request: string;
   type: string;
   from: string;
   received: string;
@@ -86,8 +101,27 @@ export interface PersonalDataRequestsDpdpRow {
   status: string;
 }
 
-/** A row of the "Notifications" table on Settings › Notifications. */
-export interface NotificationsRow {
+export interface DataView {
+  retention: RetentionRow[];
+  holds: LegalHoldRow[];
+  searches: { id: string; who: string; keywords: string; dates: string; status: string }[];
+  dsr: DsrRow[];
+  people: { id: string; label: string }[];
+}
+
+/** eDiscovery needs two approvers; a request waits for the second one. */
+export interface SearchRequest {
+  who: string;
+  keywords: string;
+  dates: string;
+}
+
+/** Erasure needs a second approver. Audit records stay for the legal minimum (180 days). */
+export interface EraseRequest {
+  personId: string;
+}
+
+export interface NotificationRow {
   id: string;
   event: string;
   email: boolean;
@@ -95,15 +129,27 @@ export interface NotificationsRow {
   sms: boolean;
 }
 
-/** Everything Settings › Admin API & webhooks shows apart from its tables. */
-export interface ApiSummary {
-  adminApiDetails: KeyValue[];
+export interface NotificationUpdate {
+  email?: boolean;
+  teams?: boolean;
+  sms?: boolean;
 }
 
-/** A row of the "Admin API & webhooks" table on Settings › Admin API & webhooks. */
-export interface ApiRow {
+export interface WebhookRow {
   id: string;
-  webhook: string;
+  url: string;
   events: string;
   status: string;
+}
+
+export interface ApiView {
+  examples: string;
+  details: KeyValue[];
+  webhooks: WebhookRow[];
+  eventTypes: string[];
+}
+
+export interface WebhookCreate {
+  url: string;
+  events: string[];
 }

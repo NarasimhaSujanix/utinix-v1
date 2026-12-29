@@ -1,39 +1,64 @@
-// AI gateway › Request log (/gateway/requests).
-// Data: gateway.listRequests, gateway.exportAction.
-// Generated from the utinix-admin mockup; edit freely, it is not regenerated.
+// AI gateway › Request log (/gateway/requests): every call through the gateway; a row opens tokens,
+// latency, status, cost and the masked prompt.
+// Data: gateway.listGatewayRequests, gateway.getGatewayRequest, gateway.exportGatewayRequests.
+import Box from "@mui/material/Box";
+import { useState } from "react";
 import * as api from "../../api/endpoints/gateway";
 import { useApiQuery } from "../../api/hooks";
-import type { RequestsRow } from "../../api/types/gateway";
-import type { Column } from "../../components";
-import { ActionButton, DataTable, PageHeader, RichCell, SearchBox, Section } from "../../components";
+import { ActionButton, CodeBlock, FilterField, KeyValues, Loadable, NavButton, PageHeader, RowTable, Section, SidePanel, StatusChip, Text } from "../../components";
 
-const colsRequests: Column<RequestsRow>[] = [
-  { label: "Time", width: "9%", render: (r) => <RichCell text={r.time} /> },
-  { label: "Request", width: "11%", render: (r) => <RichCell text={r.request} code /> },
-  { label: "App", width: "17%", render: (r) => <RichCell text={r.app} /> },
-  { label: "Dept", width: "12%", render: (r) => <RichCell text={r.dept} /> },
-  { label: "Route → model", width: "21%", render: (r) => <RichCell text={r.routeModel} /> },
-  { label: "Tokens", width: "10%", align: "right", render: (r) => <RichCell text={r.tokens} /> },
-  { label: "Latency", width: "8%", align: "right", render: (r) => <RichCell text={r.latency} /> },
-  { label: "Status", width: "6%", align: "right", render: (r) => <RichCell status={r.status} /> },
-  { label: "Cost", width: "6%", align: "right", render: (r) => <RichCell text={r.cost} /> },
-];
+function RequestPanel({ id, onClose }: { id: string; onClose: () => void }) {
+  const q = useApiQuery(api.getGatewayRequest, { requestId: id });
+  return (
+    <SidePanel open onClose={onClose} title={id} sub={q.data ? `${q.data.request.app} · ${q.data.request.time}` : ""}>
+      <Loadable query={q}>
+        {({ request: r, statusNote, prompt }) => (
+          <>
+            <KeyValues items={[
+              { label: "Department", value: r.department }, { label: "Route → model", value: r.route },
+              { label: "Input tokens", value: r.tokensIn.toLocaleString("en-IN") }, { label: "Output tokens", value: r.tokensOut.toLocaleString("en-IN") },
+              { label: "Latency", value: `${String(r.latency)} s` }, { label: "Status", value: statusNote }, { label: "Cost", value: r.cost ? `₹${r.cost.toFixed(2)}` : "—" },
+            ]} />
+            <Text bold>Prompt (masked)</Text>
+            <CodeBlock>{prompt}</CodeBlock>
+            <Box><NavButton to="/monitoring/traces" label="Open trace" icon="layers" /></Box>
+          </>
+        )}
+      </Loadable>
+    </SidePanel>
+  );
+}
 
 export default function GatewayRequestsPage() {
-  const qRequests = useApiQuery(api.listRequests);
+  const [q, setQ] = useState("");
+  const list = useApiQuery(api.listGatewayRequests, undefined, { q });
+  const [open, setOpen] = useState<string | null>(null);
   return (
     <Section>
-      <PageHeader
-        title={"Request log"}
-        subtitle={"Every call through the gateway. Prompts are stored masked."}
-        actions={
-          <>
-            <ActionButton ep={api.exportAction} label={"Export"} />
-          </>
-        }
-      />
-      <SearchBox placeholder={"Search request ID, app, department or model"} />
-      <DataTable query={qRequests} columns={colsRequests} />
+      <PageHeader title="Request log" subtitle="Every call through the gateway. Prompts are stored masked." actions={<ActionButton ep={api.exportGatewayRequests} label="Export" icon="dl" />} />
+      <FilterField value={q} onChange={setQ} placeholder="Search request ID, app, department or model" />
+      <Loadable query={list}>
+        {(d) => (
+          <RowTable
+            rows={d.items}
+            empty="No requests match."
+            onRowClick={(r) => { setOpen(r.id); }}
+            rowLabel={(r) => `Details for ${r.id}`}
+            columns={[
+              { label: "Time", width: "9%", render: (r) => <Text>{r.time}</Text> },
+              { label: "Request", width: "11%", render: (r) => <code style={{ fontSize: 12 }}>{r.id}</code> },
+              { label: "App", width: "17%", render: (r) => r.app },
+              { label: "Dept", width: "12%", render: (r) => r.department },
+              { label: "Route → model", width: "21%", render: (r) => <Text>{r.route}</Text> },
+              { label: "Tokens", width: "10%", align: "right", render: (r) => (r.tokensIn + r.tokensOut).toLocaleString("en-IN") },
+              { label: "Latency", width: "8%", align: "right", render: (r) => `${String(r.latency)} s` },
+              { label: "Status", width: "6%", align: "right", render: (r) => <StatusChip label={String(r.status)} tone={r.status === 200 ? "ok" : "err"} /> },
+              { label: "Cost", width: "6%", align: "right", render: (r) => (r.cost ? `₹${r.cost.toFixed(2)}` : "—") },
+            ]}
+          />
+        )}
+      </Loadable>
+      {open ? <RequestPanel id={open} onClose={() => { setOpen(null); }} /> : null}
     </Section>
   );
 }

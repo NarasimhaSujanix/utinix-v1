@@ -1,58 +1,26 @@
-// Monitoring & audit › Value report (/monitoring/value).
-// Data: monitoring.getValueSummary, monitoring.downloadPdf.
-// Generated from the utinix-admin mockup; edit freely, it is not regenerated.
+// Monitoring & audit › Value report (/monitoring/value): the monthly report for leadership.
+// Data: monitoring.getValueReport, monitoring.downloadValueReport.
+import Box from "@mui/material/Box";
 import * as api from "../../api/endpoints/monitoring";
 import { useApiQuery } from "../../api/hooks";
-import { ActionButton, BarChart, Columns, Inline, Loadable, PageHeader, Panel, Section, Text } from "../../components";
+import { ActionButton, BarChart, Loadable, PageHeader, Panel, Section, Text } from "../../components";
 
 export default function MonitoringValuePage() {
-  const summary = useApiQuery(api.getValueSummary);
+  const q = useApiQuery(api.getValueReport);
   return (
     <Section>
-      <Loadable query={summary}>
+      <Loadable query={q}>
         {(d) => (
           <>
-            <PageHeader
-              title={"Value report – November 2026"}
-              subtitle={"Questions answered, hours saved and adoption, for leadership."}
-              actions={
-                <>
-                  <ActionButton ep={api.downloadPdf} label={"Download PDF"} variant="primary" />
-                </>
-              }
-            />
-            <Columns cols={4}>
-              <Panel>
-                <Text>{"16.4 lakh"}</Text>
-                <Text muted>{"Questions answered"}</Text>
-              </Panel>
-              <Panel>
-                <Text>{"54,600"}</Text>
-                <Text muted>{"Staff hours saved (est.)"}</Text>
-              </Panel>
-              <Panel>
-                <Text>{"62%"}</Text>
-                <Text muted>{"Weekly active staff"}</Text>
-              </Panel>
-              <Panel>
-                <Text>{"₹ 0.31"}</Text>
-                <Text muted>{"Cost per answer"}</Text>
-              </Panel>
-            </Columns>
-            <Panel title={"Highlights"}>
-              <Inline>
-                <Text>{"HR Policy Assistant answered 28,900 questions – HR section emails down 41%."}</Text>
-                <Text>{"Bill Explainer pilot: average dispute call 3.2 minutes shorter at Section Office 4."}</Text>
-                <Text>{"Safety and SOP Search used by 2,140 field staff, 38% in Hindi or Bengali."}</Text>
-                <Text>{"Content gaps closed: 22 documents added after the October gap report."}</Text>
-              </Inline>
-              <Text muted>
-                {"Hours saved = questions × measured minutes saved per question type, from the October time study."}
-              </Text>
+            <PageHeader title={`Value report – ${d.month}`} subtitle="Questions answered, hours saved and adoption, for leadership." actions={<ActionButton ep={api.downloadValueReport} label="Download PDF" icon="dl" variant="primary" />} />
+            <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: "repeat(auto-fit, minmax(min(180px, 100%), 1fr))" }}>
+              {d.figures.map((f) => <Panel key={f.label}><Box sx={{ fontSize: 26, fontWeight: 700 }}>{f.value}</Box><Text muted>{f.label}</Text></Panel>)}
+            </Box>
+            <Panel title="Highlights" outlined>
+              <Box component="ul" sx={{ m: 0, pl: 2.5, fontSize: 13, lineHeight: 1.8 }}>{d.highlights.map((h) => <li key={h}>{h}</li>)}</Box>
+              <Text muted>{d.method}</Text>
             </Panel>
-            <Panel title={"Hours saved by department"}>
-              <BarChart series={d.hoursSavedDepartmentSeries} />
-            </Panel>
+            <Panel title="Hours saved by department"><BarChart series={d.hours} /></Panel>
           </>
         )}
       </Loadable>

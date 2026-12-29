@@ -1,10 +1,9 @@
 // Settings › Organisation (/settings/org).
-// Data: settings.getOrgSummary, settings.updateOrgSettings, settings.save.
+// Data: settings.getOrgSummary, settings.updateOrgSettings.
 // Generated from the utinix-admin mockup; edit freely, it is not regenerated.
 import * as api from "../../api/endpoints/settings";
 import { useApiQuery } from "../../api/hooks";
 import {
-  ActionButton,
   Columns,
   Field,
   Loadable,
@@ -62,7 +61,7 @@ export default function SettingsOrgPage() {
                 </Field>
               </Columns>
               <Text muted>{"Organisation logo"}</Text>
-              <ActionButton ep={api.save} label={"Save"} variant="primary" />
+              <Text muted>{"Changes save when you leave each field."}</Text>
             </Panel>
           </>
         )}

@@ -1,77 +1,35 @@
-// Models & GPUs › Origin policy (/models/origin).
-// Data: models.getOriginSummary, models.updateOriginSettings, models.listPublisherOrigins.
-// Generated from the utinix-admin mockup; edit freely, it is not regenerated.
+// Models & GPUs › Origin policy (/models/origin): only approved publisher origins reach the register.
+// View only: the security team changes the policy through the change process with two approvers.
+// Data: models.getOriginPolicy.
 import * as api from "../../api/endpoints/models";
 import { useApiQuery } from "../../api/hooks";
-import type { PublisherOriginsRow } from "../../api/types/models";
-import type { Column } from "../../components";
-import {
-  DataTable,
-  Heading,
-  Loadable,
-  PageHeader,
-  Panel,
-  RichCell,
-  Section,
-  SettingRow,
-  SettingSwitch,
-} from "../../components";
+import { Heading, Loadable, PageHeader, Panel, RowTable, Section, SettingRow, StatusChip, ViewOnly } from "../../components";
 
-const colsPublisherOrigins: Column<PublisherOriginsRow>[] = [
-  { label: "Origin", width: "40%", render: (r) => <RichCell text={r.origin} /> },
-  { label: "Policy", width: "30%", render: (r) => <RichCell status={r.policy} /> },
-  { label: "Models in register", width: "30%", align: "right", render: (r) => <RichCell text={r.modelsRegister} /> },
-];
+const OnOff = ({ on }: { on: boolean }) => <StatusChip label={on ? "On" : "Off"} tone={on ? "ok" : "mut"} />;
 
 export default function ModelsOriginPage() {
-  const summary = useApiQuery(api.getOriginSummary);
-  const qPublisherOrigins = useApiQuery(api.listPublisherOrigins);
+  const q = useApiQuery(api.getOriginPolicy);
   return (
     <Section>
-      <Loadable query={summary}>
+      <PageHeader title="Origin policy" subtitle="Models are allowed by publisher country. Only approved origins can reach the register." />
+      <ViewOnly>View only. The origin policy is set by your security team and changed only through the change process with two approvers.</ViewOnly>
+      <Loadable query={q}>
         {(d) => (
           <>
-            <PageHeader
-              title={"Origin policy"}
-              subtitle={"Exclude models by publisher country in one setting. Only approved origins can be registered."}
-            />
-            <Panel>
-              <SettingRow
-                label={"Only allow models from approved origins"}
-                note={"Models from excluded countries cannot be added to the register"}
-              >
-                <SettingSwitch
-                  ep={api.updateOriginSettings}
-                  field="onlyAllowModelsApproved"
-                  value={d.settings.onlyAllowModelsApproved}
-                  label={"Only allow models from approved origins"}
-                />
-              </SettingRow>
-              <SettingRow
-                label={"Require a signed package and malware scan"}
-                note={"Before any model reaches the mirror"}
-              >
-                <SettingSwitch
-                  ep={api.updateOriginSettings}
-                  field="requireSignedPackageMalware"
-                  value={d.settings.requireSignedPackageMalware}
-                  label={"Require a signed package and malware scan"}
-                />
-              </SettingRow>
-              <SettingRow
-                label={"Re-test after every model upgrade"}
-                note={"Upgrades are a configuration change followed by a Proof run"}
-              >
-                <SettingSwitch
-                  ep={api.updateOriginSettings}
-                  field="reTestAfterEvery"
-                  value={d.settings.reTestAfterEvery}
-                  label={"Re-test after every model upgrade"}
-                />
-              </SettingRow>
+            <Panel outlined>
+              <SettingRow label="Only models from approved origins" note="Models from excluded countries cannot be added to the register"><OnOff on={d.approvedOnly} /></SettingRow>
+              <SettingRow label="Signed package and malware scan" note="Before any model reaches your internal mirror"><OnOff on={d.signedPackages} /></SettingRow>
+              <SettingRow label="Re-test after every model upgrade" note="An upgrade is a configuration change followed by a Proof run"><OnOff on={d.retestOnUpgrade} /></SettingRow>
             </Panel>
-            <Heading>{"Publisher origins"}</Heading>
-            <DataTable query={qPublisherOrigins} columns={colsPublisherOrigins} />
+            <Heading>Publisher origins</Heading>
+            <RowTable
+              rows={d.origins}
+              columns={[
+                { label: "Origin", width: "40%", render: (o) => o.origin },
+                { label: "Policy", width: "30%", render: (o) => <StatusChip label={o.policy} tone={o.policy === "Allow" ? "ok" : "err"} /> },
+                { label: "Models in register", width: "30%", align: "right", render: (o) => o.models },
+              ]}
+            />
           </>
         )}
       </Loadable>

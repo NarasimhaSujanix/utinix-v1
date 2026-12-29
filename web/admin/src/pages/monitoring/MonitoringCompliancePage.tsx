@@ -1,60 +1,39 @@
-// Monitoring & audit › Compliance evidence (/monitoring/compliance).
-// Data: monitoring.getComplianceSummary, monitoring.downloadEvidencePack.
-// Generated from the utinix-admin mockup; edit freely, it is not regenerated.
+// Monitoring & audit › Compliance evidence (/monitoring/compliance): controls and evidence mapped to
+// the guidelines IT and audit already use. Data: monitoring.getCompliance, monitoring.downloadEvidence.
+import Box from "@mui/material/Box";
+import IconButton from "@mui/material/IconButton";
+import LinearProgress from "@mui/material/LinearProgress";
 import * as api from "../../api/endpoints/monitoring";
-import { useApiQuery } from "../../api/hooks";
-import { ActionButton, Columns, ItemList, Loadable, PageHeader, Panel, Section, Text } from "../../components";
+import { useApiQuery, useApiSend } from "../../api/hooks";
+import { ActionButton, Columns, Icon, IconBox, Loadable, PageHeader, Panel, Section, StatusChip, Text } from "../../components";
 
 export default function MonitoringCompliancePage() {
-  const summary = useApiQuery(api.getComplianceSummary);
+  const q = useApiQuery(api.getCompliance);
+  const send = useApiSend(api.downloadEvidence);
   return (
     <Section>
-      <Loadable query={summary}>
+      <PageHeader title="Compliance evidence" subtitle="Architecture, controls and evidence mapped to the guidelines your IT and audit teams already use." actions={<ActionButton ep={api.downloadEvidence} label="Download evidence pack" icon="dl" variant="primary" />} />
+      <Loadable query={q}>
         {(d) => (
-          <>
-            <PageHeader
-              title={"Compliance evidence"}
-              subtitle={
-                "Architecture, controls and evidence mapped to the guidelines your IT and audit teams already use."
-              }
-              actions={
-                <>
-                  <ActionButton ep={api.downloadEvidencePack} label={"Download evidence pack"} variant="primary" />
-                </>
-              }
-            />
-            <Columns cols={2}>
-              <Panel>
-                <ItemList items={d.items} />
-                <Text>{"Evidence"}</Text>
-                <Text>{"IT/OT separation evidence"}</Text>
-                <Text>{"Provenance register for models and packages"}</Text>
-                <Text>{"Pre-deployment test results"}</Text>
+          <Columns cols={2}>
+            {d.frameworks.map((c) => (
+              <Panel key={c.id} outlined>
+                <Box sx={{ display: "flex", gap: 1.5, alignItems: "center" }}>
+                  <IconBox icon="shield" />
+                  <Box sx={{ flex: 1 }}><b style={{ fontSize: 13 }}>{c.name}</b><Box sx={{ fontSize: 12, color: "text.secondary" }}>{c.area}</Box></Box>
+                  <StatusChip label={`${String(c.met)}/${String(c.controls)} controls`} tone={c.met === c.controls ? "ok" : "warn"} />
+                </Box>
+                <LinearProgress variant="determinate" value={(c.met / c.controls) * 100} sx={{ height: 6, borderRadius: 3 }} aria-label={`${c.name} controls met`} />
+                <Text bold>Evidence</Text>
+                {c.evidence.map((e) => (
+                  <Box key={e} sx={{ display: "flex", gap: 1, alignItems: "center", fontSize: 13 }}>
+                    <Icon name="check" fontSize="small" /><Box component="span" sx={{ flex: 1 }}>{e}</Box>
+                    <IconButton size="small" aria-label={`Download ${e}`} onClick={() => { send.send({ framework: c.id, item: e }, { done: (r) => r.message }); }}><Icon name="dl" fontSize="small" /></IconButton>
+                  </Box>
+                ))}
               </Panel>
-              <Panel>
-                <ItemList items={d.items2} />
-                <Text>{"Evidence"}</Text>
-                <Text>{"Purpose register per assistant"}</Text>
-                <Text>{"Masking rules and test results"}</Text>
-                <Text>{"Retention settings"}</Text>
-              </Panel>
-              <Panel>
-                <ItemList items={d.items3} />
-                <Text>{"Evidence"}</Text>
-                <Text>{"180-day log retention in India"}</Text>
-                <Text>{"NTP sync to NIC/NPL"}</Text>
-                <Text>{"Incident runbook"}</Text>
-              </Panel>
-              <Panel>
-                <ItemList items={d.items4} />
-                <Text>{"Evidence"}</Text>
-                <Text>{"Model register"}</Text>
-                <Text>{"Risk assessments per assistant"}</Text>
-                <Text>{"Policy files and approvals"}</Text>
-              </Panel>
-            </Columns>
-            <Text muted>{"DPDP obligations apply from May 2027; controls are in place ahead of that date."}</Text>
-          </>
+            ))}
+          </Columns>
         )}
       </Loadable>
     </Section>

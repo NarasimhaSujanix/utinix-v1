@@ -1,392 +1,194 @@
-// Generated from the utinix-admin mockup, then owned by hand. Names and numbers are illustrative.
-// Agents endpoints. Layer: weave (see each endpoint for exceptions).
+// Agents endpoints (layer: weave). Modelled on the utinix-admin mockup; owned by hand.
 import { defineEndpoint } from "../endpoint";
-import type { ListResponse, ActionResult, ActionRequest } from "../types/common";
+import type { ActionRequest, ActionResult, ListResponse } from "../types/common";
 import type {
-  AgentOverviewSettings,
-  AgentOverviewView,
-  AgentRecentRunsRow,
-  AgentrunOverviewRow,
-  AgentrunOverviewView,
-  ApprovalsRow,
-  AuditRow,
-  HighestLevelPerDepartmentRow,
-  OverviewSummary,
-  PolicyRow,
-  PolicySettings,
-  PolicySummary,
-  RegistryRow,
-  RunningNowRow,
-  RunsRow,
-  ToolsRow,
+  AgentAction,
+  AgentApproval,
+  AgentAuditRow,
+  AgentDetail,
+  AgentPolicyUpdate,
+  AgentPolicyView,
+  AgentRunDetail,
+  AgentRunsView,
+  AgentsOverview,
+  AgentsView,
+  StopAll,
+  StopDepartment,
 } from "../types/agents";
 
-export const getOverviewSummary = defineEndpoint<OverviewSummary>({
-  id: "agents.getOverviewSummary",
+export const getAgentsOverview = defineEndpoint<AgentsOverview>({
+  id: "agents.getAgentsOverview",
   method: "GET",
-  path: "/admin/v1/agents/overview/summary",
+  path: "/admin/v1/agents/overview",
   layer: "weave",
   kind: "get",
-  summary: "Figures, charts, lists and settings shown on Agents › Overview.",
-  response: "OverviewSummary",
-  mock: "agents/overview.summary.json",
+  summary: "Active agents, runs now, approvals waiting, agents by autonomy level and runs stopped by limits or guardrails.",
+  response: "AgentsOverview",
   usedBy: ["/agents/overview"],
 });
 
-export const listRunningNow = defineEndpoint<ListResponse<RunningNowRow>>({
-  id: "agents.listRunningNow",
+export const listAgents = defineEndpoint<AgentsView>({
+  id: "agents.listAgents",
   method: "GET",
-  path: "/admin/v1/agents/overview/running-now",
+  path: "/admin/v1/agents",
   layer: "weave",
   kind: "list",
-  summary: 'Rows of the "Running now" table on Agents › Overview.',
-  response: "ListResponse<RunningNowRow>",
-  mock: "agents/overview.running-now.json",
-  usedBy: ["/agents/overview"],
-});
-
-export const autonomyPolicy = defineEndpoint<ActionResult, ActionRequest>({
-  id: "agents.autonomyPolicy",
-  method: "POST",
-  path: "/admin/v1/agents/overview/actions/autonomy-policy",
-  layer: "weave",
-  kind: "action",
-  summary: '"Autonomy policy" on Agents › Overview.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  usedBy: ["/agents/overview"],
-});
-
-export const stopAgents = defineEndpoint<ActionResult, ActionRequest>({
-  id: "agents.stopAgents",
-  method: "POST",
-  path: "/admin/v1/agents/overview/actions/stop-agents",
-  layer: "weave",
-  kind: "action",
-  summary: '"Stop all agents" on Agents › Overview.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  usedBy: ["/agents/overview"],
-});
-
-export const stopRunningNow = defineEndpoint<ActionResult, ActionRequest, { id: string }>({
-  id: "agents.stopRunningNow",
-  method: "POST",
-  path: "/admin/v1/agents/overview/running-now/{id}/actions/stop",
-  layer: "weave",
-  kind: "action",
-  summary: '"Stop" on Agents › Overview (one row).',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["id"],
-  usedBy: ["/agents/overview"],
-});
-
-export const listRegistry = defineEndpoint<ListResponse<RegistryRow>>({
-  id: "agents.listRegistry",
-  method: "GET",
-  path: "/admin/v1/agents/registry",
-  layer: "weave",
-  kind: "list",
-  summary: 'Rows of the "Agent registry" table on Agents › Agent registry.',
-  response: "ListResponse<RegistryRow>",
-  mock: "agents/registry.list.json",
+  summary: "Every agent in the organisation, its owner, autonomy level, runs and status.",
+  response: "AgentsView",
   usedBy: ["/agents/registry"],
 });
 
-export const createAgentTemplate = defineEndpoint<ActionResult, ActionRequest>({
-  id: "agents.createAgentTemplate",
-  method: "POST",
-  path: "/admin/v1/agents/registry/actions/new-agent-template",
-  layer: "weave",
-  kind: "action",
-  summary: '"New agent template" on Agents › Agent registry.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  usedBy: ["/agents/registry"],
-});
-
-export const listRuns = defineEndpoint<ListResponse<RunsRow>>({
-  id: "agents.listRuns",
-  method: "GET",
-  path: "/admin/v1/agents/runs",
-  layer: "weave",
-  kind: "list",
-  summary: 'Rows of the "Runs & kill switch" table on Agents › Runs & kill switch.',
-  response: "ListResponse<RunsRow>",
-  mock: "agents/runs.list.json",
-  usedBy: ["/agents/runs"],
-});
-
-export const stopDepartment = defineEndpoint<ActionResult, ActionRequest>({
-  id: "agents.stopDepartment",
-  method: "POST",
-  path: "/admin/v1/agents/runs/actions/stop-department",
-  layer: "weave",
-  kind: "action",
-  summary: '"Stop a department" on Agents › Runs & kill switch.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  usedBy: ["/agents/runs"],
-});
-
-export const stopAgents2 = defineEndpoint<ActionResult, ActionRequest>({
-  id: "agents.stopAgents2",
-  method: "POST",
-  path: "/admin/v1/agents/runs/actions/stop-agents",
-  layer: "weave",
-  kind: "action",
-  summary: '"Stop all agents" on Agents › Runs & kill switch.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  usedBy: ["/agents/runs"],
-});
-
-export const listApprovals = defineEndpoint<ListResponse<ApprovalsRow>>({
-  id: "agents.listApprovals",
-  method: "GET",
-  path: "/admin/v1/agents/approvals",
-  layer: "weave",
-  kind: "list",
-  summary: 'Rows of the "Approvals" table on Agents › Approvals.',
-  response: "ListResponse<ApprovalsRow>",
-  mock: "agents/approvals.list.json",
-  usedBy: ["/agents/approvals"],
-});
-
-export const remindApproval = defineEndpoint<ActionResult, ActionRequest, { id: string }>({
-  id: "agents.remindApproval",
-  method: "POST",
-  path: "/admin/v1/agents/approvals/{id}/actions/remind",
-  layer: "weave",
-  kind: "action",
-  summary: '"Remind" on Agents › Approvals (one row).',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["id"],
-  usedBy: ["/agents/approvals"],
-});
-
-export const getPolicySummary = defineEndpoint<PolicySummary>({
-  id: "agents.getPolicySummary",
-  method: "GET",
-  path: "/admin/v1/agents/policy/summary",
-  layer: "weave",
-  kind: "get",
-  summary: "Figures, charts, lists and settings shown on Agents › Autonomy policy.",
-  response: "PolicySummary",
-  mock: "agents/policy.summary.json",
-  usedBy: ["/agents/policy"],
-});
-
-export const updatePolicySettings = defineEndpoint<PolicySettings, Partial<PolicySettings>>({
-  id: "agents.updatePolicySettings",
-  method: "PATCH",
-  path: "/admin/v1/agents/policy/settings",
-  layer: "weave",
-  kind: "update",
-  summary: "Change one or more settings on Agents › Autonomy policy. Send only the fields that changed.",
-  response: "PolicySettings",
-  request: "Partial<PolicySettings>",
-  mock: "agents/policy.summary.json",
-  usedBy: ["/agents/policy"],
-});
-
-export const listPolicy = defineEndpoint<ListResponse<PolicyRow>>({
-  id: "agents.listPolicy",
-  method: "GET",
-  path: "/admin/v1/agents/policy",
-  layer: "weave",
-  kind: "list",
-  summary: 'Rows of the "Autonomy policy" table on Agents › Autonomy policy.',
-  response: "ListResponse<PolicyRow>",
-  mock: "agents/policy.list.json",
-  usedBy: ["/agents/policy"],
-});
-
-export const listHighestLevelPerDepartment = defineEndpoint<ListResponse<HighestLevelPerDepartmentRow>>({
-  id: "agents.listHighestLevelPerDepartment",
-  method: "GET",
-  path: "/admin/v1/agents/policy/highest-level-per-department",
-  layer: "weave",
-  kind: "list",
-  summary: 'Rows of the "Highest level per department" table on Agents › Autonomy policy.',
-  response: "ListResponse<HighestLevelPerDepartmentRow>",
-  mock: "agents/policy.highest-level-per-department.json",
-  usedBy: ["/agents/policy"],
-});
-
-export const updateHighestLevelPerDepartment = defineEndpoint<
-  HighestLevelPerDepartmentRow,
-  Partial<HighestLevelPerDepartmentRow>,
-  { id: string }
->({
-  id: "agents.updateHighestLevelPerDepartment",
-  method: "PATCH",
-  path: "/admin/v1/agents/policy/highest-level-per-department/{id}",
-  layer: "weave",
-  kind: "update",
-  summary: 'Change a row of the "Highest level per department" table (the toggles and choices in its cells).',
-  response: "HighestLevelPerDepartmentRow",
-  request: "Partial<HighestLevelPerDepartmentRow>",
-  pathParams: ["id"],
-  mock: "agents/policy.highest-level-per-department.json",
-  usedBy: ["/agents/policy"],
-});
-
-export const savePolicy = defineEndpoint<ActionResult, ActionRequest>({
-  id: "agents.savePolicy",
-  method: "POST",
-  path: "/admin/v1/agents/policy/actions/save-policy",
-  layer: "weave",
-  kind: "action",
-  summary: '"Save policy" on Agents › Autonomy policy.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  usedBy: ["/agents/policy"],
-});
-
-export const listTools = defineEndpoint<ListResponse<ToolsRow>>({
-  id: "agents.listTools",
-  method: "GET",
-  path: "/admin/v1/agents/tools",
-  layer: "relay",
-  kind: "list",
-  summary: 'Rows of the "Tool permissions" table on Agents › Tool permissions.',
-  response: "ListResponse<ToolsRow>",
-  mock: "agents/tools.list.json",
-  usedBy: ["/agents/tools"],
-});
-
-export const listAudit = defineEndpoint<ListResponse<AuditRow>>({
-  id: "agents.listAudit",
-  method: "GET",
-  path: "/admin/v1/agents/audit",
-  layer: "weave",
-  kind: "list",
-  summary: 'Rows of the "Agent audit" table on Agents › Agent audit.',
-  response: "ListResponse<AuditRow>",
-  mock: "agents/audit.list.json",
-  usedBy: ["/agents/audit"],
-});
-
-export const exportAction = defineEndpoint<ActionResult, ActionRequest>({
-  id: "agents.exportAction",
-  method: "POST",
-  path: "/admin/v1/agents/audit/actions/export",
-  layer: "weave",
-  kind: "action",
-  summary: '"Export" on Agents › Agent audit.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  usedBy: ["/agents/audit"],
-});
-
-export const getAgentrunOverview = defineEndpoint<AgentrunOverviewView, undefined, { runId: string }>({
-  id: "agents.getAgentrunOverview",
-  method: "GET",
-  path: "/admin/v1/agent-runs/{runId}",
-  layer: "weave",
-  kind: "get",
-  summary: "Figures, charts, lists and settings shown on Agent run › overview.",
-  response: "AgentrunOverviewView",
-  pathParams: ["runId"],
-  mock: "agents/agentrun-overview.summary.json",
-  usedBy: ["/agentrun/:id"],
-});
-
-export const listAgentrunOverview = defineEndpoint<ListResponse<AgentrunOverviewRow>, undefined, { runId: string }>({
-  id: "agents.listAgentrunOverview",
-  method: "GET",
-  path: "/admin/v1/agent-runs/{runId}/overview",
-  layer: "weave",
-  kind: "list",
-  summary: 'Rows of the "agentrun-overview" table on Agent run › overview.',
-  response: "ListResponse<AgentrunOverviewRow>",
-  pathParams: ["runId"],
-  mock: "agents/agentrun-overview.overview.json",
-  usedBy: ["/agentrun/:id"],
-});
-
-export const stopRun = defineEndpoint<ActionResult, ActionRequest, { runId: string }>({
-  id: "agents.stopRun",
-  method: "POST",
-  path: "/admin/v1/agent-runs/{runId}/actions/stop-run",
-  layer: "weave",
-  kind: "action",
-  summary: '"Stop this run" on Agent run › overview.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["runId"],
-  usedBy: ["/agentrun/:id"],
-});
-
-export const getAgentOverview = defineEndpoint<AgentOverviewView, undefined, { agentId: string }>({
-  id: "agents.getAgentOverview",
+export const getAgent = defineEndpoint<AgentDetail, undefined, { agentId: string }>({
+  id: "agents.getAgent",
   method: "GET",
   path: "/admin/v1/agents/{agentId}",
   layer: "weave",
   kind: "get",
-  summary: "Figures, charts, lists and settings shown on Agent › overview.",
-  response: "AgentOverviewView",
+  summary: "One agent: its tools, release check, recent runs and the autonomy its department allows.",
+  response: "AgentDetail",
   pathParams: ["agentId"],
-  mock: "agents/agent-overview.summary.json",
   usedBy: ["/agent/:id"],
 });
 
-export const updateAgentSettings = defineEndpoint<
-  AgentOverviewSettings,
-  Partial<AgentOverviewSettings>,
-  { agentId: string }
->({
-  id: "agents.updateAgentSettings",
-  method: "PATCH",
-  path: "/admin/v1/agents/{agentId}/settings",
+export const agentAction = defineEndpoint<ActionResult, AgentAction, { agentId: string }>({
+  id: "agents.agentAction",
+  method: "POST",
+  path: "/admin/v1/agents/{agentId}/actions",
   layer: "weave",
-  kind: "update",
-  summary: "Change one or more settings on Agent › overview. Send only the fields that changed.",
-  response: "AgentOverviewSettings",
-  request: "Partial<AgentOverviewSettings>",
+  kind: "action",
+  summary: "Approve, send back, pause, resume, stop runs, explain a block, or change the autonomy level of an agent.",
+  response: "ActionResult",
+  request: "AgentAction",
   pathParams: ["agentId"],
-  mock: "agents/agent-overview.summary.json",
   usedBy: ["/agent/:id"],
 });
 
-export const listAgentRecentRuns = defineEndpoint<ListResponse<AgentRecentRunsRow>, undefined, { agentId: string }>({
-  id: "agents.listAgentRecentRuns",
+export const getAgentPolicy = defineEndpoint<AgentPolicyView>({
+  id: "agents.getAgentPolicy",
   method: "GET",
-  path: "/admin/v1/agents/{agentId}/recent-runs",
+  path: "/admin/v1/agents/policy",
+  layer: "weave",
+  kind: "get",
+  summary: "Autonomy levels, the highest level per department, default run limits and what is never allowed.",
+  response: "AgentPolicyView",
+  usedBy: ["/agents/policy"],
+});
+
+export const updateAgentPolicy = defineEndpoint<ActionResult, AgentPolicyUpdate>({
+  id: "agents.updateAgentPolicy",
+  method: "PATCH",
+  path: "/admin/v1/agents/policy",
+  layer: "weave",
+  kind: "action",
+  summary: "Change the highest level per department or the default run limits. Recorded in the audit log.",
+  response: "ActionResult",
+  request: "AgentPolicyUpdate",
+  usedBy: ["/agents/policy"],
+});
+
+export const listAgentRuns = defineEndpoint<AgentRunsView>({
+  id: "agents.listAgentRuns",
+  method: "GET",
+  path: "/admin/v1/agent-runs",
   layer: "weave",
   kind: "list",
-  summary: 'Rows of the "Recent runs" table on Agent › overview.',
-  response: "ListResponse<AgentRecentRunsRow>",
-  pathParams: ["agentId"],
-  mock: "agents/agent-overview.recent-runs.json",
-  usedBy: ["/agent/:id"],
+  summary: "Every agent run across the organisation.",
+  response: "AgentRunsView",
+  usedBy: ["/agents/runs"],
 });
 
-export const pause = defineEndpoint<ActionResult, ActionRequest, { agentId: string }>({
-  id: "agents.pause",
-  method: "POST",
-  path: "/admin/v1/agents/{agentId}/actions/pause",
+export const getAgentRun = defineEndpoint<AgentRunDetail, undefined, { runId: string }>({
+  id: "agents.getAgentRun",
+  method: "GET",
+  path: "/admin/v1/agent-runs/{runId}",
   layer: "weave",
-  kind: "action",
-  summary: '"Pause" on Agent › overview.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["agentId"],
-  usedBy: ["/agent/:id"],
+  kind: "get",
+  summary: "One run: every step, the system it used, the result and why.",
+  response: "AgentRunDetail",
+  pathParams: ["runId"],
+  usedBy: ["/agentrun/:id"],
 });
 
-export const stopRuns = defineEndpoint<ActionResult, ActionRequest, { agentId: string }>({
-  id: "agents.stopRuns",
+export const stopAgentRun = defineEndpoint<ActionResult, ActionRequest, { runId: string }>({
+  id: "agents.stopAgentRun",
   method: "POST",
-  path: "/admin/v1/agents/{agentId}/actions/stop-runs",
+  path: "/admin/v1/agent-runs/{runId}/actions/stop",
   layer: "weave",
   kind: "action",
-  summary: '"Stop runs" on Agent › overview.',
+  summary: "Stop one run after its current step. The owner is told.",
   response: "ActionResult",
   request: "ActionRequest",
-  pathParams: ["agentId"],
-  usedBy: ["/agent/:id"],
+  pathParams: ["runId"],
+  usedBy: ["/agents/overview", "/agentrun/:id"],
+});
+
+export const stopDepartmentAgents = defineEndpoint<ActionResult, StopDepartment>({
+  id: "agents.stopDepartmentAgents",
+  method: "POST",
+  path: "/admin/v1/agents/actions/stop-department",
+  layer: "weave",
+  kind: "action",
+  summary: "Stop a department's running agents and pause its schedules.",
+  response: "ActionResult",
+  request: "StopDepartment",
+  usedBy: ["/agents/runs"],
+});
+
+export const stopAllAgents = defineEndpoint<ActionResult, StopAll>({
+  id: "agents.stopAllAgents",
+  method: "POST",
+  path: "/admin/v1/agents/actions/stop-all",
+  layer: "weave",
+  kind: "action",
+  summary: "Ask to stop every agent. A second security admin must confirm within 10 minutes.",
+  response: "ActionResult",
+  request: "StopAll",
+  usedBy: ["/agents/overview", "/agents/runs"],
+});
+
+export const listAgentApprovals = defineEndpoint<ListResponse<AgentApproval>>({
+  id: "agents.listAgentApprovals",
+  method: "GET",
+  path: "/admin/v1/agent-approvals",
+  layer: "weave",
+  kind: "list",
+  summary: "Changes agents prepared that wait on people to approve.",
+  response: "ListResponse<AgentApproval>",
+  usedBy: ["/agents/approvals"],
+});
+
+export const remindAgentApproval = defineEndpoint<ActionResult, ActionRequest, { runId: string }>({
+  id: "agents.remindAgentApproval",
+  method: "POST",
+  path: "/admin/v1/agent-approvals/{runId}/actions/remind",
+  layer: "weave",
+  kind: "action",
+  summary: "Remind the approvers of a waiting change.",
+  response: "ActionResult",
+  request: "ActionRequest",
+  pathParams: ["runId"],
+  usedBy: ["/agents/approvals"],
+});
+
+export const listAgentAudit = defineEndpoint<ListResponse<AgentAuditRow>>({
+  id: "agents.listAgentAudit",
+  method: "GET",
+  path: "/admin/v1/agent-audit",
+  layer: "weave",
+  kind: "list",
+  summary: "Every step every agent took, as whom, and the result.",
+  response: "ListResponse<AgentAuditRow>",
+  usedBy: ["/agents/audit"],
+});
+
+export const exportAgentAudit = defineEndpoint<ActionResult, ActionRequest>({
+  id: "agents.exportAgentAudit",
+  method: "POST",
+  path: "/admin/v1/agent-audit/export",
+  layer: "weave",
+  kind: "action",
+  summary: "Export the agent audit as CSV.",
+  response: "ActionResult",
+  request: "ActionRequest",
+  usedBy: ["/agents/audit"],
 });

@@ -1,100 +1,99 @@
-// Generated from the utinix-admin mockup, then owned by hand. Names and numbers are illustrative.
 // Request and response shapes for the Monitoring & audit endpoints (layer: pulse).
-import type { Stat, Series, BreakdownItem, ListItem, TraceSpan } from "./common";
+// Modelled on the utinix-admin mockup; owned by hand. Names and numbers are illustrative.
+import type { BreakdownItem, Series, Stat, TraceSpan } from "./common";
 
-/** Everything Monitoring & audit › Usage & adoption shows apart from its tables. */
-export interface UsageSummary {
+export interface UsageView {
   stats: Stat[];
-  questionsPerDaySeries: Series;
-  department: BreakdownItem[];
-  adoptionOffice: BreakdownItem[];
+  days: Series;
+  departments: BreakdownItem[];
+  offices: BreakdownItem[];
+  assistants: { id: string; name: string; questions: number; users: number; helpful: number; trend: number }[];
 }
 
-/** A row of the "Usage & adoption" table on Monitoring & audit › Usage & adoption. */
-export interface UsageRow {
-  id: string;
+export interface ValueReport {
+  month: string;
+  figures: { label: string; value: string }[];
+  highlights: string[];
+  method: string;
+  hours: Series;
+}
+
+export interface CostView {
+  stats: Stat[];
+  items: { id: string; department: string; answers: number; tokens: string; cost: number; perAnswer: number; usedPct: number; over: boolean }[];
+}
+
+export interface TraceView {
+  request: string;
   assistant: string;
-  questions: string;
-  users: string;
-  helpful: string;
-  trend: string;
+  when: string;
+  took: string;
+  askedFrom: string;
+  decision: string;
+  question: string;
+  spans: TraceSpan[];
+  answer: string;
 }
 
-/** Everything Monitoring & audit › Value report shows apart from its tables. */
-export interface ValueSummary {
-  hoursSavedDepartmentSeries: Series;
-}
-
-/** Everything Monitoring & audit › Cost by department shows apart from its tables. */
-export interface CostSummary {
-  stats: Stat[];
-}
-
-/** A row of the "Cost by department" table on Monitoring & audit › Cost by department. */
-export interface CostRow {
-  id: string;
-  department: string;
-  answers: string;
-  tokens: string;
-  cost: string;
-  perAnswer: string;
-  budgetUsed: string;
-  budgetUsedPct: number;
-}
-
-/** A row of the "Audit log" table on Monitoring & audit › Audit log. */
 export interface AuditRow {
   id: string;
   time: string;
-  actor: string;
+  /** Display name of who acted, or "System". */
+  actorName: string;
+  system: boolean;
   event: string;
   target: string;
   ip: string;
 }
 
-/** Everything Monitoring & audit › Staff feedback shows apart from its tables. */
-export interface FeedbackSummary {
-  stats: Stat[];
+export interface AuditDetail {
+  row: AuditRow;
+  record: string;
 }
 
-/** A row of the "Staff feedback" table on Monitoring & audit › Staff feedback. */
-export interface FeedbackRow {
+export interface AlertRow {
   id: string;
-  assistant: string;
-  comment: string;
-  reason: string;
-  from: string;
-  fromPerson: string;
-  when: string;
+  level: "crit" | "warn" | "info";
+  title: string;
+  note: string;
+  time: string;
+  status: string;
 }
 
-/** Everything Monitoring & audit › Traces shows apart from its tables. */
-export interface TracesSummary {
-  req8f21c0BillExplainer: string;
-  traceSpans: TraceSpan[];
-}
-
-/** Everything Monitoring & audit › Alerts shows apart from its tables. */
-export interface AlertsSummary {
-  items: ListItem[];
-  items2: ListItem[];
-  items3: ListItem[];
-  items4: ListItem[];
-  items5: ListItem[];
-}
-
-/** A row of the "Rules" table on Monitoring & audit › Alerts. */
-export interface RulesRow {
+export interface AlertRule {
   id: string;
   rule: string;
   threshold: string;
   notify: string;
 }
 
-/** Everything Monitoring & audit › Compliance evidence shows apart from its tables. */
-export interface ComplianceSummary {
-  items: ListItem[];
-  items2: ListItem[];
-  items3: ListItem[];
-  items4: ListItem[];
+export interface AlertsView {
+  alerts: AlertRow[];
+  rules: AlertRule[];
+  watch: string[];
+  channels: string[];
+}
+
+export interface AlertRuleCreate {
+  watch: string;
+  condition: string;
+  notify: string;
+}
+
+export interface FeedbackView {
+  stats: Stat[];
+  items: { id: string; assistant: string; comment: string; reason: string; from: string; when: string; status: string }[];
+}
+
+export interface FeedbackAction {
+  action: "close";
+}
+
+export interface ComplianceView {
+  frameworks: { id: string; name: string; area: string; controls: number; met: number; evidence: string[] }[];
+}
+
+export interface EvidenceDownload {
+  framework?: string;
+  item?: string;
 }

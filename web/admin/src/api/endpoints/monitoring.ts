@@ -1,104 +1,88 @@
-// Generated from the utinix-admin mockup, then owned by hand. Names and numbers are illustrative.
-// Monitoring & audit endpoints. Layer: pulse (see each endpoint for exceptions).
+// Monitoring & audit endpoints (layer: pulse). Modelled on the utinix-admin mockup; owned by hand.
 import { defineEndpoint } from "../endpoint";
-import type { ListResponse, ActionResult, ActionRequest } from "../types/common";
+import type { ActionRequest, ActionResult, ListResponse } from "../types/common";
 import type {
-  AlertsSummary,
+  AlertRuleCreate,
+  AlertsView,
+  AuditDetail,
   AuditRow,
-  ComplianceSummary,
-  CostRow,
-  CostSummary,
-  FeedbackRow,
-  FeedbackSummary,
-  RulesRow,
-  TracesSummary,
-  UsageRow,
-  UsageSummary,
-  ValueSummary,
+  ComplianceView,
+  CostView,
+  EvidenceDownload,
+  FeedbackAction,
+  FeedbackView,
+  TraceView,
+  UsageView,
+  ValueReport,
 } from "../types/monitoring";
 
-export const getUsageSummary = defineEndpoint<UsageSummary>({
-  id: "monitoring.getUsageSummary",
-  method: "GET",
-  path: "/admin/v1/monitoring/usage/summary",
-  layer: "pulse",
-  kind: "get",
-  summary: "Figures, charts, lists and settings shown on Monitoring & audit › Usage & adoption.",
-  response: "UsageSummary",
-  mock: "monitoring/usage.summary.json",
-  usedBy: ["/monitoring/usage"],
-});
-
-export const listUsage = defineEndpoint<ListResponse<UsageRow>>({
-  id: "monitoring.listUsage",
+export const getUsage = defineEndpoint<UsageView>({
+  id: "monitoring.getUsage",
   method: "GET",
   path: "/admin/v1/monitoring/usage",
   layer: "pulse",
-  kind: "list",
-  summary: 'Rows of the "Usage & adoption" table on Monitoring & audit › Usage & adoption.',
-  response: "ListResponse<UsageRow>",
-  mock: "monitoring/usage.list.json",
+  kind: "get",
+  summary: "Active staff, questions, weekly active share and helpful rating; questions per day; use by department, office and assistant. ?period= picks the window.",
+  response: "UsageView",
   usedBy: ["/monitoring/usage"],
 });
 
-export const getValueSummary = defineEndpoint<ValueSummary>({
-  id: "monitoring.getValueSummary",
+export const getValueReport = defineEndpoint<ValueReport>({
+  id: "monitoring.getValueReport",
   method: "GET",
-  path: "/admin/v1/monitoring/value/summary",
+  path: "/admin/v1/monitoring/value",
   layer: "pulse",
   kind: "get",
-  summary: "Figures, charts, lists and settings shown on Monitoring & audit › Value report.",
-  response: "ValueSummary",
-  mock: "monitoring/value.summary.json",
+  summary: "The monthly value report for leadership: questions answered, hours saved, adoption and cost per answer.",
+  response: "ValueReport",
   usedBy: ["/monitoring/value"],
 });
 
-export const downloadPdf = defineEndpoint<ActionResult, ActionRequest>({
-  id: "monitoring.downloadPdf",
+export const downloadValueReport = defineEndpoint<ActionResult, ActionRequest>({
+  id: "monitoring.downloadValueReport",
   method: "POST",
-  path: "/admin/v1/monitoring/value/actions/download-pdf",
+  path: "/admin/v1/monitoring/value/actions/download",
   layer: "pulse",
   kind: "action",
-  summary: '"Download PDF" on Monitoring & audit › Value report.',
+  summary: "Produce the value report as a PDF.",
   response: "ActionResult",
   request: "ActionRequest",
   usedBy: ["/monitoring/value"],
 });
 
-export const getCostSummary = defineEndpoint<CostSummary>({
-  id: "monitoring.getCostSummary",
-  method: "GET",
-  path: "/admin/v1/monitoring/cost/summary",
-  layer: "pulse",
-  kind: "get",
-  summary: "Figures, charts, lists and settings shown on Monitoring & audit › Cost by department.",
-  response: "CostSummary",
-  mock: "monitoring/cost.summary.json",
-  usedBy: ["/monitoring/cost"],
-});
-
-export const listCost = defineEndpoint<ListResponse<CostRow>>({
-  id: "monitoring.listCost",
+export const getCost = defineEndpoint<CostView>({
+  id: "monitoring.getCost",
   method: "GET",
   path: "/admin/v1/monitoring/cost",
   layer: "pulse",
-  kind: "list",
-  summary: 'Rows of the "Cost by department" table on Monitoring & audit › Cost by department.',
-  response: "ListResponse<CostRow>",
-  mock: "monitoring/cost.list.json",
+  kind: "get",
+  summary: "GPU time converted into a cost per department and per answer, against each budget.",
+  response: "CostView",
   usedBy: ["/monitoring/cost"],
 });
 
 export const exportChargeback = defineEndpoint<ActionResult, ActionRequest>({
   id: "monitoring.exportChargeback",
   method: "POST",
-  path: "/admin/v1/monitoring/cost/actions/export-chargeback",
+  path: "/admin/v1/monitoring/cost/actions/export",
   layer: "pulse",
   kind: "action",
-  summary: '"Export chargeback" on Monitoring & audit › Cost by department.',
+  summary: "Export the chargeback for Finance.",
   response: "ActionResult",
   request: "ActionRequest",
   usedBy: ["/monitoring/cost"],
+});
+
+export const getTrace = defineEndpoint<TraceView, undefined, { requestId: string }>({
+  id: "monitoring.getTrace",
+  method: "GET",
+  path: "/admin/v1/monitoring/traces/{requestId}",
+  layer: "pulse",
+  kind: "get",
+  summary: "Every step of one request: sign-in, checks, plan, tools, passages, routing, generation and audit, with timings.",
+  response: "TraceView",
+  pathParams: ["requestId"],
+  usedBy: ["/monitoring/traces"],
 });
 
 export const listAudit = defineEndpoint<ListResponse<AuditRow>>({
@@ -107,9 +91,20 @@ export const listAudit = defineEndpoint<ListResponse<AuditRow>>({
   path: "/admin/v1/monitoring/audit",
   layer: "pulse",
   kind: "list",
-  summary: 'Rows of the "Audit log" table on Monitoring & audit › Audit log.',
+  summary: "Sign-ins, admin changes, tool calls and decisions. Filter with ?q= and ?range=.",
   response: "ListResponse<AuditRow>",
-  mock: "monitoring/audit.list.json",
+  usedBy: ["/monitoring/audit"],
+});
+
+export const getAuditEvent = defineEndpoint<AuditDetail, undefined, { eventId: string }>({
+  id: "monitoring.getAuditEvent",
+  method: "GET",
+  path: "/admin/v1/monitoring/audit/{eventId}",
+  layer: "pulse",
+  kind: "get",
+  summary: "One audit record with its clock source and where it is stored.",
+  response: "AuditDetail",
+  pathParams: ["eventId"],
   usedBy: ["/monitoring/audit"],
 });
 
@@ -119,140 +114,104 @@ export const siemStatus = defineEndpoint<ActionResult, ActionRequest>({
   path: "/admin/v1/monitoring/audit/actions/siem-status",
   layer: "pulse",
   kind: "action",
-  summary: '"SIEM status" on Monitoring & audit › Audit log.',
+  summary: "Check the stream to security monitoring.",
   response: "ActionResult",
   request: "ActionRequest",
   usedBy: ["/monitoring/audit"],
 });
 
-export const exportAction = defineEndpoint<ActionResult, ActionRequest>({
-  id: "monitoring.exportAction",
+export const exportAudit = defineEndpoint<ActionResult, ActionRequest>({
+  id: "monitoring.exportAudit",
   method: "POST",
   path: "/admin/v1/monitoring/audit/actions/export",
   layer: "pulse",
   kind: "action",
-  summary: '"Export" on Monitoring & audit › Audit log.',
+  summary: "Export a signed audit pack.",
   response: "ActionResult",
   request: "ActionRequest",
   usedBy: ["/monitoring/audit"],
 });
 
-export const getFeedbackSummary = defineEndpoint<FeedbackSummary>({
-  id: "monitoring.getFeedbackSummary",
+export const listAlerts = defineEndpoint<AlertsView>({
+  id: "monitoring.listAlerts",
   method: "GET",
-  path: "/admin/v1/monitoring/feedback/summary",
+  path: "/admin/v1/monitoring/alerts",
   layer: "pulse",
-  kind: "get",
-  summary: "Figures, charts, lists and settings shown on Monitoring & audit › Staff feedback.",
-  response: "FeedbackSummary",
-  mock: "monitoring/feedback.summary.json",
-  usedBy: ["/monitoring/feedback"],
+  kind: "list",
+  summary: "Open and recent alerts, the alert rules, and the choices for a new rule.",
+  response: "AlertsView",
+  usedBy: ["/monitoring/alerts"],
 });
 
-export const listFeedback = defineEndpoint<ListResponse<FeedbackRow>>({
-  id: "monitoring.listFeedback",
+export const acknowledgeAlert = defineEndpoint<ActionResult, ActionRequest, { alertId: string }>({
+  id: "monitoring.acknowledgeAlert",
+  method: "POST",
+  path: "/admin/v1/monitoring/alerts/{alertId}/actions/acknowledge",
+  layer: "pulse",
+  kind: "action",
+  summary: "Acknowledge an open alert.",
+  response: "ActionResult",
+  request: "ActionRequest",
+  pathParams: ["alertId"],
+  usedBy: ["/monitoring/alerts"],
+});
+
+export const createAlertRule = defineEndpoint<ActionResult, AlertRuleCreate>({
+  id: "monitoring.createAlertRule",
+  method: "POST",
+  path: "/admin/v1/monitoring/alerts/rules",
+  layer: "pulse",
+  kind: "action",
+  summary: "Add an alert rule: what to watch, the condition and who to notify.",
+  response: "ActionResult",
+  request: "AlertRuleCreate",
+  usedBy: ["/monitoring/alerts"],
+});
+
+export const getFeedback = defineEndpoint<FeedbackView>({
+  id: "monitoring.getFeedback",
   method: "GET",
   path: "/admin/v1/monitoring/feedback",
   layer: "pulse",
-  kind: "list",
-  summary: 'Rows of the "Staff feedback" table on Monitoring & audit › Staff feedback.',
-  response: "ListResponse<FeedbackRow>",
-  mock: "monitoring/feedback.list.json",
+  kind: "get",
+  summary: "Thumbs-down ratings with a reason, for the assistant owner.",
+  response: "FeedbackView",
   usedBy: ["/monitoring/feedback"],
 });
 
-export const getTracesSummary = defineEndpoint<TracesSummary>({
-  id: "monitoring.getTracesSummary",
-  method: "GET",
-  path: "/admin/v1/monitoring/traces/summary",
-  layer: "pulse",
-  kind: "get",
-  summary: "Figures, charts, lists and settings shown on Monitoring & audit › Traces.",
-  response: "TracesSummary",
-  mock: "monitoring/traces.summary.json",
-  usedBy: ["/monitoring/traces"],
-});
-
-export const find = defineEndpoint<ActionResult, ActionRequest>({
-  id: "monitoring.find",
+export const feedbackAction = defineEndpoint<ActionResult, FeedbackAction, { feedbackId: string }>({
+  id: "monitoring.feedbackAction",
   method: "POST",
-  path: "/admin/v1/monitoring/traces/actions/find",
+  path: "/admin/v1/monitoring/feedback/{feedbackId}/actions",
   layer: "pulse",
   kind: "action",
-  summary: '"Find" on Monitoring & audit › Traces.',
+  summary: "Close a rating, or turn it into a test question for the assistant.",
   response: "ActionResult",
-  request: "ActionRequest",
-  usedBy: ["/monitoring/traces"],
+  request: "FeedbackAction",
+  pathParams: ["feedbackId"],
+  usedBy: ["/monitoring/feedback"],
 });
 
-export const getAlertsSummary = defineEndpoint<AlertsSummary>({
-  id: "monitoring.getAlertsSummary",
+export const getCompliance = defineEndpoint<ComplianceView>({
+  id: "monitoring.getCompliance",
   method: "GET",
-  path: "/admin/v1/monitoring/alerts/summary",
+  path: "/admin/v1/monitoring/compliance",
   layer: "pulse",
   kind: "get",
-  summary: "Figures, charts, lists and settings shown on Monitoring & audit › Alerts.",
-  response: "AlertsSummary",
-  mock: "monitoring/alerts.summary.json",
-  usedBy: ["/monitoring/alerts"],
-});
-
-export const listRules = defineEndpoint<ListResponse<RulesRow>>({
-  id: "monitoring.listRules",
-  method: "GET",
-  path: "/admin/v1/monitoring/alerts/rules",
-  layer: "pulse",
-  kind: "list",
-  summary: 'Rows of the "Rules" table on Monitoring & audit › Alerts.',
-  response: "ListResponse<RulesRow>",
-  mock: "monitoring/alerts.rules.json",
-  usedBy: ["/monitoring/alerts"],
-});
-
-export const createAlertRule = defineEndpoint<ActionResult, ActionRequest>({
-  id: "monitoring.createAlertRule",
-  method: "POST",
-  path: "/admin/v1/monitoring/alerts/actions/new-alert-rule",
-  layer: "pulse",
-  kind: "action",
-  summary: '"New alert rule" on Monitoring & audit › Alerts.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  usedBy: ["/monitoring/alerts"],
-});
-
-export const acknowledge = defineEndpoint<ActionResult, ActionRequest>({
-  id: "monitoring.acknowledge",
-  method: "POST",
-  path: "/admin/v1/monitoring/alerts/actions/acknowledge",
-  layer: "pulse",
-  kind: "action",
-  summary: '"Acknowledge" on Monitoring & audit › Alerts.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  usedBy: ["/monitoring/alerts"],
-});
-
-export const getComplianceSummary = defineEndpoint<ComplianceSummary>({
-  id: "monitoring.getComplianceSummary",
-  method: "GET",
-  path: "/admin/v1/monitoring/compliance/summary",
-  layer: "pulse",
-  kind: "get",
-  summary: "Figures, charts, lists and settings shown on Monitoring & audit › Compliance evidence.",
-  response: "ComplianceSummary",
-  mock: "monitoring/compliance.summary.json",
+  summary: "Controls and evidence mapped to CEA, DPDP, CERT-In and other guidelines.",
+  response: "ComplianceView",
   usedBy: ["/monitoring/compliance"],
 });
 
-export const downloadEvidencePack = defineEndpoint<ActionResult, ActionRequest>({
-  id: "monitoring.downloadEvidencePack",
+export const downloadEvidence = defineEndpoint<ActionResult, EvidenceDownload>({
+  id: "monitoring.downloadEvidence",
   method: "POST",
-  path: "/admin/v1/monitoring/compliance/actions/download-evidence-pack",
+  path: "/admin/v1/monitoring/compliance/actions/download",
   layer: "pulse",
   kind: "action",
-  summary: '"Download evidence pack" on Monitoring & audit › Compliance evidence.',
+  summary: "Download one evidence item, or the whole signed evidence pack.",
   response: "ActionResult",
-  request: "ActionRequest",
+  request: "EvidenceDownload",
   usedBy: ["/monitoring/compliance"],
 });
+

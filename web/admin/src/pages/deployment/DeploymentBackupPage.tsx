@@ -1,39 +1,30 @@
-// Deployment › Backup & DR (/deployment/backup).
-// Data: deployment.getBackupSummary, deployment.listBackup, deployment.runFailoverDrill.
-// Generated from the utinix-admin mockup; edit freely, it is not regenerated.
+// Deployment › Backup and disaster recovery (/deployment/backup): tested restores and a warm standby.
+// View only: the infrastructure team runs restores and failover drills. Data: deployment.getBackups.
 import * as api from "../../api/endpoints/deployment";
 import { useApiQuery } from "../../api/hooks";
-import type { BackupRow } from "../../api/types/deployment";
-import type { Column } from "../../components";
-import { ActionButton, DataTable, Loadable, PageHeader, RichCell, Section, StatGrid } from "../../components";
-
-const colsBackup: Column<BackupRow>[] = [
-  { label: "Backup", width: "30%", render: (r) => <RichCell text={r.backup} bold /> },
-  { label: "Started", width: "20%", render: (r) => <RichCell text={r.started} /> },
-  { label: "Size", width: "15%", align: "right", render: (r) => <RichCell text={r.size} /> },
-  { label: "Where", width: "20%", render: (r) => <RichCell text={r.where} /> },
-  { label: "Result", width: "15%", render: (r) => <RichCell status={r.result} /> },
-];
+import { Callout, DeploymentViewOnly, Loadable, PageHeader, RowTable, Section, StatGrid, StatusChip } from "../../components";
 
 export default function DeploymentBackupPage() {
-  const summary = useApiQuery(api.getBackupSummary);
-  const qBackup = useApiQuery(api.listBackup);
+  const q = useApiQuery(api.getBackups);
   return (
     <Section>
-      <Loadable query={summary}>
+      <PageHeader title="Backup and disaster recovery" subtitle="Tested restores and a warm standby site." />
+      <Loadable query={q}>
         {(d) => (
           <>
-            <PageHeader
-              title={"Backup and disaster recovery"}
-              subtitle={"Tested restores and a warm standby site."}
-              actions={
-                <>
-                  <ActionButton ep={api.runFailoverDrill} label={"Run failover drill"} variant="primary" />
-                </>
-              }
-            />
+            <DeploymentViewOnly />
+            {d.drill ? <Callout>{d.drill}</Callout> : null}
             <StatGrid stats={d.stats} />
-            <DataTable query={qBackup} columns={colsBackup} />
+            <RowTable
+              rows={d.items}
+              columns={[
+                { label: "Backup", width: "30%", render: (b) => <b style={{ fontSize: 13 }}>{b.backup}</b> },
+                { label: "Started", width: "20%", render: (b) => b.started },
+                { label: "Size", width: "15%", align: "right", render: (b) => b.size },
+                { label: "Where", width: "20%", render: (b) => b.where },
+                { label: "Result", width: "15%", render: (b) => <StatusChip label={b.result} /> },
+              ]}
+            />
           </>
         )}
       </Loadable>

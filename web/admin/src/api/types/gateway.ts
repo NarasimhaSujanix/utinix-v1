@@ -1,94 +1,173 @@
-// Generated from the utinix-admin mockup, then owned by hand. Names and numbers are illustrative.
 // Request and response shapes for the AI gateway endpoints (layer: conduit).
-import type { Stat, Series, BreakdownItem, ListItem } from "./common";
+// Modelled on the utinix-admin mockup; owned by hand. Names and numbers are illustrative.
+import type { BreakdownItem, Series, Stat } from "./common";
 
-/** Everything AI gateway › Overview shows apart from its tables. */
-export interface OverviewSummary {
-  requestsHourSeries: Series;
-  modelHealthItems: ListItem[];
-  usageDepartment: BreakdownItem[];
-}
-
-/** Editable settings on AI gateway › Models & routing. */
-export interface RoutingSettings {
-  fallBackSwiftWhen: boolean;
-  retryServerError: boolean;
-  routeLongDocumentsLong: boolean;
-  cacheIdenticalQuestions10: boolean;
-}
-
-/** Everything AI gateway › Models & routing shows apart from its tables. */
-export interface RoutingSummary {
-  settings: RoutingSettings;
-}
-
-/** A row of the "Models & routing" table on AI gateway › Models & routing. */
-export interface RoutingRow {
-  id: string;
-  route: string;
-  primaryModel: string;
-  fallback: string;
-  used: string;
-  traffic: string;
-}
-
-/** Everything AI gateway › Budgets shows apart from its tables. */
-export interface BudgetsSummary {
+export interface GatewayOverview {
   stats: Stat[];
+  hours: Series;
+  health: { model: string; pool: string; p95: string; ok: boolean }[];
+  departments: BreakdownItem[];
+  attention: { title: string; note: string }[];
 }
 
-/** A row of the "Budgets" table on AI gateway › Budgets. */
-export interface BudgetsRow {
+export interface RouteRow {
   id: string;
-  department: string;
-  owner: string;
-  monthlyBudget: string;
-  used: string;
-  usedPct: number;
-  alert: string;
-  hardLimit: boolean;
+  name: string;
+  primary: string;
+  fallback: string;
+  usedFor: string;
+  traffic: number;
+  canary: number;
 }
 
-/** A row of the "Apps & keys" table on AI gateway › Apps & keys. */
-export interface KeysRow {
+export interface RoutingRules {
+  fallbackOnQueue: boolean;
+  retryOnError: boolean;
+  longContext: boolean;
+  cacheIdentical: boolean;
+}
+
+export interface RoutesView {
+  items: RouteRow[];
+  rules: RoutingRules;
+  models: string[];
+}
+
+export interface RouteUpdate {
+  primary: string;
+  fallback: string;
+  canary: number;
+}
+
+export interface RouteCreate {
+  name: string;
+  primary: string;
+  fallback: string;
+  usedFor?: string;
+}
+
+export interface KeyRow {
   id: string;
   app: string;
   key: string;
   routes: string;
   rateLimit: string;
-  charged: string;
+  chargedTo: string;
   lastUsed: string;
-  status: string;
+  status: "Active" | "Revoked";
+  profile: string;
+  expires: string;
 }
 
-/** A row of the "Request log" table on AI gateway › Request log. */
-export interface RequestsRow {
+export interface KeysView {
+  items: KeyRow[];
+  routes: string[];
+  departments: string[];
+  profiles: string[];
+  expiries: string[];
+}
+
+export interface KeyDetail {
+  key: KeyRow;
+  createdBy: string;
+  requests24h: number;
+}
+
+export interface KeyCreate {
+  app: string;
+  routes: string[];
+  ratePerMinute: number;
+  chargeTo: string;
+}
+
+/** The full key, returned once at creation or rotation and never stored in the clear (I-10). */
+export interface KeySecret {
+  key: KeyRow;
+  secret: string;
+  note: string;
+}
+
+export interface KeyUpdate {
+  profile?: string;
+  expires?: string;
+}
+
+export type ApiMode = "model" | "assistant";
+
+export interface ApiTry {
+  mode: ApiMode;
+  keyId: string;
+}
+
+export interface ApiTryResult {
+  status: string;
+  took: string;
+  body: string;
+}
+
+export interface BudgetRow {
+  id: string;
+  department: string;
+  owner: string;
+  monthly: number;
+  usedPct: number;
+  alertAt: number;
+  hardLimit: boolean;
+  extra: string | null;
+}
+
+export interface BudgetsView {
+  stats: Stat[];
+  items: BudgetRow[];
+  owners: { id: string; name: string }[];
+  departments: string[];
+}
+
+export interface BudgetUpdate {
+  hardLimit?: boolean;
+  monthly?: number;
+  alertAt?: number;
+}
+
+export interface BudgetCreate {
+  department: string;
+  ownerId: string;
+  monthly: number;
+  alertAt: number;
+}
+
+export interface BudgetIncrease {
+  amount: number;
+  until: string;
+  reason: string;
+}
+
+export interface RequestRow {
   id: string;
   time: string;
-  request: string;
   app: string;
-  dept: string;
-  routeModel: string;
-  tokens: string;
-  latency: string;
-  status: string;
-  cost: string;
+  department: string;
+  route: string;
+  tokensIn: number;
+  tokensOut: number;
+  latency: number;
+  status: number;
+  cost: number;
 }
 
-/** Editable settings on AI gateway › Gateway policies. */
-export interface PoliciesSettings {
-  perUserRateLimit: string;
-  maximumTokensPerRequest: string;
-  storePromptsRequestLog: string;
-  keepRequestLog: string;
-  blockRequestsUnknownApps: boolean;
+export interface RequestDetail {
+  request: RequestRow;
+  statusNote: string;
+  prompt: string;
+}
+
+export interface GatewayPolicies {
+  perUserRate: number;
+  maxTokens: number;
+  storePrompts: string;
+  retention: string;
+  blockUnknownApps: boolean;
   ipAllowlist: string;
-  maximumRequestSize: string;
-  defaultGuardrailProfileApi: string;
-}
-
-/** Everything AI gateway › Gateway policies shows apart from its tables. */
-export interface PoliciesSummary {
-  items: ListItem[];
-  settings: PoliciesSettings;
+  maxRequestSize: string;
+  defaultProfile: string;
 }

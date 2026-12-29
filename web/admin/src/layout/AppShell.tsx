@@ -19,6 +19,12 @@ import useMediaQuery from "@mui/material/useMediaQuery";
 import { useTheme } from "@mui/material/styles";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link as RouterLink, useLocation, useNavigate } from "react-router";
+import * as accessApi from "../api/endpoints/access";
+import * as assistantsApi from "../api/endpoints/assistants";
+import * as integrationsApi from "../api/endpoints/integrations";
+import * as monitoringApi from "../api/endpoints/monitoring";
+import { useApiQuery } from "../api/hooks";
+import { BrandLogo } from "../components/BrandLogo";
 import { Icon } from "../components/Icon";
 import { isLive, mocksOn } from "../config/capabilities";
 import { detailSection, navSections as allSections, type NavSection } from "../config/navigation";
@@ -46,6 +52,11 @@ export function locate(pathname: string): { section: string; page: string } {
   const [, a = "", b = ""] = pathname.split("/");
   if (!a) return { section: "overview", page: "overview" };
   if (a === "assistants") return { section: "assistants", page: b || "library" };
+  if (a === "quality" && (b === "testset" || b === "run")) return { section: "quality", page: `${b}s` };
+  // Detail pages light up the list they came from, as in the mockup.
+  const parent: Record<string, [string, string]> = { workflow: ["workflows", "all"], wfrun: ["workflows", "runs"], agent: ["agents", "registry"], agentrun: ["agents", "runs"], collection: ["knowledge", "collections"] };
+  const up = parent[a];
+  if (up) return { section: up[0], page: up[1] };
   const owner = detailSection[a];
   if (owner) return { section: owner, page: "" };
   return { section: a, page: b };
@@ -57,19 +68,69 @@ const searchItems = navSections.flatMap((s) =>
     : s.pages.map((p) => ({ group: s.label, label: p.label, to: pageHref(s.key, p.key) })),
 );
 
+const STAGE_DOT: Record<string, string> = { Live: "success.main", Pilot: "secondary.main", "In testing": "warning.main", "Not started": "text.disabled" };
+
+/** The assistants section lists every assistant by stage, and counts on Library, Staff-built and Owner changes. */
+function useAssistantNav(on: boolean) {
+  const q = useApiQuery(assistantsApi.listAssistants, undefined, undefined, { enabled: on && isLive("/assistants") });
+  const v = on ? q.data : undefined;
+  return {
+    counts: v ? { library: String(v.total), staff: String(v.staffBuilt), owners: String(v.ownerChangesWaiting) } as Record<string, string> : {},
+    stages: v ? (["Live", "Pilot", "In testing", "Not started"] as const).map((st) => ({ stage: st, items: v.items.filter((a) => a.status === st) })).filter((g) => g.items.length) : [],
+  };
+}
+
+/** Overview only: the queues an admin clears most days, as in the mockup's side panel. */
+function Shortcuts({ onNavigate }: { onNavigate: () => void }) {
+  const approvals = useApiQuery(integrationsApi.listApprovals);
+  const alerts = useApiQuery(monitoringApi.listAlerts);
+  const open = alerts.data?.alerts.filter((a) => a.status === "Open").length;
+  const requests = useApiQuery(accessApi.listRequests);
+  const staff = useApiQuery(assistantsApi.listStaffAssistants);
+  const toApprove = staff.data?.items.filter((x) => x.status === "Pending approval").length;
+  const links: { to: string; icon: string; label: string; count?: string | number | undefined }[] = [
+    { to: "/integrations/approvals", icon: "check", label: "Approvals waiting", count: approvals.data?.total },
+    { to: "/monitoring/alerts", icon: "alert", label: "Open alerts", count: open },
+    { to: "/access/requests", icon: "users", label: "Staff requests", count: requests.data?.total },
+    { to: "/assistants/staff", icon: "bot", label: "Assistants to approve", count: toApprove },
+    { to: "/access/reviews", icon: "shield", label: "Access review", count: "64%" },
+  ];
+  return (
+    <List dense disablePadding aria-label="Shortcuts">
+      <ListSubheader disableSticky sx={{ bgcolor: "transparent", lineHeight: "28px", mt: 1, px: 1.5, fontSize: 11.5, fontWeight: 600, textTransform: "uppercase", letterSpacing: ".06em" }}>Shortcuts</ListSubheader>
+      {links.map((l) => (
+        <ListItem key={l.to} disablePadding>
+          <ListItemButton component={RouterLink} to={l.to} onClick={onNavigate} sx={{ mb: "1px" }}>
+            <ListItemIcon sx={{ minWidth: 26, color: "inherit" }}><Icon name={l.icon} sx={{ fontSize: 16 }} /></ListItemIcon>
+            <ListItemText sx={{ my: 0 }} primary={l.label} slotProps={{ primary: { noWrap: true, sx: { fontSize: 14 } } }} />
+            {l.count !== undefined && l.count !== 0 ? <Box component="span" sx={{ fontSize: 12, color: "text.secondary" }}>{l.count}</Box> : null}
+          </ListItemButton>
+        </ListItem>
+      ))}
+    </List>
+  );
+}
+
 function SectionPanel({ section, page, onNavigate }: { section: NavSection; page: string; onNavigate: () => void }) {
   const items = section.key === "overview"
     ? navSections.filter((s) => s.key !== "overview" && s.key !== "settings").map((s) => ({ key: s.key, icon: s.icon, label: s.label, to: pageHref(s.key, s.pages[0]?.key ?? ""), group: "" }))
     : section.pages.map((p) => ({ key: p.key, icon: p.icon, label: p.label, to: pageHref(section.key, p.key), group: p.group ?? "" }));
+  const nav = useAssistantNav(section.key === "assistants");
+  const { pathname } = useLocation();
+  const subheader = (label: string) => <ListSubheader disableSticky sx={{ bgcolor: "transparent", lineHeight: "28px", mt: 1, px: 1.5, fontSize: 11.5, fontWeight: 600, textTransform: "uppercase", letterSpacing: ".06em" }}>{label}</ListSubheader>;
   return (
     <Box sx={{ px: 1.75, py: 2.25, display: "flex", flexDirection: "column", gap: 1.5, minHeight: "100%" }}>
       <Box>
-        <Typography variant="h2" sx={{ px: 0.5 }}>{section.key === "overview" ? "Utinix Admin" : section.label}</Typography>
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+          <Typography variant="h2" sx={{ px: 0.5 }}>{section.key === "overview" ? "Utinix Admin" : section.label}</Typography>
+          {section.key === "overview" ? <Chip label="Enterprise" size="small" color="secondary" variant="outlined" sx={{ height: 20, fontSize: 11 }} /> : null}
+        </Box>
         {section.layer ? <Typography variant="caption" sx={{ px: 0.5, display: "block", color: "text.secondary" }}>{section.layer}</Typography> : null}
       </Box>
       <List dense disablePadding>
         {items.map((it, i) => {
-          const header = it.group && it.group !== items[i - 1]?.group ? <ListSubheader disableSticky sx={{ bgcolor: "transparent", lineHeight: "28px", mt: 1, px: 1.5, fontSize: 11.5, fontWeight: 600, textTransform: "uppercase", letterSpacing: ".06em" }}>{it.group}</ListSubheader> : null;
+          const header = it.group && it.group !== items[i - 1]?.group ? subheader(it.group) : null;
+          const count = nav.counts[it.key];
           const selected = section.key !== "overview" && it.key === page;
           return (
             // A <ul> may hold only <li>: the subheader is one, and each link sits in a ListItem.
@@ -86,12 +147,30 @@ function SectionPanel({ section, page, onNavigate }: { section: NavSection; page
                 >
                   <ListItemIcon sx={{ minWidth: 26, color: "inherit" }}><Icon name={it.icon} sx={{ fontSize: 16 }} /></ListItemIcon>
                   <ListItemText sx={{ my: 0 }} primary={it.label} slotProps={{ primary: { noWrap: true, sx: { fontSize: 14, fontWeight: selected ? 500 : 400 } } }} />
+                  {count ? <Box component="span" sx={{ fontSize: 12, color: "text.secondary" }}>{count}</Box> : null}
                 </ListItemButton>
               </ListItem>
             </Fragment>
           );
         })}
+        {nav.stages.map((g) => (
+          <Fragment key={g.stage}>
+            {subheader(g.stage)}
+            {g.items.map((a) => {
+              const on = pathname === `/assistant/${a.id}` || pathname.startsWith(`/assistant/${a.id}/`);
+              return (
+                <ListItem key={a.id} disablePadding>
+                  <ListItemButton component={RouterLink} to={`/assistant/${a.id}`} selected={on} onClick={onNavigate} aria-current={on ? "page" : undefined} sx={{ mb: "1px" }}>
+                    <ListItemIcon sx={{ minWidth: 26 }}><Box component="span" sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: STAGE_DOT[a.status] }} /></ListItemIcon>
+                    <ListItemText sx={{ my: 0 }} primary={a.name} slotProps={{ primary: { noWrap: true, sx: { fontSize: 14, fontWeight: on ? 500 : 400 } } }} />
+                  </ListItemButton>
+                </ListItem>
+              );
+            })}
+          </Fragment>
+        ))}
       </List>
+      {section.key === "overview" ? <Shortcuts onNavigate={onNavigate} /> : null}
       {mocksOn ? <Box sx={{ mt: "auto", p: 1.5, bgcolor: "action.hover", borderRadius: "14px" }}>
         <Typography variant="body2" sx={{ fontWeight: 700, display: "flex", alignItems: "center", gap: 1 }}>
           <Box component="span" sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: "success.main" }} />All systems normal
@@ -153,8 +232,8 @@ export function AppShell({ children }: { children: ReactNode }) {
         aria-label="Primary"
         sx={{ width: RAIL, flex: "none", bgcolor: c.bg2, display: { xs: "none", md: "flex" }, flexDirection: "column", alignItems: "center", gap: 0.75, py: 2, position: "sticky", top: 0, height: "100vh" }}
       >
-        <Box component={RouterLink} to="/" aria-label="Utinix Admin home" sx={{ width: 40, height: 40, borderRadius: "12px", bgcolor: "primary.main", color: "primary.contrastText", display: "grid", placeItems: "center", mb: 1.75 }}>
-          <Icon name="u" />
+        <Box component={RouterLink} to="/" aria-label="Utinix Admin home" sx={{ width: 40, height: 40, borderRadius: "10px", display: "block", mb: 1.75 }}>
+          <BrandLogo size={40} />
         </Box>
         {rail.map(railLink)}
         <Box sx={{ flex: 1 }} />

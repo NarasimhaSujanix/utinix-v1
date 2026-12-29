@@ -1,105 +1,35 @@
-// Guardrails › Maturity (/guardrails/maturity).
-// Data: guardrails.getMaturitySummary, guardrails.updateMaturitySettings.
-// Generated from the utinix-admin mockup; edit freely, it is not regenerated.
+// Guardrails › Maturity (/guardrails/maturity): five levels, a self-assessment that updates the
+// indicative level as you tick, and the steps to the next level.
+// Data: guardrails.getMaturity, guardrails.answerMaturity.
+import Box from "@mui/material/Box";
+import Checkbox from "@mui/material/Checkbox";
+import FormControlLabel from "@mui/material/FormControlLabel";
 import * as api from "../../api/endpoints/guardrails";
-import { useApiQuery } from "../../api/hooks";
-import {
-  Callout,
-  Inline,
-  Loadable,
-  MaturityLevels,
-  NavButton,
-  PageHeader,
-  Panel,
-  Section,
-  SettingCheck,
-  SettingRow,
-  Split,
-  Text,
-} from "../../components";
+import { useApiQuery, useApiSend } from "../../api/hooks";
+import { Callout, Loadable, MaturityLevels, NavButton, PageHeader, Panel, Section, Split, Text } from "../../components";
 
 export default function GuardrailsMaturityPage() {
-  const summary = useApiQuery(api.getMaturitySummary);
+  const q = useApiQuery(api.getMaturity);
+  const send = useApiSend(api.answerMaturity);
   return (
     <Section>
-      <Loadable query={summary}>
+      <PageHeader title="Guardrail maturity" subtitle="Five levels from absent to adaptive. A utility should not put AI in front of staff or consumers below level 3." />
+      <Loadable query={q}>
         {(d) => (
           <>
-            <PageHeader
-              title={"Guardrail maturity"}
-              subtitle={
-                "Five levels from absent to adaptive. A utility should not put AI in front of staff or consumers below level 3."
-              }
-            />
-            <MaturityLevels levels={d.maturityLevels} />
+            <MaturityLevels levels={d.levels} />
             <Split>
-              <Section dense>
-                <Panel title={"Self-assessment"}>
-                  <Text muted>{"Tick what is true today. Updated live."}</Text>
-                  <SettingRow label={"Every request passes input and output checks in code"}>
-                    <SettingCheck
-                      ep={api.updateMaturitySettings}
-                      field="everyRequestPassesInput"
-                      value={d.settings.everyRequestPassesInput}
-                      label={"Every request passes input and output checks in code"}
-                    />
-                  </SettingRow>
-                  <SettingRow label={"Indian identifiers are masked in prompts, answers and logs"}>
-                    <SettingCheck
-                      ep={api.updateMaturitySettings}
-                      field="indianIdentifiersMaskedPrompts"
-                      value={d.settings.indianIdentifiersMaskedPrompts}
-                      label={"Indian identifiers are masked in prompts, answers and logs"}
-                    />
-                  </SettingRow>
-                  <SettingRow label={"Tools run as the signed-in person; writes need approval"}>
-                    <SettingCheck
-                      ep={api.updateMaturitySettings}
-                      field="toolsRunSignedPerson"
-                      value={d.settings.toolsRunSignedPerson}
-                      label={"Tools run as the signed-in person; writes need approval"}
-                    />
-                  </SettingRow>
-                  <SettingRow label={"Every decision is logged with rule and version"}>
-                    <SettingCheck
-                      ep={api.updateMaturitySettings}
-                      field="everyDecisionLoggedRule"
-                      value={d.settings.everyDecisionLoggedRule}
-                      label={"Every decision is logged with rule and version"}
-                    />
-                  </SettingRow>
-                  <SettingRow label={"Red-team suites run before every change"}>
-                    <SettingCheck
-                      ep={api.updateMaturitySettings}
-                      field="redTeamSuitesRun"
-                      value={d.settings.redTeamSuitesRun}
-                      label={"Red-team suites run before every change"}
-                    />
-                  </SettingRow>
-                  <SettingRow label={"Drift and new threats feed back into rules monthly"}>
-                    <SettingCheck
-                      ep={api.updateMaturitySettings}
-                      field="driftNewThreatsFeed"
-                      value={d.settings.driftNewThreatsFeed}
-                      label={"Drift and new threats feed back into rules monthly"}
-                    />
-                  </SettingRow>
-                  <Callout>
-                    <Text>{"Indicative level:"}</Text>
-                    <Text bold>{"3 – Enforced"}</Text>
-                  </Callout>
-                </Panel>
-              </Section>
-              <Section dense>
-                <Panel title={"To reach Level 4"}>
-                  <Inline>
-                    <Text>{"Gate every policy change on the red-team suite in Proof."}</Text>
-                    <Text>{"Review the content-gap and feedback reports monthly."}</Text>
-                    <Text>{"Add new attack patterns from the vigilance team each quarter."}</Text>
-                  </Inline>
-                  <NavButton to={"/quality/gates"} label={"Open release gates"} />
-                </Panel>
-              </Section>
+              <Panel title="Self-assessment" outlined>
+                <Text muted>Tick what is true today. Updated live.</Text>
+                {d.answers.map((a, index) => (
+                  <FormControlLabel key={a.text} label={<Box sx={{ fontSize: 13 }}>{a.text}</Box>} control={<Checkbox size="small" checked={a.on} onChange={(e) => { send.send({ index, on: e.target.checked }); }} />} />
+                ))}
+                <Callout>Indicative level: <b>{d.indicative}</b></Callout>
+              </Panel>
+              <Panel title="To reach Level 4">
+                <Box component="ol" sx={{ m: 0, pl: 2.5, fontSize: 13, color: "text.secondary" }}>{d.next.map((n) => <li key={n}>{n}</li>)}</Box>
+                <Box><NavButton to="/quality/gates" label="Open release gates" /></Box>
+              </Panel>
             </Split>
           </>
         )}

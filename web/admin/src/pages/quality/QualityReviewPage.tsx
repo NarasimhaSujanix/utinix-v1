@@ -1,170 +1,62 @@
 // Testing & release › Review queue (/quality/review).
-// Data: quality.getReviewSummary, quality.updateReviewSettings, quality.wrong, quality.partlyRight, quality.correct.
-// Generated from the utinix-admin mockup; edit freely, it is not regenerated.
+// Experts grade a sample of real answers. A graded answer can be added to the assistant's test
+// set as a draft question; wrong answers go to the assistant owner.
+// Data: quality.getReviewQueue, gradeAnswer, updateReviewSettings.
+import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import Card from "@mui/material/Card";
+import Checkbox from "@mui/material/Checkbox";
+import FormControlLabel from "@mui/material/FormControlLabel";
+import MenuItem from "@mui/material/MenuItem";
+import TextField from "@mui/material/TextField";
+import { useState } from "react";
 import * as api from "../../api/endpoints/quality";
-import { useApiQuery } from "../../api/hooks";
-import {
-  ActionButton,
-  FilterSelect,
-  Inline,
-  Loadable,
-  PageHeader,
-  Panel,
-  Section,
-  SettingCheck,
-  SettingRow,
-  StatusChip,
-  Text,
-} from "../../components";
+import { useApiQuery, useApiSend } from "../../api/hooks";
+import type { ReviewItem, ReviewView } from "../../api/types/quality";
+import { Icon, Loadable, PageHeader, Section, StatusChip, Text } from "../../components";
+
+function ReviewCard({ x }: { x: ReviewItem }) {
+  const [add, setAdd] = useState(false);
+  const grade = useApiSend(api.gradeAnswer);
+  const go = (g: "Wrong" | "Partly right" | "Correct") => { grade.send({ grade: g, addToTestSet: add }, { params: { requestId: x.requestId }, done: (r) => r.message }); };
+  return (
+    <Card variant="outlined" sx={{ p: 2.25, display: "flex", flexDirection: "column", gap: 1 }}>
+      <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+        <Box component="code" sx={{ fontSize: 12 }}>{x.requestId}</Box>
+        <Box component="b" sx={{ flex: 1 }}>{x.assistant}</Box>
+        <StatusChip label={x.reason} tone="mut" />
+      </Box>
+      <Box sx={{ fontSize: 14 }}><b>Q:</b> {x.question}</Box>
+      <Box sx={{ fontSize: 14, color: "text.secondary" }}><b>A:</b> {x.answer}</Box>
+      <Box component="span" sx={{ fontSize: 12, color: "text.disabled" }}>Source: {x.source}</Box>
+      <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+        <FormControlLabel sx={{ flex: 1, "& .MuiFormControlLabel-label": { fontSize: 13 } }} control={<Checkbox size="small" checked={add} onChange={(_, on) => { setAdd(on); }} />} label="Add to test set" />
+        <Button size="small" onClick={() => { go("Wrong"); }}>Wrong</Button>
+        <Button size="small" onClick={() => { go("Partly right"); }}>Partly right</Button>
+        <Button size="small" variant="contained" onClick={() => { go("Correct"); }}>Correct</Button>
+      </Box>
+    </Card>
+  );
+}
+
+function Sampling({ v }: { v: ReviewView }) {
+  const send = useApiSend(api.updateReviewSettings);
+  return (
+    <TextField select size="small" value={v.sampling} sx={{ width: 240 }} slotProps={{ htmlInput: { "aria-label": "Sampling" } }} onChange={(e) => { send.send({ sampling: e.target.value }, { done: (r) => r.message }); }}>
+      {v.samplings.map((s) => <MenuItem key={s} value={s}>{s}</MenuItem>)}
+    </TextField>
+  );
+}
 
 export default function QualityReviewPage() {
-  const summary = useApiQuery(api.getReviewSummary);
+  const q = useApiQuery(api.getReviewQueue);
   return (
     <Section>
-      <Loadable query={summary}>
-        {(d) => (
-          <>
-            <PageHeader
-              title={"Review queue"}
-              subtitle={
-                "Experts grade a sample of real answers. Good examples become test questions; wrong ones go to the assistant owner."
-              }
-              actions={
-                <>
-                  <FilterSelect label={"Sampling"} options={["Sample 2% + every low rating", "Sample 5%"]} />
-                </>
-              }
-            />
-            <Panel
-              title={"Regulatory Library"}
-              aside={
-                <>
-                  <StatusChip label={d.regulatoryLibraryBadge} />
-                  <Text code>{"req_8f1a21"}</Text>
-                </>
-              }
-            >
-              <Inline>
-                <Text bold>{"Q:"}</Text>
-                <Text>{"What is the fixed charge for LT-D consumers above 5 kW?"}</Text>
-              </Inline>
-              <Inline>
-                <Text muted bold>
-                  {"A:"}
-                </Text>
-                <Text muted>{"The fixed charge is ₹ 60 per kW per month…"}</Text>
-              </Inline>
-              <Text muted>{"Source: Tariff Order 2023 · p. 41"}</Text>
-              <SettingRow label={"Add to test set"}>
-                <SettingCheck
-                  ep={api.updateReviewSettings}
-                  field="addTestSet"
-                  value={d.settings.addTestSet}
-                  label={"Add to test set"}
-                />
-                <ActionButton ep={api.wrong} label={"Wrong"} />
-                <ActionButton ep={api.partlyRight} label={"Partly right"} />
-                <ActionButton ep={api.correct} label={"Correct"} variant="primary" />
-              </SettingRow>
-            </Panel>
-            <Panel
-              title={"HR Policy Assistant"}
-              aside={
-                <>
-                  <StatusChip label={d.hrPolicyAssistantBadge} />
-                  <Text code>{"req_8f1b02"}</Text>
-                </>
-              }
-            >
-              <Inline>
-                <Text bold>{"Q:"}</Text>
-                <Text>{"Can contract staff encash leave on transfer?"}</Text>
-              </Inline>
-              <Inline>
-                <Text muted bold>
-                  {"A:"}
-                </Text>
-                <Text muted>{"I couldn’t find a rule on leave encashment for contract staff…"}</Text>
-              </Inline>
-              <Text muted>{"Source: —"}</Text>
-              <SettingRow label={"Add to test set"}>
-                <SettingCheck
-                  ep={api.updateReviewSettings}
-                  field="addTestSet2"
-                  value={d.settings.addTestSet2}
-                  label={"Add to test set"}
-                />
-                <ActionButton ep={api.wrong} label={"Wrong"} />
-                <ActionButton ep={api.partlyRight} label={"Partly right"} />
-                <ActionButton ep={api.correct} label={"Correct"} variant="primary" />
-              </SettingRow>
-            </Panel>
-            <Panel
-              title={"Bill Explainer"}
-              aside={
-                <>
-                  <StatusChip label={d.billExplainerBadge} />
-                  <Text code>{"req_8f1c44"}</Text>
-                </>
-              }
-            >
-              <Inline>
-                <Text bold>{"Q:"}</Text>
-                <Text>{"Why did consumer CN-⟨tok⟩ get two bills in October?"}</Text>
-              </Inline>
-              <Inline>
-                <Text muted bold>
-                  {"A:"}
-                </Text>
-                <Text muted>{"A supplementary bill was raised for the meter-change month…"}</Text>
-              </Inline>
-              <Text muted>{"Source: Supply Code · Cl. 6.14"}</Text>
-              <SettingRow label={"Add to test set"}>
-                <SettingCheck
-                  ep={api.updateReviewSettings}
-                  field="addTestSet3"
-                  value={d.settings.addTestSet3}
-                  label={"Add to test set"}
-                />
-                <ActionButton ep={api.wrong} label={"Wrong"} />
-                <ActionButton ep={api.partlyRight} label={"Partly right"} />
-                <ActionButton ep={api.correct} label={"Correct"} variant="primary" />
-              </SettingRow>
-            </Panel>
-            <Panel
-              title={"Safety and SOP Search"}
-              aside={
-                <>
-                  <StatusChip label={d.safetySopSearchBadge} />
-                  <Text code>{"req_8f1d90"}</Text>
-                </>
-              }
-            >
-              <Inline>
-                <Text bold>{"Q:"}</Text>
-                <Text>{"क्या 11 kV लाइन पर अकेले काम कर सकते हैं?"}</Text>
-              </Inline>
-              <Inline>
-                <Text muted bold>
-                  {"A:"}
-                </Text>
-                <Text muted>{"नहीं। 11 kV लाइन पर कम से कम दो व्यक्ति…"}</Text>
-              </Inline>
-              <Text muted>{"Source: Safety Manual · §7.4"}</Text>
-              <SettingRow label={"Add to test set"}>
-                <SettingCheck
-                  ep={api.updateReviewSettings}
-                  field="addTestSet4"
-                  value={d.settings.addTestSet4}
-                  label={"Add to test set"}
-                />
-                <ActionButton ep={api.wrong} label={"Wrong"} />
-                <ActionButton ep={api.partlyRight} label={"Partly right"} />
-                <ActionButton ep={api.correct} label={"Correct"} variant="primary" />
-              </SettingRow>
-            </Panel>
-          </>
-        )}
+      <PageHeader title="Review queue" subtitle="Experts grade a sample of real answers. Good examples become test questions; wrong ones go to the assistant owner." actions={q.data ? <Sampling v={q.data} /> : null} />
+      <Loadable query={q}>
+        {(v) => (v.items.length
+          ? <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>{v.items.map((x) => <ReviewCard key={x.requestId} x={x} />)}</Box>
+          : <Card variant="outlined" sx={{ p: 4, display: "flex", flexDirection: "column", alignItems: "center", gap: 1 }}><Icon name="check" /><Text muted>Queue is empty for today.</Text></Card>)}
       </Loadable>
     </Section>
   );

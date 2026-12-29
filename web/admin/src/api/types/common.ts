@@ -25,6 +25,8 @@ export interface Stat {
   value: string;
   tone: "ok" | "warn" | "err" | "pri" | "sec" | "mut";
   note?: string;
+  /** Icon name from the console's icon set; defaults to one for the tone. */
+  icon?: string;
 }
 
 /** A time or category series for a bar chart. */

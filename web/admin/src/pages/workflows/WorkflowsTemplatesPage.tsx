@@ -1,85 +1,44 @@
 // Workflows › Templates (/workflows/templates).
-// Data: workflows.createWorkflow3, workflows.useTemplate.
-// Generated from the utinix-admin mockup; edit freely, it is not regenerated.
+// Ready-made workflows for utility work; "Use template" makes a draft copy.
+// Data: workflows.listWorkflowTemplates, workflows.createWorkflow.
+import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import { useState } from "react";
+import { useNavigate } from "react-router";
 import * as api from "../../api/endpoints/workflows";
-import { ActionButton, Columns, PageHeader, Panel, Section, Text } from "../../components";
+import { useApiQuery, useApiSend } from "../../api/hooks";
+import { Columns, Icon, Loadable, PageHeader, Panel, Section, Text } from "../../components";
+import { NewWorkflow, TypeIcon } from "./wfParts";
 
 export default function WorkflowsTemplatesPage() {
+  const q = useApiQuery(api.listWorkflowTemplates);
+  const send = useApiSend(api.createWorkflow);
+  const navigate = useNavigate();
+  const [creating, setCreating] = useState(false);
   return (
     <Section>
       <PageHeader
-        title={"Templates"}
-        subtitle={
-          "Ready-made workflows for utility work. Start from one, then change steps, approvers and deadlines to fit your offices."
-        }
-        actions={
-          <>
-            <ActionButton ep={api.createWorkflow3} label={"New workflow"} variant="primary" />
-          </>
-        }
+        title="Templates"
+        subtitle="Ready-made workflows for utility work. Start from one, then change steps, approvers and deadlines to fit your offices."
+        actions={<Button variant="contained" startIcon={<Icon name="plus" fontSize="small" />} onClick={() => { setCreating(true); }}>New workflow</Button>}
       />
-      <Columns cols={3}>
-        <Panel title={"New connection application check"}>
-          <Text muted>{"Revenue · 9 steps"}</Text>
-          <Text>{"Documents, inspection, estimate, approval and service order."}</Text>
-          <ActionButton ep={api.useTemplate} label={"Use template"} />
-        </Panel>
-        <Panel title={"Billing complaint routing"}>
-          <Text muted>{"Commercial · 8 steps"}</Text>
-          <Text>{"Classify, check with an agent, route with supply-code deadlines."}</Text>
-          <ActionButton ep={api.useTemplate} label={"Use template"} />
-        </Panel>
-        <Panel title={"Arrears notice"}>
-          <Text muted>{"Revenue · 7 steps"}</Text>
-          <Text>{"Monthly notices in the consumer’s language after batch approval."}</Text>
-          <ActionButton ep={api.useTemplate} label={"Use template"} />
-        </Panel>
-        <Panel title={"RTI reply"}>
-          <Text muted>{"Secretariat · 7 steps"}</Text>
-          <Text>{"From receipt to reply inside 30 days, with escalation."}</Text>
-          <ActionButton ep={api.useTemplate} label={"Use template"} />
-        </Panel>
-        <Panel title={"Tender compliance check"}>
-          <Text muted>{"Procurement · 5 steps"}</Text>
-          <Text>{"Compliance matrix per bid, committee review and sign-off."}</Text>
-          <ActionButton ep={api.useTemplate} label={"Use template"} />
-        </Panel>
-        <Panel title={"Invoice three-way match"}>
-          <Text muted>{"Finance · 5 steps"}</Text>
-          <Text>{"Daily matching, mismatch review, payment note drafts."}</Text>
-          <ActionButton ep={api.useTemplate} label={"Use template"} />
-        </Panel>
-        <Panel title={"Meter replacement request"}>
-          <Text muted>{"Operations · 4 steps"}</Text>
-          <Text>{"Field report, history check, approval and work order."}</Text>
-          <ActionButton ep={api.useTemplate} label={"Use template"} />
-        </Panel>
-        <Panel title={"New employee onboarding"}>
-          <Text muted>{"HR · 5 steps"}</Text>
-          <Text>{"Accounts, access and welcome pack before joining."}</Text>
-          <ActionButton ep={api.useTemplate} label={"Use template"} />
-        </Panel>
-        <Panel title={"Grievance routing"}>
-          <Text muted>{"HR · 6 steps"}</Text>
-          <Text>{"Route staff grievances to the right officer with deadlines."}</Text>
-          <ActionButton ep={api.useTemplate} label={"Use template"} />
-        </Panel>
-        <Panel title={"Outage communication"}>
-          <Text muted>{"Operations · 5 steps"}</Text>
-          <Text>{"Planned shutdown notices with approval before sending."}</Text>
-          <ActionButton ep={api.useTemplate} label={"Use template"} />
-        </Panel>
-        <Panel title={"Vendor bill approval"}>
-          <Text muted>{"Finance · 6 steps"}</Text>
-          <Text>{"Extract, check against the order, approval by limit."}</Text>
-          <ActionButton ep={api.useTemplate} label={"Use template"} />
-        </Panel>
-        <Panel title={"Legal notice handling"}>
-          <Text muted>{"Legal · 6 steps"}</Text>
-          <Text>{"Classify, find the case, draft a reply for counsel."}</Text>
-          <ActionButton ep={api.useTemplate} label={"Use template"} />
-        </Panel>
-      </Columns>
+      <Loadable query={q}>
+        {(v) => (
+          <Columns cols={3}>
+            {v.items.map((t) => (
+              <Panel key={t.index} outlined>
+                <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}><TypeIcon t="trigger" size={26} /><b>{t.name}</b></Box>
+                <Box component="span" sx={{ fontSize: 12, color: "text.secondary" }}>{t.department} · {t.steps} steps</Box>
+                <Box sx={{ flex: 1 }}><Text>{t.description}</Text></Box>
+                <Box>
+                  <Button size="small" variant="outlined" onClick={() => { send.send({ name: `${t.name} (copy)`, department: t.department, template: t.index }, { done: () => "Draft created · test it before you publish", then: (w) => { void navigate(`/workflow/${w.id}/builder`); } }); }}>Use template</Button>
+                </Box>
+              </Panel>
+            ))}
+          </Columns>
+        )}
+      </Loadable>
+      {creating ? <NewWorkflow onClose={() => { setCreating(false); }} /> : null}
     </Section>
   );
 }

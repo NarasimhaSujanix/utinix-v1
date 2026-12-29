@@ -62,8 +62,8 @@ export default function AccessSessionsPage() {
             />
             <StatGrid stats={d.stats} />
             <DataTable query={qSessions} columns={colsSessions} />
-            <Callout>
-              <Text bold>{"Deepa Nayak"}</Text>
+            <Callout severity="error">
+              <Text bold>{"Deepa Nayak"}</Text>{" "}
               <Text>
                 {
                   "signed in from Singapore on a personal laptop. Sign-in policy allows India only for local accounts; this session was let through by a temporary exception that ends today."

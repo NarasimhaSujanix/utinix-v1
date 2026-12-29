@@ -21,11 +21,6 @@
       "tone": "warn"
     }
   ],
-  "items": [
-    {
-      "label": "Live"
-    }
-  ],
   "settings": {
     "websiteChat": true,
     "whatsapp": true,
@@ -37,21 +32,6 @@
     "messagesPerNumber": "50",
     "handOverPerson": true
   },
-  "items2": [
-    {
-      "label": "Live"
-    }
-  ],
-  "items3": [
-    {
-      "label": "Pilot"
-    }
-  ],
-  "items4": [
-    {
-      "label": "In testing"
-    }
-  ],
   "consumersCanDoItems": [
     {
       "label": "Tariffs, charges and how bills are worked out"
@@ -106,6 +86,87 @@
       "label": "Languages",
       "note": "Bengali, Hindi, Odia, English",
       "status": "Auto"
+    }
+  ],
+  "channels": [
+    {
+      "id": "web",
+      "name": "Website chat",
+      "status": "Live",
+      "icon": "globe",
+      "conversations": "41,200",
+      "setting": "websiteChat",
+      "details": [],
+      "showOn": "www.utility.example, pay.utility.example",
+      "greeting": "Namaskar! I can help with bills, outages and complaints.",
+      "maintenance": false
+    },
+    {
+      "id": "wa",
+      "name": "WhatsApp",
+      "status": "Live",
+      "icon": "chat",
+      "conversations": "96,800",
+      "setting": "whatsapp",
+      "details": [
+        {
+          "label": "Business number",
+          "value": "+91 1800 •••• 912 (verified)"
+        },
+        {
+          "label": "Templates approved",
+          "value": "Bill ready, outage notice, OTP, complaint update"
+        }
+      ],
+      "showOn": null,
+      "greeting": "Namaskar! I can help with bills, outages and complaints.",
+      "maintenance": false
+    },
+    {
+      "id": "app",
+      "name": "Consumer mobile app",
+      "status": "Pilot",
+      "icon": "server",
+      "conversations": "8,450",
+      "setting": "consumerMobileApp",
+      "details": [
+        {
+          "label": "App",
+          "value": "Consumer app 5.2 · Android and iOS"
+        },
+        {
+          "label": "Sign-in",
+          "value": "Already verified by the app"
+        }
+      ],
+      "showOn": null,
+      "greeting": "Namaskar! I can help with bills, outages and complaints.",
+      "maintenance": false
+    },
+    {
+      "id": "ivr",
+      "name": "Phone (voice, IVR)",
+      "status": "In testing",
+      "icon": "mic",
+      "conversations": "—",
+      "setting": "phoneVoiceIvr",
+      "details": [
+        {
+          "label": "Number",
+          "value": "1912"
+        },
+        {
+          "label": "Voice",
+          "value": "Bhasha speech model, Bengali · Hindi · Odia"
+        },
+        {
+          "label": "Transfer to agent",
+          "value": "Press 0 or say “agent”"
+        }
+      ],
+      "showOn": null,
+      "greeting": "Namaskar! I can help with bills, outages and complaints.",
+      "maintenance": false
     }
   ]
 }

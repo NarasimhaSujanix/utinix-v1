@@ -1,421 +1,305 @@
-// Generated from the utinix-admin mockup, then owned by hand. Names and numbers are illustrative.
-// Workflows endpoints. Layer: weave (see each endpoint for exceptions).
+// Workflows endpoints (layer: weave). Modelled on the utinix-admin mockup; owned by hand.
 import { defineEndpoint } from "../endpoint";
-import type { ListResponse, ActionResult, ActionRequest } from "../types/common";
+import type { ActionRequest, ActionResult, ListResponse } from "../types/common";
 import type {
-  AllRow,
-  FormsRow,
-  NeedsAttentionRow,
-  OverviewSummary,
-  RunsRow,
-  TasksRow,
-  TasksSummary,
-  WfrunOverviewView,
-  WorkflowBuilderView,
-  WorkflowOverviewView,
-  WorkflowRunsRow,
-  WorkflowRunsView,
-  WorkflowSettingsSettings,
-  WorkflowSettingsView,
-  WorkflowVersionsRow,
-  WorkflowVersionsView,
+  StartForm,
+  WfReassign,
+  WfRunDetail,
+  WfRunsView,
+  WfStep,
+  WfStepAdd,
+  WfStepUpdate,
+  WfTasksView,
+  WfTestResult,
+  WfTransfer,
+  WorkflowCreate,
+  WorkflowDetail,
+  WorkflowRow,
+  WorkflowSettingsUpdate,
+  WorkflowTemplate,
+  WorkflowsOverview,
+  WorkflowsView,
 } from "../types/workflows";
 
-export const getOverviewSummary = defineEndpoint<OverviewSummary>({
-  id: "workflows.getOverviewSummary",
+export const getWorkflowsOverview = defineEndpoint<WorkflowsOverview>({
+  id: "workflows.getWorkflowsOverview",
   method: "GET",
-  path: "/admin/v1/workflows/overview/summary",
+  path: "/admin/v1/workflows/overview",
   layer: "weave",
   kind: "get",
-  summary: "Figures, charts, lists and settings shown on Workflows › Overview.",
-  response: "OverviewSummary",
-  mock: "workflows/overview.summary.json",
+  summary: "Live workflows, runs, on-time share, tasks waiting on people, and runs that need attention.",
+  response: "WorkflowsOverview",
   usedBy: ["/workflows/overview"],
 });
 
-export const listNeedsAttention = defineEndpoint<ListResponse<NeedsAttentionRow>>({
-  id: "workflows.listNeedsAttention",
+export const listWorkflows = defineEndpoint<WorkflowsView>({
+  id: "workflows.listWorkflows",
   method: "GET",
-  path: "/admin/v1/workflows/overview/needs-attention",
+  path: "/admin/v1/workflows",
   layer: "weave",
   kind: "list",
-  summary: 'Rows of the "Needs attention" table on Workflows › Overview.',
-  response: "ListResponse<NeedsAttentionRow>",
-  mock: "workflows/overview.needs-attention.json",
-  usedBy: ["/workflows/overview"],
+  summary: "Every workflow, its owner, where it starts, runs and on-time share.",
+  response: "WorkflowsView",
+  usedBy: ["/workflows/all"],
 });
 
-export const templates = defineEndpoint<ActionResult, ActionRequest>({
-  id: "workflows.templates",
-  method: "POST",
-  path: "/admin/v1/workflows/overview/actions/templates",
-  layer: "weave",
-  kind: "action",
-  summary: '"Templates" on Workflows › Overview.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  usedBy: ["/workflows/overview"],
-});
-
-export const createWorkflow = defineEndpoint<ActionResult, ActionRequest>({
+export const createWorkflow = defineEndpoint<WorkflowRow, WorkflowCreate>({
   id: "workflows.createWorkflow",
   method: "POST",
-  path: "/admin/v1/workflows/overview/actions/new-workflow",
+  path: "/admin/v1/workflows",
   layer: "weave",
   kind: "action",
-  summary: '"New workflow" on Workflows › Overview.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  usedBy: ["/workflows/overview"],
+  summary: "Create a draft workflow, blank or from a template.",
+  response: "WorkflowRow",
+  request: "WorkflowCreate",
+  usedBy: ["/workflows/all", "/workflows/templates"],
 });
 
-export const listAll = defineEndpoint<ListResponse<AllRow>>({
-  id: "workflows.listAll",
+export const listWorkflowTemplates = defineEndpoint<ListResponse<WorkflowTemplate>>({
+  id: "workflows.listWorkflowTemplates",
   method: "GET",
-  path: "/admin/v1/workflows/all",
+  path: "/admin/v1/workflow-templates",
   layer: "weave",
   kind: "list",
-  summary: 'Rows of the "All workflows" table on Workflows › All workflows.',
-  response: "ListResponse<AllRow>",
-  mock: "workflows/all.list.json",
-  usedBy: ["/workflows/all"],
-});
-
-export const createWorkflow2 = defineEndpoint<ActionResult, ActionRequest>({
-  id: "workflows.createWorkflow2",
-  method: "POST",
-  path: "/admin/v1/workflows/all/actions/new-workflow",
-  layer: "weave",
-  kind: "action",
-  summary: '"New workflow" on Workflows › All workflows.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  usedBy: ["/workflows/all"],
-});
-
-export const createWorkflow3 = defineEndpoint<ActionResult, ActionRequest>({
-  id: "workflows.createWorkflow3",
-  method: "POST",
-  path: "/admin/v1/workflows/templates/actions/new-workflow",
-  layer: "weave",
-  kind: "action",
-  summary: '"New workflow" on Workflows › Templates.',
-  response: "ActionResult",
-  request: "ActionRequest",
+  summary: "Ready-made workflows for utility work.",
+  response: "ListResponse<WorkflowTemplate>",
   usedBy: ["/workflows/templates"],
 });
 
-export const useTemplate = defineEndpoint<ActionResult, ActionRequest>({
-  id: "workflows.useTemplate",
-  method: "POST",
-  path: "/admin/v1/workflows/templates/actions/use-template",
-  layer: "weave",
-  kind: "action",
-  summary: '"Use template" on Workflows › Templates.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  usedBy: ["/workflows/templates"],
-});
-
-export const listRuns = defineEndpoint<ListResponse<RunsRow>>({
-  id: "workflows.listRuns",
-  method: "GET",
-  path: "/admin/v1/workflows/runs",
-  layer: "weave",
-  kind: "list",
-  summary: 'Rows of the "Runs" table on Workflows › Runs.',
-  response: "ListResponse<RunsRow>",
-  mock: "workflows/runs.list.json",
-  usedBy: ["/workflows/runs"],
-});
-
-export const getTasksSummary = defineEndpoint<TasksSummary>({
-  id: "workflows.getTasksSummary",
-  method: "GET",
-  path: "/admin/v1/workflows/tasks/summary",
-  layer: "weave",
-  kind: "get",
-  summary: "Figures, charts, lists and settings shown on Workflows › Tasks with people.",
-  response: "TasksSummary",
-  mock: "workflows/tasks.summary.json",
-  usedBy: ["/workflows/tasks"],
-});
-
-export const listTasks = defineEndpoint<ListResponse<TasksRow>>({
-  id: "workflows.listTasks",
-  method: "GET",
-  path: "/admin/v1/workflows/tasks",
-  layer: "weave",
-  kind: "list",
-  summary: 'Rows of the "Tasks with people" table on Workflows › Tasks with people.',
-  response: "ListResponse<TasksRow>",
-  mock: "workflows/tasks.list.json",
-  usedBy: ["/workflows/tasks"],
-});
-
-export const remind = defineEndpoint<ActionResult, ActionRequest>({
-  id: "workflows.remind",
-  method: "POST",
-  path: "/admin/v1/workflows/tasks/actions/remind",
-  layer: "weave",
-  kind: "action",
-  summary: '"Remind all" on Workflows › Tasks with people.',
-  response: "ActionResult",
-  request: "ActionRequest",
-  usedBy: ["/workflows/tasks"],
-});
-
-export const remindTask = defineEndpoint<ActionResult, ActionRequest, { id: string }>({
-  id: "workflows.remindTask",
-  method: "POST",
-  path: "/admin/v1/workflows/tasks/{id}/actions/remind",
-  layer: "weave",
-  kind: "action",
-  summary: '"Remind" on Workflows › Tasks with people (one row).',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["id"],
-  usedBy: ["/workflows/tasks"],
-});
-
-export const reassignTask = defineEndpoint<ActionResult, ActionRequest, { id: string }>({
-  id: "workflows.reassignTask",
-  method: "POST",
-  path: "/admin/v1/workflows/tasks/{id}/actions/reassign",
-  layer: "weave",
-  kind: "action",
-  summary: '"Reassign" on Workflows › Tasks with people (one row).',
-  response: "ActionResult",
-  request: "ActionRequest",
-  pathParams: ["id"],
-  usedBy: ["/workflows/tasks"],
-});
-
-export const listForms = defineEndpoint<ListResponse<FormsRow>>({
-  id: "workflows.listForms",
-  method: "GET",
-  path: "/admin/v1/workflows/forms",
-  layer: "weave",
-  kind: "list",
-  summary: 'Rows of the "Start forms" table on Workflows › Start forms.',
-  response: "ListResponse<FormsRow>",
-  mock: "workflows/forms.list.json",
-  usedBy: ["/workflows/forms"],
-});
-
-export const getWfrunOverview = defineEndpoint<WfrunOverviewView, undefined, { runId: string }>({
-  id: "workflows.getWfrunOverview",
-  method: "GET",
-  path: "/admin/v1/workflow-runs/{runId}",
-  layer: "weave",
-  kind: "get",
-  summary: "Figures, charts, lists and settings shown on Workflow run › overview.",
-  response: "WfrunOverviewView",
-  pathParams: ["runId"],
-  mock: "workflows/wfrun-overview.summary.json",
-  usedBy: ["/wfrun/:id"],
-});
-
-export const getWorkflowOverview = defineEndpoint<WorkflowOverviewView, undefined, { workflowId: string }>({
-  id: "workflows.getWorkflowOverview",
+export const getWorkflow = defineEndpoint<WorkflowDetail, undefined, { workflowId: string }>({
+  id: "workflows.getWorkflow",
   method: "GET",
   path: "/admin/v1/workflows/{workflowId}",
   layer: "weave",
   kind: "get",
-  summary: "Figures, charts, lists and settings shown on Workflow › overview.",
-  response: "WorkflowOverviewView",
+  summary: "One workflow: its steps, runs, settings, versions and publish checks.",
+  response: "WorkflowDetail",
   pathParams: ["workflowId"],
-  mock: "workflows/workflow-overview.summary.json",
   usedBy: ["/workflow/:id"],
 });
 
-export const testRun = defineEndpoint<ActionResult, ActionRequest, { workflowId: string }>({
-  id: "workflows.testRun",
+export const updateWorkflow = defineEndpoint<ActionResult, WorkflowSettingsUpdate, { workflowId: string }>({
+  id: "workflows.updateWorkflow",
+  method: "PATCH",
+  path: "/admin/v1/workflows/{workflowId}",
+  layer: "weave",
+  kind: "update",
+  summary: "Change a workflow's settings: pause new runs, working days, owner alerts, retention, overall deadline.",
+  response: "ActionResult",
+  request: "WorkflowSettingsUpdate",
+  pathParams: ["workflowId"],
+  usedBy: ["/workflow/:id/settings"],
+});
+
+export const addWorkflowStep = defineEndpoint<WfStep, WfStepAdd, { workflowId: string }>({
+  id: "workflows.addWorkflowStep",
   method: "POST",
-  path: "/admin/v1/workflows/{workflowId}/actions/test-run",
+  path: "/admin/v1/workflows/{workflowId}/steps",
   layer: "weave",
   kind: "action",
-  summary: '"Test run" on Workflow › overview.',
-  response: "ActionResult",
-  request: "ActionRequest",
+  summary: "Add a step to the draft at a place on the canvas.",
+  response: "WfStep",
+  request: "WfStepAdd",
   pathParams: ["workflowId"],
-  usedBy: ["/workflow/:id"],
+  usedBy: ["/workflow/:id/builder"],
 });
 
-export const publish = defineEndpoint<ActionResult, ActionRequest, { workflowId: string }>({
-  id: "workflows.publish",
+export const updateWorkflowStep = defineEndpoint<ActionResult, WfStepUpdate, { workflowId: string; stepId: string }>({
+  id: "workflows.updateWorkflowStep",
+  method: "PATCH",
+  path: "/admin/v1/workflows/{workflowId}/steps/{stepId}",
+  layer: "weave",
+  kind: "update",
+  summary: "Change one step of the draft.",
+  response: "ActionResult",
+  request: "WfStepUpdate",
+  pathParams: ["workflowId", "stepId"],
+  usedBy: ["/workflow/:id/builder"],
+});
+
+export const deleteWorkflowStep = defineEndpoint<ActionResult, undefined, { workflowId: string; stepId: string }>({
+  id: "workflows.deleteWorkflowStep",
+  method: "DELETE",
+  path: "/admin/v1/workflows/{workflowId}/steps/{stepId}",
+  layer: "weave",
+  kind: "action",
+  summary: "Delete a step from the draft; a condition takes both branches with it.",
+  response: "ActionResult",
+  pathParams: ["workflowId", "stepId"],
+  usedBy: ["/workflow/:id/builder"],
+});
+
+export const testWorkflow = defineEndpoint<WfTestResult, ActionRequest, { workflowId: string }>({
+  id: "workflows.testWorkflow",
+  method: "POST",
+  path: "/admin/v1/workflows/{workflowId}/actions/test",
+  layer: "weave",
+  kind: "action",
+  summary: "Run the draft with sample data. Nothing is sent and no system is changed.",
+  response: "WfTestResult",
+  request: "ActionRequest",
+  pathParams: ["workflowId"],
+  usedBy: ["/workflow/:id/builder"],
+});
+
+export const publishWorkflow = defineEndpoint<ActionResult, ActionRequest, { workflowId: string }>({
+  id: "workflows.publishWorkflow",
   method: "POST",
   path: "/admin/v1/workflows/{workflowId}/actions/publish",
   layer: "weave",
   kind: "action",
-  summary: '"Publish" on Workflow › overview.',
+  summary: "Send the draft for department sign-off; it goes live when approved.",
   response: "ActionResult",
   request: "ActionRequest",
   pathParams: ["workflowId"],
-  usedBy: ["/workflow/:id"],
-});
-
-export const getWorkflowBuilder = defineEndpoint<WorkflowBuilderView, undefined, { workflowId: string }>({
-  id: "workflows.getWorkflowBuilder",
-  method: "GET",
-  path: "/admin/v1/workflows/{workflowId}/builder",
-  layer: "weave",
-  kind: "get",
-  summary: "Figures, charts, lists and settings shown on Workflow › builder.",
-  response: "WorkflowBuilderView",
-  pathParams: ["workflowId"],
-  mock: "workflows/workflow-builder.summary.json",
   usedBy: ["/workflow/:id/builder"],
 });
 
-export const testRun2 = defineEndpoint<ActionResult, ActionRequest, { workflowId: string }>({
-  id: "workflows.testRun2",
+export const restoreWorkflowVersion = defineEndpoint<ActionResult, ActionRequest, { workflowId: string; version: string }>({
+  id: "workflows.restoreWorkflowVersion",
   method: "POST",
-  path: "/admin/v1/workflows/{workflowId}/builder/actions/test-run",
+  path: "/admin/v1/workflows/{workflowId}/versions/{version}/actions/restore",
   layer: "weave",
   kind: "action",
-  summary: '"Test run" on Workflow › builder.',
+  summary: "Restore an earlier version as a draft.",
   response: "ActionResult",
   request: "ActionRequest",
-  pathParams: ["workflowId"],
-  usedBy: ["/workflow/:id/builder"],
+  pathParams: ["workflowId", "version"],
+  usedBy: ["/workflow/:id/versions"],
 });
 
-export const publish2 = defineEndpoint<ActionResult, ActionRequest, { workflowId: string }>({
-  id: "workflows.publish2",
+export const transferWorkflow = defineEndpoint<ActionResult, WfTransfer, { workflowId: string }>({
+  id: "workflows.transferWorkflow",
   method: "POST",
-  path: "/admin/v1/workflows/{workflowId}/builder/actions/publish",
+  path: "/admin/v1/workflows/{workflowId}/actions/transfer",
   layer: "weave",
   kind: "action",
-  summary: '"Publish" on Workflow › builder.',
+  summary: "Send an ownership transfer for approval.",
   response: "ActionResult",
-  request: "ActionRequest",
+  request: "WfTransfer",
   pathParams: ["workflowId"],
-  usedBy: ["/workflow/:id/builder"],
+  usedBy: ["/workflow/:id/settings"],
 });
 
-export const getWorkflowRuns = defineEndpoint<WorkflowRunsView, undefined, { workflowId: string }>({
-  id: "workflows.getWorkflowRuns",
-  method: "GET",
-  path: "/admin/v1/workflows/{workflowId}/runs",
-  layer: "weave",
-  kind: "get",
-  summary: "Figures, charts, lists and settings shown on Workflow › runs.",
-  response: "WorkflowRunsView",
-  pathParams: ["workflowId"],
-  mock: "workflows/workflow-runs.summary.json",
-  usedBy: ["/workflow/:id/runs"],
-});
-
-export const listWorkflowRuns = defineEndpoint<ListResponse<WorkflowRunsRow>, undefined, { workflowId: string }>({
+export const listWorkflowRuns = defineEndpoint<WfRunsView>({
   id: "workflows.listWorkflowRuns",
   method: "GET",
-  path: "/admin/v1/workflows/{workflowId}/runs/runs",
+  path: "/admin/v1/workflow-runs",
   layer: "weave",
   kind: "list",
-  summary: 'Rows of the "workflow-runs" table on Workflow › runs.',
-  response: "ListResponse<WorkflowRunsRow>",
-  pathParams: ["workflowId"],
-  mock: "workflows/workflow-runs.runs.json",
-  usedBy: ["/workflow/:id/runs"],
+  summary: "Every workflow run, where it is now and whether it will finish on time.",
+  response: "WfRunsView",
+  usedBy: ["/workflows/runs"],
 });
 
-export const getWorkflowSettings = defineEndpoint<WorkflowSettingsView, undefined, { workflowId: string }>({
-  id: "workflows.getWorkflowSettings",
+export const getWorkflowRun = defineEndpoint<WfRunDetail, undefined, { runId: string }>({
+  id: "workflows.getWorkflowRun",
   method: "GET",
-  path: "/admin/v1/workflows/{workflowId}/settings",
+  path: "/admin/v1/workflow-runs/{runId}",
   layer: "weave",
   kind: "get",
-  summary: "Figures, charts, lists and settings shown on Workflow › settings.",
-  response: "WorkflowSettingsView",
-  pathParams: ["workflowId"],
-  mock: "workflows/workflow-settings.summary.json",
-  usedBy: ["/workflow/:id/settings"],
+  summary: "One run as a timeline of the steps on its path.",
+  response: "WfRunDetail",
+  pathParams: ["runId"],
+  usedBy: ["/wfrun/:id"],
 });
 
-export const updateWorkflowSettings = defineEndpoint<
-  WorkflowSettingsSettings,
-  Partial<WorkflowSettingsSettings>,
-  { workflowId: string }
->({
-  id: "workflows.updateWorkflowSettings",
-  method: "PATCH",
-  path: "/admin/v1/workflows/{workflowId}/settings/settings",
-  layer: "weave",
-  kind: "update",
-  summary: "Change one or more settings on Workflow › settings. Send only the fields that changed.",
-  response: "WorkflowSettingsSettings",
-  request: "Partial<WorkflowSettingsSettings>",
-  pathParams: ["workflowId"],
-  mock: "workflows/workflow-settings.summary.json",
-  usedBy: ["/workflow/:id/settings"],
-});
-
-export const change = defineEndpoint<ActionResult, ActionRequest, { workflowId: string }>({
-  id: "workflows.change",
+export const stopWorkflowRun = defineEndpoint<ActionResult, ActionRequest, { runId: string }>({
+  id: "workflows.stopWorkflowRun",
   method: "POST",
-  path: "/admin/v1/workflows/{workflowId}/settings/actions/change",
+  path: "/admin/v1/workflow-runs/{runId}/actions/stop",
   layer: "weave",
   kind: "action",
-  summary: '"Change" on Workflow › settings.',
+  summary: "Stop a run. Open tasks are cancelled and their people told.",
   response: "ActionResult",
   request: "ActionRequest",
-  pathParams: ["workflowId"],
-  usedBy: ["/workflow/:id/settings"],
+  pathParams: ["runId"],
+  usedBy: ["/wfrun/:id"],
 });
 
-export const transfer = defineEndpoint<ActionResult, ActionRequest, { workflowId: string }>({
-  id: "workflows.transfer",
+export const remindWorkflowRun = defineEndpoint<ActionResult, ActionRequest, { runId: string }>({
+  id: "workflows.remindWorkflowRun",
   method: "POST",
-  path: "/admin/v1/workflows/{workflowId}/settings/actions/transfer",
+  path: "/admin/v1/workflow-runs/{runId}/actions/remind",
   layer: "weave",
   kind: "action",
-  summary: '"Transfer" on Workflow › settings.',
+  summary: "Remind whoever the run is waiting on.",
   response: "ActionResult",
   request: "ActionRequest",
-  pathParams: ["workflowId"],
-  usedBy: ["/workflow/:id/settings"],
+  pathParams: ["runId"],
+  usedBy: ["/wfrun/:id"],
 });
 
-export const getWorkflowVersions = defineEndpoint<WorkflowVersionsView, undefined, { workflowId: string }>({
-  id: "workflows.getWorkflowVersions",
-  method: "GET",
-  path: "/admin/v1/workflows/{workflowId}/versions",
+export const retryWorkflowRun = defineEndpoint<ActionResult, ActionRequest, { runId: string }>({
+  id: "workflows.retryWorkflowRun",
+  method: "POST",
+  path: "/admin/v1/workflow-runs/{runId}/actions/retry",
   layer: "weave",
-  kind: "get",
-  summary: "Figures, charts, lists and settings shown on Workflow › versions.",
-  response: "WorkflowVersionsView",
-  pathParams: ["workflowId"],
-  mock: "workflows/workflow-versions.summary.json",
-  usedBy: ["/workflow/:id/versions"],
+  kind: "action",
+  summary: "Retry the failed step of a run.",
+  response: "ActionResult",
+  request: "ActionRequest",
+  pathParams: ["runId"],
+  usedBy: ["/wfrun/:id"],
 });
 
-export const listWorkflowVersions = defineEndpoint<
-  ListResponse<WorkflowVersionsRow>,
-  undefined,
-  { workflowId: string }
->({
-  id: "workflows.listWorkflowVersions",
+export const listWorkflowTasks = defineEndpoint<WfTasksView>({
+  id: "workflows.listWorkflowTasks",
   method: "GET",
-  path: "/admin/v1/workflows/{workflowId}/versions/versions",
+  path: "/admin/v1/workflow-tasks",
   layer: "weave",
   kind: "list",
-  summary: 'Rows of the "workflow-versions" table on Workflow › versions.',
-  response: "ListResponse<WorkflowVersionsRow>",
-  pathParams: ["workflowId"],
-  mock: "workflows/workflow-versions.versions.json",
-  usedBy: ["/workflow/:id/versions"],
+  summary: "Steps waiting on an officer: approvals, inspections and reviews.",
+  response: "WfTasksView",
+  usedBy: ["/workflows/tasks"],
 });
 
-export const restoreVersion = defineEndpoint<ActionResult, ActionRequest, { workflowId: string; id: string }>({
-  id: "workflows.restoreVersion",
+export const remindWorkflowTasks = defineEndpoint<ActionResult, ActionRequest>({
+  id: "workflows.remindWorkflowTasks",
   method: "POST",
-  path: "/admin/v1/workflows/{workflowId}/versions/versions/{id}/actions/restore",
+  path: "/admin/v1/workflow-tasks/actions/remind",
   layer: "weave",
   kind: "action",
-  summary: '"Restore" on Workflow › versions (one row).',
+  summary: "Remind everyone with an open task.",
   response: "ActionResult",
   request: "ActionRequest",
-  pathParams: ["workflowId", "id"],
-  usedBy: ["/workflow/:id/versions"],
+  usedBy: ["/workflows/tasks"],
 });
+
+export const remindWorkflowTask = defineEndpoint<ActionResult, ActionRequest, { taskId: string }>({
+  id: "workflows.remindWorkflowTask",
+  method: "POST",
+  path: "/admin/v1/workflow-tasks/{taskId}/actions/remind",
+  layer: "weave",
+  kind: "action",
+  summary: "Remind the person a task is assigned to.",
+  response: "ActionResult",
+  request: "ActionRequest",
+  pathParams: ["taskId"],
+  usedBy: ["/workflows/tasks"],
+});
+
+export const reassignWorkflowTask = defineEndpoint<ActionResult, WfReassign, { taskId: string }>({
+  id: "workflows.reassignWorkflowTask",
+  method: "POST",
+  path: "/admin/v1/workflow-tasks/{taskId}/actions/reassign",
+  layer: "weave",
+  kind: "action",
+  summary: "Give a task to someone else with the same designation or above.",
+  response: "ActionResult",
+  request: "WfReassign",
+  pathParams: ["taskId"],
+  usedBy: ["/workflows/tasks", "/wfrun/:id"],
+});
+
+export const listStartForms = defineEndpoint<ListResponse<StartForm>>({
+  id: "workflows.listStartForms",
+  method: "GET",
+  path: "/admin/v1/workflow-forms",
+  layer: "weave",
+  kind: "list",
+  summary: "Forms staff use in the workspace and mobile app to start a workflow.",
+  response: "ListResponse<StartForm>",
+  usedBy: ["/workflows/forms"],
+});
+

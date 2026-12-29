@@ -100,8 +100,26 @@ export function CodeBlock({ children }: { children: string }) {
   return <Box component="pre" sx={{ m: 0, p: 1.5, borderRadius: 1, bgcolor: "#272424", color: "#E7E5E5", fontSize: 12.5, overflowX: "auto" }}>{children}</Box>;
 }
 
-export function Callout({ children }: { children: ReactNode }) {
-  return <Alert severity="info" icon={<Icon name="info" fontSize="small" />}>{children}</Alert>;
+/** A note in the page (.callout). "error" is the red variant for something that needs attention. */
+export function Callout({ children, severity = "info" }: { children: ReactNode; severity?: "info" | "error" }) {
+  return <Alert severity={severity} icon={<Icon name={severity === "error" ? "alert" : "info"} fontSize="small" />}>{children}</Alert>;
+}
+
+/** A page shown for information only: who makes the changes, and that the console cannot. */
+export function ViewOnly({ children }: { children: ReactNode }) {
+  return (
+    <Card variant="outlined">
+      <Stack direction="row" spacing={1.25} sx={{ alignItems: "center", px: 2, py: 1.25 }}>
+        <Icon name="lock" fontSize="small" sx={{ color: "text.secondary" }} />
+        <Typography variant="body2" sx={{ flex: 1 }}>{children}</Typography>
+      </Stack>
+    </Card>
+  );
+}
+
+/** The Deployment pages share one note: the infrastructure team changes the environment, not the console. */
+export function DeploymentViewOnly() {
+  return <ViewOnly>View only. Changes to the environment are made by your IT infrastructure team on the servers, under your change process, and every change is recorded in the audit log.</ViewOnly>;
 }
 
 export function Loading() {

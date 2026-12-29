@@ -1,46 +1,22 @@
-// Generated from the utinix-admin mockup, then owned by hand. Names and numbers are illustrative.
 // Request and response shapes for the Deployment endpoints (layer: bedrock).
-import type { Stat, KeyValue, ListItem } from "./common";
+// Modelled on the utinix-admin mockup; owned by hand. Names and numbers are illustrative.
+import type { KeyValue, Stat } from "./common";
 
-/** Everything Deployment › Environment shows apart from its tables. */
-export interface EnvironmentSummary {
+export interface EnvironmentView {
   stats: Stat[];
-  sitesItems: ListItem[];
-  encryptionDetails: KeyValue[];
+  sites: { name: string; note: string; health: string }[];
+  encryption: KeyValue[];
+  layers: { id: string; layer: string; does: string; version: string; instances: number; health: string }[];
 }
 
-/** A row of the "Platform layers" table on Deployment › Environment. */
-export interface PlatformLayersRow {
-  id: string;
-  layer: string;
-  does: string;
-  version: string;
-  instances: string;
-  health: string;
+/** Air-gap changes need a second security admin, so a request waits before it takes effect. */
+export interface NetworkView {
+  airGap: "Off" | "On" | "Waiting for second approver";
+  flows: { id: string; from: string; to: string; ports: string; rule: string }[];
 }
 
-/** Editable settings on Deployment › Network zone. */
-export interface NetworkSettings {
-  airGapMode: boolean;
-}
 
-/** Everything Deployment › Network zone shows apart from its tables. */
-export interface NetworkSummary {
-  items: ListItem[];
-  settings: NetworkSettings;
-}
-
-/** A row of the "Allowed flows" table on Deployment › Network zone. */
-export interface AllowedFlowsRow {
-  id: string;
-  from: string;
-  to: string;
-  ports: string;
-  rule: string;
-}
-
-/** A row of the "Updates" table on Deployment › Updates. */
-export interface UpdatesRow {
+export interface UpdateRow {
   id: string;
   bundle: string;
   released: string;
@@ -49,27 +25,21 @@ export interface UpdatesRow {
   status: string;
 }
 
-/** Editable settings on Deployment › Keys & secrets. */
-export interface KeysSettings {
-  rotateCredentialsAutomatically: boolean;
-  requireTwoPeopleExport: boolean;
-}
 
-/** Everything Deployment › Keys & secrets shows apart from its tables. */
-export interface KeysSummary {
-  settings: KeysSettings;
-}
-
-/** A row of the "Keys & secrets" table on Deployment › Keys & secrets. */
-export interface KeysRow {
+export interface SecretRow {
   id: string;
-  secret: string;
+  name: string;
   type: string;
-  used: string;
+  usedBy: string;
   lastRotated: string;
+  expired: boolean;
 }
 
-/** A row of the "Provenance register" table on Deployment › Provenance register. */
+export interface SecretsView {
+  items: SecretRow[];
+  autoRotate: boolean;
+}
+
 export interface ProvenanceRow {
   id: string;
   component: string;
@@ -80,17 +50,8 @@ export interface ProvenanceRow {
   scanned: string;
 }
 
-/** Everything Deployment › Backup & DR shows apart from its tables. */
-export interface BackupSummary {
+export interface BackupsView {
   stats: Stat[];
-}
-
-/** A row of the "Backup & DR" table on Deployment › Backup & DR. */
-export interface BackupRow {
-  id: string;
-  backup: string;
-  started: string;
-  size: string;
-  where: string;
-  result: string;
+  items: { id: string; backup: string; started: string; size: string; where: string; result: string }[];
+  drill: string | null;
 }

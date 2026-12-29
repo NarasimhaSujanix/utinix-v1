@@ -1,70 +1,44 @@
-// Monitoring & audit › Usage & adoption (/monitoring/usage).
-// Data: monitoring.getUsageSummary, monitoring.listUsage.
-// Generated from the utinix-admin mockup; edit freely, it is not regenerated.
+// Monitoring & audit › Usage (/monitoring/usage): adoption by department, assistant and office.
+// Data: monitoring.getUsage.
+import Box from "@mui/material/Box";
+import MenuItem from "@mui/material/MenuItem";
+import TextField from "@mui/material/TextField";
+import { useState } from "react";
 import * as api from "../../api/endpoints/monitoring";
 import { useApiQuery } from "../../api/hooks";
-import type { UsageRow } from "../../api/types/monitoring";
-import type { Column } from "../../components";
-import {
-  BarChart,
-  Breakdown,
-  Columns,
-  DataTable,
-  FilterSelect,
-  Loadable,
-  PageHeader,
-  Panel,
-  RichCell,
-  Section,
-  StatGrid,
-  Text,
-} from "../../components";
+import { BarChart, Breakdown, Columns, Loadable, PageHeader, Panel, RowTable, Section, StatGrid, Text } from "../../components";
 
-const colsUsage: Column<UsageRow>[] = [
-  { label: "Assistant", width: "34%", render: (r) => <RichCell text={r.assistant} /> },
-  { label: "Questions", width: "16%", align: "right", render: (r) => <RichCell text={r.questions} /> },
-  { label: "Users", width: "16%", align: "right", render: (r) => <RichCell text={r.users} /> },
-  { label: "Helpful", width: "16%", align: "right", render: (r) => <RichCell text={r.helpful} /> },
-  { label: "Trend", width: "18%", align: "right", render: (r) => <RichCell text={r.trend} /> },
-];
+const PERIODS = ["Last 30 days", "Last 7 days", "This quarter"];
 
 export default function MonitoringUsagePage() {
-  const summary = useApiQuery(api.getUsageSummary);
-  const qUsage = useApiQuery(api.listUsage);
+  const [period, setPeriod] = useState(PERIODS[0] ?? "");
+  const q = useApiQuery(api.getUsage, undefined, { period }, { keepPrevious: true });
   return (
     <Section>
-      <Loadable query={summary}>
+      <PageHeader
+        title="Usage and adoption"
+        subtitle="By department, assistant and office."
+        actions={<TextField select size="small" value={period} onChange={(e) => { setPeriod(e.target.value); }} slotProps={{ htmlInput: { "aria-label": "Period" } }} sx={{ minWidth: 160 }}>{PERIODS.map((p) => <MenuItem key={p} value={p}>{p}</MenuItem>)}</TextField>}
+      />
+      <Loadable query={q}>
         {(d) => (
           <>
-            <PageHeader
-              title={"Usage and adoption"}
-              subtitle={"By department, assistant and office."}
-              actions={
-                <>
-                  <FilterSelect label={"Period"} options={["Last 30 days", "Last 7 days", "This quarter"]} />
-                </>
-              }
-            />
             <StatGrid stats={d.stats} />
-            <Panel
-              title={"Questions per day"}
-              aside={
-                <>
-                  <Text muted>{"thousands"}</Text>
-                </>
-              }
-            >
-              <BarChart series={d.questionsPerDaySeries} />
-            </Panel>
+            <Panel title="Questions per day" aside={<Text muted>thousands</Text>}><BarChart series={d.days} /></Panel>
             <Columns cols={2}>
-              <Panel title={"By department"}>
-                <Breakdown items={d.department} />
-              </Panel>
-              <Panel title={"Adoption by office"}>
-                <Breakdown items={d.adoptionOffice} />
-              </Panel>
+              <Panel title="By department"><Breakdown items={d.departments} /></Panel>
+              <Panel title="Adoption by office"><Breakdown items={d.offices} /></Panel>
             </Columns>
-            <DataTable query={qUsage} columns={colsUsage} />
+            <RowTable
+              rows={d.assistants}
+              columns={[
+                { label: "Assistant", width: "34%", render: (a) => a.name },
+                { label: "Questions", width: "16%", align: "right", render: (a) => a.questions.toLocaleString("en-IN") },
+                { label: "Users", width: "16%", align: "right", render: (a) => a.users.toLocaleString("en-IN") },
+                { label: "Helpful", width: "16%", align: "right", render: (a) => `${String(a.helpful)}%` },
+                { label: "Trend", width: "18%", align: "right", render: (a) => <Box component="span" sx={{ color: "success.main" }}>▲ {a.trend}%</Box> },
+              ]}
+            />
           </>
         )}
       </Loadable>

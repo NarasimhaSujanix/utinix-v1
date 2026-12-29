@@ -12,7 +12,7 @@
 | POST | [`/admin/v1/knowledge/gaps/actions/export`](#knowledgeexportaction) | action | "Export" on Knowledge › Content gaps. |
 | GET | [`/admin/v1/knowledge/retrieval/summary`](#knowledgegetretrievalsummary) | get | Figures, charts, lists and settings shown on Knowledge › Search settings. |
 | GET | [`/admin/v1/knowledge/gaps`](#knowledgelistgaps) | list | Rows of the "Content gaps" table on Knowledge › Content gaps. |
-| POST | [`/admin/v1/knowledge/retrieval/actions/search`](#knowledgesearch) | action | "Search" on Knowledge › Search settings. |
+| POST | [`/admin/v1/knowledge/retrieval/actions/search`](#knowledgesearch) | action | "Search" on Knowledge › Search settings: the passages a person would get, searched with their permissions. |
 | POST | [`/admin/v1/knowledge/retrieval/actions/test-save`](#knowledgetestsave) | action | "Test and save" on Knowledge › Search settings. |
 | PATCH | [`/admin/v1/knowledge/retrieval/settings`](#knowledgeupdateretrievalsettings) | update | Change one or more settings on Knowledge › Search settings. Send only the fields that changed. |
 
@@ -322,7 +322,7 @@ interface GapsRow {
 
 ### POST `/admin/v1/knowledge/retrieval/actions/search`
 
-"Search" on Knowledge › Search settings.
+"Search" on Knowledge › Search settings: the passages a person would get, searched with their permissions.
 
 Id `knowledge.search` · kind **action** · used by `/knowledge/retrieval`
 
@@ -341,13 +341,18 @@ Body: none. The path names the action and its target; the console sends an empty
 
 #### Response
 
-200 OK · `application/json` · `ActionResult`
+200 OK · `application/json` · `RetrievalTestResult`
 
 | Field | Type | Required | Example | Description |
 |---|---|---|---|---|
 | `ok` | `boolean` | yes | `true` |  |
-| `message` | `string` | yes | `"Search: done"` | Short, user-facing confirmation, shown as a notice. |
-| `id` | `string` | no |  | Id of a created or affected object, when there is one. |
+| `message` | `string` | yes | `"Search: done"` |  |
+| `as` | `string` | yes |  |  |
+| `hits` | `RetrievalHit[]` | yes |  |  |
+| `hits[].source` | `string` | yes |  |  |
+| `hits[].score` | `number` | yes |  |  |
+| `hits[].note` | `string` | yes |  | "Current", "Replaced – excluded", "Hidden: sensitive", or empty. |
+| `hits[].included` | `boolean` | yes |  | False when the passage is left out of answers (superseded, sensitive or not permitted). |
 
 Example:
 
@@ -367,6 +372,30 @@ Errors (`application/problem+json`, see [README](README.md#errors)):
 | 409 | `conflict` | The action cannot run in the object's current state (already done, in progress, awaiting approval). |
 | 422 | `idempotency_key_reused` | The same `Idempotency-Key` was sent earlier with a different body. |
 | 500 | `internal` | Unexpected server error. The response carries a trace id, never content (I-1). |
+
+<details><summary>TypeScript</summary>
+
+```ts
+/** Result of POST /admin/v1/knowledge/retrieval/actions/search: what the person would get. */
+interface RetrievalTestResult {
+  ok: boolean;
+  message: string;
+  as: string;
+  hits: RetrievalHit[];
+}
+
+/** One passage a test search found, in rank order. */
+interface RetrievalHit {
+  source: string;
+  score: number;
+  /** "Current", "Replaced – excluded", "Hidden: sensitive", or empty. */
+  note: string;
+  /** False when the passage is left out of answers (superseded, sensitive or not permitted). */
+  included: boolean;
+}
+```
+
+</details>
 
 ---
 

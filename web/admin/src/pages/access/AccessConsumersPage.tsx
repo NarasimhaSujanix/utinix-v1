@@ -1,10 +1,22 @@
 // Users & access › Consumer channels (/access/consumers).
-// Data: access.getConsumersSummary, access.updateConsumersSettings, access.activity2, access.settings.
+// Data: access.getConsumersSummary, access.updateConsumersSettings, access.updateConsumerChannel.
 // Generated from the utinix-admin mockup; edit freely, it is not regenerated.
+import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import Card from "@mui/material/Card";
+import Switch from "@mui/material/Switch";
+import TextField from "@mui/material/TextField";
+import { useState } from "react";
 import * as api from "../../api/endpoints/access";
-import { useApiQuery } from "../../api/hooks";
+import { useApiQuery, useApiSend } from "../../api/hooks";
+import type { ConsumerChannel } from "../../api/types/access";
+import type { ListItem } from "../../api/types/common";
 import {
-  ActionButton,
+  Icon,
+  IconBox,
+  KeyValues,
+  Modal,
+  StatusChip,
   Callout,
   Columns,
   Heading,
@@ -23,8 +35,47 @@ import {
   Text,
 } from "../../components";
 
+function CanDo({ title, items, never = false }: { title: string; items: ListItem[]; never?: boolean }) {
+  return (
+    <Card variant="outlined" sx={{ p: 2, display: "flex", flexDirection: "column", gap: 0.75, borderColor: never ? "error.light" : undefined }}>
+      <Box component="b" sx={{ fontSize: 13 }}>{title}</Box>
+      {items.map((x) => (
+        <Box key={x.label} sx={{ display: "flex", gap: 1, fontSize: 13 }}>
+          <Box component="span" sx={{ display: "inline-flex", color: never ? "error.main" : "success.main" }}><Icon name={never ? "x" : "check"} fontSize="small" /></Box>
+          {x.label}
+        </Box>
+      ))}
+    </Card>
+  );
+}
+
+function ChannelSettings({ c, onClose }: { c: ConsumerChannel; onClose: () => void }) {
+  const [greeting, setGreeting] = useState(c.greeting);
+  const [showOn, setShowOn] = useState(c.showOn ?? "");
+  const [maintenance, setMaintenance] = useState(c.maintenance);
+  const save = useApiSend(api.updateConsumerChannel);
+  const body = { greeting, maintenance, ...(c.showOn === null ? {} : { showOn }) };
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={`${c.name} settings`}
+      footer={<><Button onClick={onClose}>Cancel</Button><Button variant="contained" loading={save.pending} onClick={() => { save.send(body, { params: { channelId: c.id }, done: () => "Channel saved", then: onClose }); }}>Save</Button></>}
+    >
+      {c.details.length ? <KeyValues items={c.details} /> : null}
+      {c.showOn === null ? null : <TextField label="Show on" value={showOn} onChange={(e) => { setShowOn(e.target.value); }} />}
+      <TextField label="Greeting" value={greeting} onChange={(e) => { setGreeting(e.target.value); }} />
+      <SettingRow label="Turn off for maintenance" note="Show a message and the helpline instead">
+        <Switch checked={maintenance} onChange={(_, on) => { setMaintenance(on); }} slotProps={{ input: { "aria-label": "Maintenance" } }} />
+      </SettingRow>
+    </Modal>
+  );
+}
+
 export default function AccessConsumersPage() {
   const summary = useApiQuery(api.getConsumersSummary);
+  const [channel, setChannel] = useState<string | null>(null);
+  const open = summary.data?.channels.find((c) => c.id === channel);
   return (
     <Section>
       <Loadable query={summary}>
@@ -37,83 +88,33 @@ export default function AccessConsumersPage() {
               }
               actions={
                 <>
-                  <ActionButton ep={api.activity2} label={"Activity"} />
+                  <NavButton to="/access/external" label="Activity" icon="act" />
                 </>
               }
             />
             <StatGrid stats={d.stats} />
-            <Columns cols={4}>
-              <Panel>
-                <ItemList items={d.items} />
-                <Text bold>{"Website chat"}</Text>
-                <Text muted>{"41,200 conversations · Consumer Help Assistant"}</Text>
-                <Inline>
-                  <ActionButton ep={api.settings} label={"Settings"} />
-                  <SettingSwitch
-                    ep={api.updateConsumersSettings}
-                    field="websiteChat"
-                    value={d.settings.websiteChat}
-                    label={"Website chat on"}
-                  />
-                </Inline>
-              </Panel>
-              <Panel>
-                <ItemList items={d.items2} />
-                <Text bold>{"WhatsApp"}</Text>
-                <Text muted>{"96,800 conversations · Consumer Help Assistant"}</Text>
-                <Inline>
-                  <ActionButton ep={api.settings} label={"Settings"} />
-                  <SettingSwitch
-                    ep={api.updateConsumersSettings}
-                    field="whatsapp"
-                    value={d.settings.whatsapp}
-                    label={"WhatsApp on"}
-                  />
-                </Inline>
-              </Panel>
-              <Panel>
-                <ItemList items={d.items3} />
-                <Text bold>{"Consumer mobile app"}</Text>
-                <Text muted>{"8,450 conversations · Consumer Help Assistant"}</Text>
-                <Inline>
-                  <ActionButton ep={api.settings} label={"Settings"} />
-                  <SettingSwitch
-                    ep={api.updateConsumersSettings}
-                    field="consumerMobileApp"
-                    value={d.settings.consumerMobileApp}
-                    label={"Consumer mobile app on"}
-                  />
-                </Inline>
-              </Panel>
-              <Panel>
-                <ItemList items={d.items4} />
-                <Text bold>{"Phone (voice, IVR)"}</Text>
-                <Text muted>{"— conversations · Consumer Help Assistant"}</Text>
-                <Inline>
-                  <ActionButton ep={api.settings} label={"Settings"} />
-                  <SettingSwitch
-                    ep={api.updateConsumersSettings}
-                    field="phoneVoiceIvr"
-                    value={d.settings.phoneVoiceIvr}
-                    label={"Phone (voice, IVR) on"}
-                  />
-                </Inline>
-              </Panel>
-            </Columns>
+            <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }}>
+              {d.channels.map((c) => (
+                <Card key={c.id} variant="outlined" sx={{ p: 2, display: "flex", flexDirection: "column", gap: 1 }}>
+                  <Box sx={{ display: "flex", alignItems: "center" }}>
+                    <IconBox icon={c.icon} tone="sec" />
+                    <Box sx={{ flex: 1 }} />
+                    <StatusChip label={c.maintenance ? "Maintenance" : c.status} tone={c.maintenance ? "warn" : c.status === "Live" ? "ok" : c.status === "Pilot" ? "pri" : "mut"} />
+                  </Box>
+                  <b>{c.name}</b>
+                  <Text muted>{c.conversations} conversations · Consumer Help Assistant</Text>
+                  <Inline>
+                    <Button size="small" onClick={() => { setChannel(c.id); }}>Settings</Button>
+                    <SettingSwitch ep={api.updateConsumersSettings} field={c.setting} value={d.settings[c.setting]} label={`${c.name} on`} />
+                  </Inline>
+                </Card>
+              ))}
+            </Box>
             <Heading>{"What consumers can do"}</Heading>
             <Columns cols={3}>
-              <Panel>
-                <Text bold>{"Without verifying"}</Text>
-                <ItemList items={d.consumersCanDoItems} />
-              </Panel>
-              <Panel>
-                <Text bold>{"After a one-time code to the registered mobile"}</Text>
-                <ItemList items={d.consumersCanDoItems2} />
-              </Panel>
-              <Panel>
-                <Text bold>{"Never"}</Text>
-                <ItemList items={d.consumersCanDoItems3} />
-              </Panel>
+              <CanDo title={"Without verifying"} items={d.consumersCanDoItems} />
+              <CanDo title={"After a one-time code to the registered mobile"} items={d.consumersCanDoItems2} />
+              <CanDo title={"Never"} items={d.consumersCanDoItems3} never />
             </Columns>
             <Columns cols={2}>
               <Panel title={"Verifying who they are"}>
@@ -187,6 +188,7 @@ export default function AccessConsumersPage() {
           </>
         )}
       </Loadable>
+      {open ? <ChannelSettings c={open} onClose={() => { setChannel(null); }} /> : null}
     </Section>
   );
 }

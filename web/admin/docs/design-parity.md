@@ -1,7 +1,8 @@
 # Admin console: design parity with the mockup
 
-The reference design is MD sir's static admin mockup (Amplify app `utinix-admin`, branch `main`,
-<https://main.d35r2uagwjy2fe.amplifyapp.com>). Its look is defined by `css/app.css` and
+The reference design is MD sir's static admin mockup (Amplify app `d35r2uagwjy2fe`, served at
+<https://utinix-admin.d35r2uagwjy2fe.amplifyapp.com>). Our console's demo build is served from the
+same app's `utinix-admin-live` branch (<https://utinix-admin-live.d35r2uagwjy2fe.amplifyapp.com>). Its look is defined by `css/app.css` and
 `css/admin.css`; its screens by `js/acore.js` (shell, router) and `js/p1.js` to `js/p11.js`.
 That deployment is the reference only: it is not changed or redeployed from this repo.
 
@@ -24,7 +25,7 @@ and which backend each screen needs. Update it in every PR that changes either.
 |---|---|---|
 | DM Sans from Google Fonts | Noto Sans, self-hosted (`@utinix/design`) | DNR-103: no Google Fonts; Noto covers Hindi and Bengali |
 | Hard-coded person "Arjun Kumar", environment menu, "Sovereign mode" chip | Shown only on mocks | I-2 and issue 54: identity comes from the session; the rest waits for Keystone and Pulse |
-| Panel shortcuts with counts (approvals, alerts, requests) | Not shown | The counts need endpoints that are not P0; added with them |
+| Panel shortcuts with counts (approvals, alerts, requests) | Shown on the Overview panel; counts come from the integrations and monitoring endpoints, so they show on mocks only until those are real | Same flow; the endpoints are not P0 |
 | Every screen works | Only screens on real endpoints show with mocks off | Repo rule "hidden, not mocked" (`src/config/capabilities.ts`) |
 
 ## Visual changes (PR: match the mockup's styles, AD-SH-02)
@@ -85,3 +86,141 @@ features). Status: **live** (on main), **PR n** (open pull request), **todo**.
 
 Every new endpoint goes into `contracts/openapi/admin.yaml` first, checks the console session
 and role in `utinix.api.admin`, and requires the CSRF header on anything but GET.
+
+## Flow parity (2026-12-21, branch `feat/AD-SH-02-mockup-flows`)
+
+Goal: every click in the mockup does the same thing in the console. Each section got a
+hand-owned contract (types in `src/api/types/<section>.ts`, endpoints in
+`src/api/endpoints/<section>.ts`) and a computed mock in `src/mock-server/computed/<section>.ts`
+that keeps state for the session (a full reload resets it). The generated JSON mocks for a
+section were removed once its computed mock replaced them. All of this runs with mocks on only;
+none of it is live until the backend endpoints exist.
+
+| Section | What now works as in the mockup | Commit |
+|---|---|---|
+| Users & access | Departments, groups, permissions, admin roles, templates, document permissions and tester, reviews, delegations, joiners and leavers, requests, service accounts, sign-in conditions, users wizard and person page, vendors, external activity | 2b54313 to c0a6490 |
+| Assistants | Library, assistant tabs, owner changes, tool library | f58d120 |
+| Testing & release | Gates, scorecards, test sets, runs, review queue, playground | aa45f24 |
+| Agents | Registry, policy, runs and kill switch, approvals, audit | 8b18dd0 |
+| Workflows | Step builder, test run, publish, runs, tasks, start forms | 1eefc3c |
+| Knowledge | Collections, six-step wizard, first read, documents, sources, quality, access, settings | 000fa02 |
+| Guardrails | Check editor, decision details, masking tester, custom patterns, topic rails, policy approval, red team, maturity | b469775 |
+| AI gateway | Routes, keys with a one-time secret, live API example, budgets, request log, policies | 08d511c |
+| Models & GPUs | Register with approve and retire, add for review, pool panel, capacity planner, training jobs | d52aa89 |
+| Monitoring & audit | Usage by period, value report, cost, trace by request ID, audit search and records, alerts and rules, feedback, evidence | a5f90a4 |
+| Deployment | Environment, air-gap request, bundle upload and promote, key rotation, provenance, failover drill | 0638503 |
+| Settings | Organisation, editions and support cases, branding preview and banners, retention, legal holds, eDiscovery, erasure, notifications, webhooks | f8981df |
+| Integrations | Connector panel and token renewal, 149-connector catalogue with add, approval queue, channels, portal automation, MCP server review | 56a6943 |
+| Overview | Side-panel shortcuts with counts | f1cb59a |
+
+### Where the console is stricter than the mockup
+
+These follow the invariants in `AGENTS.md`; the mockup does them in one click.
+
+- **I-8 (approver is never the requester):** an assistant policy cannot be approved by the admin
+  who changed it, and an integration approval cannot be approved by the person who asked for it.
+- **I-9 (four-eyes policy changes):** a guardrail check or topic-rail change becomes a pending
+  proposal that waits for sign-off instead of applying at once. Air-gap changes, eDiscovery
+  searches and data erasure also wait for a second approver.
+- **I-6 (no unmask path):** the Personal data page no longer describes an unmask action.
+- **I-10 (secrets):** gateway key secrets come from `crypto.getRandomValues` (128 bits) and are
+  shown once.
+- **I-11 (180-day logs):** audit retention cannot be set below 180 days.
+- **Banned `requests`:** the Python snippet on the gateway's API example uses `httpx`.
+- Webhooks, connectors and MCP servers accept `https://` addresses only.
+
+### Bugs in the mockup that the console does not copy
+
+- **Gateway › Request log:** a later script reuses the name `D.requests` for access requests, so
+  the mockup's log shows the wrong rows. The console uses the request-log data the mockup meant.
+- **Integrations › Channels:** a later script reuses `D.channels` for consumer channels, so the
+  mockup lists Website chat, WhatsApp, the consumer app and IVR with their columns shifted. The
+  console lists the seven staff channels the page was written for.
+
+### Merging with the backend PRs
+
+PRs 202, 248, 250 and 254 put some of these pages on the real API through `src/api/live`. They
+touch the same page files (Collections, Documents, Groups, Request log, Decision log, Audit log,
+Overview, Models, Routing), so merging either way needs a hand merge: keep this branch's flows,
+and switch each page's reads to the live client where its route is in `liveRoutes`.
+
+
+## Draft contract (2026-12-21)
+
+`contracts/openapi/admin.yaml` now declares every endpoint the console calls, as a draft
+(`0.1.0-draft`): the four built ingestion paths unchanged, plus 328 operations on 281 paths,
+tagged by owning layer. Schemas come from `src/api/types` (camelCase, as the console sends them);
+the header lists the rules every operation follows (CSRF, Idempotency-Key, If-Match, cursor
+pages, problem+json). Two console fields were renamed so no schema carries an identity-shaped
+property (the backend's I-2 contract test): `AuditRow.actor` is now `actorName` and
+`WfTask.user` is now `userName`. Layer owners review their tag and change the contract first;
+the console follows.
+
+
+## Mockup of 22 Dec 2026 and the "Utinix Admin" menu sheet (branch `feat/AD-SH-03-mockup-dec22`)
+
+The 22 Dec mockup reworks three areas; the menu sheet ("information vs development") marks which
+pages are view only. This branch brings the console in line with both. The comparison report is
+the "Sir's admin mockup: 22 Dec changes vs our console" artifact.
+
+### View only, as the sheet marks them
+
+- **Deployment** (environment, network, updates, keys, backups): a lock line says changes are made
+  by IT infrastructure under the change process. Removed: air-gap request, bundle upload and
+  promote, key rotation and secret policy, failover drill (six endpoints). Keys show "Next
+  rotation" (Overdue or by vault policy) instead of a Rotate button.
+- **Models & GPUs**: register, origin policy, serving, capacity and adapters show what is there
+  and how it got there (review steps or the approval record, routes, benchmarks; adapters with
+  their data source, cleaning, split, run, results and where used). Removed: model actions and
+  submissions, origin-policy edits, pool actions, new adapter jobs, health checks and sizing
+  notes (seven endpoints). The capacity planner stays as a what-if.
+- **External activity**: no "Block for 24 hours". **Staff feedback**: "Add to tests" opens Test sets.
+
+### Connectors replace the tool library
+
+One model for every place a system's tools are used (prototype `conn.js`, `p18.js`):
+
+1. Connect a system once (catalogue or custom MCP). Utinix finds its tools and sorts them: read
+   tools on, writes ask the person first, risky tools off. Custom MCP tools all start off.
+2. Give the connector to an assistant, an agent, all staff, a group or a person, with all tools
+   (including ones IT turns on later) or selected tools. One dialog does this everywhere.
+3. People just ask. Every call runs as the person asking (I-2); writes still need their
+   confirmation and approval (I-8).
+
+Pages: Integrations › Connectors (list), a connector page with Tools, Who has it and Settings
+(account it uses, what happens to tools found later, Disconnect), All tools, the Connectors tab on
+an assistant, Agents › Connectors plus a card on each agent, connectors on the group panel, and
+"Connectors and tools" on a person's Access tab. A tool switched off on its connector stops
+everywhere at once; risky tools always ask and never run unattended; only writes can be allowed
+for level 3–4 agents. A shared (service-level) account given with all tools to more than 500
+people shows a warning.
+
+API (layer relay): `connectors.*`, 15 operations under `/admin/v1/connectors`,
+`/connector-tools`, `/connector-grants`, `/agent-connectors` and `/users/{id}/connectors`.
+Removed: the tool library (`integrations.getToolLibrary`, create, update, decide request),
+assistant tools (add, update, remove, request) and `agents.getToolPermissions`.
+`integrations.getConnector` is now `integrations.getInstalledSystem`: it only serves systems that
+make no tools (sign-in, knowledge source, log export).
+
+### Knowledge: copy and index only
+
+- **Knowledge › Sources**: each source system (SharePoint, Google Drive, file share, e-Office,
+  Documentum, ServiceNow knowledge, websites) is connected once with a read-only account; test
+  access, change the sign-in, disconnect. The secret goes to the secrets vault and is never
+  returned (`KnowledgeSourceConnect.secret` is write-only). API: `knowledge.listKnowledgeSources`,
+  `testKnowledgeSource`, `connectKnowledgeSource`, `disconnectKnowledgeSource`.
+- **Who can find a collection** is one setting, shown both in Document permissions and on the
+  collection's Access tab: mirror the source's permissions (checked every 15 minutes), all staff,
+  groups or named people, and whether people can search it in their own chats (never for
+  confidential ones). `CollectionAccess` gains `mirror`, `canMirror`, `ownChats`.
+- **Assistants and collections**, one list both ways: an assistant's Knowledge tab shows "Who can
+  find it"; a collection's overview lists the assistants using it, with "Use in an assistant".
+- Two collections from the chat app are added (Billing exception codes, Meter reading SOPs) and
+  source names follow the mockup.
+- The feature "Add personal connectors" is now "Add their own connectors to assistants they build".
+
+### Open flows, with the suggestion this branch follows
+
+1. Who reviews new tools: the Integrations admin; risky tools need a second admin.
+2. Who may remove a connector given to a person: admins only, recorded in the audit log.
+3. Per-assistant tool limits are dropped; one daily limit per tool stays, set on the connector.

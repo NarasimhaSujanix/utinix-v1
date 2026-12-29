@@ -18,6 +18,7 @@ from utinix.conduit.fakes import FakeClock, FakePolicy, FakeRequestSink
 from utinix.conduit.ports import GatewayRequestRecord, GatewayRequestSink
 from utinix.cortex.errors import CortexError
 from utinix.cortex.ports import (
+    CallTag,
     ChatAlias,
     ChatEvent,
     ChatResult,
@@ -56,6 +57,7 @@ class ScriptedModel:
     )
     running: int = 0
     closed: int = 0
+    tags: list[CallTag | None] = field(default_factory=list["CallTag | None"])
 
     async def stream(
         self,
@@ -64,9 +66,11 @@ class ScriptedModel:
         *,
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
+        tag: CallTag | None = None,
     ) -> AsyncIterator[ChatEvent]:
         del messages, output
         self.calls.append((alias, max_tokens))
+        self.tags.append(tag)
         self.running += 1
         if self.running == self.started_target:
             self.started.set()
@@ -93,6 +97,7 @@ class ScriptedModel:
         *,
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
+        tag: CallTag | None = None,
     ) -> ChatResult:  # pragma: no cover - the gateway builds complete() on stream()
         raise NotImplementedError
 

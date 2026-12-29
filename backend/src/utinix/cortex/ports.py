@@ -84,7 +84,10 @@ class RerankHit:
     score: float
 
 
-Outcome = Literal["ok", "timeout", "overloaded", "unavailable", "bad_output", "cancelled", "error"]
+# "refused": the LiteLLM proxy turned the call down for a spent budget (#578); not a model fault.
+Outcome = Literal[
+    "ok", "timeout", "overloaded", "unavailable", "bad_output", "cancelled", "refused", "error"
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,6 +105,20 @@ class CallRecord:
     extra: Mapping[str, str] = field(default_factory=dict[str, str])
 
 
+@dataclass(frozen=True, slots=True)
+class CallTag:
+    """Who a chat call is for, as the LiteLLM proxy needs it for budgets (#578, ADR 0033).
+
+    ``user`` is Conduit's HMAC of the verified user id, never a name, email or raw id (I-1);
+    the proxy keeps per-user budgets under it. ``key`` is the department's virtual key, or
+    ``None`` for the proxy's default key. Cortex sends both to the proxy's origin only; a call
+    straight to vLLM carries neither.
+    """
+
+    user: str
+    key: str | None = field(default=None, repr=False)
+
+
 @runtime_checkable
 class ChatModelPort(Protocol):
     def stream(
@@ -111,6 +128,7 @@ class ChatModelPort(Protocol):
         *,
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
+        tag: CallTag | None = None,
     ) -> AsyncIterator[ChatEvent]:
         """Yield visible text as it is generated, then exactly one ``Finished``."""
         ...
@@ -122,6 +140,7 @@ class ChatModelPort(Protocol):
         *,
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
+        tag: CallTag | None = None,
     ) -> ChatResult: ...
 
 

@@ -43,6 +43,7 @@ from utinix.contracts.text import MaskedText
 from utinix.cortex import ModelTimeout, ModelUnavailable, Vector
 from utinix.cortex.fakes import FakeChatModel, FakeEmbedder, FakeReranker
 from utinix.cortex.ports import (
+    CallTag,
     ChatAlias,
     ChatEvent,
     Finished,
@@ -548,10 +549,13 @@ class _BlockingModel(FakeChatModel):
         *,
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
+        tag: CallTag | None = None,
     ) -> AsyncIterator[ChatEvent]:
         self.entered.set()
         await self.release.wait()
-        async for event in super().stream(alias, messages, output=output, max_tokens=max_tokens):
+        async for event in super().stream(
+            alias, messages, output=output, max_tokens=max_tokens, tag=tag
+        ):
             yield event
 
 
@@ -966,7 +970,9 @@ class _CountingModel(FakeChatModel):
         *,
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
+        tag: CallTag | None = None,
     ) -> AsyncIterator[ChatEvent]:
+        del max_tokens, tag
         self.calls.append((alias, tuple(messages), output))
         text = self._next()
         yield TextDelta(text)

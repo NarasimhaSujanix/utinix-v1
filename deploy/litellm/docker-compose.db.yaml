@@ -1,0 +1,55 @@
+# LiteLLM's own database (ADR 0033): an override on docker-compose.yaml. Off by default.
+#
+#   docker compose -f docker-compose.yaml -f docker-compose.db.yaml up -d --wait
+#   (use `cli/utinix litellm db on`, which also supplies the secrets)
+#
+# What it adds: a Postgres only for LiteLLM (teams, department keys, budgets, spend log). It is
+# NOT Vault's database: LiteLLM creates about 130 tables of its own, and they must never sit
+# beside our audit tables. It lives on the same internal network as the proxy, at a fixed
+# address, with no host port and no route out. LiteLLM migrates its schema at start-up.
+services:
+  litellm:
+    environment:
+      DATABASE_URL: "postgresql://litellm:${LITELLM_DB_PASSWORD:?set LITELLM_DB_PASSWORD}@172.30.27.20:5432/litellm"
+      # Encrypts what LiteLLM stores about keys. It must never change once keys exist.
+      LITELLM_SALT_KEY: "${LITELLM_SALT_KEY:?set LITELLM_SALT_KEY}"
+      # The spend log keeps tokens and cost only (I-1); the generated config already turns
+      # message logging off, and this refuses prompts in the log even if that were lost.
+      STORE_PROMPTS_IN_SPEND_LOGS: "False"
+    depends_on:
+      litellm-db:
+        condition: service_healthy
+
+  litellm-db:
+    container_name: utinix-litellm-db
+    # Postgres 16, pinned by digest. Mirror it into our registry before production.
+    image: postgres@sha256:dd2bf3ce2dc83a81674cf7f217fcfd8a5009a4b325dda5b843bfee82a06cff6f
+    networks:
+      litellm:
+        ipv4_address: 172.30.27.20
+    environment:
+      POSTGRES_USER: litellm
+      POSTGRES_DB: litellm
+      POSTGRES_PASSWORD: "${LITELLM_DB_PASSWORD:?set LITELLM_DB_PASSWORD}"
+    volumes:
+      - litellm-db:/var/lib/postgresql/data
+    user: "999:999"   # the image's postgres user; the volume is created owned by it
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+      - /var/run/postgresql:size=1m,uid=999,gid=999
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m   # budgeted with the proxy under tenants.litellm
+    pids_limit: 128
+    shm_size: 64m
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "litellm", "-d", "litellm"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+    restart: unless-stopped
+
+volumes:
+  litellm-db:
+    name: utinix-litellm-db

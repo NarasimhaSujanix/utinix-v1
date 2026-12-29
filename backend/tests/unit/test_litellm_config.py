@@ -8,7 +8,7 @@ from typing import Any, cast
 import yaml
 
 from utinix.conduit.config import EXTERNAL_MAX_CONCURRENT, GatewayConfig
-from utinix.cortex.catalogue import load_catalogue
+from utinix.cortex.catalogue import Price, load_catalogue
 from utinix_server.litellm_config import PROXY_TIMEOUT_S, render_litellm_config
 
 REPO = Path(__file__).resolve().parents[3]
@@ -123,3 +123,37 @@ def test_the_claude_override_is_the_only_way_out() -> None:
     assert "listen 172.30.27.1:8443;" in conf
     assert "api.anthropic.com  api.anthropic.com:443;" in conf
     assert "default            unix:/tmp/refused.sock;" in conf
+
+
+def test_a_catalogue_price_becomes_a_per_token_cost() -> None:
+    """ADR 0033: the proxy meters spend and holds budgets with the catalogue's price."""
+    cat = load_catalogue(CAT)
+    priced = cat.servers["reason"].model_copy(
+        update={"price": Price(input_per_mtok=20, output_per_mtok=80)}
+    )
+    cat = cat.model_copy(update={"servers": {**cat.servers, "reason": priced}})
+    params = cast(list[dict[str, Any]], render_litellm_config(cat)["model_list"])[0][
+        "litellm_params"
+    ]
+    assert params["input_cost_per_token"] == 20 / 1_000_000
+    assert params["output_cost_per_token"] == 80 / 1_000_000
+    # No price set (today's catalogue): no cost fields, so nothing is metered by accident.
+    unpriced = cast(list[dict[str, Any]], _cfg()["model_list"])[0]["litellm_params"]
+    assert "input_cost_per_token" not in unpriced
+
+
+def test_the_database_override_is_separate_internal_and_keeps_no_prompts() -> None:
+    base = yaml.safe_load((REPO / "deploy/litellm/docker-compose.yaml").read_text("utf-8"))
+    db = yaml.safe_load((REPO / "deploy/litellm/docker-compose.db.yaml").read_text("utf-8"))
+    assert "DATABASE_URL" not in base["services"]["litellm"]["environment"]  # off by default
+    env = db["services"]["litellm"]["environment"]
+    assert "@172.30.27.20:5432/litellm" in env["DATABASE_URL"]  # its own database, not Vault's
+    assert "${LITELLM_DB_PASSWORD:?" in env["DATABASE_URL"]  # never a password in the repo
+    assert env["STORE_PROMPTS_IN_SPEND_LOGS"] == "False"  # I-1
+    pg = db["services"]["litellm-db"]
+    assert "ports" not in pg  # no host port
+    assert list(pg["networks"]) == ["litellm"]  # the internal network only
+    assert "@sha256:" in pg["image"]
+    assert pg["read_only"] is True
+    assert pg["cap_drop"] == ["ALL"]
+    assert pg["user"] == "999:999"

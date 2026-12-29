@@ -215,6 +215,13 @@ LITELLM_ENGINE_FILE="${UTINIX_DEV_STATE:-$HOME/.local/state/utinix-dev}/gateway-
 LITELLM_CLAUDE_FILE="${UTINIX_DEV_STATE:-$HOME/.local/state/utinix-dev}/claude"
 ANTHROPIC_KEY_FILE="${UTINIX_DEV_STATE:-$HOME/.local/state/utinix-dev}/anthropic-api-key"
 claude_mode() { [[ "$(cat "$LITELLM_CLAUDE_FILE" 2>/dev/null)" == on ]]; }
+# LiteLLM's own database (ADR 0033): `utinix litellm db on|off` saves the mode here.
+LITELLM_DB_FILE="${UTINIX_DEV_STATE:-$HOME/.local/state/utinix-dev}/litellm-db"
+litellm_db_mode() { [[ "$(cat "$LITELLM_DB_FILE" 2>/dev/null)" == on ]]; }
+dev_secret() {
+  uv --directory "$ROOT/backend" run --quiet python -c \
+    'import sys; from utinix_synth.db import secret; print(secret(sys.argv[1]))' "$1"
+}
 litellm_compose() (
   # A subshell: the keys live only for this one docker compose call.
   files=(-f "$ROOT/deploy/litellm/docker-compose.yaml")
@@ -223,8 +230,13 @@ litellm_compose() (
     ANTHROPIC_API_KEY="$(cat "$ANTHROPIC_KEY_FILE")"
     export ANTHROPIC_API_KEY
   fi
-  LITELLM_MASTER_KEY="$(uv --directory "$ROOT/backend" run --quiet python -c \
-    'from utinix_synth.db import secret; print(secret("litellm-master-key"))')"
+  if litellm_db_mode; then
+    files+=(-f "$ROOT/deploy/litellm/docker-compose.db.yaml")
+    LITELLM_DB_PASSWORD="$(dev_secret litellm-db-password)"
+    LITELLM_SALT_KEY="$(dev_secret litellm-salt-key)"
+    export LITELLM_DB_PASSWORD LITELLM_SALT_KEY
+  fi
+  LITELLM_MASTER_KEY="$(dev_secret litellm-master-key)"
   export LITELLM_MASTER_KEY
   docker compose "${files[@]}" "$@"
 )
@@ -240,6 +252,20 @@ HELP
     return 1
   fi
   [[ "$(stat -c %a "$f")" == 600 ]] || { echo "$f must be mode 600: chmod 600 $f" >&2; return 1; }
+}
+
+litellm_db() {
+  case "${1:-status}" in
+    on) printf 'on\n' > "$LITELLM_DB_FILE"
+        litellm_compose up -d --wait \
+          && echo "LiteLLM now has its own database (utinix-litellm-db): teams, keys, budgets, spend." ;;
+    off) printf 'off\n' > "$LITELLM_DB_FILE"
+         litellm_compose up -d --wait --remove-orphans \
+           && echo "LiteLLM runs without a database again. Its data stays in the volume utinix-litellm-db." ;;
+    status) if litellm_db_mode; then echo "litellm database: on (utinix-litellm-db, internal network only)"
+            else echo "litellm database: off"; fi ;;
+    *) usage ;;
+  esac
 }
 
 litellm_claude() {
@@ -295,11 +321,13 @@ litellm() {
     status) curl -sf -m 3 "$LITELLM_URL/health/readiness" >/dev/null \
               && echo "litellm up: $LITELLM_URL" || echo "litellm down"
             echo "API engine: $(cat "$LITELLM_ENGINE_FILE" 2>/dev/null || echo vllm) (saved; applies at the next API start)"
+            litellm_db status
             litellm_claude status
             [[ -n "$(litellm_log_pids)" ]] && echo "log shipper: running (Grafana > Utinix / LiteLLM)" \
               || echo "log shipper: stopped (\`utinix litellm up\` starts it)" ;;
     logs) docker logs --tail "${2:-100}" utinix-litellm ;;
     claude) shift; litellm_claude "$@" ;;
+    db) shift; litellm_db "$@" ;;
     *) usage ;;
   esac
 }
@@ -369,7 +397,7 @@ containers_of() {
     dev-db) echo "$DEV_DB" ;;
     sources-db) echo "$SOURCES_DB" ;;
     keycloak) echo utinix-keycloak ;;
-    litellm) printf '%s\n' utinix-litellm utinix-litellm-relay utinix-litellm-anthropic-relay ;;
+    litellm) printf '%s\n' utinix-litellm utinix-litellm-relay utinix-litellm-anthropic-relay utinix-litellm-db ;;
     pulse) docker ps -a --filter "label=com.docker.compose.project=utinix-pulse" --format '{{.Names}}' ;;
   esac
 }
@@ -505,6 +533,7 @@ Parts
                         request and error lines (no content) to Grafana > Utinix / LiteLLM
   litellm on|off        send the API's answer generation through LiteLLM, or straight to vLLM
                         (saved; restarts the API; UTINIX_GATEWAY_ENGINE overrides it)
+  litellm db on|off|status   LiteLLM's own Postgres (ADR 0033): department keys, budgets, spend
   litellm claude on|off|status   Claude (Anthropic) in the chat's model menu (ADR 0030): only a
                         question asked with it leaves; needs the lead's key file first
   pulse  up|down|status|check|alert-test|logs NAME [N]       (NAME: grafana, prometheus, ...)

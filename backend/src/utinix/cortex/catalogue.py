@@ -71,6 +71,18 @@ class Budget(_Strict):
     tenants: dict[str, Tenant] = Field(default_factory=dict[str, Tenant])
 
 
+class Price(_Strict):
+    """What one million tokens cost, in rupees (ADR 0033).
+
+    For our own models it is an internal price the lead sets, so a department sees a cost for
+    them too; for an outside model it is the provider's price. The LiteLLM proxy meters spend
+    with it, and its monthly budgets are in the same unit.
+    """
+
+    input_per_mtok: float = Field(ge=0)
+    output_per_mtok: float = Field(ge=0)
+
+
 class Server(_Strict):
     kind: ServerKind
     model: str
@@ -90,6 +102,7 @@ class Server(_Strict):
     # Evaluation only: no alias may point at it, forge-up and the manifests skip it, and it is
     # outside the production budget. run-local.sh starts it by name, only if memory allows.
     candidate: bool = False
+    price: Price | None = None
 
     @field_validator("revision")
     @classmethod
@@ -114,6 +127,7 @@ class External(_Strict):
     provider: Provider
     model: str = Field(min_length=1)  # the provider's own id, e.g. claude-haiku-5-5
     max_model_len: int = Field(gt=0)
+    price: Price | None = None
 
     @model_validator(mode="after")
     def _only_the_allowed_tier(self) -> External:

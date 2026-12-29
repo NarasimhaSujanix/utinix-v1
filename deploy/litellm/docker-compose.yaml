@@ -38,9 +38,12 @@ services:
     environment:
       LITELLM_LOCAL_MODEL_COST_MAP: "True"   # no GitHub cost-map fetch at import
       LITELLM_DONT_SHOW_FEEDBACK_BOX: "True"
+      # No Admin UI (ADR 0033): its password would be the master key. Cost and usage are shown
+      # in our own console.
+      DISABLE_ADMIN_UI: "True"
       # Through the relay below. Must end in /v1.
       FORGE_REASON_BASE: "http://172.30.27.1:18000/v1"
-      # No DATABASE_URL: DB-less (ADR 0027). The master key is required; it comes from the shell
+      # No DATABASE_URL here: without docker-compose.db.yaml the proxy keeps no state. The master key is required; it comes from the shell
       # or a gitignored .env, never the repo. The API sends it as UTINIX_LITELLM_KEY.
       LITELLM_MASTER_KEY: "${LITELLM_MASTER_KEY:?set LITELLM_MASTER_KEY}"
     volumes:

@@ -141,3 +141,18 @@ Only a question a user asks with Claude picked goes to Anthropic. Every other qu
 lane, rewrite and safety steps of a Claude question, stay on our models. The Conduit audit row
 says `alias = claude` for each one that left.
 
+## LiteLLM's own database (ADR 0033)
+
+Off by default. The override adds `utinix-litellm-db`, a Postgres only for LiteLLM (teams,
+department keys, budgets, spend log), on the same internal network, with no host port. It is not
+Vault's database. The secrets are dev secrets the CLI creates (mode 600, never printed).
+
+```sh
+cli/utinix litellm db on        # proxy + its database; LiteLLM migrates its schema at start
+cli/utinix litellm db status
+cli/utinix litellm db off       # back to no database; the data stays in the volume
+```
+
+Until the teams-and-keys sync job lands, this changes nothing for users. Prices come from `price`
+in `deploy/cortex/catalogue.yaml` (rupees per million tokens); none is set yet.
+

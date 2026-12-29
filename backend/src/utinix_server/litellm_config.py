@@ -27,7 +27,7 @@ from pathlib import Path
 import yaml
 
 from utinix.conduit.config import CATALOGUE_SERVER, EXTERNAL_MAX_CONCURRENT
-from utinix.cortex.catalogue import Catalogue, load_catalogue
+from utinix.cortex.catalogue import Catalogue, Price, load_catalogue
 
 _DEFAULT_CATALOGUE = Path(__file__).resolve().parents[3] / "deploy" / "cortex" / "catalogue.yaml"
 
@@ -69,6 +69,14 @@ _MAX_PARALLEL_EXTERNAL = EXTERNAL_MAX_CONCURRENT
 _PROVIDER_ENV = {"anthropic": "ANTHROPIC"}
 
 
+def _priced(params: dict[str, object], price: Price | None) -> dict[str, object]:
+    """Add the catalogue's price, per token, so the proxy can meter spend and hold budgets."""
+    if price is not None:
+        params["input_cost_per_token"] = price.input_per_mtok / 1_000_000
+        params["output_cost_per_token"] = price.output_per_mtok / 1_000_000
+    return params
+
+
 def render_litellm_config(cat: Catalogue, *, external: bool = False) -> dict[str, object]:
     """The proxy config for the gateway's chat servers in ``cat``; with ``external``, also the
     catalogue's outside models (ADR 0030)."""
@@ -76,12 +84,15 @@ def render_litellm_config(cat: Catalogue, *, external: bool = False) -> dict[str
     model_list: list[dict[str, object]] = [
         {
             "model_name": name,
-            "litellm_params": {
-                "model": f"openai/{name}",
-                "api_base": f"os.environ/FORGE_{name.upper().replace('-', '_')}_BASE",
-                "api_key": "sk-no-auth",  # vLLM is unauthenticated on the private LAN
-                "max_parallel_requests": _MAX_PARALLEL_PER_DEPLOYMENT,
-            },
+            "litellm_params": _priced(
+                {
+                    "model": f"openai/{name}",
+                    "api_base": f"os.environ/FORGE_{name.upper().replace('-', '_')}_BASE",
+                    "api_key": "sk-no-auth",  # vLLM is unauthenticated on the private LAN
+                    "max_parallel_requests": _MAX_PARALLEL_PER_DEPLOYMENT,
+                },
+                cat.servers[name].price,
+            ),
         }
         for name in servers
     ]
@@ -98,12 +109,15 @@ def render_litellm_config(cat: Catalogue, *, external: bool = False) -> dict[str
             model_list.append(
                 {
                     "model_name": name,
-                    "litellm_params": {
-                        "model": f"{ext.provider.value}/{ext.model}",
-                        "api_key": f"os.environ/{env}_API_KEY",
-                        "api_base": f"os.environ/{env}_API_BASE",  # the SNI relay, not the provider
-                        "max_parallel_requests": _MAX_PARALLEL_EXTERNAL,
-                    },
+                    "litellm_params": _priced(
+                        {
+                            "model": f"{ext.provider.value}/{ext.model}",
+                            "api_key": f"os.environ/{env}_API_KEY",
+                            "api_base": f"os.environ/{env}_API_BASE",  # the SNI relay
+                            "max_parallel_requests": _MAX_PARALLEL_EXTERNAL,
+                        },
+                        ext.price,
+                    ),
                     # The 5-minute background check sends a real prompt: to a provider that is
                     # egress and a bill with no user asking. Conduit's breaker covers failures.
                     "model_info": {"disable_background_health_check": True},

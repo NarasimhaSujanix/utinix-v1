@@ -22,6 +22,10 @@ const isFiles = (h: { method: string; path: string }): boolean =>
 const isChatFiles = (h: { method: string; path: string }): boolean =>
   typeof h.path === "string" && /\/chats\/:\w+\/attachments$/.test(h.path);
 
+// The composer's model menu, and Knowledge with each file's Read Quality.
+const isServed = (h: { method: string; path: string }): boolean =>
+  typeof h.path === "string" && /\/v1\/(models|knowledge(\/.*)?)$/.test(h.path);
+
 afterEach(() => { vi.unstubAllEnvs(); });
 
 describe("mock handlers and VITE_REAL_CHAT", () => {
@@ -48,9 +52,34 @@ describe("mock handlers and VITE_REAL_CHAT", () => {
     expect(on.some(isChatFiles)).toBe(false);
     expect(off.filter(isChatFiles).length).toBe(2);
     const dropped = off.filter(
-      (h) => isMessagePost(h) || isStoredChat(h) || isUpload(h) || isFiles(h) || isChatFiles(h),
+      (h) => isMessagePost(h) || isStoredChat(h) || isUpload(h) || isFiles(h) || isChatFiles(h) || isServed(h),
     ).length;
     expect(on.length).toBe(off.length - dropped);
     expect(on.some((h) => h.method === "PATCH" && /\/chats\/:\w+$/.test(h.path))).toBe(true);
+  });
+
+  it("leaves the model menu and Knowledge to the server when the flag is on", async () => {
+    expect((await load(false)).some(isServed)).toBe(true);
+    const on = await load(true);
+    expect(on.some(isServed)).toBe(false);
+    // An assistant's own knowledge list has no backend yet, so it stays mocked.
+    expect(on.some((h) => /\/assistants\/:\w+\/knowledge/.test(h.path))).toBe(
+      (await load(false)).some((h) => /\/assistants\/:\w+\/knowledge/.test(h.path)),
+    );
+  });
+});
+
+describe("knowledgeActions", () => {
+  const actions = async (mock: string, real: string): Promise<boolean> => {
+    vi.resetModules();
+    vi.stubEnv("VITE_FEATURE_MOCK", mock);
+    vi.stubEnv("VITE_REAL_CHAT", real);
+    return (await import("config")).knowledgeActions;
+  };
+
+  it("shows add, suggest and review only where the mock API answers Knowledge", async () => {
+    expect(await actions("1", "0")).toBe(true);
+    expect(await actions("1", "1")).toBe(false);
+    expect(await actions("0", "0")).toBe(false);
   });
 });

@@ -43,6 +43,12 @@ const UPLOAD_PATH = /\/uploads$/;
 const FILES_PATH = /\/v1\/files(\/|$)/;
 // A chat's files: the real backend stores the chat, so it attaches and reads its files too.
 const CHAT_FILES_PATH = /\/chats\/:[A-Za-z_]\w*\/attachments$/;
+// The composer's model menu (ADR 0030), and Knowledge with each file's Read Quality (#167).
+const SERVED_PATH = /\/v1\/(models|knowledge(\/.*)?)$/;
+const leftToServer = (h: { info: unknown }): boolean => {
+  const { path } = h.info as { path?: unknown };
+  return realChat && typeof path === "string" && SERVED_PATH.test(path);
+};
 const areaHandlers = [
   ...meHandlers,
   ...chatHandlers,
@@ -86,4 +92,4 @@ const areaHandlers = [
   return !LIST_ROOTS.has(info.path.replace(/^.*\/api\/v1/, "").replace(/^\/api\/v1/, ""));
 });
 
-export const handlers = [...areaHandlers, ...resourceHandlers];
+export const handlers = [...areaHandlers, ...resourceHandlers].filter((h) => !leftToServer(h));

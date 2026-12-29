@@ -25,7 +25,12 @@ RUN --mount=type=cache,target=/pnpm-store \
     pnpm install --frozen-lockfile --store-dir=/pnpm-store
 COPY web ./
 COPY contracts /src/contracts
-RUN pnpm --filter @utinix/chat build && pnpm --filter @utinix/admin build \
+# DEMO=1 (compose.demo.yaml) shows every section, with sample data where no backend exists yet.
+ARG DEMO=0
+RUN if [ "$DEMO" = 1 ]; then \
+      export VITE_API_MOCKS=true VITE_FEATURE_MOCK=1 VITE_REAL_CHAT=1 VITE_HIDE_OWN_MODEL=1; \
+    fi \
+ && pnpm --filter @utinix/chat build && pnpm --filter @utinix/admin build \
  && find chat/dist admin/dist -name '*.map' -delete
 
 FROM caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 AS web

@@ -68,15 +68,18 @@ export const previewSections: "all" | ReadonlySet<string> =
   sectionsFlag.trim() === "all"
     ? "all"
     : new Set(sectionsFlag.split(",").map((s) => s.trim()).filter((s) => s !== ""));
-// The real API lists collections and files only. Adding, suggesting, reviewing and the About tab
-// show with the mock API until their endpoints exist (ADR 0036; hidden, never a demo button).
-export const knowledgeActions = mockEnabled;
 // A mock build starts MSW only on localhost unless it also opts in to a public demo (the Amplify
 // preview) with VITE_FEATURE_MOCK_PUBLIC=1 (issue #156, #54). See mocks/host.ts.
 export const mockPublic = import.meta.env.VITE_FEATURE_MOCK_PUBLIC === "1";
-// With VITE_REAL_CHAT=1 the mock API still answers everything except sending a message, which goes
-// through the dev proxy to a running Weave server (POST /api/v1/chats/{id}/messages).
+// With VITE_REAL_CHAT=1 the mock API leaves what the real server has to it, through the dev proxy or
+// the web server in front: stored chats, messages, uploads, the model list and Knowledge.
 export const realChat = import.meta.env.VITE_REAL_CHAT === "1";
+// The real API lists collections and files only. Adding, suggesting, reviewing and the About tab
+// show with the mock API until their endpoints exist (ADR 0036; hidden, never a demo button).
+export const knowledgeActions = mockEnabled && !realChat;
+// For a machine where our own model does not run: leave it out of the model menu when the server
+// offers another one. Off by default: ADR 0030 always lists our own model.
+export const hideOwnModel = import.meta.env.VITE_HIDE_OWN_MODEL === "1";
 // ADR 0026's client-side mirror: VITE_RICH_ANSWERS=0 renders Weave's plain text and ignores its
 // answer blocks (notice blocks still show). Weave's UTINIX_WEAVE_ANSWER_SCHEMA decides what is sent.
 export const richAnswers = import.meta.env.VITE_RICH_ANSWERS !== "0";

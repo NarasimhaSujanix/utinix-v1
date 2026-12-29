@@ -11,6 +11,7 @@ database, the upload scanner and OCR for scans and handwriting, in containers. B
 | `compose.forge.yaml` | On the Spark: use the servers `make forge-up` already runs |
 | `compose.models.yaml` | On a PC: embed, rerank and guard in containers |
 | `compose.claude.yaml` | Optional: Claude as an answer model (ADR 0030) |
+| `compose.demo.yaml` | Optional: every section of both apps, with sample data where no backend exists yet |
 | `pc.conf` | Sizes for a 16 GB card |
 | `fetch-models.sh` | Downloads the pinned OCR weights and checks their hashes |
 | `stack.py` | Start-up inside the containers: passwords, migrations, logins, first collection |
@@ -72,6 +73,15 @@ $C --profile small-answers up -d --no-deps --wait reason
 Set `LITELLM_MASTER_KEY` (any long random value) and `ANTHROPIC_API_KEY` in the shell, never in a
 file here, and add `-f compose.claude.yaml` last to the command above. Claude then appears in the
 model menu. Without the Forge servers, "Utinix Reason" still does not answer: pick Claude.
+
+## Every section on show (demo)
+
+Add `-f compose.demo.yaml` to see both apps with all their sections. **Most of what it shows is made
+up.** Real, from this machine's own API: in the Employee app chats, messages, uploads, the model menu
+and Knowledge; in the Admin app Add documents, Read quality and Quarantine. Everything else is
+sample data, and a change made there is lost. When Claude is on, the demo leaves "Utinix Reason" out
+of the model menu, so **every question goes to Claude**, outside the network. Use it on one machine
+only: production hides a section that has no backend (ADR 0019).
 
 ## Settings
 

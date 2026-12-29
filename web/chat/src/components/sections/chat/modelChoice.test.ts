@@ -33,6 +33,12 @@ describe("model choice (ADR 0030)", () => {
     expect(modelCaption(claude)).toMatch(/outside your network/);
     expect(modelCaption(ownModel)).not.toMatch(/outside/);
   });
+
+  it("can leave our own model out of a demo's menu, but never leaves the menu empty", () => {
+    expect(offeredModels([ownModel, claude], true)).toEqual([claude]);
+    expect(offeredModels([ownModel], true)).toEqual([ownModel]);
+    expect(offeredModels(undefined, true)).toEqual([ownModel]);
+  });
 });
 
 describe("modelName (#580)", () => {

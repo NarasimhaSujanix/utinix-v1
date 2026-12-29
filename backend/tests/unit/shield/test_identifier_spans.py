@@ -119,14 +119,28 @@ def test_a_span_repr_shows_no_digits() -> None:
     assert "0124" not in repr(span)
 
 
-def test_masking_is_linear_on_a_2_mib_consumer_export() -> None:
-    rows = [f"Consumer {i}, mobile 98{i:08d}, account No 1{i:011d}" for i in range(40_000)]
-    text = "\n".join(rows)
-    assert len(text) > 2_000_000
+def _export(rows: int) -> str:
+    return "\n".join(f"Consumer {i}, mobile 98{i:08d}, account No 1{i:011d}" for i in range(rows))
+
+
+def _seconds_to_mask(text: str) -> float:
     started = time.perf_counter()
+    identifier_spans(text)
+    mask_with_report(text)
+    return time.perf_counter() - started
+
+
+def test_masking_is_linear_on_a_2_mib_consumer_export() -> None:
+    # Linear means 4x the text takes about 4x the time; a quadratic scan takes about 16x. The
+    # ratio holds on any runner, where a fixed wall-time limit failed on slower CI machines.
+    text, quarter = _export(40_000), _export(10_000)
+    assert len(text) > 2_000_000
     spans = identifier_spans(text)
     report = mask_with_report(text)
-    elapsed = time.perf_counter() - started
     assert len(spans) == report.total == 80_000
     assert "9800012345" not in report.text.value
-    assert elapsed < 8.0, f"masking took {elapsed:.1f}s; a quadratic scan takes minutes"
+
+    small = min(_seconds_to_mask(quarter) for _ in range(2))  # the best of two: less noise
+    full = _seconds_to_mask(text)
+    assert full < 8 * small, f"4x the text took {full / small:.1f}x the time; linear is about 4x"
+    assert full < 60.0, f"masking took {full:.1f}s; a quadratic scan takes minutes"

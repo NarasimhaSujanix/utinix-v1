@@ -71,7 +71,10 @@
       "allOf": [{ "$ref": "#/$defs/envelope" }],
       "properties": {
         "type": { "const": "error" },
-        "code": { "type": "string" },
+        "code": {
+          "type": "string",
+          "description": "Why the answer stopped. Model-gateway codes (Conduit): rate_limited, overloaded (both with retry_after_s), user_budget_exceeded (the user's monthly model budget is spent), department_budget_exceeded (the department's is), alias_not_allowed (the model is not allowed, e.g. a department without outside-model access picked Claude), model_unavailable, model_timeout, model_bad_output, model_error, policy_unavailable, request_too_large, invalid_request, unauthenticated."
+        },
         "retry_after_s": { "type": "integer", "minimum": 0 }
       },
       "required": ["code"],

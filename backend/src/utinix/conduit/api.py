@@ -19,14 +19,17 @@ import uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Coroutine, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import Any, cast
 
 from utinix.conduit.config import EXTERNAL_ALIASES, GatewayConfig
 from utinix.conduit.errors import (
     AliasNotAllowed,
     CircuitOpen,
+    DepartmentBudgetExceeded,
     GatewayError,
     InvalidRequest,
+    NoOutsideModelKey,
     Overloaded,
     RateLimited,
     RequestLimited,
@@ -37,11 +40,13 @@ from utinix.conduit.errors import (
     UpstreamError,
     UpstreamTimeout,
     UpstreamUnavailable,
+    UserBudgetExceeded,
 )
 from utinix.conduit.internal.audit import REQUEST_EVENT, log_request, user_hmac, write_record
 from utinix.conduit.internal.circuit import CircuitBreaker
 from utinix.conduit.internal.clock import SystemClock
 from utinix.conduit.internal.concurrency import ConcurrencyLimiter, Permit
+from utinix.conduit.internal.keys import FileDepartmentKeys, KeyFileError
 from utinix.conduit.internal.limits import (
     LIMITS_KEY,
     GatewayLimits,
@@ -54,12 +59,14 @@ from utinix.conduit.internal.token_bucket import Denied, Reservation, TokenBucke
 from utinix.conduit.ports import (
     Caller,
     Clock,
+    DepartmentKeys,
     GatewayOutcome,
     GatewayPolicyPort,
     GatewayRequestRecord,
     GatewayRequestSink,
 )
 from utinix.cortex.errors import (
+    BudgetExceeded,
     CortexError,
     InvalidModelOutput,
     ModelOverloaded,
@@ -67,6 +74,7 @@ from utinix.cortex.errors import (
     ModelUnavailable,
 )
 from utinix.cortex.ports import (
+    CallTag,
     ChatAlias,
     ChatEvent,
     ChatModelPort,
@@ -141,6 +149,8 @@ def _from_cortex(exc: CortexError, default_retry_s: int) -> GatewayError:
         return Overloaded(retry_after_s=retry)
     if isinstance(exc, InvalidModelOutput):
         return UpstreamBadOutput()
+    if isinstance(exc, BudgetExceeded):
+        return UserBudgetExceeded() if exc.scope == "user" else DepartmentBudgetExceeded()
     return UpstreamError()
 
 
@@ -154,6 +164,7 @@ class _Attempt:
     department: str | None
     message_id: uuid.UUID | None = None
     alias: ChatAlias | None = None
+    tag: CallTag | None = None
     reservation: Reservation | None = None
     request_reservation: Reservation | None = None  # one question, POL-GW-01
     permit: Permit | None = None
@@ -214,7 +225,7 @@ async def read_limits(policy: GatewayPolicyPort, department: str | None = None) 
 class Gateway:
     """Implements ``GatewayPort``: the single front door for chat generation."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - keyword-only collaborators
         self,
         config: GatewayConfig,
         *,
@@ -222,9 +233,13 @@ class Gateway:
         policy: GatewayPolicyPort,
         sink: GatewayRequestSink,
         clock: Clock | None = None,
+        keys: DepartmentKeys | None = None,
     ) -> None:
+        """``keys``: the departments' LiteLLM keys (#578). ``None`` (no key file) sends every
+        call with the proxy's default key, as before budgets existed."""
         self._config = config
         self._model = model
+        self._keys = keys
         self._sink = sink
         self._clock: Clock = clock or SystemClock()
         self._limits = LimitsCache(
@@ -283,7 +298,9 @@ class Gateway:
             if output is not None:
                 attempt.structured_text = []
             attempt.dispatched = True
-            upstream = self._model.stream(alias_ok, messages, output=output, max_tokens=output_cap)
+            upstream = self._model.stream(
+                alias_ok, messages, output=output, max_tokens=output_cap, tag=attempt.tag
+            )
             # One deadline checked around each upstream step; a cancel scope must never be held
             # across ``yield``, or it would fire inside the caller's code.
             deadline = asyncio.get_running_loop().time() + self._config.generation_timeout_s
@@ -370,6 +387,7 @@ class Gateway:
             raise InvalidRequest
         if known in EXTERNAL_ALIASES:
             self._check_log_up()
+        attempt.tag = self._tag(attempt, known)
         output_cap = attempt.output_cap = self._check_request(known, messages, max_tokens)
         attempt.prompt_estimate = estimate_prompt_tokens(messages)
         if attempt.prompt_estimate + output_cap > self._config.max_context_tokens:
@@ -404,6 +422,20 @@ class Gateway:
     def _note_log_write(self, task: asyncio.Task[bool]) -> None:
         """After each request-log write, whichever model it was for: down until one succeeds."""
         self._log_down = task.cancelled() or task.exception() is not None or not task.result()
+
+    def _tag(self, attempt: _Attempt, alias: ChatAlias) -> CallTag:
+        """The user's HMAC and the department's key, for the proxy's budgets (#578, I-1/I-2).
+
+        Without a key for our own models the proxy's default key is used (budgets not yet set
+        up for that department); without one for outside models, Claude is refused.
+        """
+        key: str | None = None
+        if self._keys is not None:
+            external = alias in EXTERNAL_ALIASES
+            key = self._keys.key_for(attempt.department, external=external)
+            if key is None and external:
+                raise NoOutsideModelKey
+        return CallTag(user=attempt.user_hmac, key=key)
 
     def _observe(self, attempt: _Attempt, event: ChatEvent) -> None:
         if isinstance(event, TextDelta):
@@ -565,10 +597,18 @@ async def _close_quietly(upstream: AsyncGenerator[ChatEvent]) -> None:
         logger.exception("conduit.upstream_close_failed", extra={"error.type": type(exc).__name__})
 
 
+def department_keys_from_file(path: Path) -> DepartmentKeys:
+    """The departments' LiteLLM keys from the #577 key file (#578). Raises ``KeyFileError`` if
+    the file is malformed or readable by anyone but its owner, and ``OSError`` if missing."""
+    return FileDepartmentKeys(path)
+
+
 __all__ = [
     "Gateway",
+    "KeyFileError",
     "KeyMap",
     "TeamBudget",
+    "department_keys_from_file",
     "estimate_prompt_tokens",
     "estimate_text_tokens",
     "sync_department_teams",

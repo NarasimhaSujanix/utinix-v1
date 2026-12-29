@@ -144,6 +144,16 @@ class LiteLLMAdminPort(Protocol):
     async def delete_keys(self, aliases: Sequence[str]) -> None: ...
 
 
+class DepartmentKeys(Protocol):
+    """Each department's LiteLLM virtual keys (#578; written by the #577 sync job).
+
+    ``external`` asks for the key of the department's outside-model team (Claude). ``None``
+    means the department has no such key. Keys are secrets: never logged, never in a record.
+    """
+
+    def key_for(self, department: str | None, *, external: bool) -> str | None: ...
+
+
 class GatewayRequestSink(Protocol):
     """Where request-log rows go: Vault's ``GatewayRequestRepository`` (Indra)."""
 

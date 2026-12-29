@@ -166,6 +166,16 @@ class FakeLiteLLMAdmin:
 
 
 @dataclass
+class FakeDepartmentKeys:
+    """Implements ``DepartmentKeys`` from a ``{(department, external): key}`` map."""
+
+    keys: dict[tuple[str, bool], str] = field(default_factory=dict[tuple[str, bool], str])
+
+    def key_for(self, department: str | None, *, external: bool) -> str | None:
+        return None if department is None else self.keys.get((department, external))
+
+
+@dataclass
 class FakeRequestSink:
     """Implements ``GatewayRequestSink``. Set ``broken = True`` to simulate a storage error."""
 

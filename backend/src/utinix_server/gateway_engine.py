@@ -28,6 +28,8 @@ PROXY_URL_ENV = "UTINIX_LITELLM_PROXY_URL"
 DEFAULT_PROXY_URL = "http://172.30.27.10:4000"  # fixed address on the internal network (compose)
 REASON_OVERRIDE_ENV = "UTINIX_CORTEX_URL_REASON"
 KEY_ENV = "UTINIX_LITELLM_KEY"
+# The departments' LiteLLM keys (#578), written by the #577 sync job; read only with litellm.
+KEYS_FILE_ENV = "UTINIX_LITELLM_KEYS_FILE"
 CLAUDE_ENV = "UTINIX_CLAUDE"
 CLAUDE_URL_ENV = "UTINIX_CORTEX_URL_CLAUDE"
 

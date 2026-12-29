@@ -6,7 +6,7 @@ import asyncio
 import uuid
 from collections import Counter
 from collections.abc import AsyncGenerator, AsyncIterator, Sequence
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 import anyio
 import pytest
@@ -17,8 +17,10 @@ from utinix.conduit.config import general_route
 from utinix.conduit.errors import (
     AliasNotAllowed,
     CircuitOpen,
+    DepartmentBudgetExceeded,
     GatewayError,
     InvalidRequest,
+    NoOutsideModelKey,
     Overloaded,
     PolicyUnavailable,
     RateLimited,
@@ -30,11 +32,19 @@ from utinix.conduit.errors import (
     UpstreamError,
     UpstreamTimeout,
     UpstreamUnavailable,
+    UserBudgetExceeded,
 )
-from utinix.conduit.fakes import FakeCaller, FakeClock, FakePolicy, FakeRequestSink
+from utinix.conduit.fakes import (
+    FakeCaller,
+    FakeClock,
+    FakeDepartmentKeys,
+    FakePolicy,
+    FakeRequestSink,
+)
 from utinix.conduit.internal.audit import user_hmac
 from utinix.conduit.ports import Caller, GatewayPort, Route
 from utinix.cortex.errors import (
+    BudgetExceeded,
     CortexError,
     InvalidModelOutput,
     ModelOverloaded,
@@ -387,6 +397,74 @@ async def test_claude_pauses_while_the_request_log_cannot_be_written(
         ("claude", "unavailable"),
         ("claude", "ok"),
     ]
+
+
+# ------------------------------------------------------------------ LiteLLM budgets (#578)
+KEYS = FakeDepartmentKeys(
+    {
+        ("billing", False): "sk-billing",
+        ("billing", True): "sk-billing-ext",
+        ("ops", False): "sk-ops",
+    }
+)
+
+
+async def test_each_call_carries_the_users_hmac_and_the_department_key(
+    make_gateway: MakeGateway, model: ScriptedModel
+) -> None:
+    gw = make_gateway(route=general_route(external=True), external_models=True, keys=KEYS)
+    await drain(gw)
+    await drain(gw, alias=ChatAlias.CLAUDE)
+    await drain(gw, caller=FakeCaller("u-2", department="hr"))  # no key yet: the default key
+
+    tags = [(t.user, t.key) for t in model.tags if t is not None]
+    assert tags == [
+        (user_hmac(KEY, "u-1"), "sk-billing"),
+        (user_hmac(KEY, "u-1"), "sk-billing-ext"),
+        (user_hmac(KEY, "u-2"), None),
+    ]
+    assert all("u-1" not in user and "u-2" not in user for user, _ in tags)  # I-1
+
+
+async def test_a_department_without_an_outside_key_cannot_use_claude(
+    make_gateway: MakeGateway, model: ScriptedModel, sink: FakeRequestSink
+) -> None:
+    gw = make_gateway(route=general_route(external=True), external_models=True, keys=KEYS)
+    with pytest.raises(NoOutsideModelKey) as info:
+        await drain(gw, caller=FakeCaller("o-1", department="ops"), alias=ChatAlias.CLAUDE)
+
+    assert (info.value.code, info.value.http_status) == ("alias_not_allowed", 403)
+    assert model.calls == []  # nothing left the box
+    assert sink.records[-1].outcome == "forbidden"
+
+
+async def test_without_a_key_file_every_call_uses_the_default_key(
+    make_gateway: MakeGateway, model: ScriptedModel
+) -> None:
+    gw = make_gateway(route=general_route(external=True), external_models=True)
+    await drain(gw, caller=FakeCaller("o-1", department="ops"), alias=ChatAlias.CLAUDE)
+    assert [t.key for t in model.tags if t is not None] == [None]
+
+
+@pytest.mark.parametrize(
+    ("scope", "code"),
+    [("user", "user_budget_exceeded"), ("department", "department_budget_exceeded")],
+)
+async def test_a_spent_budget_reaches_the_chat_as_its_own_code(
+    make_gateway: MakeGateway,
+    model: ScriptedModel,
+    sink: FakeRequestSink,
+    scope: Literal["user", "department"],
+    code: str,
+) -> None:
+    model.fail, model.fail_at = BudgetExceeded("reason: spent", scope=scope), 0
+    gw = make_gateway(keys=KEYS)
+    with pytest.raises(GatewayError) as info:
+        await drain(gw)
+
+    assert isinstance(info.value, UserBudgetExceeded | DepartmentBudgetExceeded)
+    assert (info.value.code, info.value.http_status) == (code, 429)
+    assert sink.records[-1].outcome == "rate_limited"  # the log's fixed outcomes
 
 
 # ------------------------------------------------------------------ load shedding (P0 "done")

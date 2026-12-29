@@ -32,7 +32,7 @@ from utinix.api.wiring import (
     UtcClock,
     answer_format_from_env,
 )
-from utinix.conduit.api import Gateway
+from utinix.conduit.api import Gateway, department_keys_from_file
 from utinix.conduit.config import GatewayConfig, general_route
 from utinix.cortex.catalogue import Catalogue, load_catalogue
 from utinix.cortex.client import VLLMCortex
@@ -53,7 +53,12 @@ from utinix.shield import api as shield
 from utinix.shield.ports import DecisionRecord, RailMode
 from utinix.vault import api as vault
 from utinix.vault.ports import AuditRepository, HeldReview, ObjectStore
-from utinix_server.gateway_engine import apply_gateway_engine, claude_enabled, proxy_auth
+from utinix_server.gateway_engine import (
+    KEYS_FILE_ENV,
+    apply_gateway_engine,
+    claude_enabled,
+    proxy_auth,
+)
 from utinix_server.lens_worker import default_object_root
 from utinix_server.litellm_config import pinned_settings
 
@@ -301,11 +306,15 @@ def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
         hmac_key=hmac_key, route=general_route(external=claude), external_models=claude
     )
     policy = DevLimits()
+    # #578: the departments' LiteLLM keys, from the file the #577 sync job writes. Unset, every
+    # call uses the proxy's default key (no budgets), as before.
+    keys_file = env.get(KEYS_FILE_ENV) if engine_name == "litellm" else None
     gateway = Gateway(
         gateway_config,
         model=cortex,
         policy=policy,
         sink=sink if sink is not None else _NoSink(),
+        keys=department_keys_from_file(Path(keys_file)) if keys_file else None,
     )
     gateway_admin = GatewayAdmin(
         config=gateway_config,

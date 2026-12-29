@@ -66,6 +66,13 @@ class AliasNotAllowed(GatewayError):
     message = "The model alias is not allowed on this route."
 
 
+class NoOutsideModelKey(AliasNotAllowed):
+    """The caller's department has no key for outside models, so it cannot use Claude even
+    when the menu offers it (#578)."""
+
+    message = "This department may not use outside models."
+
+
 class PolicyUnavailable(GatewayError):
     code = "policy_unavailable"
     http_status = 503
@@ -84,6 +91,25 @@ class RequestLimited(RateLimited):
     """POL-GW-01: too many questions this minute. Same code and outcome as the token limit."""
 
     message = "Request limit reached; retry later."
+
+
+class UserBudgetExceeded(GatewayError):
+    """The LiteLLM proxy refused: this user's monthly budget is spent (#578). The request log
+    keeps the outcome ``rate_limited`` (its stored outcomes are fixed)."""
+
+    code = "user_budget_exceeded"
+    http_status = 429
+    outcome = "rate_limited"
+    message = "Your monthly model budget is used up."
+
+
+class DepartmentBudgetExceeded(GatewayError):
+    """The LiteLLM proxy refused: the department's monthly budget is spent (#578)."""
+
+    code = "department_budget_exceeded"
+    http_status = 429
+    outcome = "rate_limited"
+    message = "Your department's monthly model budget is used up."
 
 
 class Overloaded(GatewayError):

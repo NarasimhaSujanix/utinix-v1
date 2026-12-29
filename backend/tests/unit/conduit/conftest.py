@@ -15,7 +15,7 @@ import pytest
 from utinix.conduit.api import Gateway
 from utinix.conduit.config import GatewayConfig
 from utinix.conduit.fakes import FakeClock, FakePolicy, FakeRequestSink
-from utinix.conduit.ports import GatewayRequestRecord, GatewayRequestSink
+from utinix.conduit.ports import DepartmentKeys, GatewayRequestRecord, GatewayRequestSink
 from utinix.cortex.errors import CortexError
 from utinix.cortex.ports import (
     CallTag,
@@ -143,13 +143,19 @@ def model() -> ScriptedModel:
 def make_gateway(
     clock: FakeClock, policy: FakePolicy, sink: FakeRequestSink, model: ScriptedModel
 ) -> MakeGateway:
-    def build(*, request_sink: GatewayRequestSink | None = None, **config: Any) -> Gateway:
+    def build(
+        *,
+        request_sink: GatewayRequestSink | None = None,
+        keys: DepartmentKeys | None = None,
+        **config: Any,
+    ) -> Gateway:
         return Gateway(
             GatewayConfig(hmac_key=KEY, **config),
             model=model,
             policy=policy,
             sink=request_sink or sink,
             clock=clock,
+            keys=keys,
         )
 
     return build

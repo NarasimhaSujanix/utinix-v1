@@ -70,9 +70,11 @@ tokens refunded and the question given back).
 | `unauthenticated` | 401 | No verified caller |
 | `invalid_request` | 400 | Message count, size or `max_tokens` out of bounds, `draft` limit within its thinking budget, or prompt beyond the context window |
 | `request_too_large` | 413 | Needs more tokens than the bucket can ever hold |
-| `alias_not_allowed` | 403 | Alias not on the route |
+| `alias_not_allowed` | 403 | Alias not on the route, or Claude for a department with no outside-model key (#578) |
 | `policy_unavailable` | 503 | Policy lookup failed or returned a bad value |
 | `rate_limited` | 429 | User or department token bucket empty, or the user's 30 questions a minute used (POL-GW-01: one per answer; a regenerated answer passes `new_question=False` and is not counted again); has `retry_after_s` |
+| `user_budget_exceeded` | 429 | The LiteLLM proxy refused: the user's monthly budget is spent (#578); logged as `rate_limited` |
+| `department_budget_exceeded` | 429 | The proxy refused: the department's monthly budget is spent (#578); logged as `rate_limited` |
 | `overloaded` | 429 | 32 generations running, an alias at its own cap (Claude: 8), or Cortex shed load; has `retry_after_s` |
 | `model_unavailable` | 503 | Circuit open (has `retry_after_s`), model server down, or an outside model (Claude) while the last request-log row failed to write: paused until a row is written again (ADR 0030) |
 | `model_timeout` | 504 | Cortex deadline or the 330 s backstop passed |
@@ -105,3 +107,16 @@ routes are `GET`, need the view-dashboards permission and live in `utinix/api/ga
 - **No content:** no text, names or emails. A user is a 12-character prefix of the HMAC (I-1).
 - **Not here yet:** monthly budgets (LiteLLM, #586/#587), which limit refused a call (#578),
   editing limits through a ChangeRequest (I-9), a turn id per question.
+
+## Department keys and budgets (#578)
+
+With `UTINIX_LITELLM_KEYS_FILE` set (engine `litellm`), each model call is sent with:
+
+- the department's LiteLLM virtual key (its outside-model key for Claude), from the key file the
+  #577 sync job writes: JSON, mode 600, re-read when it changes;
+- the user's HMAC in the request's `user` field, never a name, email or raw id (I-1).
+
+A department with no key for our models uses the proxy's default key (no budget yet). One with no
+outside-model key cannot use Claude. Unset, every call uses the default key, as before. When the
+proxy refuses for a spent budget (HTTP 422 `budget_exceeded`), the chat gets
+`user_budget_exceeded` or `department_budget_exceeded`.

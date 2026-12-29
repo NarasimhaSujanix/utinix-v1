@@ -16,7 +16,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from enum import StrEnum
-from typing import Protocol, runtime_checkable
+from typing import Final, Protocol, runtime_checkable
 
 from utinix.lens.internal.failures import FailureRecord
 from utinix.lens.internal.model import Box, DocumentMeta, PageRoute, ParsedDocument, Span
@@ -291,6 +291,93 @@ class HeldStorePort(Protocol):
         content_sha256: str,
         findings: Sequence[HeldTable],
     ) -> None: ...
+
+
+class ReadKind(StrEnum):
+    """What a file was to the reader."""
+
+    TYPED = "typed"
+    """A PDF whose own text was used on most of its pages."""
+    SCANNED = "scanned"
+    """A picture, or a PDF most of whose pages had to be read by OCR."""
+    SPREADSHEET = "spreadsheet"
+    DOCUMENT = "document"
+    """Any other file that holds its own text: Word, slides, web pages, plain text."""
+
+
+class Problem(StrEnum):
+    """Why part of a file was not read cleanly."""
+
+    NOT_READ = "not_read"
+    SCRIPT_NOT_READ = "script_not_read"
+    """Nothing here reads the script the deployment expects on it."""
+    UNSURE = "unsure"
+    """Read, and the reader was guessing in places: handwriting, a poor scan."""
+    TABLE_NUMBERS = "table_numbers"
+    """Two readers read different numbers in a table."""
+    TABLE_UNCHECKED = "table_unchecked"
+    """No second reader could check the numbers of a table."""
+    PICTURE_NOT_READ = "picture_not_read"
+
+
+MAX_CONCERNS: Final = 500
+SCRIPTS: Final = frozenset(
+    {
+        "arabic", "bengali", "devanagari", "gujarati", "gurmukhi", "kannada", "latin",
+        "malayalam", "meetei_mayek", "ol_chiki", "oriya", "tamil", "telugu",
+    }
+)  # fmt: skip
+"""The scripts a report may name."""
+
+
+@dataclass(frozen=True, slots=True)
+class Concern:
+    """One place an owner should look at. `page` is None when the file has no pages to name."""
+
+    page: int | None
+    problem: Problem
+
+
+@dataclass(frozen=True, slots=True)
+class ReadReport:
+    """How well one file was read: counts, page numbers and codes from closed sets. There is no
+    field a word of the document could travel in (I-1)."""
+
+    kind: ReadKind
+    pages: int | None
+    """None for a file that has no pages."""
+    parts: int
+    """What was to be read: the pages (or the file, when it has none) and its pictures."""
+    clean: int
+    """Of those, how many were read with nothing in doubt."""
+    tables: int = 0
+    tables_clean: int = 0
+    scripts: tuple[str, ...] = ()
+    concerns: tuple[Concern, ...] = ()
+    """The first `MAX_CONCERNS`; the counts are of all of them."""
+
+    def __post_init__(self) -> None:
+        if (
+            self.parts < 1
+            or not 0 <= self.clean <= self.parts
+            or not 0 <= self.tables_clean <= self.tables
+            or (self.pages is not None and self.pages < 1)
+            or len(self.concerns) > MAX_CONCERNS
+            or not SCRIPTS.issuperset(self.scripts)
+        ):
+            raise ValueError("read report: the values do not add up")
+
+    @property
+    def quality(self) -> int:
+        """Read Quality in percent. Rounded down: 100 means nothing was in doubt."""
+        return 100 * self.clean // self.parts
+
+
+@runtime_checkable
+class ReadReportPort(Protocol):
+    """Vault's store of read reports, one for each job. Saving again replaces the report."""
+
+    async def save(self, job_id: str, report: ReadReport) -> None: ...
 
 
 @runtime_checkable

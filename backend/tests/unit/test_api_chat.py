@@ -29,13 +29,16 @@ from utinix.api.wiring import (
     _DRAFT_ADDENDUM,  # pyright: ignore[reportPrivateUsage] - assert draft-lane addendum wording
     _GENERAL_PROMPT,  # pyright: ignore[reportPrivateUsage] - assert the general-lane intent
     _LANE_PROMPT,  # pyright: ignore[reportPrivateUsage] - assert the draft-lane scope
+    _STRIP_S_LABEL_RE,  # pyright: ignore[reportPrivateUsage] - pin #510 item 6 strip regex
     IST,
     ChatServices,
+    GatewayGenerator,
     InvalidAsOf,
     ManifestSources,
     Source,
     UtcClock,
     _hint_message,  # pyright: ignore[reportPrivateUsage] - covered to pin the hint wording (#77)
+    _strip_s_labels,  # pyright: ignore[reportPrivateUsage] - direct cover of the helper
     as_of_time,
 )
 from utinix.conduit.fakes import FakeGateway
@@ -60,7 +63,8 @@ from utinix.vault.fakes import (
     FakeRetrieval,
 )
 from utinix.vault.ports import AssistantReply, NewCitation, Requester
-from utinix.weave import WeaveEvent
+from utinix.weave import Answered, WeaveEvent
+from utinix.weave.api import CalloutBlock, HeadingBlock, ListBlock, ParagraphBlock, TableBlock
 from utinix.weave.internal.events import EventEmitter
 
 REPO = Path(__file__).resolve().parents[3]
@@ -942,6 +946,107 @@ def test_policy_lane_covers_utility_operations_metrics_and_procurement() -> None
     # The fail-closed clause: when the classifier is uncertain it picks policy, not
     # out_of_scope, so general chat never gets a utility question by mistake.
     assert "when unsure between policy and out_of_scope, choose policy" in prompt
+
+
+# ----- #510 item 6: strip internal (S<n>) source labels from the answer body ------------
+
+
+def test_strip_s_labels_removes_internal_source_tokens() -> None:
+    """The user-facing text should carry ``[1]`` only; the generator's internal ``(S1)``
+    label must not reach the wire. Leading whitespace of the token is eaten, so a sentence
+    like ``three times (S1) [1].`` becomes ``three times [1].`` with one space, not two."""
+    assert _strip_s_labels("Three times the assessed energy charge (S1) [1].") == (
+        "Three times the assessed energy charge [1]."
+    )
+    # two labels, both interior
+    assert _strip_s_labels("Casual leave (S1) and earned leave (S2) differ [1], [2].") == (
+        "Casual leave and earned leave differ [1], [2]."
+    )
+    # the regex is anchorless, so two labels around text still leave one space, not zero
+    assert _strip_s_labels("before (S1) (S2) after") == "before after"
+
+
+def test_strip_s_labels_edge_cases_including_whitespace_and_adjacent_tokens() -> None:
+    """Adjacent labels collapse to empty; a leading label leaves no leading whitespace;
+    uneven whitespace does not leak into double-spaces."""
+    assert _strip_s_labels("(S1)(S2)") == ""
+    assert _strip_s_labels("(S1) at the start") == "at the start"
+    assert _strip_s_labels("a  (S1)  b") == "a b"
+    assert _strip_s_labels("plain prose, no label") == "plain prose, no label"
+    # Two-digit label still catches: future-proofing beyond EVIDENCE_N = 6.
+    assert _strip_s_labels("x (S12) y") == "x y"
+    assert _STRIP_S_LABEL_RE.pattern == r"\s*\(S\d+\)"
+
+
+async def test_parse_strips_source_labels_from_answer_string() -> None:
+    """``GatewayGenerator.parse`` cleans the ``answer`` string so the FSM's verify step and
+    Shield's output rail both see the clean body. ``quotes[].text`` is kept verbatim."""
+    principal = Principal("u", ORG, frozenset({"billing"}))
+    generator = GatewayGenerator(gateway=FakeGateway(model=FakeChatModel()), caller=principal)
+    buffer = json.dumps(
+        {
+            "verdict": {
+                "kind": "answered",
+                "quotes": [{"chunk_id": "S1", "text": "three times the assessed energy charge"}],
+                "answer": "Three times the assessed energy charge (S1) [1].",
+                "refs": [1],
+                "language": "en",
+            }
+        }
+    )
+    output = await generator.parse(buffer)
+    verdict = output.verdict
+    assert isinstance(verdict, Answered)
+    assert verdict.answer == "Three times the assessed energy charge [1]."
+    # Quote text is kept verbatim so I-4 verification can match it byte-for-byte.
+    assert verdict.quotes[0].text == "three times the assessed energy charge"
+
+
+async def test_parse_strips_source_labels_from_block_text_and_followups() -> None:
+    """In the ``blocks`` answer schema, the same clean-up applies to every text field the
+    user sees: paragraph text, list items, table head and rows, callout text, and
+    follow-up chips. Quote text stays verbatim."""
+    principal = Principal("u", ORG, frozenset({"billing"}))
+    generator = GatewayGenerator(
+        gateway=FakeGateway(model=FakeChatModel()), caller=principal, answer_format="blocks"
+    )
+    buffer = json.dumps(
+        {
+            "verdict": {
+                "kind": "answered",
+                "quotes": [{"chunk_id": "S1", "text": "(S1) is just text inside the source"}],
+                "blocks": [
+                    {"type": "paragraph", "text": "Three times the charge (S1) [1]."},
+                    {
+                        "type": "table",
+                        "head": ["Type (S1)", "Days (S2)"],
+                        "rows": [["Casual (S1)", "12 days [1]"], ["Earned (S2)", "30 days [2]"]],
+                    },
+                    {"type": "list", "ordered": False, "items": ["Casual (S1) [1]", "Earned [2]"]},
+                    {"type": "callout", "tone": "warn", "text": "Exception (S2) applies [2]."},
+                    {"type": "heading", "text": "Leave rules (S1)", "level": 2},
+                ],
+                "refs": [1, 2],
+                "followups": ["What about sick leave (S1)?", "Any limits [2]?"],
+                "language": "en",
+            }
+        }
+    )
+    output = await generator.parse(buffer)
+    verdict = output.verdict
+    assert isinstance(verdict, Answered)
+    assert verdict.blocks is not None
+    paragraph, table, items_block, callout, heading = verdict.blocks
+    assert cast("ParagraphBlock", paragraph).text == "Three times the charge [1]."
+    table_block = cast("TableBlock", table)
+    assert table_block.head == ["Type", "Days"]
+    assert table_block.rows == [["Casual", "12 days [1]"], ["Earned", "30 days [2]"]]
+    assert cast("ListBlock", items_block).items == ["Casual [1]", "Earned [2]"]
+    assert cast("CalloutBlock", callout).text == "Exception applies [2]."
+    assert cast("HeadingBlock", heading).text == "Leave rules"
+    assert verdict.followups == ["What about sick leave?", "Any limits [2]?"]
+    # Quote text is kept verbatim — I-4 verifies it against the source chunk literally.
+    assert verdict.quotes[0].text == "(S1) is just text inside the source"
 
 
 def test_dev_identity_is_off_unless_asked_and_complete() -> None:

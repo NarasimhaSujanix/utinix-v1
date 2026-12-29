@@ -91,6 +91,13 @@ from utinix.weave import (
     detect_language,
     verify_citations,
 )
+from utinix.weave.api import (
+    AnswerBlock,
+    CalloutBlock,
+    HeadingBlock,
+    ListBlock,
+    ParagraphBlock,
+)
 
 _log = logging.getLogger("utinix.api")
 
@@ -879,6 +886,41 @@ class GatewayGeneralResponder:
         yield GenToken(kind="done")
 
 
+# #510 item 6: ``(S1)``..``(Sn)`` are the *internal* labels the generator uses to tell the
+# model which source each quote came from; only the ``[n]`` citation marker belongs on the
+# wire. A tidy post-process in ``parse`` catches a model that writes the internal label
+# alongside the marker (seen on EX-01, EX-04). The regex eats the token and its leading
+# whitespace; a second pass collapses horizontal double-spaces that can remain when the
+# label was surrounded by spaces, and ``.strip()`` trims any border whitespace.
+_STRIP_S_LABEL_RE = re.compile(r"\s*\(S\d+\)")
+
+
+def _strip_s_labels(text: str) -> str:
+    """Return ``text`` with every ``(S<n>)`` source label removed and whitespace tidied."""
+    stripped = _STRIP_S_LABEL_RE.sub("", text)
+    stripped = re.sub(r"[ \t]{2,}", " ", stripped)
+    return stripped.strip()
+
+
+def _strip_block_s_labels(block: AnswerBlock) -> AnswerBlock:
+    """Return ``block`` with every user-facing text field cleaned of ``(S<n>)`` labels.
+
+    A new block type added to ``AnswerBlock`` needs its own branch here (pyright's
+    exhaustiveness check against the discriminated union catches the omission).
+    """
+    if isinstance(block, ParagraphBlock | HeadingBlock | CalloutBlock):
+        return block.model_copy(update={"text": _strip_s_labels(block.text)})
+    if isinstance(block, ListBlock):
+        return block.model_copy(update={"items": [_strip_s_labels(i) for i in block.items]})
+    # Only ``TableBlock`` remains in ``AnswerBlock`` at this point.
+    return block.model_copy(
+        update={
+            "head": [_strip_s_labels(c) for c in block.head],
+            "rows": [[_strip_s_labels(c) for c in row] for row in block.rows],
+        }
+    )
+
+
 @dataclass
 class GatewayGenerator:
     """Weave ``Generator`` over the ``reason`` alias, through the gateway.
@@ -966,7 +1008,17 @@ class GatewayGenerator:
             q.model_copy(update={"chunk_id": self._labels.get(q.chunk_id, q.chunk_id)})
             for q in verdict.quotes
         ]
-        return ModelOutput(verdict=verdict.model_copy(update={"quotes": quotes}))
+        # #510 item 6: the model sometimes writes the internal source label ``(S1)`` alongside
+        # the ``[1]`` citation marker. Only ``[1]`` belongs on the wire; ``quotes[].text`` is
+        # kept verbatim so I-4 verification stays byte-for-byte against the source chunk.
+        update: dict[str, object] = {"quotes": quotes}
+        if verdict.answer:
+            update["answer"] = _strip_s_labels(verdict.answer)
+        if verdict.blocks is not None:
+            update["blocks"] = [_strip_block_s_labels(b) for b in verdict.blocks]
+        if verdict.followups:
+            update["followups"] = [_strip_s_labels(f) for f in verdict.followups]
+        return ModelOutput(verdict=verdict.model_copy(update=update))
 
 
 class WeaveQuoteVerifier:

@@ -90,6 +90,7 @@ export const navSections: NavSection[] = [
         label: "Sensitive content",
       },
       { key: "ingestions", icon: "plus", label: "Add documents" },
+      { key: "quality", icon: "check", label: "Read quality" },
       { key: "quarantine", icon: "alert", label: "Quarantine" },
     ],
   },

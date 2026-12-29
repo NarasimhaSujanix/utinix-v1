@@ -121,6 +121,11 @@ document in which Shield masked anything is held the same way, with NULL `findin
 allows NULL findings for exactly that pair. Accept and reject are unchanged. It is still masked
 (I-6): the hold is a review, not an unmask.
 
+**Read Quality** (KN-06, migration 0036): `read_report` has one row for each ingestion job: counts,
+page numbers and problem codes, never text. Owners, admins and auditors read it. `accept_reading()`
+and `reread_document()` are owned by `utinix_held_reviewer` and add an `ops.outbox` row;
+`ingestion_job.replaces_version` marks a re-read, which replaces the passages of that version.
+
 ### `retrieval` (P0): functions only
 
 `search_chunks()` (ADR 0006). No tables, ever.

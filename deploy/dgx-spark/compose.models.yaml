@@ -1,0 +1,117 @@
+# The model servers in containers, with the arguments of deploy/cortex/catalogue.yaml, for a machine
+# where `make forge-up` does not run. Never together with compose.forge.yaml.
+#
+# UTINIX_HF_HOME is a Hugging Face cache that holds the pinned models; nothing is downloaded here.
+# On the Spark the fractions are the catalogue's. A 16 GB card needs those in pc.conf.
+x-model: &model
+  image: ${UTINIX_VLLM_IMAGE:-vllm/vllm-openai:v0.35.0@sha256:626d4b152473e627bf5e90e91e4e37a654e9e3701c27926e89acec55a6cc3c56}
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging: {driver: json-file, options: {max-size: "10m", max-file: "3"}}
+  environment:
+    HOME: /tmp
+    HF_HOME: /hf
+    HF_HUB_OFFLINE: "1"
+    TRANSFORMERS_OFFLINE: "1"
+    VLLM_NO_USAGE_STATS: "1"
+    DO_NOT_TRACK: "1"
+  volumes: ["${UTINIX_HF_HOME:?set UTINIX_HF_HOME to the Hugging Face cache}:/hf:ro"]
+  tmpfs: ["/tmp:exec,mode=1777"]
+  shm_size: 1gb
+  deploy:
+    resources:
+      reservations:
+        devices: [{driver: nvidia, count: 1, capabilities: [gpu]}]
+  networks: [core]
+
+services:
+  # One after another: vLLM measures the free memory as it loads, and two at once would race.
+  embed:
+    <<: *model
+    command:
+      - --model=BAAI/bge-m3
+      - --revision=5617a9f61b028005a4858fdac845db406aefb181
+      - --served-model-name=embed
+      - --port=8001
+      - --gpu-memory-utilization=${UTINIX_EMBED_GPU_FRACTION:-0.02}
+      - --max-model-len=8192
+      - --max-num-seqs=64
+      - --disable-uvicorn-access-log
+      - --runner=pooling
+    mem_limit: 8g
+    healthcheck: &health
+      test: [CMD, python3, -c, "import urllib.request as u; u.urlopen('http://127.0.0.1:8001/health', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      start_period: 900s
+      retries: 3
+    depends_on:
+      vlm: {condition: service_healthy}
+
+  rerank:
+    <<: *model
+    command:
+      - --model=Qwen/Qwen3-Reranker-0.6B
+      - --revision=e61197ed45024b0ed8a2d74b80b4d909f1255473
+      - --served-model-name=rerank
+      - --port=8002
+      - --gpu-memory-utilization=${UTINIX_RERANK_GPU_FRACTION:-0.03}
+      - --kv-cache-memory-bytes=${UTINIX_RERANK_KV_BYTES:-1073741824}
+      - --max-model-len=2048
+      - --max-num-seqs=64
+      - --disable-uvicorn-access-log
+      - --hf-overrides={"architectures":["Qwen3ForSequenceClassification"],"classifier_from_token":["no","yes"],"is_original_qwen3_reranker":true}
+      - --runner=pooling
+    mem_limit: 8g
+    healthcheck:
+      <<: *health
+      test: [CMD, python3, -c, "import urllib.request as u; u.urlopen('http://127.0.0.1:8002/health', timeout=4)"]
+    depends_on:
+      embed: {condition: service_healthy}
+
+  guard:
+    <<: *model
+    command:
+      - --model=Qwen/Qwen3Guard-Gen-0.6B
+      - --revision=fada3b2f655b89601929198343c94cd2f64d93cc
+      - --served-model-name=guard
+      - --port=8006
+      - --gpu-memory-utilization=${UTINIX_GUARD_GPU_FRACTION:-0.03}
+      - --kv-cache-memory-bytes=${UTINIX_GUARD_KV_BYTES:-1073741824}
+      - --max-model-len=${UTINIX_GUARD_MAX_LEN:-8192}
+      - --max-num-seqs=16
+      - --disable-uvicorn-access-log
+    mem_limit: 8g
+    healthcheck:
+      <<: *health
+      test: [CMD, python3, -c, "import urllib.request as u; u.urlopen('http://127.0.0.1:8006/health', timeout=4)"]
+    depends_on:
+      rerank: {condition: service_healthy}
+
+  # A small stand-in for the 35B answer model, to try Chat on a PC: never for real answers. A 16 GB
+  # card holds it only while the OCR model is stopped (README.md).
+  reason:
+    <<: *model
+    profiles: [small-answers]
+    command:
+      - --model=Qwen/Qwen3-4B-AWQ
+      - --revision=74d4bd2bd4bff9cafc9345221320bffb08b406a3
+      - --served-model-name=reason
+      - --port=8000
+      - --gpu-memory-utilization=0.28
+      - --kv-cache-memory-bytes=2684354560
+      - --max-model-len=16384
+      - --max-num-seqs=4
+      - --reasoning-parser=qwen3
+      - --structured-outputs-config={"backend":"xgrammar","disable_any_whitespace":true}
+      - --disable-uvicorn-access-log
+    mem_limit: 10g
+    healthcheck:
+      <<: *health
+      test: [CMD, python3, -c, "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
+
+  lens-worker:
+    depends_on:
+      embed: {condition: service_healthy}

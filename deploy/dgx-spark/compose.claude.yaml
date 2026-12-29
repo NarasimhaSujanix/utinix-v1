@@ -1,0 +1,72 @@
+# Claude as an answer model, through LiteLLM (ADR 0030). List this file last:
+#
+#   docker compose -f compose.yaml -f compose.forge.yaml -f compose.claude.yaml up -d
+#
+# LITELLM_MASTER_KEY and ANTHROPIC_API_KEY come from the shell, never from a file in the repository.
+# The people asking still pick Claude in the model menu; our own `reason` model stays the default.
+# Only the masked question and the quoted passages go to Anthropic: never a page picture (I-6).
+#
+# The proxy has no way out of its own. `api.anthropic.com` is the relay below, on a network that
+# only these two share; it forwards that one TLS name and refuses every other.
+services:
+  api:
+    environment:
+      UTINIX_GATEWAY_ENGINE: litellm
+      UTINIX_CLAUDE: "on"
+      UTINIX_LITELLM_PROXY_URL: http://litellm:4000
+      UTINIX_CORTEX_URL_REASON: http://litellm:4000  # every answer goes through the proxy
+      UTINIX_LITELLM_KEY: ${LITELLM_MASTER_KEY:?set LITELLM_MASTER_KEY}
+    depends_on:
+      litellm: {condition: service_healthy}
+
+  litellm:
+    image: ghcr.io/berriai/litellm@sha256:2a7674629d3fe9307c7906a2d72488de6a875e27228fbe0332756753ec4d24b2
+    # One worker: max_parallel_requests is counted in memory, so N workers would allow N times it.
+    command: [--config, /etc/litellm/config.yaml, --port, "4000", --num_workers, "1"]
+    environment:
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+      LITELLM_DONT_SHOW_FEEDBACK_BOX: "True"
+      DISABLE_ADMIN_UI: "True"
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?set LITELLM_MASTER_KEY}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?set ANTHROPIC_API_KEY}
+      ANTHROPIC_API_BASE: https://api.anthropic.com:8443
+      FORGE_REASON_BASE: ${UTINIX_REASON_BASE:-http://172.30.28.1:28000/v1}  # compose.forge.yaml
+    extra_hosts: ["api.anthropic.com:172.30.29.9"]
+    volumes: [../litellm/litellm-config.claude.yaml:/etc/litellm/config.yaml:ro]
+    user: "65532:65532"
+    read_only: true
+    tmpfs: ["/tmp:size=64m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1536m
+    pids_limit: 256
+    restart: unless-stopped
+    networks: [core, claude]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request as u; u.urlopen('http://127.0.0.1:4000/health/readiness', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      start_period: 90s
+      retries: 3
+    depends_on: [anthropic-relay]
+
+  anthropic-relay:
+    image: nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
+    command: [nginx, -c, /etc/nginx/relay.conf, -g, daemon off;]
+    volumes: [./anthropic-relay.conf:/etc/nginx/relay.conf:ro]
+    user: "65532:65532"
+    read_only: true
+    tmpfs: ["/tmp:size=8m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 64m
+    pids_limit: 32
+    restart: unless-stopped
+    networks:
+      claude: {ipv4_address: 172.30.29.9}
+      edge: {}
+
+networks:
+  claude:
+    internal: true
+    ipam: {config: [{subnet: 172.30.29.0/24}]}

@@ -18,7 +18,14 @@ from datetime import datetime
 from typing import Literal, Protocol, runtime_checkable
 from uuid import UUID
 
-from utinix.cortex.ports import ChatAlias, ChatEvent, ChatResult, Message, OutputSchema
+from utinix.cortex.ports import (
+    ChatAlias,
+    ChatEvent,
+    ChatResult,
+    LiteLLMTeam,
+    Message,
+    OutputSchema,
+)
 from utinix.vault.ports import Caller as ConnectionCaller
 from utinix.vault.ports import ConnectionInfo, ToolPolicy
 
@@ -111,6 +118,30 @@ class GatewayPolicyPort(Protocol):
     """
 
     async def get(self, key: str, scope: str) -> Mapping[str, object]: ...
+
+
+class LiteLLMAdminPort(Protocol):
+    """The LiteLLM proxy's team and key admin, as the department sync uses it (#577).
+
+    Implemented by ``utinix.cortex.litellm_admin.LiteLLMAdminClient`` with the master key, which
+    only the sync job holds. Keys returned by ``create_key`` are secrets: never logged.
+    """
+
+    async def teams(self) -> list[LiteLLMTeam]: ...
+
+    async def create_team(
+        self, alias: str, models: Sequence[str], max_budget: float, budget_duration: str
+    ) -> str: ...
+
+    async def update_team(
+        self, team_id: str, models: Sequence[str], max_budget: float, budget_duration: str
+    ) -> None: ...
+
+    async def delete_teams(self, team_ids: Sequence[str]) -> None: ...
+
+    async def create_key(self, team_id: str, alias: str) -> str: ...
+
+    async def delete_keys(self, aliases: Sequence[str]) -> None: ...
 
 
 class GatewayRequestSink(Protocol):

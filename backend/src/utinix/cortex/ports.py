@@ -197,3 +197,4 @@ class LiteLLMTeam:
     models: tuple[str, ...]
     max_budget: float | None
     budget_duration: str | None
+    managed: bool = False  # made by the department sync (metadata managed_by: utinix-sync)

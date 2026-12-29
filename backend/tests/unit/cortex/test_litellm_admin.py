@@ -33,21 +33,30 @@ async def test_calls_carry_the_master_key_and_the_documented_bodies() -> None:
 
     admin = client(handler)
     assert await admin.create_team("dept-hr", ["qwen-reason"], 5000.0, "30d") == "t-1"
-    assert await admin.create_key("t-1", "key-dept-hr", ["qwen-reason"]) == "sk-hr"
+    assert await admin.create_key("t-1", "key-dept-hr") == "sk-hr"
     await admin.delete_teams(["t-1"])
 
     assert all(auth == "Bearer sk-master" for _, _, auth, _ in seen)
     assert seen[0][3]["max_budget"] == 5000.0
     assert seen[0][3]["budget_duration"] == "30d"
-    assert seen[1][3] == {"team_id": "t-1", "key_alias": "key-dept-hr", "models": ["qwen-reason"]}
+    assert seen[0][3]["metadata"] == {"managed_by": "utinix-sync"}
+    # No model list on the key: it follows the team's, so a model change needs no new key.
+    assert seen[1][3] == {"team_id": "t-1", "key_alias": "key-dept-hr"}
     assert seen[2][1:4:2] == ("/team/delete", {"team_ids": ["t-1"]})
 
 
 @pytest.mark.parametrize("wrapped", [False, True])
 async def test_team_list_reads_both_answer_shapes(wrapped: bool) -> None:
     teams = [
-        {"team_id": "t-1", "team_alias": "dept-hr", "models": ["qwen-reason"], "max_budget": 50},
-        {"team_id": "t-2"},  # no alias: not one of ours, skipped
+        {
+            "team_id": "t-1",
+            "team_alias": "dept-hr",
+            "models": ["qwen-reason"],
+            "max_budget": 50,
+            "metadata": {"managed_by": "utinix-sync"},
+        },
+        {"team_id": "t-3", "team_alias": "dept-pilot", "metadata": {"owner": "ops"}},
+        {"team_id": "t-2"},  # no alias: skipped
     ]
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -55,7 +64,8 @@ async def test_team_list_reads_both_answer_shapes(wrapped: bool) -> None:
         return httpx.Response(200, json={"teams": teams} if wrapped else teams)
 
     assert await client(handler).teams() == [
-        LiteLLMTeam("t-1", "dept-hr", ("qwen-reason",), 50.0, None)
+        LiteLLMTeam("t-1", "dept-hr", ("qwen-reason",), 50.0, None, managed=True),
+        LiteLLMTeam("t-3", "dept-pilot", (), None, None),  # someone else's team
     ]
 
 

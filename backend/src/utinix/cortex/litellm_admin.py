@@ -17,6 +17,7 @@ from utinix.cortex.errors import CortexError, ModelUnavailable
 from utinix.cortex.ports import LiteLLMTeam
 
 _TIMEOUT = httpx.Timeout(10.0, connect=2.0)
+MANAGED_BY = "utinix-sync"  # team metadata: the sync made this team and may change it
 
 
 class LiteLLMAdminError(CortexError):
@@ -34,6 +35,7 @@ def _team(raw: object) -> LiteLLMTeam | None:
     models = fields.get("models")
     budget = fields.get("max_budget")
     duration = fields.get("budget_duration")
+    meta = fields.get("metadata")
     return LiteLLMTeam(
         team_id=team_id,
         alias=alias,
@@ -42,6 +44,8 @@ def _team(raw: object) -> LiteLLMTeam | None:
         else (),
         max_budget=float(budget) if isinstance(budget, int | float) else None,
         budget_duration=duration if isinstance(duration, str) else None,
+        managed=isinstance(meta, dict)
+        and cast(dict[str, object], meta).get("managed_by") == MANAGED_BY,
     )
 
 
@@ -90,7 +94,7 @@ class LiteLLMAdminClient:
             "models": list(models),
             "max_budget": max_budget,
             "budget_duration": budget_duration,
-            "metadata": {"managed_by": "utinix-sync"},
+            "metadata": {"managed_by": MANAGED_BY},
         }
         team = _team(await self._call("POST", "/team/new", body))
         if team is None:
@@ -112,8 +116,10 @@ class LiteLLMAdminClient:
         if team_ids:
             await self._call("POST", "/team/delete", {"team_ids": list(team_ids)})
 
-    async def create_key(self, team_id: str, alias: str, models: Sequence[str]) -> str:
-        body = {"team_id": team_id, "key_alias": alias, "models": list(models)}
+    async def create_key(self, team_id: str, alias: str) -> str:
+        """A key on ``team_id`` with no model list of its own: it follows the team's, so a model
+        change on the team needs no new key."""
+        body = {"team_id": team_id, "key_alias": alias}
         payload = await self._call("POST", "/key/generate", body)
         key = cast(dict[str, object], payload).get("key") if isinstance(payload, dict) else None
         if not isinstance(key, str) or not key:

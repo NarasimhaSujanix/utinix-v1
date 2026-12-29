@@ -49,6 +49,7 @@ from utinix.conduit.internal.limits import (
     department_scope,
     parse_limits,
 )
+from utinix.conduit.internal.team_sync import KeyMap, TeamBudget, sync_department_teams
 from utinix.conduit.internal.token_bucket import Denied, Reservation, TokenBuckets
 from utinix.conduit.ports import (
     Caller,
@@ -564,4 +565,11 @@ async def _close_quietly(upstream: AsyncGenerator[ChatEvent]) -> None:
         logger.exception("conduit.upstream_close_failed", extra={"error.type": type(exc).__name__})
 
 
-__all__ = ["Gateway", "estimate_prompt_tokens", "estimate_text_tokens"]
+__all__ = [
+    "Gateway",
+    "KeyMap",
+    "TeamBudget",
+    "estimate_prompt_tokens",
+    "estimate_text_tokens",
+    "sync_department_teams",
+]

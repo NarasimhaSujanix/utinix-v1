@@ -24,6 +24,7 @@ from utinix.cortex.ports import (
     ChatModelPort,
     ChatResult,
     Finished,
+    LiteLLMTeam,
     Message,
     OutputSchema,
     TextDelta,
@@ -110,6 +111,58 @@ class FakePolicy:
         if key != LIMITS_KEY:
             raise LookupError(key)
         return self.overrides.get(scope, self.limits)
+
+
+@dataclass
+class FakeLiteLLMAdmin:
+    """Implements ``LiteLLMAdminPort`` in memory; ``writes`` counts every change made."""
+
+    teams_by_id: dict[str, LiteLLMTeam] = field(default_factory=dict[str, LiteLLMTeam])
+    keys: dict[str, tuple[str, str]] = field(default_factory=dict[str, tuple[str, str]])
+    writes: int = 0
+    _next: int = 0
+
+    def _id(self, prefix: str) -> str:
+        self._next += 1
+        return f"{prefix}-{self._next}"
+
+    async def teams(self) -> list[LiteLLMTeam]:
+        return list(self.teams_by_id.values())
+
+    async def create_team(
+        self, alias: str, models: Sequence[str], max_budget: float, budget_duration: str
+    ) -> str:
+        self.writes += 1
+        team_id = self._id("team")
+        self.teams_by_id[team_id] = LiteLLMTeam(
+            team_id, alias, tuple(models), max_budget, budget_duration, managed=True
+        )
+        return team_id
+
+    async def update_team(
+        self, team_id: str, models: Sequence[str], max_budget: float, budget_duration: str
+    ) -> None:
+        self.writes += 1
+        old = self.teams_by_id[team_id]
+        self.teams_by_id[team_id] = LiteLLMTeam(
+            team_id, old.alias, tuple(models), max_budget, budget_duration, managed=old.managed
+        )
+
+    async def delete_teams(self, team_ids: Sequence[str]) -> None:
+        self.writes += 1
+        for team_id in team_ids:
+            del self.teams_by_id[team_id]
+
+    async def create_key(self, team_id: str, alias: str) -> str:
+        self.writes += 1
+        key = self._id("sk")
+        self.keys[alias] = (team_id, key)
+        return key
+
+    async def delete_keys(self, aliases: Sequence[str]) -> None:
+        self.writes += 1
+        for alias in aliases:
+            self.keys.pop(alias, None)
 
 
 @dataclass

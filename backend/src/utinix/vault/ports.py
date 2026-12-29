@@ -10,7 +10,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
-from typing import Literal, Protocol, cast, get_args
+from typing import Final, Literal, Protocol, cast, get_args
 from uuid import UUID
 
 from utinix.contracts.text import MaskedText
@@ -290,6 +290,84 @@ class GatewayRequestRepository(Protocol):
     """
 
     async def write(self, record: GatewayRequestRow) -> None: ...
+
+
+GatewayRequestGroupBy = Literal["alias", "department", "outcome", "day"]
+MAX_GATEWAY_PAGE: Final = 500  # rows in one page of the request log
+
+
+@dataclass(frozen=True, slots=True)
+class GatewayRequestEntry:
+    """One request-log row as the admin console reads it (AD-GW-10). No content (I-1)."""
+
+    request_id: UUID
+    started_at: datetime
+    route: str
+    alias: str
+    model: str | None
+    user_hmac: str
+    department: str | None
+    reserved_tokens: int
+    prompt_tokens: int
+    completion_tokens: int
+    latency_ms: int
+    first_token_ms: int | None
+    outcome: str
+
+
+@dataclass(frozen=True, slots=True)
+class GatewayRequestQuery:
+    """Filters for a page of the request log, newest first. `since` is inclusive, `until`
+    exclusive; `after` is the (started_at, request_id) of the last row of the previous page."""
+
+    since: datetime
+    until: datetime
+    alias: str | None = None
+    outcome: str | None = None
+    department: str | None = None
+    after: tuple[datetime, UUID] | None = None
+    limit: int = 50
+
+    def __post_init__(self) -> None:
+        require_aware(self.since)
+        require_aware(self.until)
+        if self.after is not None:
+            require_aware(self.after[0])
+        if not 1 <= self.limit <= MAX_GATEWAY_PAGE:
+            raise ValueError(f"limit must be 1..{MAX_GATEWAY_PAGE}")
+
+
+@dataclass(frozen=True, slots=True)
+class GatewayRequestGroup:
+    """Totals for one (group, alias) pair in a time window. `key` is the group's value (the
+    alias, department, outcome, or the day as YYYY-MM-DD in India time); `None` for a request
+    with no department. Percentiles are over the pair's rows; `None` when it has none."""
+
+    key: str | None
+    alias: str
+    requests: int
+    prompt_tokens: int
+    completion_tokens: int
+    p50_latency_ms: int | None
+    p95_latency_ms: int | None
+    p95_first_token_ms: int | None
+
+
+class GatewayRequestReader(Protocol):
+    """Reads Conduit's request log for the admin console (runs as `utinix_api`).
+
+    Every call runs under the caller's organisation and roles: row-level security shows the
+    log only to platform admins, budget owners and auditors, and nothing to anyone else (I-5).
+    Storage outages raise `ConnectionError`.
+    """
+
+    async def page(
+        self, caller: Caller, query: GatewayRequestQuery
+    ) -> list[GatewayRequestEntry]: ...
+
+    async def totals(
+        self, caller: Caller, since: datetime, until: datetime, by: GatewayRequestGroupBy
+    ) -> list[GatewayRequestGroup]: ...
 
 
 AuditOutcome = Literal["success", "denied", "failure"]

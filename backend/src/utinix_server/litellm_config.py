@@ -149,3 +149,14 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+def pinned_settings() -> tuple[int, int, bool, bool]:
+    """The settings every generated proxy config carries (#620), for the admin console:
+    (timeout in seconds, retries, cooldowns on, background health checks on)."""
+    return (
+        PROXY_TIMEOUT_S,
+        int(str(_ROUTER_SETTINGS["num_retries"])),
+        not _ROUTER_SETTINGS["disable_cooldowns"],
+        bool(_GENERAL_SETTINGS["background_health_checks"]),
+    )

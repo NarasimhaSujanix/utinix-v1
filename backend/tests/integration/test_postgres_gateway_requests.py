@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import Engine, text
@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from utinix.conduit.ports import GatewayRequestRecord, GatewayRequestSink
 from utinix.vault import api as vault
+from utinix.vault import ports as vault_ports
 
 pytestmark = pytest.mark.integration
 
@@ -66,3 +67,67 @@ async def test_storage_errors_raise(api_engine: AsyncEngine) -> None:
     await repo.write(dup)
     with pytest.raises(DBAPIError):
         await repo.write(dup)
+
+
+# ---- the admin reader (#622) -----------------------------------------------------------------
+
+
+def _caller(org: uuid.UUID, *roles: str) -> vault_ports.Caller:
+    return vault_ports.Caller(org_id=org, user_id=uuid.uuid4(), roles=frozenset(roles))
+
+
+async def test_the_reader_shows_the_log_newest_first_to_a_platform_admin(
+    api_engine: AsyncEngine,
+) -> None:
+    org = uuid.uuid4()
+    sink = vault.create_gateway_request_repository(api_engine, org)
+    now = datetime.now(UTC)
+    old, new = record(started_at=now - timedelta(minutes=5)), record(started_at=now)
+    await sink.write(old)
+    await sink.write(new)
+    reader = vault.create_gateway_request_reader(api_engine)
+    window = vault_ports.GatewayRequestQuery(
+        since=now - timedelta(hours=1), until=now + timedelta(seconds=1)
+    )
+    rows = await reader.page(_caller(org, "platform_admin"), window)
+    assert [r.request_id for r in rows] == [new.request_id, old.request_id]
+    after = await reader.page(
+        _caller(org, "platform_admin"),
+        vault_ports.GatewayRequestQuery(
+            since=window.since, until=window.until, after=(new.started_at, new.request_id)
+        ),
+    )
+    assert [r.request_id for r in after] == [old.request_id]
+
+
+async def test_the_reader_shows_nothing_to_other_roles_or_organisations(
+    api_engine: AsyncEngine,
+) -> None:
+    org = uuid.uuid4()
+    await vault.create_gateway_request_repository(api_engine, org).write(record())
+    reader = vault.create_gateway_request_reader(api_engine)
+    now = datetime.now(UTC)
+    window = vault_ports.GatewayRequestQuery(
+        since=now - timedelta(hours=1), until=now + timedelta(seconds=1)
+    )
+    assert await reader.page(_caller(org, "security_admin"), window) == []
+    assert await reader.page(_caller(uuid.uuid4(), "platform_admin"), window) == []
+
+
+async def test_the_reader_totals_by_alias_with_percentiles(api_engine: AsyncEngine) -> None:
+    org = uuid.uuid4()
+    sink = vault.create_gateway_request_repository(api_engine, org)
+    for latency in (100, 200, 3000):
+        await sink.write(record(latency_ms=latency))
+    await sink.write(record(alias="swift", outcome="rate_limited", first_token_ms=None))
+    reader = vault.create_gateway_request_reader(api_engine)
+    now = datetime.now(UTC)
+    groups = await reader.totals(
+        _caller(org, "auditor"), now - timedelta(hours=1), now + timedelta(seconds=1), "alias"
+    )
+    by = {g.alias: g for g in groups}
+    assert by["reason"].requests == 3
+    assert by["reason"].prompt_tokens == 2700
+    assert by["reason"].p50_latency_ms == 200
+    assert by["reason"].p95_latency_ms == 3000
+    assert by["swift"].p95_first_token_ms is None

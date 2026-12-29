@@ -37,6 +37,7 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from utinix.api.dev_identity import Principal
+from utinix.api.gateway_admin import GatewayAdmin
 from utinix.conduit.ports import Caller, GatewayPort
 from utinix.cortex import (
     ChatAlias,
@@ -1070,6 +1071,8 @@ class ChatServices:
     # ADR 0030: the model menu may offer Claude, and a question asked with it is answered by the
     # ``claude`` alias. Set only when the server runs with UTINIX_CLAUDE=on.
     claude_enabled: bool = False
+    # What the AI gateway admin routes read (#622): built with the gateway, from the same config.
+    gateway_admin: GatewayAdmin | None = None
 
     def answer_alias(self, model_id: str | None) -> ChatAlias | None:
         """The alias that writes the answer for the model the user picked.

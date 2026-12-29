@@ -23,6 +23,7 @@ from pathlib import Path
 from utinix import __version__
 from utinix.api.app import create_app
 from utinix.api.dev_identity import dev_principal_from_env
+from utinix.api.gateway_admin import GatewayAdmin, ProxyPin
 from utinix.api.lens_adapters import VaultJobStore, build_api_deps
 from utinix.api.wiring import (
     ChatServices,
@@ -54,6 +55,7 @@ from utinix.vault import api as vault
 from utinix.vault.ports import AuditRepository, HeldReview, ObjectStore
 from utinix_server.gateway_engine import apply_gateway_engine, claude_enabled, proxy_auth
 from utinix_server.lens_worker import default_object_root
+from utinix_server.litellm_config import pinned_settings
 
 _log = logging.getLogger("utinix.server")
 
@@ -290,18 +292,28 @@ def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
     cat = load_catalogue(catalogue)
     auth = proxy_auth(env)  # ADR 0027: Cortex sends the proxy key, to the proxy only
     claude = claude_enabled(env)  # ADR 0030: off unless UTINIX_CLAUDE=on, with the litellm engine
-    apply_gateway_engine(env)  # ADR 0027: optionally route the reason server via the LiteLLM proxy
+    engine_name = apply_gateway_engine(env)  # ADR 0027: optionally route reason via the proxy
     cortex = VLLMCortex(cat) if auth is None else VLLMCortex(cat, proxy_auth=auth)
     hmac_key = load_hmac_key(env)
     audit_repo = audit_repository_from_env(env)
     sink = vault.create_gateway_request_repository(engine, org_id) if org_id is not None else None
+    gateway_config = GatewayConfig(
+        hmac_key=hmac_key, route=general_route(external=claude), external_models=claude
+    )
+    policy = DevLimits()
     gateway = Gateway(
-        GatewayConfig(
-            hmac_key=hmac_key, route=general_route(external=claude), external_models=claude
-        ),
+        gateway_config,
         model=cortex,
-        policy=DevLimits(),
+        policy=policy,
         sink=sink if sink is not None else _NoSink(),
+    )
+    gateway_admin = GatewayAdmin(
+        config=gateway_config,
+        catalogue=cat,
+        policy=policy,
+        engine=engine_name,
+        proxy=ProxyPin(*pinned_settings()) if engine_name == "litellm" else None,
+        requests=vault.create_gateway_request_reader(engine),
     )
     return ChatServices(
         principal=principal,
@@ -318,6 +330,7 @@ def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
         objects=object_stores_from_env(engine, env),
         answer_format=answer_format_from_env(env),
         claude_enabled=claude,
+        gateway_admin=gateway_admin,
     )
 
 
@@ -413,13 +426,15 @@ def main() -> None:
 
     configure(PulseSettings.from_env("utinix-api", __version__))
     ingestion, jobs_for = ingestion_from_env(os.environ)
+    services = chat_services_from_env(os.environ)
     app = create_app(
-        chat_services_from_env(os.environ),
+        services,
         ingestion,
         keystone=keystone_from_env(os.environ),
         jobs_for=jobs_for,
         stores_for=knowledge_stores_from_env(os.environ),
         held_review=held_review_from_env(os.environ),
+        gateway_admin=None if services is None else services.gateway_admin,
     )
     # log_config=None keeps Pulse's logging; the access log would print query strings.
     uvicorn.run(app, host="127.0.0.1", port=8000, log_config=None, access_log=False)

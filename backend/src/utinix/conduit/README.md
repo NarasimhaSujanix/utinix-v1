@@ -83,4 +83,25 @@ tokens refunded and the question given back).
 
 1. ADR 0012: Conduit as an in-process module, the switch trigger for Agent Router (>3 providers or >20 routes).
 2. Spec `GatewayPort` with Madhan and Lourdu Raju.
-3. Contract PR for `/admin/v1/gateway/*` with Joel.
+3. Contract PR for `/admin/v1/gateway/*` with Joel. Done for the read routes (#622), below.
+
+## Admin read API (#622)
+
+The admin console reads the gateway only through our API, never from the LiteLLM proxy. All
+routes are `GET`, need the view-dashboards permission and live in `utinix/api/gateway_admin.py`.
+
+| Route | Screen | Comes from |
+|---|---|---|
+| `/admin/v1/gateway/routing` | Models & routing | `GatewayConfig` + Cortex catalogue; proxy pin when the engine is LiteLLM |
+| `/admin/v1/gateway/policies` | Gateway policies | `gateway.limits` from Policy, read with `read_limits`; locked values from config |
+| `/admin/v1/gateway/requests` | Request log | Vault's `GatewayRequestReader` over `gateway.gateway_request`, newest first, cursor paging |
+| `/admin/v1/gateway/overview` | Overview | Request-log totals by alias and outcome, with p50/p95 latency |
+| `/admin/v1/gateway/usage` | Usage, cost | Request-log totals per department, alias or day (India time) |
+
+- **Cost** is tokens × the catalogue's price per alias, in rupees: the same price the proxy
+  meters with (ADR 0033). With no price set, `cost_inr` is `null`, never a guess.
+- **Who sees the log:** row-level security shows it to platform admins, budget owners and
+  auditors only; any other role gets an empty answer (I-5).
+- **No content:** no text, names or emails. A user is a 12-character prefix of the HMAC (I-1).
+- **Not here yet:** monthly budgets (LiteLLM, #586/#587), which limit refused a call (#578),
+  editing limits through a ChangeRequest (I-9), a turn id per question.

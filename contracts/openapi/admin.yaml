@@ -462,6 +462,193 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+  /admin/v1/gateway/routing:
+    get:
+      operationId: getGatewayRouting
+      summary: The gateway's route, models, caps and deadlines (AD-GW-02)
+      description: Read from Conduit's configuration and the Cortex catalogue. Read-only. Needs the view-dashboards
+        permission.
+      responses:
+        '200':
+          description: The route
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GatewayRouting'
+        '401': &id001
+          description: Nobody is signed in
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403': &id002
+          description: The caller lacks the view-dashboards permission, or is not signed in to the console
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503': &id003
+          description: The gateway configuration, policy or request log cannot be read now (`gateway_data_unavailable`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /admin/v1/gateway/policies:
+    get:
+      operationId: getGatewayPolicies
+      summary: Per-minute limits and locked gateway policies (AD-GW-11)
+      description: Limits are read from Policy and validated as admission validates them. Needs the view-dashboards
+        permission.
+      responses:
+        '200':
+          description: The policies
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GatewayPolicies'
+        '401': *id001
+        '403': *id002
+        '503': *id003
+  /admin/v1/gateway/requests:
+    get:
+      operationId: listGatewayRequests
+      summary: A page of the request log, newest first (AD-GW-10)
+      description: Defaults to the last 24 hours. Page with `next_cursor`. Needs the view-dashboards permission;
+        the request log itself is shown only to platform admins, budget owners and auditors (row-level security),
+        and is empty for anyone else.
+      parameters:
+      - &id005
+        name: since
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date-time
+        description: Start, inclusive. A time without a zone is UTC.
+      - &id006
+        name: until
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date-time
+        description: End, exclusive; defaults to now. The window is at most 31 days.
+      - name: alias
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 64
+      - name: outcome
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 64
+        description: One of the request log's outcomes, e.g. `ok`, `rate_limited`, `overloaded`.
+      - name: department
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 120
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 200
+        description: '`next_cursor` from the previous page.'
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+          default: 50
+      responses:
+        '200':
+          description: The rows
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GatewayRequestPage'
+        '400': &id007
+          description: 'A filter is wrong: `invalid_window`, `invalid_outcome` or `invalid_cursor`'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422': &id004
+          description: A query value has the wrong type or is out of range
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401': *id001
+        '403': *id002
+        '503': *id003
+  /admin/v1/gateway/overview:
+    get:
+      operationId: getGatewayOverview
+      summary: Totals for the gateway overview, from the request log
+      description: Requests by outcome and by alias, with latency percentiles and cost. Needs the view-dashboards
+        permission; the request log itself is shown only to platform admins, budget owners and auditors
+        (row-level security), and is empty for anyone else.
+      parameters:
+      - name: hours
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 744
+          default: 24
+      responses:
+        '200':
+          description: The totals
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GatewayOverview'
+        '422': *id004
+        '401': *id001
+        '403': *id002
+        '503': *id003
+  /admin/v1/gateway/usage:
+    get:
+      operationId: getGatewayUsage
+      summary: Usage and cost per department, alias or day
+      description: Defaults to the last 30 days. Cost is tokens times the catalogue's price per alias, in
+        rupees; it is the same price the LiteLLM proxy meters with. Needs the view-dashboards permission;
+        the request log itself is shown only to platform admins, budget owners and auditors (row-level security),
+        and is empty for anyone else.
+      parameters:
+      - *id005
+      - *id006
+      - name: group_by
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - department
+          - alias
+          - day
+          default: department
+      responses:
+        '200':
+          description: The usage
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GatewayUsage'
+        '400': *id007
+        '422': *id004
+        '401': *id001
+        '403': *id002
+        '503': *id003
 components:
   securitySchemes:
     session:
@@ -736,5 +923,410 @@ components:
           maxItems: 500
           items:
             $ref: "#/components/schemas/HeldFinding"
+    GatewayRouting:
+      type: object
+      description: 'The one general route (AD-GW-02): its aliases, models, caps and deadlines, the engine
+        and, with the LiteLLM engine, the proxy''s pinned settings. Claude appears only while it is switched
+        on.'
+      additionalProperties: false
+      required:
+      - route
+      - engine
+      - max_concurrent
+      - claude_enabled
+      - proxy
+      - aliases
+      properties:
+        route:
+          type: string
+        engine:
+          enum:
+          - vllm
+          - litellm
+          type: string
+        max_concurrent:
+          type: integer
+        claude_enabled:
+          type: boolean
+        proxy:
+          oneOf:
+          - $ref: '#/components/schemas/GatewayProxy'
+          - type: 'null'
+        aliases:
+          items:
+            $ref: '#/components/schemas/GatewayAlias'
+          type: array
+    GatewayProxy:
+      type: object
+      additionalProperties: false
+      required:
+      - timeout_s
+      - retries
+      - cooldowns
+      - background_health_checks
+      properties:
+        timeout_s:
+          type: integer
+        retries:
+          type: integer
+        cooldowns:
+          type: boolean
+        background_health_checks:
+          type: boolean
+    GatewayAlias:
+      type: object
+      additionalProperties: false
+      required:
+      - alias
+      - purpose
+      - server
+      - provider
+      - model
+      - outside
+      - thinking
+      - max_output_tokens
+      - first_token_timeout_s
+      - total_timeout_s
+      - max_concurrent
+      - counted_as_question
+      - price_input_per_mtok
+      - price_output_per_mtok
+      properties:
+        alias:
+          type: string
+        purpose:
+          type: string
+        server:
+          type: string
+        provider:
+          enum:
+          - ours
+          - anthropic
+          type: string
+        model:
+          type: string
+        outside:
+          type: boolean
+        thinking:
+          type: boolean
+        max_output_tokens:
+          type: integer
+        first_token_timeout_s:
+          type: number
+        total_timeout_s:
+          type: number
+        max_concurrent:
+          type:
+          - integer
+          - 'null'
+        counted_as_question:
+          type: boolean
+        price_input_per_mtok:
+          type:
+          - number
+          - 'null'
+        price_output_per_mtok:
+          type:
+          - number
+          - 'null'
+    GatewayPolicies:
+      type: object
+      description: 'Limits Conduit enforces per minute (from Policy) and the locked gateway policies (AD-GW-11).
+        Read-only here: values change through an approved ChangeRequest (I-9).'
+      additionalProperties: false
+      required:
+      - limits
+      - max_context_tokens
+      - max_input_chars
+      - max_messages
+      - request_log_retention_days
+      - stores_prompt_text
+      - outside_models
+      - monthly_budgets_enabled
+      - locked
+      properties:
+        limits:
+          $ref: '#/components/schemas/GatewayLimitValues'
+        max_context_tokens:
+          type: integer
+        max_input_chars:
+          type: integer
+        max_messages:
+          type: integer
+        request_log_retention_days:
+          type: integer
+        stores_prompt_text:
+          type: boolean
+        outside_models:
+          items:
+            type: string
+          type: array
+        monthly_budgets_enabled:
+          type: boolean
+        locked:
+          items:
+            $ref: '#/components/schemas/LockedPolicy'
+          type: array
+    GatewayLimitValues:
+      type: object
+      additionalProperties: false
+      required:
+      - user_questions_per_minute
+      - user_tokens_per_minute
+      - user_burst_tokens
+      - department_tokens_per_minute
+      - department_burst_tokens
+      properties:
+        user_questions_per_minute:
+          type: integer
+        user_tokens_per_minute:
+          type: integer
+        user_burst_tokens:
+          type: integer
+        department_tokens_per_minute:
+          type: integer
+        department_burst_tokens:
+          type: integer
+    LockedPolicy:
+      type: object
+      additionalProperties: false
+      required:
+      - key
+      - label
+      - value
+      properties:
+        key:
+          type: string
+        label:
+          type: string
+        value:
+          type: string
+    GatewayRequestPage:
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      - next_cursor
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/GatewayRequestItem'
+          type: array
+        next_cursor:
+          type:
+          - string
+          - 'null'
+    GatewayRequestItem:
+      type: object
+      description: 'One request-log row (AD-GW-10). Numbers, enums and a short pseudonym only: never text,
+        names or emails (I-1). cost_inr is null while the alias has no price.'
+      additionalProperties: false
+      required:
+      - request_id
+      - started_at
+      - alias
+      - model
+      - provider
+      - outside
+      - department
+      - user_ref
+      - reserved_tokens
+      - prompt_tokens
+      - completion_tokens
+      - latency_ms
+      - first_token_ms
+      - outcome
+      - cost_inr
+      properties:
+        request_id:
+          format: uuid
+          type: string
+        started_at:
+          format: date-time
+          type: string
+        alias:
+          type: string
+        model:
+          type:
+          - string
+          - 'null'
+        provider:
+          enum:
+          - ours
+          - anthropic
+          type: string
+        outside:
+          type: boolean
+        department:
+          type:
+          - string
+          - 'null'
+        user_ref:
+          type: string
+        reserved_tokens:
+          type: integer
+        prompt_tokens:
+          type: integer
+        completion_tokens:
+          type: integer
+        latency_ms:
+          type: integer
+        first_token_ms:
+          type:
+          - integer
+          - 'null'
+        outcome:
+          type: string
+        cost_inr:
+          type:
+          - number
+          - 'null'
+    GatewayOverview:
+      type: object
+      description: 'Totals over the last `hours`, from the request log. refused: turned away before the model
+        was asked; failed: the model was asked and did not answer.'
+      additionalProperties: false
+      required:
+      - since
+      - until
+      - requests
+      - refused
+      - failed
+      - outside_requests
+      - cost_inr
+      - by_outcome
+      - by_alias
+      properties:
+        since:
+          format: date-time
+          type: string
+        until:
+          format: date-time
+          type: string
+        requests:
+          type: integer
+        refused:
+          type: integer
+        failed:
+          type: integer
+        outside_requests:
+          type: integer
+        cost_inr:
+          type:
+          - number
+          - 'null'
+        by_outcome:
+          items:
+            $ref: '#/components/schemas/OutcomeCount'
+          type: array
+        by_alias:
+          items:
+            $ref: '#/components/schemas/AliasStats'
+          type: array
+    OutcomeCount:
+      type: object
+      additionalProperties: false
+      required:
+      - outcome
+      - requests
+      properties:
+        outcome:
+          type: string
+        requests:
+          type: integer
+    AliasStats:
+      type: object
+      additionalProperties: false
+      required:
+      - alias
+      - requests
+      - prompt_tokens
+      - completion_tokens
+      - p50_latency_ms
+      - p95_latency_ms
+      - p95_first_token_ms
+      - cost_inr
+      properties:
+        alias:
+          type: string
+        requests:
+          type: integer
+        prompt_tokens:
+          type: integer
+        completion_tokens:
+          type: integer
+        p50_latency_ms:
+          type:
+          - integer
+          - 'null'
+        p95_latency_ms:
+          type:
+          - integer
+          - 'null'
+        p95_first_token_ms:
+          type:
+          - integer
+          - 'null'
+        cost_inr:
+          type:
+          - number
+          - 'null'
+    GatewayUsage:
+      type: object
+      description: Requests, tokens and rupees per department, alias or day (India time). A cost is null when
+        any alias in it has no price; `priced` says whether every alias has one.
+      additionalProperties: false
+      required:
+      - since
+      - until
+      - group_by
+      - priced
+      - rows
+      - total
+      properties:
+        since:
+          format: date-time
+          type: string
+        until:
+          format: date-time
+          type: string
+        group_by:
+          enum:
+          - department
+          - alias
+          - day
+          type: string
+        priced:
+          type: boolean
+        rows:
+          items:
+            $ref: '#/components/schemas/UsageRow'
+          type: array
+        total:
+          $ref: '#/components/schemas/UsageRow'
+    UsageRow:
+      type: object
+      additionalProperties: false
+      required:
+      - key
+      - requests
+      - prompt_tokens
+      - completion_tokens
+      - cost_inr
+      properties:
+        key:
+          type:
+          - string
+          - 'null'
+        requests:
+          type: integer
+        prompt_tokens:
+          type: integer
+        completion_tokens:
+          type: integer
+        cost_inr:
+          type:
+          - number
+          - 'null'
 security:
   - session: []

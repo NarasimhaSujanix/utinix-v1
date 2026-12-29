@@ -41,7 +41,13 @@ from utinix.conduit.internal.audit import REQUEST_EVENT, log_request, user_hmac,
 from utinix.conduit.internal.circuit import CircuitBreaker
 from utinix.conduit.internal.clock import SystemClock
 from utinix.conduit.internal.concurrency import ConcurrencyLimiter, Permit
-from utinix.conduit.internal.limits import GatewayLimits, LimitsCache, department_scope
+from utinix.conduit.internal.limits import (
+    LIMITS_KEY,
+    GatewayLimits,
+    LimitsCache,
+    department_scope,
+    parse_limits,
+)
 from utinix.conduit.internal.token_bucket import Denied, Reservation, TokenBuckets
 from utinix.conduit.ports import (
     Caller,
@@ -175,6 +181,31 @@ class _Attempt:
             # Never bill past the cap Cortex enforced, however long the streamed text looks.
             return self.prompt_estimate, min(streamed, self.output_cap)
         return 0, 0
+
+
+@dataclass(frozen=True, slots=True)
+class LimitsView:
+    """The per-minute limits as an admin reads them: whole numbers, never a refill rate."""
+
+    user_questions_per_minute: int
+    user_tokens_per_minute: int
+    user_burst_tokens: int
+    department_tokens_per_minute: int
+    department_burst_tokens: int
+
+
+async def read_limits(policy: GatewayPolicyPort, department: str | None = None) -> LimitsView:
+    """The limits Conduit enforces for ``department`` (the default when ``None``), read from
+    Policy and validated exactly as admission validates them. Raises ``ValueError`` on a broken
+    value and whatever the policy store raises on an outage."""
+    limits = parse_limits(await policy.get(LIMITS_KEY, department_scope(department)))
+    return LimitsView(
+        user_questions_per_minute=round(limits.user_requests.refill_per_s * 60),
+        user_tokens_per_minute=round(limits.user.refill_per_s * 60),
+        user_burst_tokens=limits.user.capacity,
+        department_tokens_per_minute=round(limits.department.refill_per_s * 60),
+        department_burst_tokens=limits.department.capacity,
+    )
 
 
 class Gateway:

@@ -43,6 +43,10 @@ from utinix.vault.ports import (
     ConnectionInfo,
     ConnectionTokens,
     ConnectorKind,
+    GatewayRequestEntry,
+    GatewayRequestGroup,
+    GatewayRequestGroupBy,
+    GatewayRequestQuery,
     GatewayRequestRow,
     HeldFinding,
     IdempotencyKeyReusedError,
@@ -451,6 +455,97 @@ class FakeGatewayRequestRepository:
         ):
             raise ValueError("duplicate request log row")  # the table's primary key
         self.rows.append(record)
+
+
+# The roles migration 0010's read policy lets see the request log.
+_GATEWAY_LOG_READERS: Final = frozenset({"platform_admin", "budget_owner", "auditor"})
+_INDIA: Final = timedelta(hours=5, minutes=30)
+
+
+def _percentile(values: list[int], fraction: float) -> int | None:
+    """Postgres's `percentile_disc`: the first value whose position reaches the fraction."""
+    if not values:
+        return None
+    ordered = sorted(values)
+    return ordered[max(0, math.ceil(fraction * len(ordered)) - 1)]
+
+
+def _group_key(row: GatewayRequestRow, by: GatewayRequestGroupBy) -> str | None:
+    if by == "day":
+        return (row.started_at.astimezone(UTC) + _INDIA).strftime("%Y-%m-%d")
+    return cast("str | None", getattr(row, by))
+
+
+@dataclass
+class FakeGatewayRequestReader:
+    """Implements `GatewayRequestReader` over a `FakeGatewayRequestRepository`'s rows, with the
+    same visibility as the table's row-level security. Set `broken = True` for an outage."""
+
+    log: FakeGatewayRequestRepository
+    broken: bool = False
+
+    def _visible(self, caller: Caller) -> list[GatewayRequestRow]:
+        if self.broken:
+            raise ConnectionError("request log store down")
+        return list(self.log.rows) if caller.roles & _GATEWAY_LOG_READERS else []
+
+    async def page(self, caller: Caller, query: GatewayRequestQuery) -> list[GatewayRequestEntry]:
+        rows = [
+            r
+            for r in self._visible(caller)
+            if query.since <= r.started_at < query.until
+            and query.alias in (None, r.alias)
+            and query.outcome in (None, r.outcome)
+            and query.department in (None, r.department)
+            and (query.after is None or (r.started_at, r.request_id) < query.after)
+        ]
+        rows.sort(key=lambda r: (r.started_at, r.request_id), reverse=True)
+        return [
+            GatewayRequestEntry(
+                request_id=r.request_id,
+                started_at=r.started_at,
+                route=r.route,
+                alias=r.alias,
+                model=r.model,
+                user_hmac=r.user_hmac,
+                department=r.department,
+                reserved_tokens=r.reserved_tokens,
+                prompt_tokens=r.prompt_tokens,
+                completion_tokens=r.completion_tokens,
+                latency_ms=r.latency_ms,
+                first_token_ms=r.first_token_ms,
+                outcome=r.outcome,
+            )
+            for r in rows[: query.limit]
+        ]
+
+    async def totals(
+        self, caller: Caller, since: datetime, until: datetime, by: GatewayRequestGroupBy
+    ) -> list[GatewayRequestGroup]:
+        require_aware(since)
+        require_aware(until)
+        groups: dict[tuple[str | None, str], list[GatewayRequestRow]] = {}
+        for r in self._visible(caller):
+            if since <= r.started_at < until:
+                groups.setdefault((_group_key(r, by), r.alias), []).append(r)
+        ordered = sorted(
+            groups.items(), key=lambda kv: (kv[0][0] is None, kv[0][0] or "", kv[0][1])
+        )
+        return [
+            GatewayRequestGroup(
+                key=key,
+                alias=alias,
+                requests=len(rows),
+                prompt_tokens=sum(r.prompt_tokens for r in rows),
+                completion_tokens=sum(r.completion_tokens for r in rows),
+                p50_latency_ms=_percentile([r.latency_ms for r in rows], 0.5),
+                p95_latency_ms=_percentile([r.latency_ms for r in rows], 0.95),
+                p95_first_token_ms=_percentile(
+                    [r.first_token_ms for r in rows if r.first_token_ms is not None], 0.95
+                ),
+            )
+            for (key, alias), rows in ordered
+        ]
 
 
 @dataclass

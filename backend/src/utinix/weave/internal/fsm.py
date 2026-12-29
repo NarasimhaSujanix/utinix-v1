@@ -98,6 +98,28 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                     yield event
                 return
 
+            # I-4 fail-closed guard (#510 item 4): a utility question the classifier
+            # mis-routed to OUT_OF_SCOPE would be answered by general chat with no
+            # citations, which can leak a utility rule or formula (EX-14, EX-24, EX-33).
+            # If a policy retrieval finds evidence above the sufficiency threshold, take
+            # over as the grounded lane — verify-or-refuse keeps I-4 safe. CHIT_CHAT is
+            # excluded: greetings do not retrieve.
+            evidence_from_guard: tuple[EvidenceChunk, ...] | None = None
+            if lane == Lane.OUT_OF_SCOPE:
+                trial = tuple(
+                    await ports.retriever.retrieve(
+                        query=query,
+                        lane=Lane.POLICY,
+                        as_of=as_of,
+                        user_hash=request.user_hash,
+                        groups=request.groups,
+                        collections=request.collections,
+                    )
+                )
+                if _retrieval_is_sufficient(trial, request.sufficiency_threshold):
+                    lane = Lane.POLICY
+                    evidence_from_guard = trial
+
             if lane in OUT_OF_SCOPE_LANES and ports.general is not None:
                 # General chat (ADR 0021): a plain reply, no sources, so nothing to verify.
                 # The reply is buffered until Shield's output rails pass (I-4: unverified text
@@ -155,7 +177,7 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                 )
                 return
 
-            evidence = tuple(
+            evidence = evidence_from_guard or tuple(
                 await ports.retriever.retrieve(
                     query=query,
                     lane=lane,

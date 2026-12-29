@@ -594,9 +594,32 @@ class _CountingRetriever:
         return list(self.chunks)
 
 
-async def test_fsm_out_of_scope_refuses_without_retrieval() -> None:
-    """``Lane.OUT_OF_SCOPE`` short-circuits before retrieval runs."""
+async def test_fsm_out_of_scope_refuses_when_trial_retrieval_finds_nothing() -> None:
+    """#510 item 4: OUT_OF_SCOPE runs a trial policy retrieval as an I-4 fail-closed
+    guard; when the top chunk is below the sufficiency threshold, the refusal stands."""
     classifier = FakeLaneClassifier(decision=LaneDecision(lane=Lane.OUT_OF_SCOPE))
+    counting = _CountingRetriever(chunks=[good_chunk(score=0.1)])  # below default 0.45
+    ports = WeavePorts(
+        classifier=classifier,
+        retriever=counting,
+        generator=FakeGenerator(),
+        verifier=FakeQuoteVerifier(),
+        clock=FakeClock(start=datetime(2026, 12, 15, 10, 0, tzinfo=UTC)),
+        audit=FakeAuditSink(),
+    )
+    req = make_request()
+
+    events = [e async for e in run_chat_answer(request=req, ports=ports)]
+
+    assert_refused(events, "out_of_scope")
+    # The trial retrieval ran once; a second one is not paid.
+    assert counting.calls == 1
+    assert isinstance(events[-1], MessageCompleted)
+
+
+async def test_fsm_chit_chat_refuses_without_retrieval() -> None:
+    """CHIT_CHAT short-circuits before retrieval runs — greetings are not utility questions."""
+    classifier = FakeLaneClassifier(decision=LaneDecision(lane=Lane.CHIT_CHAT))
     counting = _CountingRetriever(chunks=[good_chunk()])
     ports = WeavePorts(
         classifier=classifier,
@@ -612,17 +635,18 @@ async def test_fsm_out_of_scope_refuses_without_retrieval() -> None:
 
     assert_refused(events, "out_of_scope")
     assert counting.calls == 0
-    assert isinstance(events[-1], MessageCompleted)
 
 
-@pytest.mark.parametrize("lane", [Lane.CHIT_CHAT, Lane.OUT_OF_SCOPE])
-async def test_fsm_general_chat_replies_without_retrieval_or_citations(lane: Lane) -> None:
-    """ADR 0021: greetings and general questions get a plain reply; nothing is retrieved."""
+async def test_fsm_chit_chat_replies_via_general_without_retrieval_or_citations() -> None:
+    """ADR 0021: CHIT_CHAT routes to general chat with no retrieval."""
     counting = _CountingRetriever(chunks=[good_chunk()])
     general = FakeGeneralResponder()
     audit = FakeAuditSink()
     ports = dataclasses.replace(
-        make_ports(classifier=FakeLaneClassifier(decision=LaneDecision(lane=lane)), audit=audit),
+        make_ports(
+            classifier=FakeLaneClassifier(decision=LaneDecision(lane=Lane.CHIT_CHAT)),
+            audit=audit,
+        ),
         retriever=counting,
         general=general,
     )
@@ -636,6 +660,59 @@ async def test_fsm_general_chat_replies_without_retrieval_or_citations(lane: Lan
     assert counting.calls == 0
     assert general.queries == [req.query]
     assert [a[3] for a in audit.answered] == [0]  # no quotes
+
+
+async def test_fsm_out_of_scope_falls_through_to_general_when_trial_below_threshold() -> None:
+    """#510 item 4: OUT_OF_SCOPE runs a trial retrieval; when it's below threshold,
+    the FSM falls through to general chat (ADR 0021) instead of routing to policy."""
+    counting = _CountingRetriever(chunks=[good_chunk(score=0.1)])  # below default 0.45
+    general = FakeGeneralResponder()
+    audit = FakeAuditSink()
+    ports = dataclasses.replace(
+        make_ports(
+            classifier=FakeLaneClassifier(decision=LaneDecision(lane=Lane.OUT_OF_SCOPE)),
+            audit=audit,
+        ),
+        retriever=counting,
+        general=general,
+    )
+    req = make_request()
+
+    events = [e async for e in run_chat_answer(request=req, ports=ports)]
+
+    assert_answered(events)
+    assert "".join(e.text for e in events if isinstance(e, TextDelta)) == "Hello! How can I help?"
+    assert not any(isinstance(e, CitationEvent) for e in events)
+    assert counting.calls == 1  # trial only; no policy retrieval after fall-through
+    assert general.queries == [req.query]
+
+
+async def test_fsm_out_of_scope_promotes_to_policy_when_trial_is_sufficient() -> None:
+    """#510 item 4: a utility question misrouted to OUT_OF_SCOPE (EX-14/EX-24/EX-33)
+    is caught by the trial retrieval. The grounded path takes over — verify-or-refuse
+    keeps I-4 safe, and the trial chunks are reused so retrieval runs only once."""
+    counting = _CountingRetriever(chunks=[good_chunk(score=0.9)])
+    general = FakeGeneralResponder()
+    audit = FakeAuditSink()
+    ports = dataclasses.replace(
+        make_ports(
+            classifier=FakeLaneClassifier(decision=LaneDecision(lane=Lane.OUT_OF_SCOPE)),
+            audit=audit,
+            generator=FakeGenerator(
+                token_batches=[tokens_for('{"verdict": ...}')], outputs=[good_output()]
+            ),
+        ),
+        retriever=counting,
+        general=general,
+    )
+    req = make_request(query="How is AT&C loss calculated?")
+
+    events = [e async for e in run_chat_answer(request=req, ports=ports)]
+
+    assert_answered(events)
+    assert any(isinstance(e, CitationEvent) for e in events)
+    assert counting.calls == 1  # trial reused; no second policy retrieval
+    assert general.queries == []  # general chat never saw the question
 
 
 async def test_fsm_an_empty_general_reply_is_refused_out_of_scope() -> None:

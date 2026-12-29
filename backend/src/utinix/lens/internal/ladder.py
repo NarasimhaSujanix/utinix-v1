@@ -69,6 +69,7 @@ from utinix.lens.internal.ocr_quality import (
     KNOWN_LANGUAGES,
     OcrVerdict,
     has_unsure_lines,
+    is_unsure,
     judge_page,
     unreadable_hint_scripts,
 )
@@ -131,6 +132,8 @@ class LadderResult:
     dropped_running: int = 0
     checks: tuple[TableCheck, ...] = ()
     engines: tuple[str, ...] = ()
+    unsure: tuple[int, ...] = ()
+    """The pages whose reading was kept though the reader was guessing in places."""
     held: tuple[TableCheck, ...] = ()
     """The tables whose digits did not agree, on pages the profile keeps for an owner to decide
     (`hold_on_digit_mismatch`). Not empty means the document must not be published as it is."""
@@ -148,6 +151,7 @@ class PageOutcome:
     engine: str = ""
     checks: tuple[TableCheck, ...] = ()
     held: bool = False
+    unsure: bool = False
 
 
 async def _read(
@@ -290,11 +294,16 @@ async def _climb(
             if _ink(blocks) < MIN_CONTENT_CHARS:
                 ink[route] = _ink(blocks)
                 small = small or replace(
-                    outcome, route=route, blocks=blocks, score=verdict.score, engine=page.engine
+                    outcome,
+                    route=route,
+                    blocks=blocks,
+                    score=verdict.score,
+                    engine=page.engine,
+                    unsure=is_unsure(page),
                 )
                 continue
             outcome.route, outcome.blocks, outcome.score = route, blocks, verdict.score
-            outcome.engine = page.engine
+            outcome.engine, outcome.unsure = page.engine, is_unsure(page)
             if route is routes[-1] or not has_unsure_lines(r.confidence for r in page.regions):
                 break
             unsure, outcome = outcome, PageOutcome(image.page)
@@ -477,4 +486,5 @@ async def read_pages(
         checks=tuple(check for o in read for check in o.checks),
         engines=tuple(dict.fromkeys(o.engine for o in read if o.engine)),
         held=held,
+        unsure=tuple(sorted(o.page for o in read if o.unsure)),
     )

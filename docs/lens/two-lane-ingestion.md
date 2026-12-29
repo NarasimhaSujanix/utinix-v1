@@ -118,6 +118,23 @@ injection screen with per-chunk flags; masking before chunking; structure-aware 
 page boxes; exact dedup on masked text (the same text again refreshes passages that changed);
 typed failures; retryable against terminal states; claim check before store; audit.
 
+### How long a chat file takes
+
+Measured on 2026-12-29 through `read_attachment` in the worker's container, one file at a time, on
+one PC with an RTX 5080 (not the Spark), against the 60 s deadline (#593). Uploading and the virus
+scan come on top.
+
+| Pages | Text PDF | Scanned PDF |
+|---|---|---|
+| 1 | under 0.1 s | 2.0 s |
+| 5 | 1.2 s | 8.2 s |
+| 10 | 2.1 s | 14.7 s |
+| 25 | 2.4 s | 38.3 s |
+| 50 | 4.2 s | refused after 60 s (`timeout`) |
+
+A photo of handwriting took 2.1 s and a short Word file 0.5 s. A scan costs about 1.5 s a page, so
+on this PC the deadline allows about 39 scanned pages, fewer than the 50 the lane accepts.
+
 ## OWASP File Upload Cheat Sheet
 
 | Rule | Where |

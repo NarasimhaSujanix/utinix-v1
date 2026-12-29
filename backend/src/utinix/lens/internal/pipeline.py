@@ -713,6 +713,8 @@ async def _masked_chunks(
     chunks = chunk_document(masked, join_pages=settings.join_pages)
     if not chunks:
         raise IngestionError(FailureReason.EMPTY_DOCUMENT, "no_chunks")
+    if settings.max_chunks is not None and len(chunks) > settings.max_chunks:
+        raise IngestionError(FailureReason.TOO_LARGE, "chunk_cap_exceeded")
     chunks = screen_chunks(chunks)
     lap.mark("chunk", chunks)
     for chunk in chunks:

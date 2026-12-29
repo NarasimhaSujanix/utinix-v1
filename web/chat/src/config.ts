@@ -68,6 +68,9 @@ export const previewSections: "all" | ReadonlySet<string> =
   sectionsFlag.trim() === "all"
     ? "all"
     : new Set(sectionsFlag.split(",").map((s) => s.trim()).filter((s) => s !== ""));
+// The real API lists collections and files only. Adding, suggesting, reviewing and the About tab
+// show with the mock API until their endpoints exist (ADR 0036; hidden, never a demo button).
+export const knowledgeActions = mockEnabled;
 // A mock build starts MSW only on localhost unless it also opts in to a public demo (the Amplify
 // preview) with VITE_FEATURE_MOCK_PUBLIC=1 (issue #156, #54). See mocks/host.ts.
 export const mockPublic = import.meta.env.VITE_FEATURE_MOCK_PUBLIC === "1";

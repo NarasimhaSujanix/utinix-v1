@@ -4,8 +4,8 @@ Staff chat SPA — React 19 + Vite + MUI 9. Owned by the Converse chat team
 (`@SujanixPvtLtd/converse-chat`).
 
 > **Scaffold status:** this app follows [ADR 0019](../../docs/adr/0019-chat-scaffold-aurora-mui.md).
-> Non-P0 surfaces (projects, artifacts, assistants beyond gallery, agents, knowledge,
-> tasks, connectors, scheduled) are currently backed by MSW mocks under the
+> Surfaces without a backend yet (projects, artifacts, assistants beyond gallery, agents,
+> tasks, connectors, scheduled, and changing Knowledge) are backed by MSW mocks under the
 > `VITE_FEATURE_MOCK=1` flag — the ADR waives DNR-06 for this scaffold PR only.
 
 ## Run

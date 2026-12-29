@@ -6,6 +6,7 @@ import Chip from "@mui/material/Chip";
 import IconButton from "@mui/material/IconButton";
 import Typography from "@mui/material/Typography";
 import { Icon } from "@iconify/react";
+import { knowledgeActions } from "config";
 import { useAuth } from "providers/AuthProvider";
 import { sectionForPathname, type SectionKey } from "routes/sitemap";
 import { externalLinks } from "routes/paths";
@@ -432,12 +433,12 @@ const TasksPanel = (): JSX.Element => {
   );
 };
 
-type KnowledgeListItem = { id: string; name: string; role: string; reviewCount: number; noAccess?: boolean };
+type KnowledgeListItem = { id: string; name: string; role: string; reviewCount?: number; noAccess?: boolean };
 const KnowledgePanel = (): JSX.Element => {
-  const { data } = useSWR<{ items: KnowledgeListItem[] }>("/knowledge");
-  const items = data?.items ?? [];
+  const { data } = useSWR<KnowledgeListItem[]>("/knowledge");
+  const items = data ?? [];
   const mine = items.filter((k) => k.role === "owner" || k.role === "editor");
-  const review = items.filter((k) => k.role === "owner").reduce((n, k) => n + k.reviewCount, 0);
+  const review = items.filter((k) => k.role === "owner").reduce((n, k) => n + (k.reviewCount ?? 0), 0);
   return (
     <SimplePanel
       def={{
@@ -446,15 +447,15 @@ const KnowledgePanel = (): JSX.Element => {
           {
             items: [
               { to: "/knowledge", label: "All collections", icon: "material-symbols:menu-book-outline-rounded", count: data === undefined ? undefined : items.filter((k) => k.noAccess !== true).length, match: (p) => p === "/knowledge" },
-              { to: "/knowledge/review", label: "Waiting for my review", icon: "material-symbols:check-rounded", count: data === undefined ? undefined : review },
+              ...(knowledgeActions ? [{ to: "/knowledge/review", label: "Waiting for my review", icon: "material-symbols:check-rounded", count: data === undefined ? undefined : review }] : []),
             ],
           },
           {
-            label: "Collections I look after",
-            items: mine.map((k, i) => ({ to: `/knowledge/${k.id}/documents`, label: k.name, dot: PROJECT_DOT[i % PROJECT_DOT.length] ?? "var(--color-primary-t)", match: startsWithPath(`/knowledge/${k.id}`) })),
+            label: knowledgeActions ? "Collections I look after" : "Collections",
+            items: (knowledgeActions ? mine : items).map((k, i) => ({ to: `/knowledge/${k.id}/documents`, label: k.name, dot: PROJECT_DOT[i % PROJECT_DOT.length] ?? "var(--color-primary-t)", match: startsWithPath(`/knowledge/${k.id}`) })),
           },
         ],
-        hint: { icon: "material-symbols:info-outline-rounded", text: "Collections are set up by IT. Owners and editors add documents here; anyone can suggest one." },
+        hint: { icon: "material-symbols:info-outline-rounded", text: knowledgeActions ? "Collections are set up by IT. Owners and editors add documents here; anyone can suggest one." : "Collections and their documents are set up by your knowledge team." },
       }}
     />
   );

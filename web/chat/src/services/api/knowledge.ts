@@ -15,13 +15,14 @@ export interface KnowledgeSource {
   schedule: string;
 }
 
-/** Collection as served by the list and detail endpoints. */
+/** Collection as served by the list and detail endpoints. The optional fields are the mock API's
+ *  until ADR 0036's later steps (suggesting, reviewing, sources) are built. */
 export interface KnowledgeItem extends KnowledgeCollection {
   role: KnowledgeRole;
-  sources: KnowledgeSource[];
-  usedBy: string[];
-  reviewCount: number;
-  mySuggestions: string[];
+  sources?: KnowledgeSource[];
+  usedBy?: string[];
+  reviewCount?: number;
+  mySuggestions?: string[];
 }
 
 export interface KnowledgeDocItem extends KnowledgeDoc {
@@ -36,7 +37,7 @@ export interface KnowledgeCreate {
 }
 
 export const listKnowledge = async (): Promise<KnowledgeItem[]> =>
-  (await axiosInstance.get<Page<KnowledgeItem>>("/knowledge")).data.items;
+  (await axiosInstance.get<KnowledgeItem[]>("/knowledge")).data;
 
 export const getKnowledge = async (id: string): Promise<KnowledgeItem> =>
   (await axiosInstance.get<KnowledgeItem>(`/knowledge/${id}`)).data;

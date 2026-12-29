@@ -1,0 +1,20 @@
+# Only what the Dockerfile copies: never .env files, documents, weights or test data.
+*
+!backend/pyproject.toml
+!backend/uv.lock
+!backend/AGENTS.md
+!backend/alembic.ini
+!backend/migrations
+!backend/src
+backend/src/utinix/lens/ocr_lab
+!contracts
+!deploy/cortex/catalogue.yaml
+!deploy/dgx-spark/Caddyfile
+!deploy/dgx-spark/ocr-requirements.txt
+!deploy/dgx-spark/stack.py
+!deploy/lens/ocr/service.py
+!web
+**/node_modules
+**/dist
+**/__pycache__
+**/.env*

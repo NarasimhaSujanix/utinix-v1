@@ -37,6 +37,7 @@ Helpers: `ops.current_org()`, `ops.current_user_id()`, `ops.current_groups()`,
 | `utinix_retrieval_owner` | no | owns `retrieval.search_chunks()`; reads `knowledge.chunk` |
 | `utinix_storage_guard` | no | owns `storage.bytes_releasable()`; reads key and hold columns of every org's `stored_object` |
 | `utinix_held_reviewer` | no | owns `knowledge.accept_held_ingestion()` and `reject_held_ingestion()`; within the caller's org it may change only the status, period and approval columns of a draft version, its clauses and chunks, the decision columns of the job, and add an outbox row (0021, ADR 0032) |
+| `utinix_knowledge_reader` | no | owns `knowledge.readable_collections()` and `readable_documents()`; reads the metadata columns they need within the caller's org and groups, never a passage's text (0032) |
 | `utinix_audit_writer` | API, worker | `INSERT` only on `utinix_audit.audit.*` |
 | `utinix_auditor` | console audit pages | `SELECT` only on `utinix_audit` |
 
@@ -111,6 +112,12 @@ not agree on instead of refusing it:
 page numbers and problem codes, never text. Owners, admins and auditors read it. `accept_reading()`
 and `reread_document()` are owned by `utinix_held_reviewer` and add an `ops.outbox` row;
 `ingestion_job.replaces_version` marks a re-read, which replaces the passages of that version.
+
+**What an employee may see** (#167, migration 0032): `readable_collections()` lists the active
+collections whose `default_audience` shares a group with the caller; `readable_documents()` lists
+the files in them that a search by the same person could return, with the reading of the version in
+force. A role opens nothing. Refused, held, ended and future versions, and their file names, never
+appear. Employees still have no read on `read_report` or `ingestion_job`.
 
 ### `retrieval` (P0): functions only
 

@@ -38,6 +38,7 @@ from utinix.vault.internal.ingestion import (
     PostgresIngestionQueue,
     PostgresKnowledgeIntake,
 )
+from utinix.vault.internal.knowledge_reader import PostgresKnowledgeReader
 from utinix.vault.internal.objects import LocalObjectStore, S3ObjectStore, ensure_buckets, s3_client
 from utinix.vault.internal.readings import PostgresReadingReview, PostgresReadingStore
 from utinix.vault.internal.retrieval import PostgresRetrieval
@@ -60,6 +61,7 @@ from utinix.vault.ports import (
     HeldVersions,
     IngestionQueue,
     KnowledgeIntake,
+    KnowledgeReader,
     ManagedObjectStore,
     MessageEventBuffer,
     MessageRepository,
@@ -141,6 +143,12 @@ def create_reading_review(engine: AsyncEngine) -> ReadingReview:
     """Read Quality for the people who answer it. The engine's user must be in `utinix_api`;
     each call takes the verified caller, and the database checks the roles."""
     return PostgresReadingReview(engine)
+
+
+def create_knowledge_reader(engine: AsyncEngine) -> KnowledgeReader:
+    """The collections and files an employee may see. The engine's user must be in `utinix_api`;
+    each call takes the verified caller, and the database checks the groups."""
+    return PostgresKnowledgeReader(engine)
 
 
 def create_gateway_request_repository(

@@ -1364,6 +1364,52 @@ class ReadingReview(Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True)
+class ReadableCollection:
+    """A collection the caller may search, and the readings of the files they can find in it."""
+
+    id: UUID
+    name: str
+    owned: bool  # the caller is a knowledge owner
+    documents: int
+    parts: int
+    clean: int
+    tables: int
+    tables_clean: int
+
+
+@dataclass(frozen=True, slots=True)
+class ReadableDocument:
+    """A file the caller's searches can find: the version in force, and how it was read."""
+
+    id: UUID
+    name: str  # the file's name, masked at upload (I-6), or the document's title
+    source_ext: str | None
+    version_no: int
+    effective_from: datetime | None  # None: it has always been in force
+    reading: Reading | None = None  # None for a file read before Read Quality
+    accepted: bool = False  # an owner compared the reading with the file
+
+
+class KnowledgeReader(Protocol):
+    """The collections and files behind an employee's answers (runs as `utinix_api`).
+
+    `caller` is the verified session's (I-2), and its `groups` decide: a file is listed only if
+    a search by the same person could return it. SQL applies that rule (I-5), so nothing else,
+    a refused, held, ended or future version among them, can be named here."""
+
+    async def collections(self, caller: Caller) -> list[ReadableCollection]:
+        """By name."""
+        ...
+
+    async def collection(
+        self, caller: Caller, collection_id: UUID, limit: int
+    ) -> tuple[ReadableCollection, list[ReadableDocument]] | None:
+        """One collection and its files, by name. None for one that does not exist or is not
+        the caller's to see: the two look the same."""
+        ...
+
+
 # Chat-attached documents: per-chat, per-user docs for ADR 0023. Admin-curated collections
 # (through CollectionRef / IngestionQueue above) stay the source of shared policy content;
 # attachments here live only in the one chat and only for its owner (I-5).
@@ -1711,7 +1757,7 @@ class Caller:
     org_id: UUID
     user_id: UUID | None
     roles: frozenset[str] = frozenset()
-    groups: frozenset[str] = frozenset()  # directory groups in the session (file shares)
+    groups: frozenset[str] = frozenset()  # directory groups: file shares, audiences
 
 
 @dataclass(frozen=True, slots=True)

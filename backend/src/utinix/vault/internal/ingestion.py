@@ -41,7 +41,7 @@ _PRIVACY: Final = frozenset(get_args(PrivacyClass))
 
 
 @asynccontextmanager
-async def _scoped(
+async def scoped(
     engine: AsyncEngine, org_id: uuid.UUID, roles: Sequence[str] = ()
 ) -> AsyncGenerator[AsyncConnection]:
     with outages_as_connection_error():  # a database outage is retryable, not a bad row
@@ -85,6 +85,7 @@ def job_row(m: RowMapping) -> IngestionJobRow:
         findings=held_findings_from_json(m["findings"]),
         decision=cast("HeldDecision | None", decision),
         decided_at=cast("datetime | None", m["decided_at"]),
+        replaces_version=cast("uuid.UUID | None", m["replaces_version"]),
     )
 
 
@@ -107,7 +108,7 @@ class PostgresIngestionQueue:
         self._roles = tuple(roles)
 
     def _session(self) -> AbstractAsyncContextManager[AsyncConnection]:
-        return _scoped(self._engine, self._org, self._roles)
+        return scoped(self._engine, self._org, self._roles)
 
     async def create(self, job: NewIngestionJob) -> IngestionJobRow:
         check_new_job(job)
@@ -322,7 +323,7 @@ class PostgresKnowledgeIntake:
             by_id: uuid.UUID | None = uuid.UUID(ref)
         except ValueError:
             by_id = None
-        async with _scoped(self._engine, self._org, self._roles) as conn:
+        async with scoped(self._engine, self._org, self._roles) as conn:
             row = (
                 await conn.execute(
                     sql(
@@ -349,7 +350,7 @@ class PostgresKnowledgeIntake:
     async def family_document(self, collection_id: uuid.UUID, family: str, title: str) -> uuid.UUID:
         if not family or len(family) > 200:  # the job column's limit
             raise ValueError("family must be 1 to 200 characters")
-        async with _scoped(self._engine, self._org) as conn:
+        async with scoped(self._engine, self._org) as conn:
             # One document per (collection, family). The advisory lock serialises two workers
             # creating the same family; there is no unique index on external_ref to lean on.
             await conn.execute(
@@ -384,7 +385,7 @@ class PostgresKnowledgeIntake:
     async def version_with_content(
         self, collection_id: uuid.UUID, family: str, sha256: str
     ) -> uuid.UUID | None:
-        async with _scoped(self._engine, self._org) as conn:
+        async with scoped(self._engine, self._org) as conn:
             hit = await conn.execute(
                 sql(
                     "SELECT v.id FROM knowledge.document d "
@@ -399,7 +400,7 @@ class PostgresKnowledgeIntake:
             return cast("uuid.UUID | None", hit.scalar_one_or_none())
 
     async def stored_chunks(self, version_id: uuid.UUID) -> list[NewChunk]:
-        async with _scoped(self._engine, self._org) as conn:
+        async with scoped(self._engine, self._org) as conn:
             rows = await conn.execute(
                 sql(
                     "SELECT content, audience, page_start, page_end, breadcrumb, bboxes "
@@ -422,7 +423,7 @@ class PostgresKnowledgeIntake:
             ]
 
     async def object_exists(self, object_id: uuid.UUID) -> bool:
-        async with _scoped(self._engine, self._org) as conn:
+        async with scoped(self._engine, self._org) as conn:
             hit = await conn.execute(
                 sql(
                     "SELECT EXISTS (SELECT 1 FROM storage.stored_object WHERE id = :i "

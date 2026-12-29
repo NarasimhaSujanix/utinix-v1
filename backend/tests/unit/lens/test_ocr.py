@@ -209,6 +209,22 @@ def test_a_reply_that_is_not_the_agreed_shape_is_refused(result: Any) -> None:
     assert "ocr reply: bad" in str(caught.value)
 
 
+def test_how_unsure_the_vision_model_was_travels_with_the_page() -> None:
+    result = _vl_result(_region("text", "Dear Sir")) | {"certainty": {"tokens": 200, "unsure": 9}}
+    assert parse_paddleocr_vl(result, page=1).unsure == 0.045
+
+
+@pytest.mark.parametrize(
+    "certainty",
+    [None, 7, {}, {"tokens": 0, "unsure": 0}, {"tokens": 5, "unsure": 6}, {"tokens": "5"}],
+)
+def test_a_count_that_makes_no_sense_is_no_count_and_keeps_the_page(certainty: object) -> None:
+    result = _vl_result(_region("text", "Dear Sir")) | {"certainty": certainty}
+    page = parse_paddleocr_vl(result, page=1)
+    assert page.unsure is None  # only the report reads it, so it never costs a page
+    assert len(page.regions) == 1
+
+
 @pytest.mark.parametrize(
     "bbox",
     [

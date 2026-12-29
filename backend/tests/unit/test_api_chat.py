@@ -25,6 +25,8 @@ from utinix.api.chat import (
 )
 from utinix.api.dev_identity import Principal, dev_principal_from_env
 from utinix.api.wiring import (
+    _ANSWER_PROMPT,  # pyright: ignore[reportPrivateUsage] - assert lane-specific prompt routing
+    _DRAFT_ADDENDUM,  # pyright: ignore[reportPrivateUsage] - assert draft-lane addendum wording
     _GENERAL_PROMPT,  # pyright: ignore[reportPrivateUsage] - assert the general-lane intent
     _LANE_PROMPT,  # pyright: ignore[reportPrivateUsage] - assert the draft-lane scope
     IST,
@@ -862,6 +864,66 @@ def test_draft_lane_is_scoped_to_the_utilitys_documents() -> None:
     not retrieval where it would refuse not_found."""
     assert "from the utility's own documents or records" in _LANE_PROMPT
     assert "not based on the utility's documents" in _LANE_PROMPT
+
+
+def test_draft_addendum_covers_placeholder_drafting_and_asking_for_missing_text() -> None:
+    """#510 item 1: the draft addendum teaches two moves that stop the model refusing
+    not_found on EX-09/10/11/21. It must say to draft from the format with placeholders,
+    and to ask for text the user has not pasted instead of refusing."""
+    text = _DRAFT_ADDENDUM.lower()
+    # draft from the format with placeholders for facts the user has not given
+    assert "draft from it" in text
+    assert "{{placeholder_in_curly_braces}}" in _DRAFT_ADDENDUM
+    assert "has not given" in text
+    # the format itself is a valid base even when the specific case is not already in it
+    assert "do not refuse not_found" in text
+    # ask for text the user referred to but did not paste, in the question's language
+    assert "have not pasted" in text
+    assert "short polite request" in text
+    assert "question's language" in text
+    # I-4 still holds for anything the draft asserts
+    assert "every rule, figure or fact the draft states" in text
+
+
+async def test_generator_adds_draft_addendum_on_draft_lane() -> None:
+    """When the FSM routes a question to the draft lane, the generator's system block
+    carries the draft addendum. On the policy lane the addendum is not there."""
+    draft_lane = json.dumps({"lane": "draft", "as_of": None})
+    # A draft question that still overlaps the fixture chunk so retrieval is sufficient and
+    # the generator is called (see FakeRetrieval RRF on query terms).
+    draft_query = "Draft a departmental order about the penalty for meter tampering"
+    draft_reply = answer(body="Draft follows the departmental-order format [1]: {{case_no}}.")
+    chat = await services(draft_lane, draft_reply)
+    response = await post(chat, {"content": draft_query})
+    assert response.status_code == 200
+
+    model = cast("FakeChatModel", cast("FakeGateway", chat.gateway).model)
+    reason_calls = [
+        messages for _, messages, _ in model.calls if any("Sources:" in m.content for m in messages)
+    ]
+    assert reason_calls, "the generator should have been called"
+    system = reason_calls[-1][0]
+    assert system.role == "system"
+    assert _DRAFT_ADDENDUM in system.content
+    # The base answer prompt is still there too.
+    assert _ANSWER_PROMPT in system.content
+
+
+async def test_generator_omits_draft_addendum_on_policy_lane() -> None:
+    """A policy question gets the base answer prompt only: the draft addendum would push
+    the model to invent placeholders in a policy look-up."""
+    chat = await services(LANE, answer())
+    response = await post(chat, {"content": QUESTION})
+    assert response.status_code == 200
+
+    model = cast("FakeChatModel", cast("FakeGateway", chat.gateway).model)
+    reason_calls = [
+        messages for _, messages, _ in model.calls if any("Sources:" in m.content for m in messages)
+    ]
+    assert reason_calls, "the generator should have been called"
+    system = reason_calls[-1][0]
+    assert _DRAFT_ADDENDUM not in system.content
+    assert _ANSWER_PROMPT in system.content
 
 
 def test_policy_lane_covers_utility_operations_metrics_and_procurement() -> None:

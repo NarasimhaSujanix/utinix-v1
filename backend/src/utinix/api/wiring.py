@@ -476,6 +476,35 @@ def answer_format_from_env(env: Mapping[str, str]) -> AnswerFormat:
     return "blocks" if env.get(ANSWER_FORMAT_ENV, "").strip().lower() == "blocks" else "string"
 
 
+# #510 item 1: draft requests are not policy look-ups. A draft reads a format from the sources
+# and produces text; a specific case (vendor name, amount, PO number, date) is often not in the
+# sources, and refusing not_found hides a usable format. This addendum, appended for the draft
+# lane only, teaches two moves: draft from the format with ``{{placeholder}}`` for every fact
+# the user has not given; and, when the user references text they have not pasted ("this office
+# order", "these notes"), ask for the text instead of refusing. I-4 still holds: every rule or
+# figure the draft states is cited from the sources.
+_DRAFT_ADDENDUM = (
+    "This is a draft request: the user wants a letter, note, reply, table, minutes or "
+    "message written from the utility's own formats and records.\n"
+    "If the sources contain a format, template, sample layout, departmental-order "
+    "layout, letter format, circular layout or MIS schema that fits the request, draft "
+    "from it. Keep the source's structure exactly (headers, numbering, salutation, "
+    "sign-off, column order). Fill in the facts the user has given, and for every "
+    "specific fact the user has NOT given (names, dates, amounts, PO numbers, MIS "
+    "figures) insert ``{{placeholder_in_curly_braces}}`` naming the fact (e.g. "
+    "``{{vendor_name}}``, ``{{po_number}}``, ``{{amount_in_rupees}}``). A format that "
+    "does not already carry the exact wording for this case is still a valid base: do "
+    "NOT refuse not_found when a usable format is in the sources.\n"
+    'If the user refers to text they have not pasted (phrases like "this office '
+    'order", "these notes", "the attached email", "the message below"), you '
+    "cannot read that text from the sources. Reply kind=answered with: a short polite "
+    "request for that text in the answer, written in the question's language; one "
+    "short quote from a source whose format you will apply (its heading, section label "
+    "or opening phrase); and refs=[1]. Do NOT refuse not_found in this case either.\n"
+    "Every rule, figure or fact the draft states must be supported by a quote and "
+    "cited with [n]: a statement that no quote supports is an error. Placeholders "
+    "themselves are not facts and need no citation."
+)
 _HINTS = {
     "parse_failed": "Your last reply was not valid JSON for the schema.",
     "verify_failed": (
@@ -880,7 +909,7 @@ class GatewayGenerator:
         regenerate_hint: str | None = None,
         history: Sequence[PriorTurn] = (),
     ) -> AsyncIterator[GenToken]:
-        del lane, mode
+        del mode
         self._labels = {f"S{i}": chunk.chunk_id for i, chunk in enumerate(evidence, start=1)}
         # #76: pin the schema's language and tell the model which language to use. English
         # for ASCII, Hindi for Devanagari, and so on. The body-script check in the FSM
@@ -897,7 +926,12 @@ class GatewayGenerator:
         # Prior turns sit between the system block and the current question, so the model
         # treats them as the conversation so far. Text is already masked at ingress (I-6).
         prior = [Message(turn.role, turn.text) for turn in history]
+        # Pick the base answer format (string vs blocks, ADR 0026), then append the
+        # #510 item 1 draft addendum when the lane is DRAFT so the model drafts from
+        # a format with ``{{placeholder}}``s instead of refusing not_found.
         prompt = _ANSWER_PROMPT_BLOCKS if self.answer_format == "blocks" else _ANSWER_PROMPT
+        if lane == Lane.DRAFT:
+            prompt = f"{prompt}\n\n{_DRAFT_ADDENDUM}"
         messages = [
             Message("system", f"{prompt}\n\n{language_line}\n\nSources:\n\n{sources}"),
             *prior,

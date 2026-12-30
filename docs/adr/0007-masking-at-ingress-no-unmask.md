@@ -29,7 +29,7 @@ stored, embedded, logged or sent to a model (CH-33). It applies fixed rules (Tie
 | Consumer number | 9 to 18 digits otherwise (WBSEDCL consumer IDs have 9 digits) | `XXXXX6789` |
 | Long number | more than 18 digits | last 4 kept |
 | Email | `name@domain` shape, checked first | `[EMAIL]` |
-| Name | after a cue: "my name is", "mera naam", "myself", "Name:", "Shri", "Smt", "S/o", Hindi and Bengali cues | `[NAME]` |
+| Name | after a cue: "my name is", "mera naam", "myself", "Name:", "Shri", "Smt", "S/o", Hindi and Bengali cues; a listed public figure followed by an occasion word ("Dr B R Ambedkar Jayanti") is kept (#152) | `[NAME_1]`, `[NAME_2]`: numbered within one text only, carrying on after any token already in it; numbers restart in every message (#260) |
 | Address | after "my address is" or "ঠিকানা", form labels (Vill, P.O., P.S., Dist, PIN), streets ("12 Lake Road"), "Kolkata - 700001" | `[ADDRESS]` |
 | IFSC | `AAAA0XXXXXX` | allowed in prompts and answers; `SBIN0XXXXXX` in logs |
 | Meter serial | make prefix + 8 digits | allowed in prompts and answers; `MTR-XXXX9921` in logs |

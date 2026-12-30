@@ -306,13 +306,21 @@ def redact(text: str, spans: Sequence[IdentifierSpan], offset: int = 0) -> str:
     return "".join(out)
 
 
-def mask_text(text: str, view: PiiView = PROMPT, own_name: str | None = None) -> MaskReport:
+def mask_text(
+    text: str,
+    view: PiiView = PROMPT,
+    own_name: str | None = None,
+    names: dict[str, int] | None = None,
+) -> MaskReport:
     """Mask every identifier in ``text`` that ``view`` (prompt, answer or log, from the Personal
     data policy) does not keep, and count them by kind.
 
     ``own_name`` is the signed-in caller's own name from the verified session (I-2); a
     self-introduction cue leaves that exact name as typed instead of masking it (#CH-33). It is
     off by default, so every other caller and every document still masks every name.
+
+    ``names``, when given, is filled with this call's numbered names, so the entity detector
+    can share their numbers; the caller's local, never stored or logged (I-1, I-6).
     """
     counts: Counter[IdentifierKind] = Counter()
     blocked: set[IdentifierKind] = set()
@@ -334,6 +342,6 @@ def mask_text(text: str, view: PiiView = PROMPT, own_name: str | None = None) ->
     for span in spans:
         count(span.kind)
     masked = redact(masked, spans)
-    masked = mask_names_and_addresses(masked, hit, own_name)
+    masked = mask_names_and_addresses(masked, hit, own_name, names)
     kinds = tuple(sorted(blocked))
     return MaskReport(MaskedText(masked), MappingProxyType(dict(counts)), blocked=kinds)

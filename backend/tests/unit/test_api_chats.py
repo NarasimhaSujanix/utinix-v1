@@ -391,10 +391,10 @@ async def test_a_rewrite_is_masked_and_an_unreadable_one_leaves_the_message_as_t
 
 
 async def test_a_rewrite_that_imports_a_name_from_the_chat_is_dropped() -> None:
-    """#308: a follow-up rewritten with a name from earlier turns is masked to [NAME], which
+    """#308: a follow-up rewritten with a name from earlier turns is masked to [NAME_1], which
     would search for nobody; the message as typed is searched instead."""
     chat = await stored(_rewrite("How much maternity leave is Madhan entitled to?"),
-                        _rewrite("How much maternity leave does [NAME] get?"),
+                        _rewrite("How much maternity leave does [NAME_1] get?"),
                         _rewrite("How much is maternity leave for the third child?"))  # fmt: skip
     assert chat.principal is not None
     madhan = dataclasses.replace(chat.principal, display_name="Madhan")

@@ -19,16 +19,16 @@ K = IdentifierKind
         ("ravi9876543210@gmail.com", "[EMAIL]", {K.EMAIL: 1}),
         (
             "My name is Ravi Kumar and my bill is high",
-            "My name is [NAME] and my bill is high",
+            "My name is [NAME_1] and my bill is high",
             {K.NAME: 1},
         ),
-        ("mera naam ravi kumar hai", "mera naam [NAME] hai", {K.NAME: 1}),
-        ("myself Sunita Devi, consumer", "myself [NAME], consumer", {K.NAME: 1}),
-        ("Name: Sunita Devi", "Name: [NAME]", {K.NAME: 1}),
-        ("Shri A. K. Das, AE", "Shri [NAME], AE", {K.NAME: 1}),
-        ("S/o Late Haren Das", "S/o [NAME]", {K.NAME: 1}),
-        ("मेरा नाम रवि कुमार है", "मेरा नाम [NAME] है", {K.NAME: 1}),
-        ("আমার নাম রবি দাস।", "আমার নাম [NAME]।", {K.NAME: 1}),
+        ("mera naam ravi kumar hai", "mera naam [NAME_1] hai", {K.NAME: 1}),
+        ("myself Sunita Devi, consumer", "myself [NAME_1], consumer", {K.NAME: 1}),
+        ("Name: Sunita Devi", "Name: [NAME_1]", {K.NAME: 1}),
+        ("Shri A. K. Das, AE", "Shri [NAME_1], AE", {K.NAME: 1}),
+        ("S/o Late Haren Das", "S/o [NAME_1]", {K.NAME: 1}),
+        ("मेरा नाम रवि कुमार है", "मेरा नाम [NAME_1] है", {K.NAME: 1}),
+        ("আমার নাম রবি দাস।", "আমার নাম [NAME_1]।", {K.NAME: 1}),
         (
             "my address is 12/3 Lake Road, Kolkata 700029",
             "my address is [ADDRESS]",
@@ -83,10 +83,10 @@ def test_a_name_that_is_not_the_callers_is_still_masked() -> None:
     """#CH-33 / I-6: the exception can never reveal anyone else's name — a different name after
     the cue, an extra surname, or a titled third party are all still masked, and with no
     own-name (a dev principal or a document) every name is masked, exactly as before."""
-    assert mask("My name is Narendra", own_name="Ajith").value == "My name is [NAME]"
-    assert mask("My name is Ajith Sharma", own_name="Ajith Kumar").value == "My name is [NAME]"
-    assert mask("Shri Ajith, AE", own_name="Ajith").value == "Shri [NAME], AE"
-    assert mask("My name is Ajith").value == "My name is [NAME]"
+    assert mask("My name is Narendra", own_name="Ajith").value == "My name is [NAME_1]"
+    assert mask("My name is Ajith Sharma", own_name="Ajith Kumar").value == "My name is [NAME_1]"
+    assert mask("Shri Ajith, AE", own_name="Ajith").value == "Shri [NAME_1], AE"
+    assert mask("My name is Ajith").value == "My name is [NAME_1]"
 
 
 def test_keeping_the_own_name_does_not_spare_other_identifiers() -> None:
@@ -94,7 +94,7 @@ def test_keeping_the_own_name_does_not_spare_other_identifiers() -> None:
     out = mask("My name is Ajith, consumer 9876543210", own_name="Ajith").value
     assert out.startswith("My name is Ajith, consumer ")
     assert "9876543210" not in out
-    assert "[NAME]" not in out
+    assert "[NAME_1]" not in out
 
 
 async def test_answers_keep_names_and_emails_from_documents() -> None:
@@ -158,15 +158,15 @@ def test_romanized_address_cues_with_english_numbers(cue: str) -> None:
 @pytest.mark.parametrize(
     ("text", "masked"),
     [
-        ("I am Ramesh, my meter is faulty", "I am [NAME], my meter is faulty"),
-        ("I'm Sunita Devi from Jajpur", "I'm [NAME] from Jajpur"),
-        ("Hello, this is Ramesh Patnaik speaking", "Hello, this is [NAME] speaking"),
-        ("ମୋ ନାମ ସୁନିତା ଦେବୀ", "ମୋ ନାମ [NAME]"),
-        ("ମୋର ନାମ ରମେଶ ଅଟେ", "ମୋର ନାମ [NAME] ଅଟେ"),
-        ("mo naam Ramesh", "mo naam [NAME]"),
-        ("amar naam Rabi Das", "amar naam [NAME]"),
-        ("என் பெயர் ரமேஷ்", "என் பெயர் [NAME]"),
-        ("నా పేరు రమేష్", "నా పేరు [NAME]"),
+        ("I am Ramesh, my meter is faulty", "I am [NAME_1], my meter is faulty"),
+        ("I'm Sunita Devi from Jajpur", "I'm [NAME_1] from Jajpur"),
+        ("Hello, this is Ramesh Patnaik speaking", "Hello, this is [NAME_1] speaking"),
+        ("ମୋ ନାମ ସୁନିତା ଦେବୀ", "ମୋ ନାମ [NAME_1]"),
+        ("ମୋର ନାମ ରମେଶ ଅଟେ", "ମୋର ନାମ [NAME_1] ଅଟେ"),
+        ("mo naam Ramesh", "mo naam [NAME_1]"),
+        ("amar naam Rabi Das", "amar naam [NAME_1]"),
+        ("என் பெயர் ரமேஷ்", "என் பெயர் [NAME_1]"),
+        ("నా పేరు రమేష్", "నా పేరు [NAME_1]"),
     ],
 )
 def test_more_self_introductions_mask_the_name(text: str, masked: str) -> None:

@@ -971,7 +971,7 @@ _CHAT_A = (  # #308: the live reproducer, masked as Weave would see it
 async def test_fsm_a_self_contained_question_after_unrelated_turns_is_searched_as_typed() -> None:
     """#308: the rewriter is not asked, so it cannot pull "Madhan" into the HR question."""
     question = "how much is maternity leave?"
-    rewriter = FakeQueryRewriter(rewrites={question: "how much maternity leave is [NAME] owed?"})
+    rewriter = FakeQueryRewriter(rewrites={question: "how much maternity leave is [NAME_1] owed?"})
     classifier = policy_classifier()
     retriever = FakeRetriever(chunks=[good_chunk()])
     generator = FakeGenerator(

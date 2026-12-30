@@ -374,7 +374,8 @@ class Shield:
         """Ingress masking with the Tier-0 rules, then the entity detector when wired in. Use
         this where the caller can await; ``mask()`` is the rules alone. If the detector is
         down, the rules' result is returned with ``complete=False`` (count it; do not block)."""
-        report = mask_text(text, self._view("prompt"))
+        names: dict[str, int] = {}  # this call's numbered names; dies with the call (#260)
+        report = mask_text(text, self._view("prompt"), names=names)
         detector = self._ports.entities
         if detector is None:
             return report
@@ -382,7 +383,7 @@ class Shield:
             spans = await detector.detect(report.text.value)
         except RailUnavailable:
             return replace(report, complete=False)
-        return apply_spans(report, spans, self._ports.entity_threshold)
+        return apply_spans(report, spans, self._ports.entity_threshold, names)
 
     def _rail_states(self) -> dict[str, tuple[RailMode, str]]:
         """Each rail's current mode and version, by rail name. Tier-0 masking always enforces,

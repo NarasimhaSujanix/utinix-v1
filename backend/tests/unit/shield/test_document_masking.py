@@ -29,8 +29,9 @@ def test_a_documents_names_addresses_and_emails_are_kept(text: str) -> None:
 
 
 def test_the_prompt_view_still_masks_a_name_the_document_view_keeps() -> None:
-    text = "Dr B R Ambedkar Jayanti"
-    assert mask_with_report(text).text.value != text
+    # A public figure named for a holiday is kept in prompts too (#152, test_name_tokens.py).
+    text = "Shri Ravi Das is hereby posted as AE"
+    assert mask_with_report(text).text.value == "Shri [NAME_1] is hereby posted as AE"
     assert mask_document(text).text.value == text
 
 
@@ -49,12 +50,14 @@ def test_identifiers_in_a_document_are_masked() -> None:
 @pytest.mark.parametrize(
     ("asked", "masked"),
     [
-        ("When is Dr B R Ambedkar Jayanti in 2026?", "When is Dr [NAME] Jayanti in 2026?"),
-        ("Is Shri Biju Patnaik Jayanti a holiday?", "Is Shri [NAME] Jayanti a holiday?"),
-        ("Can Mr Sahoo take earned leave?", "Can Mr [NAME] take earned leave?"),
+        ("When is Dr B R Ambedkar Jayanti in 2026?", "When is Dr B R Ambedkar Jayanti in 2026?"),
+        ("Is Shri Biju Patnaik Jayanti a holiday?", "Is Shri Biju Patnaik Jayanti a holiday?"),
+        ("Is Shri Ravi Das Jayanti a holiday?", "Is Shri [NAME_1] Jayanti a holiday?"),
+        ("Can Mr Sahoo take earned leave?", "Can Mr [NAME_1] take earned leave?"),
     ],
 )
 def test_a_titled_name_is_masked_but_the_occasion_after_it_stays(asked: str, masked: str) -> None:
     """Spark A, 24 Dec (#152): "Dr B R Ambedkar Jayanti" became "Dr [NAME]", so the question
-    lost its subject and was routed out of scope. The name is still masked (ADR 0007)."""
+    lost its subject and was routed out of scope. The occasion word always stays; a listed
+    public figure before it stays too, and any other name is still masked (ADR 0007)."""
     assert mask_with_report(asked).text.value == masked

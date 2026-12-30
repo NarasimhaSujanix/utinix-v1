@@ -21,7 +21,7 @@ async def test_names_without_a_cue_are_masked_after_the_rules() -> None:
     report = await shield(detector).mask_message(
         "Ravi Kumar here from Salt Lake Sector 5, phone 9876543210"
     )
-    assert report.text.value == "[NAME] here from [ADDRESS], phone XXXXXX3210"
+    assert report.text.value == "[NAME_1] here from [ADDRESS], phone XXXXXX3210"
     assert dict(report.counts) == {K.NAME: 1, K.ADDRESS: 1, K.PHONE: 1}
     assert report.complete
     assert detector.seen == ["Ravi Kumar here from Salt Lake Sector 5, phone XXXXXX3210"]
@@ -29,7 +29,7 @@ async def test_names_without_a_cue_are_masked_after_the_rules() -> None:
 
 async def test_without_a_detector_only_the_rules_run() -> None:
     report = await shield(None).mask_message("Ravi Kumar here, my name is Ravi Kumar")
-    assert report.text.value == "Ravi Kumar here, my name is [NAME]"
+    assert report.text.value == "Ravi Kumar here, my name is [NAME_1]"
 
 
 async def test_detector_outage_falls_back_to_rules_and_says_so() -> None:
@@ -51,5 +51,5 @@ def test_bad_spans_are_ignored() -> None:
     ]
     report = apply_spans(base, spans, threshold=0.6)
     assert text == "Ravi Kumar, phone XXXXXX3210"
-    assert report.text.value == "[NAME], phone XXXXXX3210"
+    assert report.text.value == "[NAME_1], phone XXXXXX3210"
     assert dict(report.counts) == {K.PHONE: 1, K.NAME: 1}

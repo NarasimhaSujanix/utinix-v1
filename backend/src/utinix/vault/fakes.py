@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import re
 import secrets
 import uuid
 from collections.abc import Callable, Mapping, Sequence
@@ -592,6 +593,7 @@ class FakeConversations:
 
     chats: dict[UUID, _FakeChat] = field(default_factory=dict[UUID, _FakeChat])
     ratings: dict[tuple[UUID, UUID], str] = field(default_factory=dict[tuple[UUID, UUID], str])
+    reply_requests: dict[UUID, UUID] = field(default_factory=dict[UUID, UUID])  # run id -> row id
 
     def require_chat(self, who: Requester, chat_id: UUID) -> None:
         """Raise ``LookupError`` unless ``who`` can see ``chat_id`` (the RLS owner check)."""
@@ -652,6 +654,8 @@ class FakeConversations:
     ) -> MessageRef:
         stored = StoredMessage(self._ref(), "assistant", reply.text, reply.status,
                                reply.refusal_reason, tuple(reply.citations))  # fmt: skip
+        if request_id is not None:
+            self.reply_requests[request_id] = stored.ref.id  # the run id the stream carried
         return self._append(who, chat_id, stored)
 
     async def history(self, who: Requester, chat_id: UUID, limit: int = 200) -> list[StoredMessage]:
@@ -666,11 +670,12 @@ class FakeConversations:
         Mirrors RLS: a message in another user's chat behaves as missing, so the route can
         answer 404 without leaking whether the id exists.
         """
+        row_id = self.reply_requests.get(message_id, message_id)  # a reply's run id, as Vault
         for chat in self.chats.values():
             if chat.owner != who:
                 continue
             for message in chat.messages:
-                if message.ref.id == message_id:
+                if message.ref.id in (message_id, row_id):
                     return message
         return None
 
@@ -684,6 +689,8 @@ class FakeConversations:
     ) -> None:
         if comment is not None:
             require_masked(comment, "feedback comment")
+        if reason is not None and not re.match(r"^[a-z][a-z_]{0,39}$", reason):
+            raise ValueError("feedback reason must be a code from the fixed list")  # as Vault does
         mine = (m.ref for c in self.chats.values() if c.owner == who for m in c.messages)
         if message not in mine:
             raise LookupError("message not found for this user")

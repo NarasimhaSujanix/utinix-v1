@@ -557,8 +557,12 @@ async def submit_feedback(mid: str, request: Request) -> Response:
     reason = body.reasons[0] if body.reasons else None
     try:
         await services.messages.rate(who, stored.ref, body.thumb, reason, note)
-    except LookupError:
-        return problem(404, "message_not_found", "No such assistant message")
+    except (LookupError, ValueError) as exc:  # ValueError: a reason that is not a code
+        if isinstance(exc, LookupError):
+            status, code, text = 404, "message_not_found", "No such assistant message"
+        else:
+            status, code, text = 400, "invalid_request", "A feedback reason must be a code"
+        return problem(status, code, text)
     return Response(status_code=204)
 
 

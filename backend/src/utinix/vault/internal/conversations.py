@@ -186,6 +186,8 @@ class PostgresMessageRepository:
     async def find(self, who: Requester, message_id: UUID) -> StoredMessage | None:
         """Resolve a bare message id to its `StoredMessage`, scoped to the caller.
 
+        The id is the row's own id or, for an assistant reply, the answer run's id the SSE stream
+        carried (`request_id`): the SPA rates a fresh answer by that id before it reloads.
         RLS on `conversation.message` filters out rows whose chat is not owned by this user, so
         another user's message answers `None` here without leaking whether the id exists.
         """
@@ -194,7 +196,9 @@ class PostgresMessageRepository:
                 await conn.execute(
                     sql(
                         "SELECT id, created_at, role, text, status, refusal_reason "
-                        "FROM conversation.message WHERE id = :m"
+                        "FROM conversation.message "
+                        "WHERE id = :m OR (request_id = :m AND role = 'assistant') "
+                        "ORDER BY (id = :m) DESC LIMIT 1"
                     ),
                     {"m": message_id},
                 )

@@ -123,7 +123,13 @@ def shown_title(title: str) -> str:
 
 
 def title_from(text: str) -> MaskedText | None:
-    """A short title from the first question: masked first (I-6), then cut at a word."""
+    """A short title from the first question: masked first (I-6), then cut at a word.
+
+    None ("New chat") when Shield's abuse list matches, so an insult is never the chat's name
+    in the sidebar (#534). The message itself is still answered and stored as typed.
+    """
+    if shield.has_abusive_words(text):
+        return None
     masked = " ".join(shield.mask(text).value.split())
     words = shown_title(masked) if masked else ""
     if words == _UNTITLED:

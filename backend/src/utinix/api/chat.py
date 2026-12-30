@@ -286,8 +286,10 @@ def prior_turns(history: Sequence[StoredMessage], limit: int) -> tuple[PriorTurn
 
     A question goes in only with its ``answered`` reply, so roles alternate user/assistant as
     chat templates require and the model never takes a refusal or a failed reply as context.
-    An earlier answer's ``[N]`` markers are dropped: they number that answer's sources, not this
-    one's. Texts are as Vault stores them, masked (I-6).
+    An exchange whose question is on Shield's abuse list is left out too, as a refusal is, so
+    the model never carries an insult forward (#534). An earlier answer's ``[N]`` markers are
+    dropped: they number that answer's sources, not this one's. Texts are as Vault stores them,
+    masked (I-6).
     """
     turns: list[PriorTurn] = []
     for question, reply in itertools.pairwise(history):
@@ -297,6 +299,7 @@ def prior_turns(history: Sequence[StoredMessage], limit: int) -> tuple[PriorTurn
             and reply.status == "answered"
             and question.text is not None
             and reply.text is not None
+            and not shield.has_abusive_words(question.text.value)
         ):
             answer = _CITE_MARK.sub("", reply.text.value)
             turns += [PriorTurn("user", question.text.value), PriorTurn("assistant", answer)]

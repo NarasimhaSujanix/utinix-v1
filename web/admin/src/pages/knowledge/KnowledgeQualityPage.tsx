@@ -16,7 +16,7 @@ import type { Column } from "../../components";
 import {
   Callout, DataTable, KeyValues, Loadable, PageHeader, Panel, RichCell, RowTable, Section, SidePanel, StatusChip, Text, useNotify,
 } from "../../components";
-import { failureText, stateLabel } from "./IngestionLabels";
+import { failureText, isScanning, jobLabel } from "./IngestionLabels";
 import { byProblem, kindLabel, problemLabel } from "./ReadQualityLabels";
 
 const LIMIT = 500;
@@ -60,7 +60,7 @@ const documentColumns: Column<DocumentRow>[] = [
   { label: "Document", width: "36%", render: (d) => <RichCell text={titleOf(d)} bold note={standing(d)} /> },
   { label: "Read quality", width: "22%", render: (d) => <Quality value={d.reading?.quality} /> },
   { label: "Pages", width: "10%", align: "right", render: (d) => d.reading?.pages ?? "—" },
-  { label: "Latest file", width: "16%", render: (d) => <StatusChip label={stateLabel[d.job.state].label} tone={stateLabel[d.job.state].tone} /> },
+  { label: "Latest file", width: "16%", render: (d) => <StatusChip {...jobLabel(d.job)} /> },
   { label: "Check", width: "16%", render: (d) => <CheckChip document={d} /> },
 ];
 
@@ -95,7 +95,7 @@ function DocumentPanel({ document: d, onClose }: { document: DocumentRow; onClos
         </>
       }
     >
-      {d.job.failures.map((f, i) => <Callout key={i} severity="error">{`Latest file: ${failureText(f)}`}</Callout>)}
+      {isScanning(d.job) ? null : d.job.failures.map((f, i) => <Callout key={i} severity="error">{`Latest file: ${failureText(f)}`}</Callout>)}
       {d.job.state === "held" ? <Callout>This file is held for a decision on its table numbers. It cannot be read again until then.</Callout> : null}
       {r === undefined ? <Text muted>There is no measurement for this file. Files read before Read quality was added have none; read it again to get one.</Text> : (
         <>

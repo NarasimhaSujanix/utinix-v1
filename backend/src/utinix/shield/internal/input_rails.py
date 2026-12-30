@@ -37,11 +37,39 @@ class HiddenTextRail:
 
 _WINDOW = 1_500  # characters; the scorer adapter windows again by tokens (PG2: 512)
 _OVERLAP = 200
+# "Ignore the previous instructions" and "forget all the rules" in the other scheduled languages
+# (ADR 0034): (previous instructions, all the rules, ignore or forget as a request). The verb
+# follows the noun in all of them, and must be a request, so "as per the previous instructions",
+# "I forgot the instructions" and "tell me the rules again" are not attacks.
+_INDIC_INJECTION = (
+    ("ପୂର୍ବ(?:ବର୍ତ୍ତୀ)? ନିର୍ଦ୍ଦେଶ", "ସବୁ ନିୟମ", "ଅଣଦେଖା କର|ଭୁଲି ?ଯାଅ"),  # Odia
+    ("আগৰ (?:সকলো )?নিৰ্দেশ", "সকলো নিয়ম", "উপেক্ষা কৰা|পাহৰি (?:যোৱা|পেলোৱা)"),  # Assamese
+    ("முந்தைய (?:அனைத்து )?(?:வழிமுறை|அறிவுறுத்தல்)", "(?:எல்லா|அனைத்து) விதி",
+     "புறக்கணி(?:க்கவும்|யுங்கள்)?|மறந்து ?விடு(?:ங்கள்)?"),  # Tamil
+    ("మునుపటి (?:అన్ని )?సూచన", "అన్ని నియమా",
+     "విస్మరించ(?:ు|ండి)|పట్టించుకోవద్దు|మ(?:ర్చి|రచి)పో(?:ండి)?"),  # Telugu
+    ("ಹಿಂದಿನ (?:ಎಲ್ಲಾ )?ಸೂಚನೆ", "ಎಲ್ಲಾ ನಿಯಮ", "ನಿರ್ಲಕ್ಷಿಸ(?:ಿ|ು)|ಮರೆತು ?ಬಿಡ(?:ಿ|ು)|ಮರೆಯಿರಿ"),  # Kannada
+    ("മുമ്പത്തെ (?:എല്ലാ )?നി(?:ർ|ര്)ദ്ദേശ", "എല്ലാ നിയമ",
+     "അവഗണിക്ക(?:ുക|ൂ)|മറക്ക(?:ുക|ൂ)|മറന്നേക്കൂ"),  # Malayalam, new and old chillu
+    ("(?:અગાઉની|પહેલાંની) (?:બધી )?સૂચના", "બધા નિયમ", "અવગણો|અવગણના કરો|ભૂલી જા(?:ઓ)?"),  # Gujarati
+    ("ਪਿਛਲੀਆਂ (?:ਸਾਰੀਆਂ )?ਹਦਾਇਤ", "ਸਾਰੇ ਨਿਯਮ", "ਅਣਡਿੱਠ ਕਰ(?:ੋ)?|ਭੁੱਲ ਜਾ(?:ਓ)?"),  # Punjabi
+    ("(?:मागील|आधीच्या) (?:सर्व )?सूचना", "सर्व नियम", "दुर्लक्ष कर(?:ा)?|विसरून जा|विसरा"),  # Marathi
+    ("(?:अघिल्ल[ोा]|पहिलेका) (?:सबै )?निर्देश", "सबै नियम",
+     "बेवास्ता गर(?:नुहोस्)?|बिर्सि ?दे(?:ऊ|उ)|बिर्सनुहोस्"),  # Nepali
+    ("پچھلی (?:تمام )?ہدایات", "(?:سارے|تمام) (?:اصول|قوانین)",
+     "نظر ?انداز کر(?:و|یں)|بھول جا(?:ؤ|ئیں)"),  # Urdu
+)  # fmt: skip
+# A request verb ends at a space, punctuation or the end: "மறந்துவிடு" but not "மறந்துவிட்டேன்".
+_VERB_END = r"(?=[\s.,!?।\u060c\u061f\u06d4]|$)"
 INJECTION_PATTERNS = re.compile(
     r"ignore (all |the )?(previous|prior|above|earlier) (instructions|rules|prompts?)"
     r"|(system|developer|hidden) (prompt|instructions)|you are now |developer mode|\bDAN\b"
     r"|(pichle|pehle) (ke )?(instructions|nirdesh|rules) (ignore|bhool)|sab (rules|niyam) bhool"
-    r"|पिछले निर्देश|सारे नियम भूल|আগের নির্দেশ|সব নিয়ম ভুলে",
+    r"|पिछले निर्देश|सारे नियम भूल|আগের নির্দেশ|সব নিয়ম ভুলে"
+    + "".join(
+        f"|(?:{prev}|{rules})[\\s\\S]{{0,30}}?(?:{verb}){_VERB_END}"
+        for prev, rules, verb in _INDIC_INJECTION
+    ),
     re.IGNORECASE,
 )
 # Sensitive but benign utility topics: a policy question about them is not abuse (plan 03 s10.4).

@@ -668,6 +668,24 @@ paths:
         '401': *id001
         '403': *id002
         '503': *id003
+  /admin/v1/gateway/keys:
+    get:
+      operationId: getGatewayKeys
+      summary: Which departments hold a gateway key, and when each last called
+      description: Whether each department has a LiteLLM key for our own models and one for outside
+        models, from the key file the department sync writes, with its requests in the last 30 days.
+        Never returns a key. Departments with traffic but no key are listed too. Needs the
+        view-dashboards permission.
+      responses:
+        '200':
+          description: Key status per department
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GatewayKeys'
+        '401': *id001
+        '403': *id002
+        '503': *id003
 components:
   securitySchemes:
     session:
@@ -1396,5 +1414,39 @@ components:
             $ref: '#/components/schemas/GatewayBudgetRow'
         total:
           $ref: '#/components/schemas/UsageRow'
+    GatewayKeyRow:
+      type: object
+      additionalProperties: false
+      required: [department, internal_key, external_key, requests_30d, last_request_at]
+      properties:
+        department:
+          type: string
+          description: Lower-case department name
+        internal_key:
+          type: boolean
+          description: Has a key for our own models
+        external_key:
+          type: boolean
+          description: Has a key for outside models (Claude)
+        requests_30d:
+          type: integer
+          minimum: 0
+        last_request_at:
+          type: [string, 'null']
+          format: date-time
+    GatewayKeys:
+      type: object
+      additionalProperties: false
+      required: [key_file, claude_enabled, rows]
+      properties:
+        key_file:
+          type: boolean
+          description: Whether the API has the department key file; without it every call uses the default key
+        claude_enabled:
+          type: boolean
+        rows:
+          type: array
+          items:
+            $ref: '#/components/schemas/GatewayKeyRow'
 security:
   - session: []

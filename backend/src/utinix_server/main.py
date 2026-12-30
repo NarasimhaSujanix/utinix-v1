@@ -309,12 +309,13 @@ def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
     # #578: the departments' LiteLLM keys, from the file the #577 sync job writes. Unset, every
     # call uses the proxy's default key (no budgets), as before.
     keys_file = env.get(KEYS_FILE_ENV) if engine_name == "litellm" else None
+    keys = department_keys_from_file(Path(keys_file)) if keys_file else None
     gateway = Gateway(
         gateway_config,
         model=cortex,
         policy=policy,
         sink=sink if sink is not None else _NoSink(),
-        keys=department_keys_from_file(Path(keys_file)) if keys_file else None,
+        keys=keys,
     )
     gateway_admin = GatewayAdmin(
         config=gateway_config,
@@ -323,6 +324,7 @@ def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
         engine=engine_name,
         proxy=ProxyPin(*pinned_settings()) if engine_name == "litellm" else None,
         requests=vault.create_gateway_request_reader(engine),
+        keys=keys,
     )
     return ChatServices(
         principal=principal,

@@ -16,7 +16,7 @@ from uuid import UUID
 
 from utinix.conduit.errors import GatewayError, Unauthenticated
 from utinix.conduit.internal.limits import LIMITS_KEY
-from utinix.conduit.ports import Caller, GatewayRequestRecord
+from utinix.conduit.ports import Caller, GatewayRequestRecord, KeyCoverage
 from utinix.cortex.fakes import FakeChatModel
 from utinix.cortex.ports import (
     ChatAlias,
@@ -173,6 +173,16 @@ class FakeDepartmentKeys:
 
     def key_for(self, department: str | None, *, external: bool) -> str | None:
         return None if department is None else self.keys.get((department, external))
+
+    def coverage(self) -> dict[str, KeyCoverage]:
+        names = sorted({name.casefold() for name, _ in self.keys})
+        return {
+            n: KeyCoverage(
+                any(d.casefold() == n and not e for d, e in self.keys),
+                any(d.casefold() == n and e for d, e in self.keys),
+            )
+            for n in names
+        }
 
 
 @dataclass

@@ -17,6 +17,8 @@ import stat
 from pathlib import Path
 from typing import cast
 
+from utinix.conduit.ports import KeyCoverage
+
 type _Keys = dict[tuple[str, bool], str]
 
 logger = logging.getLogger(__name__)
@@ -80,3 +82,11 @@ class FileDepartmentKeys:
             # proxy still enforces budgets with those keys. Only the error type is logged.
             logger.warning(KEY_FILE_STALE_EVENT, extra={"error.type": type(exc).__name__})
         return self._keys.get((department.casefold(), external))
+
+    def coverage(self) -> dict[str, KeyCoverage]:
+        try:
+            self._load()
+        except (OSError, KeyFileError) as exc:
+            logger.warning(KEY_FILE_STALE_EVENT, extra={"error.type": type(exc).__name__})
+        names = sorted({name for name, _ in self._keys})
+        return {n: KeyCoverage((n, False) in self._keys, (n, True) in self._keys) for n in names}

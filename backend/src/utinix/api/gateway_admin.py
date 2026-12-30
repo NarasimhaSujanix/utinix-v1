@@ -5,7 +5,8 @@ only because the generator does not exist yet; a contract test asserts they matc
 
 Everything here is read-only and comes from our own side: Conduit's configuration and the
 Cortex catalogue (routes, models, caps, prices), Policy (per-minute limits), Vault's copy of
-Conduit's request log (AD-GW-10). The console never calls the LiteLLM proxy. Identity comes
+Conduit's request log (AD-GW-10) and which departments hold a LiteLLM key (never the key
+itself). The console never calls the LiteLLM proxy. Identity comes
 from the console session only (I-2); the request log is filtered by row-level security in
 Vault, so a role that may not read it gets an empty answer, never someone else's rows (I-5).
 No route returns text, names or emails: users appear only as a short pseudonym (I-1).
@@ -34,7 +35,7 @@ from utinix.api.auth import require_permission
 from utinix.api.problems import problem_response
 from utinix.conduit.api import read_limits
 from utinix.conduit.config import EXTERNAL_ALIASES, GatewayConfig
-from utinix.conduit.ports import GatewayOutcome, GatewayPolicyPort
+from utinix.conduit.ports import DepartmentKeys, GatewayOutcome, GatewayPolicyPort, KeyCoverage
 from utinix.cortex.catalogue import Catalogue, Price
 from utinix.cortex.ports import ChatAlias
 from utinix.keystone import Principal
@@ -101,6 +102,7 @@ class GatewayAdmin:
     engine: Engine
     proxy: ProxyPin | None
     requests: GatewayRequestReader | None
+    keys: DepartmentKeys | None = None  # None: no key file, every call uses the default key
 
 
 # ---- response models (admin.yaml components) ------------------------------------------------
@@ -250,6 +252,20 @@ class GatewayBudgets(BaseModel):
     priced: bool
     rows: list[GatewayBudgetRow]
     total: UsageRow
+
+
+class GatewayKeyRow(BaseModel):
+    department: str
+    internal_key: bool
+    external_key: bool
+    requests_30d: int
+    last_request_at: datetime | None
+
+
+class GatewayKeys(BaseModel):
+    key_file: bool
+    claude_enabled: bool
+    rows: list[GatewayKeyRow]
 
 
 # ---- helpers --------------------------------------------------------------------------------
@@ -583,6 +599,33 @@ def budgets_view(
     )
 
 
+def keys_view(deps: GatewayAdmin, groups: list[GatewayRequestGroup]) -> GatewayKeys:
+    """Which departments hold a key, and when each last called the gateway. Departments come
+    from the key file and from the request log, so one with traffic but no key shows too."""
+    coverage: Mapping[str, KeyCoverage] = deps.keys.coverage() if deps.keys is not None else {}
+    seen: dict[str, tuple[int, datetime | None]] = {}
+    for g in groups:
+        if g.key is None:
+            continue
+        name = g.key.casefold()
+        count, last = seen.get(name, (0, None))
+        newest = g.last_started_at if last is None or (g.last_started_at or last) > last else last
+        seen[name] = (count + g.requests, newest)
+    rows = [
+        GatewayKeyRow(
+            department=name,
+            internal_key=name in coverage and coverage[name].internal,
+            external_key=name in coverage and coverage[name].external,
+            requests_30d=seen.get(name, (0, None))[0],
+            last_request_at=seen.get(name, (0, None))[1],
+        )
+        for name in sorted(set(coverage) | set(seen))
+    ]
+    return GatewayKeys(
+        key_file=deps.keys is not None, claude_enabled=deps.config.external_models, rows=rows
+    )
+
+
 def _request_query(  # noqa: PLR0913, PLR0917 - the request-log filters, checked in one place
     since: datetime | None,
     until: datetime | None,
@@ -746,7 +789,7 @@ def build_router(deps: GatewayAdmin | None) -> APIRouter:
 
 
 def _spend_routes(router: APIRouter, deps: GatewayAdmin | None) -> None:
-    """Budgets: what each department spends this month."""
+    """Budgets and keys: what each department spends this month and which keys it holds."""
 
     async def _who(request: Request) -> Principal | JSONResponse:
         return await require_permission(request, Permission.VIEW_DASHBOARDS)
@@ -770,3 +813,24 @@ def _spend_routes(router: APIRouter, deps: GatewayAdmin | None) -> None:
             _log.warning("api.gateway_admin.request_log_unavailable")
             return _unavailable("request log")
         return budgets_view(deps.catalogue, since, until, groups)
+
+    @router.get(
+        "/admin/v1/gateway/keys",
+        operation_id="getGatewayKeys",
+        response_model=GatewayKeys,
+    )
+    async def get_keys(request: Request) -> GatewayKeys | JSONResponse:
+        who = await _who(request)
+        if isinstance(who, JSONResponse):
+            return who
+        if deps is None or deps.requests is None:
+            return _unavailable("request log")
+        until = datetime.now(UTC)
+        try:
+            groups = await deps.requests.totals(
+                _caller(who), until - timedelta(days=30), until, "department"
+            )
+        except ConnectionError:
+            _log.warning("api.gateway_admin.request_log_unavailable")
+            return _unavailable("request log")
+        return keys_view(deps, groups)

@@ -18,7 +18,7 @@ import pytest
 from utinix.api.app import create_app
 from utinix.api.gateway_admin import USER_REF_CHARS, GatewayAdmin, ProxyPin, month_start
 from utinix.conduit.config import GatewayConfig, general_route
-from utinix.conduit.fakes import FakePolicy
+from utinix.conduit.fakes import FakeDepartmentKeys, FakePolicy
 from utinix.conduit.ports import GatewayRequestRecord
 from utinix.cortex.catalogue import Catalogue, Price, load_catalogue
 from utinix.keystone import Principal
@@ -75,6 +75,7 @@ def _deps(  # noqa: PLR0913 - one knob per test situation
     priced: bool = False,
     policy: FakePolicy | None = None,
     broken: bool = False,
+    keys: FakeDepartmentKeys | None = None,
 ) -> GatewayAdmin:
     log = FakeGatewayRequestRepository(rows=list[GatewayRequestRow](rows or []))
     return GatewayAdmin(
@@ -88,6 +89,7 @@ def _deps(  # noqa: PLR0913 - one knob per test situation
         if engine == "litellm"
         else None,
         requests=FakeGatewayRequestReader(log, broken=broken),
+        keys=keys,
     )
 
 
@@ -268,6 +270,7 @@ async def test_a_member_without_the_permission_is_forbidden() -> None:
         "/admin/v1/gateway/overview",
         "/admin/v1/gateway/usage",
         "/admin/v1/gateway/budgets",
+        "/admin/v1/gateway/keys",
     ],
 )
 async def test_every_route_answers_503_without_its_data(path: str) -> None:
@@ -361,7 +364,7 @@ async def test_usage_by_hour_uses_india_time() -> None:
     assert [(r["key"], r["requests"]) for r in body["rows"]] == [("2026-12-29T00", 2)]
 
 
-# ---- budgets --------------------------------------------------------------------------------
+# ---- budgets and keys ------------------------------------------------------------------------
 
 
 def test_a_budget_month_starts_on_the_first_in_india() -> None:
@@ -389,3 +392,42 @@ async def test_budgets_leave_out_last_months_requests() -> None:
         await _get("/admin/v1/gateway/budgets", _deps([_row(1), _row(0, started_at=old)]))
     ).json()
     assert body["total"]["requests"] == 1
+
+
+async def test_keys_say_which_department_has_which_key_and_never_the_key() -> None:
+    keys = FakeDepartmentKeys(
+        {
+            ("billing", False): "sk-billing-ours",
+            ("billing", True): "sk-billing-claude",
+            ("hr", False): "sk-hr",
+        }
+    )
+    rows = [_row(5), _row(1), _row(2, department="Stores")]
+    response = await _get("/admin/v1/gateway/keys", _deps(rows, keys=keys, claude=True))
+    body = response.json()
+    by = {r["department"]: r for r in body["rows"]}
+    assert set(by) == {"billing", "hr", "stores"}  # traffic without a key is listed too
+    assert (by["billing"]["internal_key"], by["billing"]["external_key"]) == (True, True)
+    assert (by["hr"]["internal_key"], by["hr"]["external_key"]) == (True, False)
+    assert (by["stores"]["internal_key"], by["stores"]["requests_30d"]) == (False, 1)
+    assert by["billing"]["requests_30d"] == 2
+    last = datetime.fromisoformat(by["billing"]["last_request_at"])
+    assert last == NOW - timedelta(minutes=1)
+    assert by["hr"]["last_request_at"] is None
+    assert body["key_file"] is True
+    assert body["claude_enabled"] is True
+    assert "sk-" not in response.text
+
+
+async def test_without_a_key_file_every_department_shows_no_key() -> None:
+    body = (await _get("/admin/v1/gateway/keys", _deps([_row(1)]))).json()
+    assert body["key_file"] is False
+    assert body["rows"] == [
+        {
+            "department": "billing",
+            "internal_key": False,
+            "external_key": False,
+            "requests_30d": 1,
+            "last_request_at": body["rows"][0]["last_request_at"],
+        }
+    ]

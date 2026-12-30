@@ -153,6 +153,19 @@ class DepartmentKeys(Protocol):
 
     def key_for(self, department: str | None, *, external: bool) -> str | None: ...
 
+    def coverage(self) -> Mapping[str, KeyCoverage]:
+        """Which departments hold which keys, by lower-case department name. Never the keys:
+        the admin console shows whether a key exists, not what it is (I-1)."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class KeyCoverage:
+    """Whether a department has a key for our own models and one for outside models."""
+
+    internal: bool
+    external: bool
+
 
 class GatewayRequestSink(Protocol):
     """Where request-log rows go: Vault's ``GatewayRequestRepository`` (Indra)."""

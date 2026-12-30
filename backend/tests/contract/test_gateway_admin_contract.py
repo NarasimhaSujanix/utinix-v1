@@ -17,7 +17,7 @@ from pydantic import BaseModel
 from utinix.api import gateway_admin as g
 from utinix.api.app import create_app
 from utinix.conduit.config import GatewayConfig, general_route
-from utinix.conduit.fakes import FakePolicy
+from utinix.conduit.fakes import FakeDepartmentKeys, FakePolicy
 from utinix.conduit.ports import GatewayOutcome, GatewayRequestRecord
 from utinix.cortex.catalogue import load_catalogue
 from utinix.keystone import Principal
@@ -33,6 +33,7 @@ PATHS = {
     "/admin/v1/gateway/overview": "GatewayOverview",
     "/admin/v1/gateway/usage": "GatewayUsage",
     "/admin/v1/gateway/budgets": "GatewayBudgets",
+    "/admin/v1/gateway/keys": "GatewayKeys",
 }
 
 
@@ -64,6 +65,8 @@ def _errors(schema_name: str, body: object) -> list[str]:
         ("UsageRow", g.UsageRow),
         ("GatewayBudgets", g.GatewayBudgets),
         ("GatewayBudgetRow", g.GatewayBudgetRow),
+        ("GatewayKeys", g.GatewayKeys),
+        ("GatewayKeyRow", g.GatewayKeyRow),
     ],
 )
 def test_every_hand_written_model_matches_the_contract_schema(
@@ -134,6 +137,7 @@ async def test_every_answer_validates_against_its_schema(path: str) -> None:
         engine="litellm",
         proxy=g.ProxyPin(360, 0, cooldowns=False, background_health_checks=False),
         requests=FakeGatewayRequestReader(log),
+        keys=FakeDepartmentKeys({("billing", False): "sk-test-billing"}),
     )
     app = create_app(gateway_admin=deps)
     app.state.dev_principal = Principal(

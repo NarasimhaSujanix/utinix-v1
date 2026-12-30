@@ -1592,3 +1592,148 @@ class WorkflowStepLog(Protocol):
     async def steps(self, who: Requester, workflow_id: UUID) -> list[WorkflowStep]:
         """The workflow's steps in the order they were recorded; `[]` if not the caller's."""
         ...
+
+
+# ---------------------------------------------------------------- ADR 0029 artifacts
+
+# Document is a block answer kept under the same I-4 rules as a chat answer; Code is plain
+# source from the general lane (ADR 0021), may not state utility rules.
+ArtifactType = Literal["Document", "Code"]
+
+# Per-version body cap. ADR 0029 decision 3 (as amended on #169): the body is a column of its
+# ``conversation.artifact_version`` row, in Postgres like chat message text; no object store.
+# 64 KiB covers a long document or a code file comfortably; anything larger is a sign the model
+# is streaming prose that should be chunked, not stored as one artifact.
+MAX_ARTIFACT_VERSION_BYTES = 64 * 1024
+# Title cap in characters; mirrors the ``length(title) <= 200`` CHECK on conversation.artifact.
+MAX_ARTIFACT_TITLE_CHARS = 200
+
+
+@dataclass(frozen=True, slots=True)
+class ArtifactCitation:
+    """One citation stored with an artifact version. Mirrors ``NewCitation`` on a chat reply:
+    the artifact's body references these quotes the same way a chat answer does."""
+
+    chunk_id: UUID
+    document_version_id: UUID
+    title: str
+    quote: MaskedText  # masked at verify-time, as per I-6; stored as-is
+
+
+@dataclass(frozen=True, slots=True)
+class NewArtifact:
+    """A body Weave has already produced and checked (I-4), ready to be stored. The caller
+    passes ``body`` already Shield-masked (I-6); Vault stores it verbatim."""
+
+    chat_id: UUID
+    message_id: UUID
+    type: ArtifactType
+    title: MaskedText  # masked (I-6); may be empty — the model does not always name them
+    body: MaskedText  # ≤ MAX_ARTIFACT_VERSION_BYTES bytes utf-8
+    citations: tuple[ArtifactCitation, ...]  # may be empty for a Code artifact
+
+
+@dataclass(frozen=True, slots=True)
+class StoredArtifact:
+    """One row of ``conversation.artifact`` + the ``current_version`` from
+    ``conversation.artifact_version``, as a reader sees it. The body itself is not here —
+    the reader fetches it with ``get_version(..., with_body=True)``."""
+
+    id: UUID
+    chat_id: UUID
+    message_id: UUID
+    type: ArtifactType
+    title: MaskedText
+    current_version: int
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class ArtifactVersion:
+    """One row of ``conversation.artifact_version``. ``body`` is included only when the
+    caller asked for it: the list route returns metadata, the single-version route the body."""
+
+    artifact_id: UUID
+    version: int
+    size_bytes: int
+    citations: tuple[ArtifactCitation, ...]
+    created_at: datetime
+    created_by: UUID  # the Keystone user_id of the author (I-1: logs use HMAC, not this)
+    body: MaskedText | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ArtifactPage:
+    """A page of ``list_mine``. ``cursor`` is opaque and, when not None, is the token the
+    next call passes as ``cursor`` to continue; None means no more rows."""
+
+    items: tuple[StoredArtifact, ...]
+    cursor: str | None
+
+
+class ArtifactRepository(Protocol):
+    """Document / Code artifacts (ADR 0029). Owner-only reads and writes (I-5).
+
+    Weave's flow: ``create`` after the body has passed its I-4 + I-6 checks, then emit the
+    ``block {type:"art", artifactId}``. Nothing reaches the SSE wire before the row is
+    stored and checked (ADR 0029 decision 4).
+
+    Cross-user reads are indistinguishable from "not found": methods return ``None`` or
+    ``[]``, never raise, so the API can map them to 404 without leaking existence (I-5)."""
+
+    async def create(self, who: Requester, new: NewArtifact) -> StoredArtifact:
+        """Insert the artifact and its version 1 (body included) in one transaction, return
+        the stored row. Raises ``LookupError`` when the chat is not this user's (the API
+        maps that to 404, same as every other chat read). ``ValueError`` for a malformed
+        body, a title that is not ``MaskedText`` or is over ``MAX_ARTIFACT_TITLE_CHARS``, or a
+        body over the size cap."""
+        ...
+
+    async def get(
+        self, who: Requester, artifact_id: UUID, *, with_body_version: int | None = None
+    ) -> StoredArtifact | None:
+        """Return the stored row, or ``None`` if not this user's or missing. The body is
+        fetched separately via ``get_version`` so the list and the single-version routes
+        share one metadata read. ``with_body_version`` is accepted and ignored."""
+        ...
+
+    async def get_version(
+        self, who: Requester, artifact_id: UUID, version: int, *, with_body: bool = False
+    ) -> ArtifactVersion | None:
+        """One version's metadata, optionally with the body (read from its version row).
+        ``None`` for not-this-user or missing version."""
+        ...
+
+    async def list_versions(self, who: Requester, artifact_id: UUID) -> list[ArtifactVersion]:
+        """All versions of one artifact, newest first, without bodies. ``[]`` for
+        not-this-user or missing."""
+        ...
+
+    async def list_mine(
+        self, who: Requester, *, limit: int = 50, cursor: str | None = None
+    ) -> ArtifactPage:
+        """The caller's artifacts, newest first. ``limit`` clamped to ``[1, 200]``;
+        ``cursor`` opaque. Covers the ``GET /api/v1/artifacts`` route's ``mine`` scope."""
+        ...
+
+
+def check_new_artifact(new: NewArtifact) -> None:
+    """Shared by the Postgres repository and its fake, so both refuse the same input.
+
+    Does NOT verify citations against sources — that is Weave's I-4 check, done before the
+    body ever reaches Vault. This function only enforces the storage-shape invariants."""
+    require_masked(new.title, "artifact title")
+    require_masked(new.body, "artifact body")
+    body_bytes = new.body.value.encode("utf-8")
+    if not body_bytes:
+        raise ValueError("artifact body must not be empty")
+    if len(new.title.value) > MAX_ARTIFACT_TITLE_CHARS:
+        raise ValueError(f"artifact title is over {MAX_ARTIFACT_TITLE_CHARS} characters")
+    if len(body_bytes) > MAX_ARTIFACT_VERSION_BYTES:
+        raise ValueError(
+            f"artifact body is {len(body_bytes)} bytes, "
+            f"over the {MAX_ARTIFACT_VERSION_BYTES}-byte cap"
+        )
+    for c in new.citations:
+        require_masked(c.quote, "artifact citation quote")

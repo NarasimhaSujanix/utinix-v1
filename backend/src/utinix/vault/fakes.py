@@ -30,6 +30,8 @@ from utinix.vault.ports import (
     SCAN_TIMEOUT,
     SHA256,
     TOOL_KEY,
+    ArtifactPage,
+    ArtifactVersion,
     AssistantReply,
     AttachmentStatus,
     AuditEvent,
@@ -55,6 +57,7 @@ from utinix.vault.ports import (
     JobCompletion,
     JobHold,
     MessageRef,
+    NewArtifact,
     NewAttachment,
     NewChunk,
     NewIngestionJob,
@@ -75,6 +78,7 @@ from utinix.vault.ports import (
     SessionRecord,
     ShareView,
     SignIn,
+    StoredArtifact,
     StoredAttachment,
     StoredMessage,
     ToolCall,
@@ -84,6 +88,7 @@ from utinix.vault.ports import (
     WorkflowStepType,
     check_event,
     check_held_findings,
+    check_new_artifact,
     check_new_attachment,
     check_new_job,
     check_step,
@@ -1764,3 +1769,123 @@ class FakeVirusScanner:
         if EICAR in data:
             return ScanResult(clean=False, engine="fake:1", reason="malware")
         return ScanResult(clean=True, engine="fake:1")
+
+
+# --------------------------------------------------------------- ADR 0029 artifacts
+
+
+@dataclass
+class _FakeArtifactRow:
+    """One row in the fake artifact store: the metadata + the body of every version it has
+    had. The real Postgres adapter keeps the body in object storage; the fake inlines it
+    so tests do not need an object-store fake alongside."""
+
+    meta: StoredArtifact
+    owner: Requester
+    versions: dict[int, ArtifactVersion]  # version -> row, with body loaded
+
+
+@dataclass(slots=True)
+class FakeArtifactRepository:
+    """``ArtifactRepository`` in memory, with the Postgres adapter's rules (ADR 0029):
+
+    - owner-only reads and writes (I-5): a stranger sees ``None`` or ``[]``, never a row;
+    - every ``NewArtifact`` runs through ``check_new_artifact`` so the fake refuses the
+      same bad input the Postgres CHECK constraints would (I-6 ``MaskedText`` on body and
+      title, non-empty, ≤ 64 KiB);
+    - versions are 1, 2, 3, … per artifact; the fake increments ``current_version`` on
+      every ``create_version`` (follow-on PR in step 2b adds the method; step 2a has
+      version 1 only from the initial ``create``);
+    - ``list_mine`` pages newest-first with an opaque cursor (the fake uses the artifact
+      id of the last item on the page; the Postgres adapter will use a ``(updated_at, id)``
+      keyset).
+    """
+
+    artifacts: dict[UUID, _FakeArtifactRow] = field(default_factory=dict[UUID, "_FakeArtifactRow"])
+    _own_chat: Callable[[Requester, UUID], bool] | None = None
+
+    async def create(self, who: Requester, new: NewArtifact) -> StoredArtifact:
+        check_new_artifact(new)
+        if self._own_chat is not None and not self._own_chat(who, new.chat_id):
+            raise LookupError("chat not found for this user")
+        now = datetime.now(UTC)
+        artifact_id = uuid.uuid4()
+        meta = StoredArtifact(
+            id=artifact_id,
+            chat_id=new.chat_id,
+            message_id=new.message_id,
+            type=new.type,
+            title=new.title,
+            current_version=1,
+            created_at=now,
+            updated_at=now,
+        )
+        version = ArtifactVersion(
+            artifact_id=artifact_id,
+            version=1,
+            size_bytes=len(new.body.value.encode("utf-8")),
+            citations=new.citations,
+            created_at=now,
+            created_by=who.user_id,
+            body=new.body,
+        )
+        self.artifacts[artifact_id] = _FakeArtifactRow(meta=meta, owner=who, versions={1: version})
+        return meta
+
+    async def get(
+        self, who: Requester, artifact_id: UUID, *, with_body_version: int | None = None
+    ) -> StoredArtifact | None:
+        del with_body_version  # the body is fetched via get_version; kept for API symmetry
+        row = self.artifacts.get(artifact_id)
+        if row is None or row.owner != who:
+            return None
+        return row.meta
+
+    async def get_version(
+        self,
+        who: Requester,
+        artifact_id: UUID,
+        version: int,
+        *,
+        with_body: bool = False,
+    ) -> ArtifactVersion | None:
+        row = self.artifacts.get(artifact_id)
+        if row is None or row.owner != who:
+            return None
+        v = row.versions.get(version)
+        if v is None:
+            return None
+        return v if with_body else replace(v, body=None)
+
+    async def list_versions(self, who: Requester, artifact_id: UUID) -> list[ArtifactVersion]:
+        row = self.artifacts.get(artifact_id)
+        if row is None or row.owner != who:
+            return []
+        # Bodies are not loaded on a list call; the single-version route loads them.
+        return [
+            replace(row.versions[v], body=None) for v in sorted(row.versions.keys(), reverse=True)
+        ]
+
+    async def list_mine(
+        self, who: Requester, *, limit: int = 50, cursor: str | None = None
+    ) -> ArtifactPage:
+        clamped = max(1, min(limit, 200))
+        mine = [r for r in self.artifacts.values() if r.owner == who]
+        mine.sort(key=lambda r: (r.meta.updated_at, r.meta.id), reverse=True)
+        if cursor is not None:
+            try:
+                after = UUID(cursor)
+            except ValueError as exc:
+                raise ValueError("cursor is not a well-formed uuid") from exc
+            # Drop rows up to and including the cursor row.
+            kept: list[_FakeArtifactRow] = []
+            seen = False
+            for r in mine:
+                if seen:
+                    kept.append(r)
+                elif r.meta.id == after:
+                    seen = True
+            mine = kept
+        page = mine[:clamped]
+        next_cursor = str(page[-1].meta.id) if len(mine) > clamped else None
+        return ArtifactPage(items=tuple(r.meta for r in page), cursor=next_cursor)

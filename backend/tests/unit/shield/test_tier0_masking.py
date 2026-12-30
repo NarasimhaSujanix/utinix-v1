@@ -36,6 +36,11 @@ MASKED = [
     ("aadhaar 2341.2341.2346", K.AADHAAR, "XXXX XXXX 2346"),
     (f"Aadhaar{AADHAAR}", K.AADHAAR, "XXXX XXXX 2346"),
     ("Mob9876543210", K.PHONE, "XXXXXX3210"),
+    ("phone_9876543210", K.PHONE, "XXXXXX3210"),
+    ("call 98765-43210", K.PHONE, "XXXXXX3210"),
+    ("consumer 51-0000012345", K.CONSUMER_NUMBER, "XXXXXXXX2345"),
+    # #93's own sample is not Verhoeff-valid; the label alone still masks it as an Aadhaar.
+    ("Aadhaar 1234  5678  9012", K.AADHAAR, "XXXX XXXX 9012"),
     ("phone 98765.43210", K.PHONE, "XXXXXX3210"),
     (f"phone {'9876543210'.translate(BENGALI)}", K.PHONE, "XXXXXX3210"),
     ("consumer no 1234567890", K.CONSUMER_NUMBER, "XXXXXX7890"),

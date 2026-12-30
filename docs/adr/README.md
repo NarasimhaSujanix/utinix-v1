@@ -41,3 +41,4 @@ Every switch away from a default in plan 03 section 3 needs an ADR.
 | [0031](0031-docling-parser-licences.md) | Docling parser stack: licences, pinned weights, one importer | Proposed (counsel review pending) | Lens (Narasimha) |
 | [0032](0032-held-ingestions.md) | Held ingestions: a draft version an owner accepts or rejects | Proposed | Lens (Narasimha) + Vault (Indra) |
 | [0033](0033-litellm-database-conduit-control-plane.md) | The AI gateway for production: LiteLLM with its own database, Conduit as the control plane | Proposed | Conduit (Dasharatha) + Cortex/Forge (Lourdu Raju) |
+| [0034](0034-indian-languages-in-every-layer.md) | The 22 scheduled languages and English in every layer | Proposed | Shield + Proof (Kartick) |

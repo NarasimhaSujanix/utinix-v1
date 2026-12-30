@@ -46,3 +46,22 @@ def test_grafana_defaults_to_local_and_is_read_only_for_anonymous() -> None:
     assert env["GF_SERVER_HTTP_ADDR"] == "${UTINIX_GRAFANA_ADDR:-127.0.0.1}"
     assert env["GF_AUTH_ANONYMOUS_ORG_ROLE"] == "Viewer"
     assert env["GF_USERS_VIEWERS_CAN_EDIT"] == "false"
+
+
+def test_prometheus_reads_every_utinix_process_on_its_own_port() -> None:
+    """Lens and chat-file numbers are counted in the workers: unscraped, they read 0 for ever."""
+    jobs = {
+        job["job_name"]: [t for group in job["static_configs"] for t in group["targets"]]
+        for job in _yaml("prometheus/prometheus.yml")["scrape_configs"]
+    }
+    assert jobs["utinix-api"] == ["127.0.0.1:19464"]
+    assert jobs["utinix-lens-worker"] == ["127.0.0.1:19467"]
+    assert jobs["utinix-scan-worker"] == ["127.0.0.1:19468"]
+    targets = [target for job in jobs.values() for target in job]
+    assert len(targets) == len(set(targets)), "two scrape targets share a port"
+
+
+def test_the_lens_worker_command_serves_the_port_prometheus_reads() -> None:
+    source = (PULSE.parents[1] / "cli" / "dev_chat.py").read_text(encoding="utf-8")
+    worker = source.split("def cmd_lens_worker()", 1)[1].split("\ndef ", 1)[0]
+    assert '"UTINIX_METRICS_PORT": "19467"' in worker

@@ -343,6 +343,7 @@ def cmd_lens_worker() -> None:
         "UTINIX_DEV_ORG_ID": str(ORG_ID),
         "UTINIX_DEV_SOURCES": str(RUNTIME / "sources.json"),
         **pulse_env(),
+        "UTINIX_METRICS_PORT": "19467",  # the utinix-lens-worker job in prometheus.yml
     }
     os.chdir(BACKEND)
     os.execvpe("uv", ["uv", "run", "--quiet", "utinix-lens-worker"], env)  # noqa: S606, S607 - fixed argv

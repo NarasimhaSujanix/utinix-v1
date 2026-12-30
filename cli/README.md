@@ -137,6 +137,7 @@ Databases, model servers and the ops console are not exposed. The CA's key stays
 | 5443 / 5444 / 8443 / 18443 | chat UI / admin UI / API / Keycloak over HTTPS (`lan up`) | office LAN |
 | 18889 | the LAN proxy's CA certificate (`lan up`) | office LAN |
 | 19464 / 19465 | API metrics / bench metrics (during smoke only) | this machine |
+| 19467 / 19468 | Lens worker metrics / scan worker metrics | this machine |
 | 13000 | Grafana | office LAN, view only |
 | 19090 / 19093 | Prometheus / Alertmanager | this machine |
 | 13100 / 13200 | Loki / Tempo | this machine |

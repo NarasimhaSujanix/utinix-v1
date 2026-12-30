@@ -424,7 +424,7 @@
   {
    "id": 8,
    "type": "stat",
-   "title": "Pulse components up",
+   "title": "Pulse, API and workers up",
    "datasource": {
     "type": "prometheus",
     "uid": "prom"
@@ -441,7 +441,7 @@
       "type": "prometheus",
       "uid": "prom"
      },
-     "expr": "up{job=~\"pulse|node|utinix-api\"}",
+     "expr": "up{job=~\"pulse|node|utinix-api|utinix-lens-worker|utinix-scan-worker\"}",
      "legendFormat": "{{job}} {{component}}",
      "refId": "A",
      "exemplar": false

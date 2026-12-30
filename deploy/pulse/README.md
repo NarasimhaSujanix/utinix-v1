@@ -36,12 +36,17 @@ trace in Tempo; from the trace, "Logs for this span" opens its log lines in Loki
 | 13200 | Tempo (traces, 7 days) |
 | 14317 / 14318 | OTel Collector OTLP gRPC / HTTP |
 | 19464 / 19465 | `/metrics` of the API / of `forge-smoke` |
+| 19467 / 19468 | `/metrics` of the Lens worker / of the scan worker |
 | 19100 | node-exporter |
 
 ## How a signal flows
 
 - **Metrics:** each process serves `/metrics` on a private port (never the public API);
-  Prometheus scrapes it, vLLM, node-exporter and the stack itself every 15 s.
+  Prometheus scrapes it, vLLM, node-exporter and the stack itself every 15 s. A process with no
+  `UTINIX_METRICS_PORT` is never seen. `utinix lens start` sets 19467; start the scan worker with
+  `UTINIX_METRICS_PORT=19468`. One port per process: a second worker on the same machine needs its
+  own port and target. A worker in a container listens on the container's own 127.0.0.1, so
+  Prometheus does not reach it.
 - **Traces:** OTLP to the collector, which re-applies the allowlist and forwards to Tempo.
   FastAPI's built-in telemetry is switched off: it would record raw URLs.
 - **Logs:** JSON lines to `$UTINIX_LOG_DIR/<service>.jsonl` (rotated, 50 MB x 5); the collector

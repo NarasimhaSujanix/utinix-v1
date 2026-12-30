@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from utinix.vault.internal.artifacts import PostgresArtifactRepository
 from utinix.vault.internal.attachments import PostgresAttachmentRepository
 from utinix.vault.internal.audit import PostgresAuditRepository
+from utinix.vault.internal.audit_reader import PostgresAuditReader, PostgresStaffDirectory
 from utinix.vault.internal.chat_files import PostgresChatFileStore
 from utinix.vault.internal.chunks import PostgresChunkRepository
 from utinix.vault.internal.collections import PostgresCollectionAdmin
@@ -53,6 +54,7 @@ from utinix.vault.ports import (
     ArtifactRepository,
     AttachmentRepository,
     AuditFeed,
+    AuditReader,
     AuditRepository,
     ChatFileStore,
     ChatRepository,
@@ -78,6 +80,7 @@ from utinix.vault.ports import (
     ScannerStore,
     SessionStore,
     ShieldDecisionRepository,
+    StaffDirectory,
     ToolPolicyStore,
     VirusScanner,
     WorkflowStepLog,
@@ -195,6 +198,16 @@ def create_audit_repository(audit_engine: AsyncEngine) -> AuditRepository:
 def create_audit_feed(audit_engine: AsyncEngine) -> AuditFeed:
     """The SIEM shipper's reader for `utinix_audit`; the user must be in `utinix_audit_shipper`."""
     return PostgresAuditFeed(audit_engine)
+
+
+def create_audit_reader(audit_engine: AsyncEngine) -> AuditReader:
+    """The audit log's reader; the user must be in `utinix_auditor` (read only, RLS by org)."""
+    return PostgresAuditReader(audit_engine)
+
+
+def create_staff_directory(engine: AsyncEngine) -> StaffDirectory:
+    """Display names by user id, for audit labels. The engine's user must be in `utinix_api`."""
+    return PostgresStaffDirectory(engine)
 
 
 def create_chat_repository(engine: AsyncEngine) -> ChatRepository:

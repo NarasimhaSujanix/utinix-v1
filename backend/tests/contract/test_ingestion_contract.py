@@ -144,11 +144,63 @@ def test_the_failure_reason_enum_matches_the_contract() -> None:
     assert annotation is FailureReason, "reason must be the enum, not a bare str"
 
 
-def test_no_request_schema_accepts_a_user_identifier() -> None:
-    """I-2: identity comes from the verified session, never from a request."""
-    for name, schema in _spec()["components"]["schemas"].items():
-        properties = set(schema.get("properties", {}))
-        assert not properties & {"user_id", "user", "actor", "subject"}, name
+IDENTIFIERS = frozenset({"user_id", "userId", "user", "actor", "actor_hmac", "subject"})
+# Path parameters that name the person an admin acts on, never the caller: the caller still comes
+# from the session, and the route checks their role. Add one only after checking its route.
+TARGETS = frozenset({("PUT /admin/v1/files/quotas/{userId}", "userId")})  # whose storage limit
+
+
+def _request_names(spec: dict[str, Any], node: object, seen: set[str]) -> set[str]:
+    """Every property name a request body can carry, following refs and composition."""
+    if not isinstance(node, dict):
+        return set()
+    schema = cast("dict[str, Any]", node)
+    ref = schema.get("$ref")
+    if isinstance(ref, str):
+        if ref in seen:
+            return set()
+        seen.add(ref)
+        name = ref.rsplit("/", 1)[-1]
+        return _request_names(spec, spec["components"]["schemas"][name], seen)
+    names = set(cast("dict[str, Any]", schema.get("properties", {})))
+    children: list[object] = [*cast("dict[str, Any]", schema.get("properties", {})).values()]
+    children.append(schema.get("items"))
+    children.append(schema.get("additionalProperties"))
+    for key in ("allOf", "oneOf", "anyOf"):
+        children += cast("list[object]", schema.get(key, []))
+    for child in children:
+        names |= _request_names(spec, child, seen)
+    return names
+
+
+def test_no_request_accepts_a_user_identifier() -> None:
+    """I-2: identity comes from the verified session, never from a request.
+
+    Checks what a request can carry: every parameter and every request body, followed through
+    its references. Responses may name who acted (the audit log's `actor` label), because they
+    are built by the server from the verified store, never taken from the caller.
+    """
+    spec = _spec()
+    for path, item in spec["paths"].items():
+        for method, operation in cast("dict[str, Any]", item).items():
+            where = f"{method.upper()} {path}"
+            for parameter in operation.get("parameters", []):
+                if parameter["in"] == "path" and (where, parameter["name"]) in TARGETS:
+                    continue
+                assert parameter["name"] not in IDENTIFIERS, where
+            body = operation.get("requestBody", {}).get("content", {})
+            for media in cast("dict[str, Any]", body).values():
+                names = _request_names(spec, media.get("schema"), set())
+                assert not names & IDENTIFIERS, where
+
+
+def test_the_identifier_check_sees_through_refs_and_composition() -> None:
+    inner = {"properties": {"user_id": {"type": "string"}}}
+    listed = {"type": "array", "items": {"$ref": "#/components/schemas/Inner"}}
+    outer = {"oneOf": [{"properties": {"items": listed}}]}
+    spec: dict[str, Any] = {"components": {"schemas": {"Inner": inner, "Outer": outer}}}
+    names = _request_names(spec, {"$ref": "#/components/schemas/Outer"}, set())
+    assert "user_id" in names
 
 
 async def test_posting_an_ingestion_returns_202_and_a_job_id(client: httpx.AsyncClient) -> None:

@@ -493,6 +493,149 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+  /admin/v1/monitoring/audit:
+    get:
+      operationId: listAuditEvents
+      summary: The audit log, newest first (AD-MO-05, I-11)
+      description: |
+        Reads the hash-chained `utinix_audit` store for the caller's organisation, newest first.
+        Needs a console session whose roles allow view-audit-log: auditors and security admins.
+        Platform admins do not read the audit log (separation of duties, ADR 0011 decision 13).
+        `actor` is a display label worked out on the server for this response: the store keeps
+        only a keyed hash of each user, and the hash never leaves the server. Rows carry codes
+        and ids, never question or answer text (I-1).
+      security: [{ session: [] }]
+      parameters:
+        - name: q
+          in: query
+          required: false
+          description: Matches the event code, the target, or the actor's name (case-insensitive).
+          schema: { type: string, minLength: 1, maxLength: 80 }
+        - name: days
+          in: query
+          required: false
+          schema: { type: integer, enum: [7, 30, 180], default: 7 }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          required: false
+          description: "`nextCursor` from the previous page."
+          schema: { type: string, pattern: "^[0-9]{1,19}$" }
+      responses:
+        "200":
+          description: One page of events
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditList"
+        "400":
+          description: A query parameter is not valid (invalid_request)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          description: No valid session
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: "Not a console session (console_sign_in_required) or not allowed to read the audit log (forbidden)"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: The audit store is not configured or not reachable (audit_unavailable)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /admin/v1/monitoring/audit/actions/siem-status:
+    post:
+      operationId: getSiemStatus
+      summary: Whether the audit trail is reaching the security monitoring (SIEM)
+      description: |
+        Reads the SIEM shipper's cursor for the caller's organisation: how many events have not
+        reached the SIEM yet, when the last batch went, and the last failure's code. `ok` is
+        true when nothing is waiting or the last batch went within 15 minutes. Same roles as
+        listAuditEvents.
+      security: [{ session: [] }]
+      responses:
+        "200":
+          description: The shipping status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SiemStatus"
+        "401":
+          description: No valid session
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: "Not a console session (console_sign_in_required) or not allowed to read the audit log (forbidden)"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: The audit store is not configured or not reachable (audit_unavailable)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /admin/v1/monitoring/audit/actions/export:
+    post:
+      operationId: exportAuditEvents
+      summary: Download the audit log as CSV (at most 50,000 rows)
+      description: |
+        The same rows listAuditEvents would return for `q` and `days`, newest first, as CSV.
+        The export is itself audited (`audit.export`). Cells that a spreadsheet would run as a
+        formula are prefixed with an apostrophe. Same roles as listAuditEvents; the request
+        must carry the CSRF header like every console write.
+      security: [{ session: [] }]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AuditExportRequest"
+      responses:
+        "200":
+          description: The CSV file
+          content:
+            text/csv:
+              schema: { type: string }
+        "400":
+          description: The body is not valid (invalid_request)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          description: No valid session
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: "Not a console session (console_sign_in_required) or not allowed to read the audit log (forbidden)"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: The audit store is not configured or not reachable (audit_unavailable)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
   /admin/v1/collections:
     get:
       operationId: listCollections
@@ -1306,6 +1449,52 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/IngestionStatus"
+    AuditRow:
+      type: object
+      additionalProperties: false
+      description: One audit event as the console shows it. A response only; no request takes it.
+      required: [id, time, at, actor, actorKind, event, outcome, target, ip]
+      properties:
+        id: { type: string, description: "`<seq>`: the event's place in the organisation's chain" }
+        time: { type: string, description: "Display time in IST, e.g. `Dec 11 14:31`" }
+        at: { type: string, format: date-time }
+        actor:
+          type: string
+          description: Display label for who acted ("System", a name, or "Unknown user")
+        actorKind: { type: string, enum: [user, service, system] }
+        event: { type: string, description: "Event code, e.g. `chat.answer.started`" }
+        outcome: { type: string, enum: [success, denied, failure] }
+        target: { type: string, description: "What was acted on: type and id" }
+        ip: { type: string, description: "Source address when the event recorded one, else an em dash" }
+        requestId: { type: string, format: uuid }
+    AuditList:
+      type: object
+      additionalProperties: false
+      required: [items, total, totalCapped]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AuditRow"
+        total: { type: integer, minimum: 0, description: "Matching events, counted up to 10,000" }
+        totalCapped: { type: boolean, description: "True when there are more than `total`" }
+        nextCursor: { type: string, description: Pass as `cursor` for the next, older page }
+    SiemStatus:
+      type: object
+      additionalProperties: false
+      required: [ok, message, behind]
+      properties:
+        ok: { type: boolean }
+        message: { type: string, description: "Short notice for the console" }
+        behind: { type: integer, minimum: 0, description: "Events not yet sent to the SIEM" }
+        lastSentAt: { type: string, format: date-time }
+        lastError: { type: string, description: "Code of the last failure, e.g. `siem_unreachable`" }
+    AuditExportRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        q: { type: string, minLength: 1, maxLength: 80 }
+        days: { type: integer, enum: [7, 30, 180], default: 7 }
     HeldList:
       type: object
       additionalProperties: false

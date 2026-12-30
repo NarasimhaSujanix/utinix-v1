@@ -32,6 +32,7 @@ from utinix.api.ingestion import JobsFor
 from utinix.api.ingestion import build_router as build_ingestion_router
 from utinix.api.knowledge import build_router as build_knowledge_router
 from utinix.api.knowledge_uploads import StoresFor, build_upload_router
+from utinix.api.monitoring import router as monitoring_router
 from utinix.api.monitoring_usage import build_router as build_monitoring_usage_router
 from utinix.api.problems import problem_response
 from utinix.api.suggestions import router as suggestions_router
@@ -204,6 +205,7 @@ def create_app(  # noqa: PLR0913 - keyword-only; one injectable store per group 
     app.include_router(suggestions_router)
     app.include_router(artifacts_router)
     app.include_router(uploads_router)
+    app.include_router(monitoring_router)
     app.include_router(
         build_ingestion_router(
             ingestion_deps or build_ingestion_deps(), jobs_for, held_review, collections

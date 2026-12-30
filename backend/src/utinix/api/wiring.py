@@ -67,6 +67,7 @@ from utinix.vault.ports import (
     AttachmentRepository,
     AuditEvent,
     AuditOutcome,
+    AuditReader,
     AuditRepository,
     ChatFileHit,
     ChatFileStore,
@@ -79,6 +80,7 @@ from utinix.vault.ports import (
     RetrievalScope,
     RetrievedChunk,
     ShareRepository,
+    StaffDirectory,
 )
 from utinix.weave import (
     LANGUAGE_NAMES,
@@ -1368,6 +1370,11 @@ class ChatServices:
     # the read routes answer 503 and ``GET /api/v1/capabilities`` returns ``artifacts: false``.
     artifacts: ArtifactRepository | None = None
     answer_format: AnswerFormat = "string"  # ADR 0026's server-side switch
+    # The audit log's readers (Monitoring & audit > Audit log). ``audit_reader`` is a login in
+    # ``utinix_auditor`` on ``utinix_audit``: read only, and separate from the ``audit`` writer.
+    # ``staff`` gives display names for actor labels. Either ``None``: those routes answer 503.
+    audit_reader: AuditReader | None = None
+    staff: StaffDirectory | None = None
     # The two file settings (utinix_server.flows): which store keeps files, and whether Lens
     # reads a chat's files into its answers (``lens``) or they are only kept (``normal``).
     object_store: Literal["seaweedfs", "local"] = "local"
@@ -1412,9 +1419,14 @@ class ChatServices:
 
     def actor_hmac(self, principal: Principal) -> str:
         """URL-safe base64 of the keyed hash of ``user_id`` — AuditEvent's ``actor_hmac`` (I-1)."""
+        return self.actor_hmac_for(principal.user_id)
+
+    def actor_hmac_for(self, user_id: str) -> str:
+        """The same keyed hash for a staff record's id, to label audit rows on the server."""
         import base64  # noqa: PLC0415
 
-        return base64.urlsafe_b64encode(self.user_hash(principal)).rstrip(b"=").decode("ascii")
+        digest = hmac.new(self.hmac_key, user_id.encode(), hashlib.sha256).digest()
+        return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
 
     def ports_for(
         self,

@@ -600,6 +600,74 @@ class AuditFeed(Protocol):
     async def note_failure(self, org_id: UUID, code: str) -> None: ...
 
 
+AUDIT_COUNT_CAP = 10_000
+
+
+@dataclass(frozen=True, slots=True)
+class AuditQuery:
+    """One page of an org's audit log, newest first.
+
+    `text` matches the action, the object type or the object id (case-insensitive substring);
+    `actors` adds rows by these actor HMACs (a name search, resolved by the caller).
+    """
+
+    org_id: UUID
+    since: datetime
+    limit: int = 50
+    before_seq: int | None = None
+    text: str | None = None
+    actors: frozenset[str] = frozenset()
+
+    def __post_init__(self) -> None:
+        require_aware(self.since)
+        if not 1 <= self.limit <= 50_000:
+            raise ValueError("limit must be 1 to 50000")
+        if self.text is not None and not 1 <= len(self.text) <= 80:
+            raise ValueError("text must be 1 to 80 characters")
+
+
+@dataclass(frozen=True, slots=True)
+class AuditPage:
+    records: Sequence[AuditRecord]
+    total: int  # matching rows, counted up to AUDIT_COUNT_CAP
+    total_capped: bool
+
+
+@dataclass(frozen=True, slots=True)
+class SiemState:
+    """The SIEM shipper's progress for one org, as an auditor may see it."""
+
+    head: int
+    sent: int
+    sent_at: datetime | None
+    failed_at: datetime | None
+    last_error_code: str | None
+
+    @property
+    def behind(self) -> int:
+        return max(self.head - self.sent, 0)
+
+
+class AuditReader(Protocol):
+    """Reads one org's audit log as `utinix_auditor` (RLS by org). Errors raise."""
+
+    async def page(self, query: AuditQuery) -> AuditPage: ...
+
+    async def siem_state(self, org_id: UUID) -> SiemState: ...
+
+
+@dataclass(frozen=True, slots=True)
+class StaffName:
+    user_id: str
+    display_name: str
+
+
+class StaffDirectory(Protocol):
+    """The org's people by id, for display labels only. Runs as `utinix_api` (RLS by org)."""
+
+    async def names(self, org_id: UUID) -> Sequence[StaffName]: ...
+
+
 @dataclass(frozen=True, slots=True)
 class Requester:
     """Whose chats these are. Built by Keystone from the verified session only (I-2)."""

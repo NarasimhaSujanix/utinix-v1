@@ -20,6 +20,7 @@ from uuid import UUID
 
 from utinix.contracts.text import MaskedText
 from utinix.vault.ports import (
+    AUDIT_COUNT_CAP,
     CHAT_FILE_SEARCH_MAX,
     COLLECTION_DOCUMENTS_MAX,
     COLLECTION_READERS,
@@ -43,6 +44,8 @@ from utinix.vault.ports import (
     AssistantReply,
     AttachmentStatus,
     AuditEvent,
+    AuditPage,
+    AuditQuery,
     AuditRecord,
     BlockReason,
     BufferedEvent,
@@ -116,8 +119,10 @@ from utinix.vault.ports import (
     SessionRecord,
     ShareView,
     ShieldLogRow,
+    SiemState,
     SignIn,
     SpaceUsage,
+    StaffName,
     StoredArtifact,
     StoredAttachment,
     StoredMessage,
@@ -712,6 +717,51 @@ class FakeAuditFeed:
     async def note_failure(self, org_id: UUID, code: str) -> None:
         self._check()
         self.failures.append((org_id, code))
+
+
+@dataclass
+class FakeAuditReader:
+    """Implements `AuditReader` over a list of records, with the adapter's filters and order."""
+
+    records: list[AuditRecord] = field(default_factory=list[AuditRecord])
+    siem: dict[UUID, SiemState] = field(default_factory=dict[UUID, SiemState])
+    broken: bool = False
+    queries: list[AuditQuery] = field(default_factory=list[AuditQuery])
+
+    def _match(self, r: AuditRecord, q: AuditQuery, *, paged: bool) -> bool:
+        if r.org_id != q.org_id or r.at < q.since:
+            return False
+        if paged and q.before_seq is not None and r.seq >= q.before_seq:
+            return False
+        if q.text is None:
+            return True
+        needle = q.text.lower()
+        fields = (r.action, r.object_type, r.object_id or "")
+        return any(needle in f.lower() for f in fields) or r.actor_hmac in q.actors
+
+    async def page(self, query: AuditQuery) -> AuditPage:
+        if self.broken:
+            raise ConnectionError("audit store down")
+        self.queries.append(query)
+        rows = sorted((r for r in self.records if self._match(r, query, paged=True)),
+                      key=lambda r: -r.seq)  # fmt: skip
+        total = sum(1 for r in self.records if self._match(r, query, paged=False))
+        return AuditPage(rows[: query.limit], min(total, AUDIT_COUNT_CAP), total > AUDIT_COUNT_CAP)
+
+    async def siem_state(self, org_id: UUID) -> SiemState:
+        if self.broken:
+            raise ConnectionError("audit store down")
+        return self.siem.get(org_id, SiemState(0, 0, None, None, None))
+
+
+@dataclass
+class FakeStaffDirectory:
+    people: dict[UUID, list[StaffName]] = field(default_factory=dict[UUID, list[StaffName]])
+    calls: int = 0
+
+    async def names(self, org_id: UUID) -> Sequence[StaffName]:
+        self.calls += 1
+        return list(self.people.get(org_id, []))
 
 
 @dataclass

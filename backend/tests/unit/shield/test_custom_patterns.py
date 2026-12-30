@@ -71,6 +71,17 @@ def test_bad_patterns_are_rejected(change: dict[str, object], error: str) -> Non
     assert registry.live is None
 
 
+def test_removing_a_pattern_that_is_not_live_never_echoes_the_id() -> None:
+    """#690 review (I-1): the id may hold anything a caller typed, a phone number say."""
+    registry = CustomPatternRegistry()
+    assert registry.remove("9876543210") == ["pattern:not_live"]
+    assert registry.publish(V1) == []
+    assert registry.remove("Ravi Kumar") == ["pattern:not_live"]
+    assert registry.remove("voter_id") == []
+    assert registry.live is not None
+    assert registry.live.patterns == CustomPatternSet(2, ())
+
+
 def test_duplicate_ids_are_rejected() -> None:
     assert "set:duplicate_id" in validate(CustomPatternSet(1, (VOTER, VOTER)))
 

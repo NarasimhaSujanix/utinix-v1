@@ -21,6 +21,8 @@ _GSM_EXTENSION = frozenset("^{}[]~|\\")  # GSM-7 characters that take two septet
 class PreparedOutput:
     request: OutputRequest
     masked: MaskReport
+    custom_blocked: tuple[str, ...] = ()  # ids of admin patterns set to block in answers
+    custom_masked: tuple[str, ...] = ()  # ids of admin patterns masked in this answer
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,13 +34,19 @@ class PiiOutRail:
 
     async def check(self, request: PreparedOutput) -> RailResult:
         counts = request.masked.counts
-        if blocked := request.masked.blocked:
+        custom = [f"custom:{i}" for i in request.custom_blocked]
+        if blocked := [*request.masked.blocked, *custom]:
             reason = "blocked:" + ",".join(blocked)
-            refusal = "I can't share bank account or similar details in an answer."
+            refusal = (
+                "I can't share bank account or similar details in an answer."
+                if request.masked.blocked
+                else "I can't share those details in an answer."  # an admin's custom pattern
+            )
             return RailResult(self.name, self.version, Outcome.BLOCK, reason, refusal=refusal)
-        if not counts:
+        masked = [*counts, *(f"custom:{i}" for i in request.custom_masked)]
+        if not masked:
             return RailResult(self.name, self.version, Outcome.PASS, "clean")
-        reason = "masked:" + ",".join(sorted(counts))
+        reason = "masked:" + ",".join(sorted(masked))
         return RailResult(self.name, self.version, Outcome.REDACT, reason)  # scores are 0-1
 
 

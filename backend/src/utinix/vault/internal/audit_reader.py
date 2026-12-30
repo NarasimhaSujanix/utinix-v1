@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncGenerator, Mapping, Sequence
 from contextlib import asynccontextmanager
+from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
@@ -26,6 +27,8 @@ from utinix.vault.ports import (
     AuditQuery,
     AuditRecord,
     DetailValue,
+    ModelCallRow,
+    ShieldDecisionRow,
     SiemState,
     StaffName,
 )
@@ -138,6 +141,67 @@ class PostgresAuditReader:
             return SiemState(head or 0, 0, None, None, None)
         return SiemState(head or 0, cursor.seq, cursor.sent_at, cursor.failed_at,
                          cursor.last_error_code)  # fmt: skip
+
+    async def for_request(self, org_id: UUID, request_id: UUID) -> Sequence[AuditRecord]:
+        async with _begin(self._engine) as conn:
+            await _as_org(conn, org_id)
+            await conn.execute(text("SET TRANSACTION READ ONLY"))
+            rows = await conn.execute(
+                text(
+                    f"SELECT {_COLUMNS} FROM audit.audit_event "  # noqa: S608 - constant column list
+                    "WHERE org_id = :o AND (request_id = :r OR object_id = :rs) ORDER BY seq"
+                ),
+                {"o": org_id, "r": request_id, "rs": str(request_id)},
+            )
+            return [_record(r) for r in rows]
+
+
+class PostgresTraceStore:
+    def __init__(self, engine: AsyncEngine) -> None:
+        self._engine = engine
+
+    async def _context(self, conn: AsyncConnection, org_id: UUID, roles: frozenset[str]) -> None:
+        await conn.execute(
+            text(
+                "SELECT set_config('app.org_id', :o, true), set_config('app.user_roles', :r, true)"
+            ),
+            {"o": str(org_id), "r": ",".join(sorted(roles))},
+        )
+        await conn.execute(text("SET TRANSACTION READ ONLY"))
+
+    async def model_calls(
+        self, org_id: UUID, roles: frozenset[str], user_hmac: str, start: datetime, end: datetime
+    ) -> Sequence[ModelCallRow]:
+        async with _begin(self._engine) as conn:
+            await self._context(conn, org_id, roles)
+            rows = await conn.execute(
+                text(
+                    "SELECT started_at, alias, model, prompt_tokens, completion_tokens, "
+                    "latency_ms, first_token_ms, outcome FROM gateway.gateway_request "
+                    "WHERE org_id = :o AND user_hmac = :u AND started_at BETWEEN :a AND :b "
+                    "ORDER BY started_at LIMIT 50"
+                ),
+                {"o": org_id, "u": user_hmac, "a": start, "b": end},
+            )
+            return [
+                ModelCallRow(r.started_at, r.alias, r.model, r.prompt_tokens,
+                             r.completion_tokens, r.latency_ms, r.first_token_ms, r.outcome)
+                for r in rows
+            ]  # fmt: skip
+
+    async def shield_decisions(
+        self, org_id: UUID, roles: frozenset[str], message_id: UUID
+    ) -> Sequence[ShieldDecisionRow]:
+        async with _begin(self._engine) as conn:
+            await self._context(conn, org_id, roles)
+            rows = await conn.execute(
+                text(
+                    "SELECT at, stage, rule, action, mode FROM governance.shield_decision "
+                    "WHERE org_id = :o AND request_id = :r ORDER BY at LIMIT 100"
+                ),
+                {"o": org_id, "r": message_id},
+            )
+            return [ShieldDecisionRow(r.at, r.stage, r.rule, r.action, r.mode) for r in rows]
 
 
 class PostgresStaffDirectory:

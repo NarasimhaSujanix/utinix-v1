@@ -81,6 +81,7 @@ from utinix.vault.ports import (
     RetrievedChunk,
     ShareRepository,
     StaffDirectory,
+    TraceStore,
 )
 from utinix.weave import (
     LANGUAGE_NAMES,
@@ -1375,6 +1376,7 @@ class ChatServices:
     # ``staff`` gives display names for actor labels. Either ``None``: those routes answer 503.
     audit_reader: AuditReader | None = None
     staff: StaffDirectory | None = None
+    traces: TraceStore | None = None  # Monitoring & audit > Traces (request log, Shield)
     # The two file settings (utinix_server.flows): which store keeps files, and whether Lens
     # reads a chat's files into its answers (``lens``) or they are only kept (``normal``).
     object_store: Literal["seaweedfs", "local"] = "local"

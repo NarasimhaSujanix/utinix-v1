@@ -379,6 +379,7 @@ def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
         objects=object_stores_from_env(engine, env),
         audit_reader=audit_reader_from_env(env),
         staff=vault.create_staff_directory(engine),
+        traces=vault.create_trace_store(engine),
         answer_format=answer_format_from_env(env),
         object_store=store,
         file_flow=flow,

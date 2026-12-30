@@ -1,4 +1,5 @@
-"""Monitoring & audit > Audit log: read the audit trail, its SIEM status, and export it.
+"""Monitoring & audit > Audit log and Traces: the audit trail, its SIEM status, its export, and
+the steps behind one answer.
 
 Reads go through Vault's `AuditReader`, a login in `utinix_auditor` on `utinix_audit`: read
 only, limited by RLS to the caller's organisation, and separate from the writer. Only roles that
@@ -14,6 +15,7 @@ Owner: Pulse (Indra).
 
 from __future__ import annotations
 
+import base64
 import csv
 import io
 import json
@@ -32,7 +34,15 @@ from utinix.api.auth import require_permission
 from utinix.api.problems import problem_response
 from utinix.api.wiring import ChatServices
 from utinix.keystone import Permission, Principal
-from utinix.vault.ports import AuditEvent, AuditQuery, AuditReader, AuditRecord, SiemState
+from utinix.vault.ports import (
+    AuditEvent,
+    AuditQuery,
+    AuditReader,
+    AuditRecord,
+    ModelCallRow,
+    ShieldDecisionRow,
+    SiemState,
+)
 
 router = APIRouter()
 _log = logging.getLogger("utinix.pulse.audit_log")
@@ -373,3 +383,188 @@ async def export_audit_events(request: Request) -> Response:
             "Cache-Control": "no-store",
         },
     )
+
+
+# ---------------------------------------------------------------------------------- traces
+
+TRACE_SLACK: Final = timedelta(seconds=2)
+TRACE_OPEN: Final = timedelta(minutes=10)  # how far an unfinished answer is searched
+_ENDS: Final = {"chat.answer.answered": "answered", "chat.answer.refused": "refused"}
+_MIN_WIDTH: Final = 0.6
+
+
+def _conduit_hmac(actor_hmac: str) -> str | None:
+    """Conduit's request log keeps the same HMAC as hex; the audit trail as base64url."""
+    try:
+        return base64.urlsafe_b64decode(actor_hmac + "=" * (-len(actor_hmac) % 4)).hex()
+    except ValueError:
+        return None
+
+
+def _ms(delta: timedelta) -> int:
+    return max(0, round(delta.total_seconds() * 1000))
+
+
+@dataclass(frozen=True, slots=True)
+class _Step:
+    label: str
+    note: str
+    at: datetime
+    ms: int
+
+
+def _audit_step(record: AuditRecord) -> _Step:
+    d = record.details
+    if record.action == "chat.answer.started":
+        return _Step("Weave", "Request received", record.at, 0)
+    if record.action == "chat.answer.answered":
+        quotes, tokens = d.get("quote_count"), d.get("output_tokens")
+        return _Step("Weave", f"Answered · {quotes} quotes · {tokens} tokens", record.at, 0)
+    if record.action == "chat.answer.refused":
+        return _Step("Weave", f"Refused · {d.get('refusal_type')}", record.at, 0)
+    return _Step("Audit", f"{record.action} · {record.outcome}", record.at, 0)
+
+
+def _call_step(call: ModelCallRow) -> _Step:
+    model = call.model or "no model"
+    first = f" · first token {call.first_token_ms} ms" if call.first_token_ms is not None else ""
+    note = f"{model} · {call.prompt_tokens}+{call.completion_tokens} tokens · {call.outcome}{first}"
+    return _Step(f"Conduit · {call.alias}", note, call.started_at, call.latency_ms)
+
+
+def _shield_step(decision: ShieldDecisionRow) -> _Step:
+    note = f"{decision.rule}: {decision.action} ({decision.mode})"
+    return _Step(f"Shield ({decision.stage})", note, decision.at, 0)
+
+
+def _spans(steps: Sequence[_Step], start: datetime, total_ms: int) -> list[dict[str, object]]:
+    scale = 100 / max(total_ms, 1)
+    spans: list[dict[str, object]] = []
+    for step in sorted(steps, key=lambda s: s.at):
+        offset = min(100.0, _ms(step.at - start) * scale)
+        width = max(_MIN_WIDTH, step.ms * scale)
+        spans.append({
+            "label": step.label,
+            "note": step.note,
+            "duration": f"{step.ms} ms",
+            "start": round(offset, 2),
+            "width": round(min(width, 100.0 - offset), 2),
+        })  # fmt: skip
+    return spans
+
+
+async def _trace_request_id(request: Request) -> UUID:
+    try:
+        body = json.loads(await request.body() or b"null")
+    except ValueError:
+        raise _BadRequestError("The body must be JSON.") from None
+    if not isinstance(body, dict) or set(cast(dict[str, object], body)) != {"requestId"}:
+        raise _BadRequestError("The body must carry only requestId.")
+    value = cast(dict[str, object], body)["requestId"]
+    try:
+        if not isinstance(value, str):
+            raise ValueError(value)
+        return UUID(value)
+    except ValueError:
+        raise _BadRequestError("requestId must be a UUID.") from None
+
+
+def _chat_message_id(events: Sequence[AuditRecord]) -> UUID | None:
+    """The chat message the events are about. Shield records it as its request id (#545),
+    so decisions are found by it, not by the HTTP request id the audit rows carry."""
+    for event in events:
+        if event.object_type == "chat.message" and event.object_id:
+            try:
+                return UUID(event.object_id)
+            except ValueError:
+                continue
+    return None
+
+
+async def _related(
+    services: ChatServices, who: Principal, events: Sequence[AuditRecord]
+) -> tuple[list[_Step], list[str], datetime | None]:
+    """Model calls and Shield decisions for the request, and notes on what was left out."""
+    notes: list[str] = []
+    steps: list[_Step] = []
+    start = events[0].at
+    end = next((e.at for e in events if e.action in _ENDS), None)
+    store = services.traces
+    if store is None:
+        notes.append("Model calls and Shield decisions are not available on this server.")
+        return steps, notes, end
+    actor = events[0].actor_hmac
+    hexed = _conduit_hmac(actor) if actor else None
+    if hexed is not None:
+        window_end = (end or start + TRACE_OPEN) + TRACE_SLACK
+        calls = await store.model_calls(
+            who.org_id, who.roles, hexed, start - TRACE_SLACK, window_end
+        )
+        steps += [_call_step(c) for c in calls]
+        notes.append(
+            "Model calls are matched by the same person and this answer's time window: they "
+            "carry no request id yet, so a call from another chat at the same moment can appear."
+        )
+        if not who.roles & {"platform_admin", "budget_owner", "auditor"}:
+            notes.append("Your role cannot see Conduit's request log, so model calls are hidden.")
+    message = _chat_message_id(events)
+    decisions: Sequence[ShieldDecisionRow] = []
+    if message is not None:
+        decisions = await store.shield_decisions(who.org_id, who.roles, message)
+    steps += [_shield_step(d) for d in decisions]
+    if not decisions:
+        notes.append("No Shield decisions are recorded for this request.")
+    return steps, notes, end
+
+
+def _status(final: AuditRecord | None, first: AuditRecord, notes: list[str]) -> str:
+    if final is not None:
+        return _ENDS[final.action]
+    if datetime.now(UTC) - first.at < TRACE_OPEN:
+        return "in_progress"
+    # Weave audits started, answered and refused; an answer that errored leaves no outcome.
+    notes.append("No answer or refusal was recorded for this request; it may have failed.")
+    return "unfinished"
+
+
+@router.post("/admin/v1/monitoring/traces/actions/find", operation_id="findTrace")
+async def find_trace(request: Request) -> Response:
+    gate = await _reader_for(request)
+    if isinstance(gate, JSONResponse):
+        return gate
+    who, services, reader = gate
+    try:
+        request_id = await _trace_request_id(request)
+    except _BadRequestError as error:
+        return _bad(str(error))
+    try:
+        events = await reader.for_request(who.org_id, request_id)
+        if not events:
+            return problem_response(
+                status_code=404, title="No such trace", code="trace_not_found",
+                detail="No audit events for this request in your organisation.",
+            )  # fmt: skip
+        steps, notes, end = await _related(services, who, events)
+        names = await _names(request, services, who.org_id)
+    except (ConnectionError, OSError) as error:
+        _log.warning("pulse.trace.unavailable", extra={"error.type": type(error).__name__})
+        return _unavailable()
+    first = events[0]
+    finish = max([end or first.at, *(s.at + timedelta(milliseconds=s.ms) for s in steps)])
+    total = _ms(finish - first.at)
+    local = first.at.astimezone(IST)
+    final = next((e for e in events if e.action in _ENDS), None)
+    body: dict[str, object] = {
+        "requestId": str(request_id),
+        "status": _status(final, first, notes),
+        "startedAt": first.at.astimezone(UTC).isoformat(),
+        "time": f"{local:%b} {local.day}, {local:%H:%M:%S}",
+        "actor": _label(first, names, _me(services, who)),
+        "spans": _spans([*(_audit_step(e) for e in events), *steps], first.at, total),
+        "notes": notes,
+    }
+    if final is not None:
+        body["durationMs"] = total
+    _log.info("pulse.trace.found", extra={"utinix.items": len(steps) + len(events)})
+    # It names a colleague: never keep it in a shared workstation's browser cache.
+    return JSONResponse(body, headers={"Cache-Control": "no-store"})

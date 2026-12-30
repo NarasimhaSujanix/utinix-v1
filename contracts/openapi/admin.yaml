@@ -636,6 +636,63 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+  /admin/v1/monitoring/traces/actions/find:
+    post:
+      operationId: findTrace
+      summary: The steps behind one chat answer, by its request id
+      description: |
+        Rebuilds what happened for one answer from what is already stored: the audit events for
+        the request (Weave), the model calls in Conduit's request log, and Shield's decisions.
+        Steps, timings and outcomes only. The question and the answer are not returned (I-1):
+        a trace does not let anyone read a colleague's chat.
+
+        Model calls carry no request id yet, so they are matched by the same person and the
+        answer's time window; `notes` says so. Rows hidden from the caller's role by RLS are
+        left out and `notes` says that too. Same roles as listAuditEvents.
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TraceFindRequest"
+      responses:
+        "200":
+          description: The trace
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Trace"
+        "400":
+          description: The body is not valid (invalid_request)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          description: No valid session
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: "Not a console session (console_sign_in_required) or not allowed to read the audit log (forbidden)"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: No audit events for this request in the caller's organisation (trace_not_found)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: The audit store is not configured or not reachable (audit_unavailable)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
   /admin/v1/collections:
     get:
       operationId: listCollections
@@ -1495,6 +1552,45 @@ components:
       properties:
         q: { type: string, minLength: 1, maxLength: 80 }
         days: { type: integer, enum: [7, 30, 180], default: 7 }
+    TraceFindRequest:
+      type: object
+      additionalProperties: false
+      required: [requestId]
+      properties:
+        requestId:
+          type: string
+          format: uuid
+          description: "The request id an audit row shows, or the chat message id"
+    TraceSpan:
+      type: object
+      additionalProperties: false
+      required: [label, note, duration, start, width]
+      properties:
+        label: { type: string, description: "The layer, e.g. `Conduit · general`" }
+        note: { type: string, description: "Codes and counts, never content" }
+        duration: { type: string, description: "e.g. `320 ms`" }
+        start: { type: number, minimum: 0, maximum: 100, description: "Percent of the trace" }
+        width: { type: number, minimum: 0, maximum: 100, description: "Percent of the trace" }
+    Trace:
+      type: object
+      additionalProperties: false
+      required: [requestId, status, startedAt, time, actor, spans, notes]
+      properties:
+        requestId: { type: string, format: uuid }
+        status:
+          type: string
+          enum: [answered, refused, in_progress, unfinished]
+          description: "`unfinished`: no answer or refusal recorded 10 minutes after the start"
+        startedAt: { type: string, format: date-time }
+        time: { type: string, description: "Start in IST, e.g. `Dec 11, 14:31:08`" }
+        durationMs: { type: integer, minimum: 0, description: "Absent while in progress" }
+        actor: { type: string, description: "Who asked, worked out on the server" }
+        spans:
+          type: array
+          items: { $ref: "#/components/schemas/TraceSpan" }
+        notes:
+          type: array
+          items: { type: string }
     HeldList:
       type: object
       additionalProperties: false

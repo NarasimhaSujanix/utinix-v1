@@ -151,3 +151,66 @@ async def test_staff_names_come_from_the_callers_org_only(
     names = await staff.names(orgs[0])
     assert [n.display_name for n in names] == ["Priya Sen"]
     assert uuid.UUID(names[0].user_id)
+
+
+# ------------------------------------------------------------------------------------ traces
+
+
+async def test_one_requests_events_are_read_by_request_or_message_id(
+    engines: dict[str, AsyncEngine],
+) -> None:
+    org, message = uuid.uuid4(), uuid.uuid4()
+    for action in ("chat.answer.started", "chat.answer.answered"):
+        await _write(engines["writer"], org, action, obj=str(message))
+    await _write(engines["writer"], org, "chat.answer.started", obj="m-other")
+    await _write(engines["writer"], uuid.uuid4(), "chat.answer.started", obj=str(message))
+    reader = vault.create_audit_reader(engines["auditor"])
+    events = await reader.for_request(org, message)
+    assert [e.action for e in events] == ["chat.answer.started", "chat.answer.answered"]
+    assert await reader.for_request(uuid.uuid4(), message) == []
+
+
+def _seed_trace(migrated_engine: Engine, org: uuid.UUID, request: uuid.UUID) -> datetime:
+    """A request-log row and a Shield decision, written as the table owner (as Conduit would)."""
+    at = datetime.now(UTC).replace(microsecond=0)
+    with migrated_engine.begin() as conn:
+        for who, offset in ((HMAC_HEX, 0), (HMAC_HEX, -600), ("ab" * 32, 0)):
+            conn.execute(
+                text("INSERT INTO gateway.gateway_request (request_id, org_id, started_at, route, "
+                     "alias, model, user_hmac, reserved_tokens, prompt_tokens, completion_tokens, "
+                     "latency_ms, first_token_ms, outcome) VALUES (:r, :o, :t, 'general', "
+                     "'general', 'qwen3-32b', :u, 1000, 900, 212, 1600, 180, 'ok')"),
+                {"r": uuid.uuid4(), "o": org, "t": at + timedelta(seconds=offset), "u": who},
+            )  # fmt: skip
+        conn.execute(
+            text("INSERT INTO governance.shield_decision (org_id, at, request_id, stage, rule, "
+                 "action, mode) VALUES (:o, :t, :r, 'ingress', 'consumer_number', 'mask', "
+                 "'enforce')"),
+            {"o": org, "t": at, "r": request},
+        )  # fmt: skip
+    return at
+
+
+HMAC_HEX = "0f" * 32
+
+
+async def test_trace_reads_follow_rls_by_org_and_role(
+    migrated_engine: Engine, api_engine: AsyncEngine
+) -> None:
+    org, request = uuid.uuid4(), uuid.uuid4()
+    at = _seed_trace(migrated_engine, org, request)
+    store = vault.create_trace_store(api_engine)
+    window = (at - timedelta(seconds=5), at + timedelta(seconds=5))
+    auditor = frozenset({"auditor"})
+
+    calls = await store.model_calls(org, auditor, HMAC_HEX, *window)
+    assert [(c.alias, c.latency_ms, c.completion_tokens) for c in calls] == [("general", 1600, 212)]
+    assert await store.model_calls(uuid.uuid4(), auditor, HMAC_HEX, *window) == []
+    assert await store.model_calls(org, frozenset({"security_admin"}), HMAC_HEX, *window) == []
+
+    decisions = await store.shield_decisions(org, auditor, request)
+    assert [(d.stage, d.rule, d.action) for d in decisions] == [
+        ("ingress", "consumer_number", "mask")
+    ]
+    assert await store.shield_decisions(org, frozenset({"budget_owner"}), request) == []
+    assert await store.shield_decisions(uuid.uuid4(), auditor, request) == []

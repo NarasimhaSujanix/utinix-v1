@@ -91,6 +91,7 @@ from utinix.vault.ports import (
     JobCompletion,
     JobHold,
     MessageRef,
+    ModelCallRow,
     NewArtifact,
     NewAttachment,
     NewChunk,
@@ -118,6 +119,7 @@ from utinix.vault.ports import (
     ScanVerdict,
     SessionRecord,
     ShareView,
+    ShieldDecisionRow,
     ShieldLogRow,
     SiemState,
     SignIn,
@@ -752,6 +754,53 @@ class FakeAuditReader:
         if self.broken:
             raise ConnectionError("audit store down")
         return self.siem.get(org_id, SiemState(0, 0, None, None, None))
+
+    async def for_request(self, org_id: UUID, request_id: UUID) -> Sequence[AuditRecord]:
+        if self.broken:
+            raise ConnectionError("audit store down")
+        return sorted(
+            (r for r in self.records if r.org_id == org_id
+             and (r.request_id == request_id or r.object_id == str(request_id))),
+            key=lambda r: r.seq,
+        )  # fmt: skip
+
+
+# The roles each table's RLS policy lets read (migration 0010).
+_CALL_READERS = frozenset({"platform_admin", "budget_owner", "auditor"})
+_SHIELD_READERS = frozenset({"security_admin", "auditor"})
+
+
+@dataclass
+class FakeTraceStore:
+    """Implements `TraceStore`; like RLS, a caller without a reading role sees no rows."""
+
+    calls: dict[UUID, list[tuple[str, ModelCallRow]]] = field(
+        default_factory=dict[UUID, list[tuple[str, ModelCallRow]]]
+    )
+    decisions: dict[tuple[UUID, UUID], list[ShieldDecisionRow]] = field(
+        default_factory=dict[tuple[UUID, UUID], list[ShieldDecisionRow]]
+    )
+    broken: bool = False
+
+    async def model_calls(
+        self, org_id: UUID, roles: frozenset[str], user_hmac: str, start: datetime, end: datetime
+    ) -> Sequence[ModelCallRow]:
+        if self.broken:
+            raise ConnectionError("database down")
+        if not roles & _CALL_READERS:
+            return []
+        rows = [c for u, c in self.calls.get(org_id, []) if u == user_hmac]
+        return sorted((c for c in rows if start <= c.started_at <= end),
+                      key=lambda c: c.started_at)[:50]  # fmt: skip
+
+    async def shield_decisions(
+        self, org_id: UUID, roles: frozenset[str], message_id: UUID
+    ) -> Sequence[ShieldDecisionRow]:
+        if self.broken:
+            raise ConnectionError("database down")
+        if not roles & _SHIELD_READERS:
+            return []
+        return sorted(self.decisions.get((org_id, message_id), []), key=lambda d: d.at)[:100]
 
 
 @dataclass

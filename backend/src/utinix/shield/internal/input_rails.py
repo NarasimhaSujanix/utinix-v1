@@ -64,20 +64,24 @@ async def max_score(scorer: TextScorer, texts: list[str]) -> float:
 
 @dataclass(frozen=True, slots=True)
 class InjectionRail:
-    """Prompt injection and jailbreak (Prompt Guard 2), over the scan view and hidden payloads."""
+    """Prompt injection and jailbreak (Prompt Guard 2), over the scan view and hidden payloads.
 
-    scorer: TextScorer
+    With no ``scorer`` (Prompt Guard 2 is not served in P0, #479) the rail still runs
+    ``INJECTION_PATTERNS``, so "ignore previous instructions" is recorded instead of the whole
+    check being off. A pattern only flags; only the model's score can block."""
+
+    scorer: TextScorer | None = None
     threshold: float = 0.5
     name: str = "injection"
-    version: str = "v1.0"
+    version: str = "v1.1"
     default_mode: RailMode = RailMode.SHADOW
     fail_closed: bool = False
 
     async def check(self, request: PreparedInput) -> RailResult:
         prepared = request.prepared
         texts = [*windows(prepared.scan_text), *prepared.hidden]
-        score = await max_score(self.scorer, texts)
-        if score >= self.threshold:
+        score = None if self.scorer is None else await max_score(self.scorer, texts)
+        if score is not None and score >= self.threshold:
             return RailResult(self.name, self.version, Outcome.BLOCK, "injection_score", score)
         if any(INJECTION_PATTERNS.search(t) for t in texts):
             return RailResult(self.name, self.version, Outcome.FLAG, "injection_pattern", score)

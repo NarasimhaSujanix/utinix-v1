@@ -414,8 +414,7 @@ class Shield:
         """Rails run on every masked user message."""
         ports = self._ports
         rails: list[Rail[PreparedInput]] = [HiddenTextRail(), HandoverRail(ports.conversation)]
-        if ports.injection:
-            rails.append(InjectionRail(ports.injection))
+        rails.append(InjectionRail(ports.injection))  # patterns only until a scorer is wired
         if ports.abuse:
             rails.append(ScoreRail(ports.abuse, "abuse"))
         if ports.safety:

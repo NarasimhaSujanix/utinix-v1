@@ -58,7 +58,7 @@ def test_check_rows_show_the_real_mode() -> None:
 
 def test_check_rows_carry_the_running_rails_version() -> None:
     rows = {r.id: r for r in _shield(injection=FakeTextScorer()).check_rows()}
-    assert rows[CheckId.INJECTION].rule_version == "v1.0"
+    assert rows[CheckId.INJECTION].rule_version == "v1.1"
     assert rows[CheckId.PERSONAL_DATA_IN].rule_version == "v1.0"  # Tier-0, same format
     assert rows[CheckId.ABUSE].rule_version == ""  # nothing runs, so no version
 

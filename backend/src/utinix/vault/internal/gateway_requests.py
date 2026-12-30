@@ -86,6 +86,10 @@ _PAGE = text(
     "     OR (started_at, request_id) < (CAST(:after_t AS timestamptz), CAST(:after_id AS uuid))) "
     "ORDER BY started_at DESC, request_id DESC LIMIT :n"
 )
+_ONE = text(
+    f"SELECT {_COLUMNS} FROM gateway.gateway_request "  # noqa: S608 - a fixed column list
+    "WHERE request_id = :request_id LIMIT 1"
+)
 # The group column comes from this fixed table, never from the caller's text.
 _GROUP_COLUMN: Final[dict[GatewayRequestGroupBy, str]] = {
     "alias": "alias",
@@ -142,6 +146,11 @@ class PostgresGatewayRequestReader:
                 },
             )
             return [GatewayRequestEntry(**dict(r)) for r in rows.mappings()]
+
+    async def one(self, caller: Caller, request_id: uuid.UUID) -> GatewayRequestEntry | None:
+        async with _as(self._engine, caller) as conn:
+            row = (await conn.execute(_ONE, {"request_id": request_id})).mappings().first()
+            return None if row is None else GatewayRequestEntry(**dict(row))
 
     async def totals(
         self, caller: Caller, since: datetime, until: datetime, by: GatewayRequestGroupBy

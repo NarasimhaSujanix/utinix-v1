@@ -369,6 +369,10 @@ class GatewayRequestReader(Protocol):
         self, caller: Caller, query: GatewayRequestQuery
     ) -> list[GatewayRequestEntry]: ...
 
+    async def one(self, caller: Caller, request_id: UUID) -> GatewayRequestEntry | None:
+        """One row by its id; None when there is none or the caller may not see it."""
+        ...
+
     async def totals(
         self, caller: Caller, since: datetime, until: datetime, by: GatewayRequestGroupBy
     ) -> list[GatewayRequestGroup]: ...

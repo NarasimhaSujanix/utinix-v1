@@ -132,6 +132,21 @@ async def test_the_reader_shows_nothing_to_other_roles_or_organisations(
     assert await reader.page(_caller(uuid.uuid4(), "platform_admin"), window) == []
 
 
+async def test_the_reader_finds_one_row_by_id_only_for_roles_that_see_the_log(
+    api_engine: AsyncEngine,
+) -> None:
+    org = uuid.uuid4()
+    row = record()
+    await vault.create_gateway_request_repository(api_engine, org).write(row)
+    reader = vault.create_gateway_request_reader(api_engine)
+    found = await reader.one(_caller(org, "platform_admin"), row.request_id)
+    assert found is not None
+    assert (found.request_id, found.alias, found.prompt_tokens) == (row.request_id, "reason", 900)
+    assert await reader.one(_caller(org, "platform_admin"), uuid.uuid4()) is None
+    assert await reader.one(_caller(org, "security_admin"), row.request_id) is None
+    assert await reader.one(_caller(uuid.uuid4(), "platform_admin"), row.request_id) is None
+
+
 async def test_the_reader_totals_by_alias_with_percentiles(api_engine: AsyncEngine) -> None:
     org = uuid.uuid4()
     sink = vault.create_gateway_request_repository(api_engine, org)

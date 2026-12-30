@@ -271,6 +271,7 @@ async def test_a_member_without_the_permission_is_forbidden() -> None:
         "/admin/v1/gateway/usage",
         "/admin/v1/gateway/budgets",
         "/admin/v1/gateway/keys",
+        f"/admin/v1/gateway/requests/{uuid.uuid4()}",
     ],
 )
 async def test_every_route_answers_503_without_its_data(path: str) -> None:
@@ -281,6 +282,40 @@ async def test_every_route_answers_503_without_its_data(path: str) -> None:
 
 async def test_a_request_log_outage_is_a_503_problem() -> None:
     response = await _get("/admin/v1/gateway/requests", _deps([_row(1)], broken=True))
+    assert response.status_code == 503
+
+
+async def test_one_request_reads_by_its_id_with_cost_and_no_hmac() -> None:
+    wanted = _row(2, alias="swift", outcome="timeout", model=None)
+    response = await _get(
+        f"/admin/v1/gateway/requests/{wanted.request_id}", _deps([_row(1), wanted], priced=True)
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["request_id"] == str(wanted.request_id)
+    assert (body["alias"], body["outcome"], body["model"]) == ("swift", "timeout", None)
+    assert body["user_ref"] == HMAC[:USER_REF_CHARS]
+    assert HMAC not in response.text  # the full keyed hash never leaves (I-1)
+
+
+async def test_a_missing_request_and_one_the_caller_may_not_see_are_the_same_404() -> None:
+    row = _row(1)
+    missing = await _get(f"/admin/v1/gateway/requests/{uuid.uuid4()}", _deps([row]))
+    hidden = await _get(
+        f"/admin/v1/gateway/requests/{row.request_id}", _deps([row]), _who("security_admin")
+    )
+    assert missing.status_code == hidden.status_code == 404
+    assert missing.json()["code"] == hidden.json()["code"] == "request_not_found"
+
+
+async def test_a_request_id_that_is_not_a_uuid_is_a_422() -> None:
+    response = await _get("/admin/v1/gateway/requests/not-a-uuid", _deps())
+    assert response.status_code == 422
+
+
+async def test_one_request_during_a_log_outage_is_a_503() -> None:
+    row = _row(1)
+    response = await _get(f"/admin/v1/gateway/requests/{row.request_id}", _deps([row], broken=True))
     assert response.status_code == 503
 
 

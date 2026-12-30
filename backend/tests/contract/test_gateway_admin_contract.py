@@ -35,6 +35,7 @@ PATHS = {
     "/admin/v1/gateway/budgets": "GatewayBudgets",
     "/admin/v1/gateway/keys": "GatewayKeys",
 }
+DETAIL = "/admin/v1/gateway/requests/{request_id}"
 
 
 def _spec() -> dict[str, Any]:
@@ -79,7 +80,7 @@ def test_every_hand_written_model_matches_the_contract_schema(
 
 def test_the_gateway_paths_are_in_the_contract_and_read_only() -> None:
     paths = _spec()["paths"]
-    for path in PATHS:
+    for path in [*PATHS, DETAIL]:
         assert set(paths[path]) == {"get"}, path
         assert {"200", "401", "403", "503"} <= set(paths[path]["get"]["responses"]), path
 
@@ -88,7 +89,7 @@ def test_the_router_serves_exactly_the_contract_operations() -> None:
     routes = {
         (r.path, r.operation_id) for r in g.build_router(None).routes if isinstance(r, APIRoute)
     }
-    declared = {(p, _spec()["paths"][p]["get"]["operationId"]) for p in PATHS}
+    declared = {(p, _spec()["paths"][p]["get"]["operationId"]) for p in [*PATHS, DETAIL]}
     assert routes == declared
 
 
@@ -100,7 +101,7 @@ def test_no_gateway_schema_carries_a_full_user_hash_or_text() -> None:
     assert "user_hmac" not in schemas["GatewayRequestItem"]["properties"]
 
 
-@pytest.mark.parametrize("path", list(PATHS))
+@pytest.mark.parametrize("path", [*PATHS, DETAIL])
 async def test_every_answer_validates_against_its_schema(path: str) -> None:
     now = datetime.now(UTC)
     samples: list[tuple[int, str, GatewayOutcome]] = [
@@ -147,10 +148,11 @@ async def test_every_answer_validates_against_its_schema(path: str) -> None:
         roles=frozenset({"platform_admin"}),
     )
     transport = httpx.ASGITransport(app=app)
+    url = path.replace("{request_id}", str(rows[0].request_id))
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-        response = await client.get(path)
+        response = await client.get(url)
     assert response.status_code == 200, response.text
-    assert _errors(PATHS[path], response.json()) == []
+    assert _errors(PATHS.get(path, "GatewayRequestItem"), response.json()) == []
 
 
 async def test_a_problem_answer_validates_against_problem() -> None:

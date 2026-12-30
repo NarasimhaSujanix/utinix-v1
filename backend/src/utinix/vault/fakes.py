@@ -483,6 +483,24 @@ def _group_key(row: GatewayRequestRow, by: GatewayRequestGroupBy) -> str | None:
     return cast("str | None", getattr(row, by))
 
 
+def _entry(r: GatewayRequestRow) -> GatewayRequestEntry:
+    return GatewayRequestEntry(
+        request_id=r.request_id,
+        started_at=r.started_at,
+        route=r.route,
+        alias=r.alias,
+        model=r.model,
+        user_hmac=r.user_hmac,
+        department=r.department,
+        reserved_tokens=r.reserved_tokens,
+        prompt_tokens=r.prompt_tokens,
+        completion_tokens=r.completion_tokens,
+        latency_ms=r.latency_ms,
+        first_token_ms=r.first_token_ms,
+        outcome=r.outcome,
+    )
+
+
 @dataclass
 class FakeGatewayRequestReader:
     """Implements `GatewayRequestReader` over a `FakeGatewayRequestRepository`'s rows, with the
@@ -507,24 +525,10 @@ class FakeGatewayRequestReader:
             and (query.after is None or (r.started_at, r.request_id) < query.after)
         ]
         rows.sort(key=lambda r: (r.started_at, r.request_id), reverse=True)
-        return [
-            GatewayRequestEntry(
-                request_id=r.request_id,
-                started_at=r.started_at,
-                route=r.route,
-                alias=r.alias,
-                model=r.model,
-                user_hmac=r.user_hmac,
-                department=r.department,
-                reserved_tokens=r.reserved_tokens,
-                prompt_tokens=r.prompt_tokens,
-                completion_tokens=r.completion_tokens,
-                latency_ms=r.latency_ms,
-                first_token_ms=r.first_token_ms,
-                outcome=r.outcome,
-            )
-            for r in rows[: query.limit]
-        ]
+        return [_entry(r) for r in rows[: query.limit]]
+
+    async def one(self, caller: Caller, request_id: uuid.UUID) -> GatewayRequestEntry | None:
+        return next((_entry(r) for r in self._visible(caller) if r.request_id == request_id), None)
 
     async def totals(
         self, caller: Caller, since: datetime, until: datetime, by: GatewayRequestGroupBy

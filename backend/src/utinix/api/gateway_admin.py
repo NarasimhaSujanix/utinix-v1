@@ -784,8 +784,43 @@ def build_router(deps: GatewayAdmin | None) -> APIRouter:
             return _unavailable("request log")
         return usage_view(deps.catalogue, window[0], window[1], group_by, groups)
 
+    _request_detail_route(router, deps)
     _spend_routes(router, deps)
     return router
+
+
+def _request_detail_route(router: APIRouter, deps: GatewayAdmin | None) -> None:
+    """One row of the request log, for the console's request panel."""
+
+    async def _who(request: Request) -> Principal | JSONResponse:
+        return await require_permission(request, Permission.VIEW_DASHBOARDS)
+
+    @router.get(
+        "/admin/v1/gateway/requests/{request_id}",
+        operation_id="getGatewayRequest",
+        response_model=GatewayRequestItem,
+    )
+    async def get_request(
+        request: Request, request_id: uuid.UUID
+    ) -> GatewayRequestItem | JSONResponse:
+        who = await _who(request)
+        if isinstance(who, JSONResponse):
+            return who
+        if deps is None or deps.requests is None:
+            return _unavailable("request log")
+        try:
+            entry = await deps.requests.one(_caller(who), request_id)
+        except ConnectionError:
+            _log.warning("api.gateway_admin.request_log_unavailable")
+            return _unavailable("request log")
+        if entry is None:  # none, or row-level security hides it: the same answer (I-5)
+            return problem_response(
+                status_code=status.HTTP_404_NOT_FOUND,
+                title="Not found",
+                code="request_not_found",
+                detail="No such request in the log you may see.",
+            )
+        return request_item(deps.catalogue, entry)
 
 
 def _spend_routes(router: APIRouter, deps: GatewayAdmin | None) -> None:

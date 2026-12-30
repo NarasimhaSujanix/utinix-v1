@@ -589,6 +589,36 @@ paths:
         '401': *id001
         '403': *id002
         '503': *id003
+  /admin/v1/gateway/requests/{request_id}:
+    get:
+      operationId: getGatewayRequest
+      summary: One call from the request log (AD-GW-10)
+      description: Counts, timings, outcome and cost; the log stores no prompt text (I-1). Needs the view-dashboards
+        permission. A row the caller may not see (row-level security) is a 404, the same as a missing one.
+      parameters:
+      - name: request_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: The row
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GatewayRequestItem'
+        '404':
+          description: '`request_not_found`: no such row, or not one the caller may see'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422': *id004
+        '401': *id001
+        '403': *id002
+        '503': *id003
   /admin/v1/gateway/overview:
     get:
       operationId: getGatewayOverview

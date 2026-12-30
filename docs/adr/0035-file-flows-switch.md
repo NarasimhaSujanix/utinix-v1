@@ -82,3 +82,24 @@ Revisit the shared worker when chat files wait more than 60 s at p95
 - To verify: the golden set is re-run because the answer
   prompt gained one sentence about uploaded files. With `normal` (the default) no answer path
   changes: Weave tries chat files only when the server reads them (`WeavePorts.user_files`).
+
+## Amendment (2026-12-30): answering about "this file"
+
+Production answers in chats with a ready file came back with no citations: "summarise this"
+can be routed to `chit_chat`, which never tried the files, and "explain this" ranks below the
+sufficiency threshold against every passage, so it falls to general chat. The threshold rule
+above ("if they answer the question ... otherwise general chat") is replaced:
+
+- In a chat with at least one ready file, a `chit_chat` or `out_of_scope` question takes the
+  user-file path (after the policy guard, which is unchanged). It is answered from the file
+  only, cited as `source: "user_file"` with the notice, exactly as before.
+- No reranker threshold applies on that path. When the chat's ready files hold at most 12
+  chunks together (`CHAT_FILE_WHOLE_K`), every chunk goes to the model in document order;
+  otherwise the best search matches do. Weave asks through `WeavePorts.user_files`, backed by
+  `ChatFileStore.outline`, which reads as the owner under row-level security (I-5).
+- The quote verifier still decides (I-4): a failed verify regenerates once, then refuses
+  `not_found`. Without a ready file nothing changes.
+- `chit_chat` never ends in a refusal: if the file answer is refused (by the model, or after a
+  second failed verify), general chat replies as it would without the file, behind Shield's
+  output rails.
+- Policy answers still never use chat files.

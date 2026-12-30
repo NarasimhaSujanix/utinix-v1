@@ -22,6 +22,7 @@ from utinix.vault.ports import (
     AttachmentKind,
     ChatFileChunk,
     ChatFileHit,
+    ChatFileOutline,
     ClaimedChatFile,
     Requester,
     UploadedFile,
@@ -100,6 +101,40 @@ class PostgresChatFileStore:
             )
             for r in rows
         ]
+
+    async def outline(self, who: Requester, chat_id: UUID, limit: int) -> ChatFileOutline:
+        if not 1 <= limit <= CHAT_FILE_SEARCH_MAX:
+            return ChatFileOutline(ready=False, chunks=())  # fail closed, as search does
+        async with self._as(who) as conn:  # as the caller: row-level security filters (I-5)
+            rows = (
+                await conn.execute(
+                    sql(
+                        "SELECT k.id AS chunk_id, k.attachment_id, a.filename, k.content, "
+                        "k.page, k.breadcrumb FROM conversation.attachment_chunk k "
+                        "JOIN conversation.attachment a ON a.id = k.attachment_id "
+                        "JOIN conversation.chat c ON c.id = k.chat_id "
+                        "WHERE k.chat_id = :chat AND a.status = 'ready' "
+                        "AND a.deleted_at IS NULL AND c.deleted_at IS NULL "
+                        "ORDER BY a.created_at, a.id, k.ordinal LIMIT :n"
+                    ),
+                    {"chat": chat_id, "n": limit + 1},  # one more tells "too many" apart
+                )
+            ).all()
+        if len(rows) > limit:
+            return ChatFileOutline(ready=True, chunks=())
+        hits = tuple(
+            ChatFileHit(
+                chunk_id=r.chunk_id,
+                attachment_id=r.attachment_id,
+                filename=MaskedText(r.filename),
+                content=r.content,
+                page=r.page,
+                breadcrumb=tuple(r.breadcrumb),
+                score=0.0,
+            )
+            for r in rows
+        )
+        return ChatFileOutline(ready=bool(hits), chunks=hits)
 
     async def claim_next(self, worker: str) -> ClaimedChatFile | None:
         async with self._engine.begin() as conn:

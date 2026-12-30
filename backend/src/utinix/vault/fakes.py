@@ -47,6 +47,7 @@ from utinix.vault.ports import (
     Caller,
     ChatFileChunk,
     ChatFileHit,
+    ChatFileOutline,
     ChatSummary,
     ClaimedChatFile,
     ClaimLostError,
@@ -1074,6 +1075,37 @@ class FakeChatFileStore:
                 )
         hits.sort(key=lambda h: (-h[0], h[1].chunk_id))
         return [h for _, h in hits[:k]]
+
+    async def outline(self, who: Requester, chat_id: UUID, limit: int) -> ChatFileOutline:
+        if not 1 <= limit <= CHAT_FILE_SEARCH_MAX:
+            return ChatFileOutline(ready=False, chunks=())
+        ready = sorted(
+            (
+                a
+                for a in self.attachments.attachments.values()
+                if a.owner == who
+                and not a.deleted
+                and a.row.chat_id == chat_id
+                and a.row.status == "ready"
+            ),
+            key=lambda a: (a.row.created_at, a.row.id),
+        )
+        hits = [
+            ChatFileHit(
+                chunk_id=uuid.uuid5(a.row.id, str(chunk.ordinal)),
+                attachment_id=a.row.id,
+                filename=a.row.filename,
+                content=chunk.content,
+                page=chunk.page,
+                breadcrumb=chunk.breadcrumb,
+                score=0.0,
+            )
+            for a in ready
+            for chunk in sorted(self.chunks.get(a.row.id, []), key=lambda c: c.ordinal)
+        ]
+        if len(hits) > limit:
+            return ChatFileOutline(ready=True, chunks=())
+        return ChatFileOutline(ready=bool(hits), chunks=tuple(hits))
 
     async def claim_next(self, worker: str) -> ClaimedChatFile | None:
         waiting = sorted(

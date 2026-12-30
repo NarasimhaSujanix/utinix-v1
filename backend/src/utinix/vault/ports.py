@@ -1444,6 +1444,19 @@ class ChatFileHit:
     score: float
 
 
+@dataclass(frozen=True, slots=True)
+class ChatFileOutline:
+    """A chat's ready files at a glance, for a question about "this file".
+
+    `ready`: at least one ready, live file of the chat has a chunk. `chunks`: every chunk of those
+    files in document order (first attached file first, then by ordinal) when they hold at most
+    the asked number together, else empty. A chunk here was not ranked, so its `score` is 0.
+    """
+
+    ready: bool
+    chunks: tuple[ChatFileHit, ...]
+
+
 class ChatFileStore(Protocol):
     """Chunks of chat files (migration 0027).
 
@@ -1461,6 +1474,10 @@ class ChatFileStore(Protocol):
         self, who: Requester, chat_id: UUID, query: str, dense: Sequence[float], k: int = 10
     ) -> list[ChatFileHit]:
         """Keyword and vector search over the chat's ready files, best first."""
+        ...
+
+    async def outline(self, who: Requester, chat_id: UUID, limit: int) -> ChatFileOutline:
+        """Whether the chat has a ready file, and all its chunks in order if at most `limit`."""
         ...
 
     async def claim_next(self, worker: str) -> ClaimedChatFile | None:

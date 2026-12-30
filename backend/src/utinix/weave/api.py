@@ -27,6 +27,7 @@ if TYPE_CHECKING:
         QuoteVerifier,
         Retriever,
         SafetyGate,
+        UserFiles,
     )
 
 
@@ -457,10 +458,10 @@ class WeavePorts:
     usage: UsageTracker = field(default_factory=UsageTracker)
     # ADR 0026's server switch: free-text replies (general chat) go out as blocks too.
     rich_answers: bool = False
-    # The Lens file flow (ADR 0035): the retriever can search this chat's own attached files.
-    # A question routed to general chat is then first tried against them, and answered from
-    # them only with verified quotes cited as the user's file. ``False``: never tried.
-    user_files: bool = False
+    # The Lens file flow (ADR 0035): this chat's own attached files. A general or small-talk
+    # question in a chat with a ready file is answered from that file, only with verified
+    # quotes cited as the user's file. ``None``: never tried (the ``normal`` flow).
+    user_files: UserFiles | None = None
 
 
 def verify_citations(

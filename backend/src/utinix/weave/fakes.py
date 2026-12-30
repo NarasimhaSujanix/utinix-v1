@@ -92,6 +92,21 @@ class FakeRetriever:
 
 
 @dataclass(slots=True)
+class FakeUserFiles:
+    """The chat's ready files as preconfigured passages (``UserFiles``); empty: none ready.
+
+    Like the real adapter, it hands back only passages marked ``source="user_file"``.
+    """
+
+    chunks: list[EvidenceChunk] = field(default_factory=_empty_chunks)
+    queries: list[str] = field(default_factory=_empty_queries)
+
+    async def evidence(self, *, query: str) -> Sequence[EvidenceChunk]:
+        self.queries.append(query)
+        return [chunk for chunk in self.chunks if chunk.source == "user_file"]
+
+
+@dataclass(slots=True)
 class FakeGenerator:
     """Streams preconfigured tokens, then returns preconfigured outputs.
 
@@ -106,6 +121,7 @@ class FakeGenerator:
     parse_calls: int = 0
     history_seen: tuple[PriorTurn, ...] = ()
     query_seen: str | None = None
+    evidence_seen: tuple[EvidenceChunk, ...] = ()  # what the last stream() was given
     # One entry per stream() call; ``None`` on the first attempt, then the hint for retries.
     # Tests use it to check that the FSM asks for a specific regenerate (#77).
     regenerate_hints: list[str | None] = field(default_factory=list[str | None])
@@ -121,8 +137,9 @@ class FakeGenerator:
         regenerate_hint: str | None = None,
         history: Sequence[PriorTurn] = (),
     ) -> AsyncIterator[GenToken]:
-        del evidence, lane, as_of, mode
+        del lane, as_of, mode
         self.query_seen = query
+        self.evidence_seen = tuple(evidence)
         self.history_seen = tuple(history)
         self.regenerate_hints.append(regenerate_hint)
         index = min(self.stream_calls, max(len(self.token_batches) - 1, 0))

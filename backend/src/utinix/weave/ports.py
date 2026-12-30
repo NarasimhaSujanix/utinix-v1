@@ -140,6 +140,25 @@ class Generator(Protocol):
     async def parse(self, buffer: str) -> ModelOutput: ...
 
 
+@runtime_checkable
+class UserFiles(Protocol):
+    """The chat's own attached files (the Lens file flow, ADR 0035).
+
+    The composition root binds the chat and its verified owner (I-2); the store reads them as
+    that owner under row-level security (I-5). The FSM asks for them on a general or small-talk
+    question ("summarise this file") and answers from them only with verified quotes (I-4).
+    """
+
+    async def evidence(self, *, query: str) -> Sequence[EvidenceChunk]:
+        """Passages of the chat's ready files for ``query``; empty when it has none ready.
+
+        Small files come whole, in document order; larger ones as the best search matches.
+        Every passage has ``source="user_file"``. No score threshold: the quote verifier, not
+        the reranker, decides whether the answer stands.
+        """
+        ...
+
+
 class GeneralResponder(Protocol):
     """Plain replies for greetings and general questions (ADR 0021).
 

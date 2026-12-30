@@ -3,7 +3,8 @@
 - a file is claimed only once its scan has a verdict, and by one worker;
 - only the worker holding the claim stores chunks; release and reap give it back;
 - search returns the owner's own ready files only: another user, a deleted file or a file
-  still being read gives nothing (I-5, in SQL);
+  still being read gives nothing (I-5, in SQL); so does the outline, which lists a small
+  file's chunks in order;
 - the worker login cannot read chunks or files directly.
 """
 
@@ -119,6 +120,25 @@ async def test_the_owner_finds_their_file_and_nobody_else_does(
     assert hits[0].breadcrumb == ("Leave",)
     assert await files.search(bob, chat, "casual leave", VEC, k=5) == [], "I-5 in SQL"
     assert await files.search(alice, chat, "casual leave", VEC, k=0) == [], "fail closed"
+
+
+async def test_the_outline_gives_the_owner_a_small_file_whole_in_order(
+    migrated_engine: Engine, api_engine: AsyncEngine, worker_engine: AsyncEngine
+) -> None:
+    _, alice, bob, chat, attachment = await _ready_file(migrated_engine, api_engine, worker_engine)
+    files = vault.create_chat_file_store(api_engine)
+    outline = await files.outline(alice, chat, 12)
+    assert outline.ready
+    assert [h.content for h in outline.chunks] == ["casual leave is twelve days", "tea"]
+    assert {h.attachment_id for h in outline.chunks} == {attachment}
+    assert outline.chunks[0].filename.value == "notes.pdf"
+    too_many = await files.outline(alice, chat, 1)
+    assert too_many.ready
+    assert too_many.chunks == (), "more chunks than asked: none, only that one is ready"
+    assert not (await files.outline(bob, chat, 12)).ready, "I-5 in SQL"
+    assert not (await files.outline(alice, chat, 0)).ready, "fail closed"
+    assert await vault.create_attachment_repository(api_engine).delete(alice, chat, attachment)
+    assert not (await files.outline(alice, chat, 12)).ready, "a removed file is not ready"
 
 
 async def test_a_deleted_file_is_not_searched(

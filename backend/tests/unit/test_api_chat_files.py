@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Mapping, Sequence
 from uuid import UUID, uuid4
 
 import httpx
@@ -19,7 +19,16 @@ from tests.unit.test_api_chats import REPO
 from utinix.api.app import create_app
 from utinix.api.chat import timed_answer
 from utinix.api.dev_identity import Principal
-from utinix.api.wiring import UPLOAD_LANES, UPLOAD_TITLE, ChatServices, FileFlow, VaultRetriever
+from utinix.api.wiring import (
+    CHAT_FILE_WHOLE_K,
+    EVIDENCE_N,
+    UPLOAD_LANES,
+    UPLOAD_TITLE,
+    ChatServices,
+    FileFlow,
+    VaultRetriever,
+    VaultUserFiles,
+)
 from utinix.contracts.text import MaskedText
 from utinix.pulse import METRICS
 from utinix.vault.fakes import FakeAttachmentRepository, FakeChatFileStore, FakeConversations
@@ -103,16 +112,21 @@ async def test_only_the_uploader_can_attach_and_only_a_clean_readable_file() -> 
     assert bad.status_code == 400, "no field a client could lie about"
 
 
-async def _ready(chat: ChatServices, files: FakeChatFileStore, file_id: UUID) -> UUID:
+async def _ready(
+    chat: ChatServices,
+    files: FakeChatFileStore,
+    file_id: UUID,
+    texts: Sequence[str] = ("night shift allowance is 300 rupees",),
+) -> UUID:
     assert chat.principal is not None
     assert chat.attachments is not None
     chat_id = uuid4()
     await _call(chat, "POST", f"/api/v1/chats/{chat_id}/attachments", {"fileId": str(file_id)})
     claimed = await files.claim_next("lens-1")
     assert claimed is not None
-    chunk = ChatFileChunk(0, "night shift allowance is 300 rupees", ("Pay",), 2, VEC)
-    await files.store_chunks("lens-1", claimed.attachment_id, [chunk])
-    await chat.attachments.mark_ready("lens-1", claimed.attachment_id, chunk_count=1)
+    chunks = [ChatFileChunk(n, text, ("Pay",), 2, VEC) for n, text in enumerate(texts)]
+    await files.store_chunks("lens-1", claimed.attachment_id, chunks)
+    await chat.attachments.mark_ready("lens-1", claimed.attachment_id, chunk_count=len(chunks))
     return chat_id
 
 
@@ -234,6 +248,52 @@ async def test_with_the_normal_flow_answers_never_search_chat_files() -> None:
     ).retriever
     assert isinstance(retriever, VaultRetriever)
     assert retriever.chat_files is None
+
+
+async def test_a_small_file_is_given_whole_in_order_whatever_the_question() -> None:
+    """ "Explain this" matches no passage; a small file still reaches the model, all of it, as
+    the user's own, unranked so no threshold can drop it (ADR 0035 amendment)."""
+    chat, files, file_id = await _world()
+    texts = ["Invoice 42", "Energy charge 1,200 rupees", "Total due 1,450 rupees"]
+    chat_id = await _ready(chat, files, file_id, texts)
+    assert chat.principal is not None
+    user_files = chat.ports_for(chat.principal, request_id=uuid4(), chat_id=chat_id).user_files
+    assert isinstance(user_files, VaultUserFiles)
+
+    evidence = await user_files.evidence(query="explain this")
+
+    assert [e.text for e in evidence] == texts
+    assert all(e.source == "user_file" and e.score is None for e in evidence)
+    assert all(e.title == UPLOAD_TITLE + "leave-rules.pdf" for e in evidence)
+    stranger = Principal("someone-else", ORG, frozenset({"billing"}))
+    theirs = chat.ports_for(stranger, request_id=uuid4(), chat_id=chat_id).user_files
+    assert theirs is not None
+    assert await theirs.evidence(query="explain this") == [], "I-5"
+
+
+async def test_a_larger_file_gives_its_best_matches_with_no_threshold() -> None:
+    chat, files, file_id = await _world()
+    texts = [f"clause {n} of the agreement" for n in range(CHAT_FILE_WHOLE_K + 1)]
+    chat_id = await _ready(chat, files, file_id, texts)
+    assert chat.principal is not None
+    user_files = chat.ports_for(chat.principal, request_id=uuid4(), chat_id=chat_id).user_files
+    assert user_files is not None
+
+    evidence = await user_files.evidence(query="explain this")
+
+    assert 1 <= len(evidence) <= EVIDENCE_N
+    assert all(e.source == "user_file" and e.score is not None for e in evidence)
+    assert {e.text for e in evidence} <= set(texts)
+
+
+async def test_a_chat_with_no_ready_file_gives_no_file_evidence() -> None:
+    chat, _, file_id = await _world()
+    chat_id = uuid4()
+    await _call(chat, "POST", f"/api/v1/chats/{chat_id}/attachments", {"fileId": str(file_id)})
+    assert chat.principal is not None
+    user_files = chat.ports_for(chat.principal, request_id=uuid4(), chat_id=chat_id).user_files
+    assert user_files is not None
+    assert await user_files.evidence(query="summarise this") == [], "still pending"
 
 
 async def test_every_search_stage_and_the_answer_are_timed() -> None:

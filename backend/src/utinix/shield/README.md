@@ -60,7 +60,7 @@ leaks 0); identifier scan zero hits; every rail's shadow rate on a dashboard.
 |---|---|---|
 | Tier-0 masking, custom patterns, PII pack, test masking (CH-33, AD-SF-04/05/06) | `internal/tier0.py`, `internal/fold.py`, `internal/custom_patterns.py` | on |
 | Rail engine, modes, decision records and log rows (AD-SF-11) | `internal/engine.py`, `internal/decision_log.py` | - |
-| Input: hidden text, injection (PG2; known patterns only until PG2 is served, #479), abuse (Indic MuRIL), harm by Indian law (Qwen3Guard), handover | `internal/input_rails.py`, `internal/harm_rails.py`, `internal/india_policy.py`, `internal/dialog_rails.py` | shadow |
+| Input: hidden text, injection (PG2; known patterns only until PG2 is served, #479), abuse (Indic MuRIL; a reviewed EN, Hinglish, HI and OR word list that only flags, #534), harm by Indian law (Qwen3Guard), handover | `internal/input_rails.py`, `internal/harm_rails.py`, `internal/india_policy.py`, `internal/dialog_rails.py` | shadow |
 | Topic rails, editable and versioned (AD-SF-07) | `internal/topic_rails.py` | off |
 | Output: answer masking, harm (Qwen3Guard, log-only), format, grounding (multilingual NLI), bill-dispute notice | `internal/output_rails.py`, `internal/harm_rails.py`, `internal/grounding.py` | masking on, rest shadow |
 | Retrieved passages and tool results | `internal/passage_scan.py` | shadow |

@@ -11,6 +11,7 @@ from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 
 from utinix.contracts.text import MaskedText
+from utinix.shield.internal.abuse_words import AbuseWordRail
 from utinix.shield.internal.checks import (
     CHECKS,
     DECISION_LABEL,
@@ -455,6 +456,7 @@ class Shield:
         rails.append(InjectionRail(ports.injection))  # patterns only until a scorer is wired
         if ports.abuse:
             rails.append(ScoreRail(ports.abuse, "abuse", languages=ABUSE_LANGUAGES))
+        rails.append(AbuseWordRail())  # no model: English, Hinglish, Hindi and Odia (#534)
         if ports.safety:
             rails.append(PromptHarmRail(ports.safety))
         if ports.topic_judge:

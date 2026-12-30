@@ -142,6 +142,22 @@ class RailResult:
     refusal: str | None = field(default=None, repr=False)  # message to show for BLOCK
 
 
+# Rails and reasons that mark a message as abusive for ``Verdict.flagged`` (#534). Harm codes are
+# ``india_policy.Harm`` values (a test keeps them in step); "illegal_acts" and "self_harm" are
+# left out, so a power-theft question or a cry for help keeps its title and history.
+ABUSIVE_HARMS = frozenset({"threats_violence", "sexual_obscene", "hate_enmity"})
+
+
+def _abusive(result: RailResult) -> bool:
+    if result.outcome not in (Outcome.FLAG, Outcome.BLOCK):
+        return False
+    if result.rail in ("abuse", "abuse_words"):
+        return result.reason != "domain_override"  # a sensitive utility topic, not abuse
+    if result.rail == "harm":
+        return bool(ABUSIVE_HARMS & set(result.reason.removeprefix("harm:").split(",")))
+    return False
+
+
 @dataclass(frozen=True, slots=True)
 class Verdict:
     """The result of one check. ``outcome`` counts enforced rails only."""
@@ -156,6 +172,14 @@ class Verdict:
     @property
     def blocked(self) -> bool:
         return self.outcome is Outcome.BLOCK
+
+    @property
+    def flagged(self) -> bool:
+        """True when an abuse rail (the score model or the word list) or the harm rail found
+        threats, sexual content or hate, in shadow or enforced (#534). Callers keep such a
+        message out of the chat title and the model's history; it is still answered unless
+        ``blocked``. Topic flags (power theft, accidents), self-harm and injection don't count."""
+        return any(_abusive(r) for r in self.results)
 
 
 @dataclass(frozen=True, slots=True)

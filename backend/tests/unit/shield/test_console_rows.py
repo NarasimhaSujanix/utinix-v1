@@ -51,7 +51,8 @@ def test_check_rows_show_the_real_mode() -> None:
     rows = {r.id: r for r in shield.check_rows()}
     assert rows[CheckId.INJECTION].mode == "Monitor"
     assert rows[CheckId.PERSONAL_DATA_IN].mode == "Enforce"
-    assert rows[CheckId.ABUSE].mode == "Off"  # no abuse model wired
+    assert rows[CheckId.ABUSE].mode == "Monitor"  # no model, but the word list runs (#534)
+    assert rows[CheckId.TOPIC].mode == "Off"  # no topic judge wired
     on = _shield(FakeTextScorer(), {"injection": RailMode.ENFORCE})
     assert {r.id: r for r in on.check_rows()}[CheckId.INJECTION].mode == "Enforce"
 
@@ -60,7 +61,7 @@ def test_check_rows_carry_the_running_rails_version() -> None:
     rows = {r.id: r for r in _shield(injection=FakeTextScorer()).check_rows()}
     assert rows[CheckId.INJECTION].rule_version == "v1.1"
     assert rows[CheckId.PERSONAL_DATA_IN].rule_version == "v1.0"  # Tier-0, same format
-    assert rows[CheckId.ABUSE].rule_version == ""  # nothing runs, so no version
+    assert rows[CheckId.TOPIC].rule_version == ""  # nothing runs, so no version
 
 
 def test_the_highest_version_is_compared_by_number_not_text() -> None:
@@ -80,7 +81,8 @@ def test_a_switched_off_rail_shows_off_and_no_version() -> None:
     ports = ShieldPorts(FakeDecisionSink(), FakeClock(), abuse=FakeTextScorer())
     on = {r.id: r for r in Shield(ports).check_rows()}[CheckId.ABUSE]
     assert (on.mode, on.rule_version) == ("Monitor", "v1.0")
-    off = {r.id: r for r in Shield(ports, {"abuse": RailMode.OFF}).check_rows()}[CheckId.ABUSE]
+    modes = {"abuse": RailMode.OFF, "abuse_words": RailMode.OFF}
+    off = {r.id: r for r in Shield(ports, modes).check_rows()}[CheckId.ABUSE]
     assert (off.mode, off.rule_version) == ("Off", "")
 
 

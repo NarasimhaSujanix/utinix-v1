@@ -54,6 +54,10 @@ export const brand = {
 
 export const apiBase: string = (import.meta.env.VITE_API_URL as string | undefined) ?? "/api/v1";
 export const mockEnabled = import.meta.env.VITE_FEATURE_MOCK === "1";
+// Where the "Admin console" link goes. Production serves both apps from one origin, so the default is
+// /admin; in dev and on the LAN the console is its own app, e.g. VITE_ADMIN_URL=https://192.168.0.127:5444.
+const adminUrlFlag = ((import.meta.env.VITE_ADMIN_URL as string | undefined) ?? "").trim();
+export const adminUrl: string = adminUrlFlag === "" ? "/admin" : adminUrlFlag;
 // Out-of-phase sections on the real backend, for local review before their API exists (ADR 0029,
 // DNR-06). VITE_FEATURE_SECTIONS="artifacts,projects" names sections, "all" shows every one. The
 // pages call the real API, never mock data, so a section with no backend shows its empty state.

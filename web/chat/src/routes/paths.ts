@@ -1,3 +1,5 @@
+import { adminUrl } from "config";
+
 export const paths = {
   // chat
   newChat: "/",
@@ -92,5 +94,5 @@ export const externalLinks = {
   legalPrivacy: "/legal/privacy",
   helpCenter: "/help",
   signOut: "/sign-out",
-  adminConsole: "/admin",
+  adminConsole: adminUrl,
 };

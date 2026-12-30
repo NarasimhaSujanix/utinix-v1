@@ -24,6 +24,12 @@ shows a message and does not start. The public Amplify demo is built with
 `VITE_FEATURE_MOCK_PUBLIC=1` as well, which allows any host. A build without `VITE_FEATURE_MOCK`
 contains no mock code at all (`scripts/check-no-mock.mjs` fails the build otherwise).
 
+`VITE_ADMIN_URL` is where the "Admin console" links go (a plain same-tab link). It defaults to
+`/admin`, for production where both apps share one origin. In dev and on the LAN the console is its
+own app, so set it there, e.g. `VITE_ADMIN_URL=https://192.168.0.127:5444`. The links show only to
+people whose `/me` roles (in force or withheld) include `platform_admin`, `knowledge_owner` or
+`auditor`.
+
 ## Structure (follows Aurora Vite v2.3.0, adapted)
 
 ```

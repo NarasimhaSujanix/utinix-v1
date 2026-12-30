@@ -8,7 +8,9 @@ import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
 import { Icon } from "@iconify/react";
 import { useAuth } from "providers/AuthProvider";
-import { paths, externalLinks } from "routes/paths";
+import { paths } from "routes/paths";
+import AdminConsoleMenuItem from "components/common/AdminConsoleMenuItem";
+import { canOpenAdminConsole } from "lib/adminConsole";
 
 interface Props {
   anchorEl: HTMLElement | null;
@@ -18,16 +20,11 @@ interface Props {
 
 const AvatarMenu = ({ anchorEl, onClose, onShortcuts }: Props): React.ReactElement => {
   const navigate = useNavigate();
-  const { user, signOut } = useAuth();
+  const { me, user, signOut } = useAuth();
 
   const go = (to: string): void => {
     onClose();
     void navigate(to);
-  };
-
-  const openAdmin = (): void => {
-    onClose();
-    window.open(externalLinks.adminConsole, "_blank", "noopener");
   };
 
   const doSignOut = (): void => {
@@ -88,14 +85,12 @@ const AvatarMenu = ({ anchorEl, onClose, onShortcuts }: Props): React.ReactEleme
         </ListItemIcon>
         <ListItemText primary="Keyboard shortcuts" />
       </MenuItem>
-      <Divider />
-      <MenuItem onClick={openAdmin}>
-        <ListItemIcon>
-          <Icon icon="material-symbols:admin-panel-settings-outline-rounded" width={18} />
-        </ListItemIcon>
-        <ListItemText primary="Admin console" />
-        <Icon icon="material-symbols:north-east-rounded" width={14} />
-      </MenuItem>
+      {canOpenAdminConsole(me) && <Divider />}
+      <AdminConsoleMenuItem
+        label="Admin console"
+        icon="material-symbols:admin-panel-settings-outline-rounded"
+        onClick={onClose}
+      />
       <Divider />
       <MenuItem onClick={doSignOut}>
         <ListItemIcon>

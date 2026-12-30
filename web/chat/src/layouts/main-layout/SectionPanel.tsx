@@ -9,6 +9,7 @@ import { Icon } from "@iconify/react";
 import { useAuth } from "providers/AuthProvider";
 import { sectionForPathname, type SectionKey } from "routes/sitemap";
 import { externalLinks } from "routes/paths";
+import { canOpenAdminConsole } from "lib/adminConsole";
 import { categoryLabel, type ConnectorCardData } from "components/sections/connectors/ConnectorCard";
 import type { ChatPage } from "services/api/types";
 import UserAvatar from "./UserAvatar";
@@ -20,6 +21,7 @@ interface PanelLinkDef {
   count?: number | undefined;
   dot?: string;
   external?: boolean;
+  adminOnly?: boolean;
   match?: (pathname: string, search: string) => boolean;
 }
 
@@ -64,8 +66,9 @@ const PanelLink = ({ def }: { def: PanelLinkDef }): JSX.Element => {
       {def.external === true && <Icon icon="material-symbols:north-east-rounded" width={14} />}
     </>
   );
+  // A plain same-tab link: the admin console may be another origin (VITE_ADMIN_URL).
   return def.external === true ? (
-    <Box component="a" href={def.to} target="_blank" rel="noopener" sx={common}>
+    <Box component="a" href={def.to} sx={common}>
       {inner}
     </Box>
   ) : (
@@ -75,28 +78,32 @@ const PanelLink = ({ def }: { def: PanelLinkDef }): JSX.Element => {
   );
 };
 
-const Group = ({ group }: { group: PanelGroupDef }): JSX.Element => (
-  <Box sx={{ display: "flex", flexDirection: "column", gap: "1px", flexShrink: 0 }}>
-    {group.label !== undefined && (
-      <Typography
-        sx={{
-          fontSize: 11.5,
-          fontWeight: 600,
-          color: "var(--color-text3)",
-          px: "12px",
-          pb: "4px",
-          textTransform: "uppercase",
-          letterSpacing: "0.06em",
-        }}
-      >
-        {group.label}
-      </Typography>
-    )}
-    {group.items.map((it) => (
-      <PanelLink key={`${it.to}|${it.label}`} def={it} />
-    ))}
-  </Box>
-);
+const Group = ({ group }: { group: PanelGroupDef }): JSX.Element => {
+  const { me } = useAuth();
+  const items = group.items.filter((it) => it.adminOnly !== true || canOpenAdminConsole(me));
+  return (
+    <Box sx={{ display: "flex", flexDirection: "column", gap: "1px", flexShrink: 0 }}>
+      {group.label !== undefined && (
+        <Typography
+          sx={{
+            fontSize: 11.5,
+            fontWeight: 600,
+            color: "var(--color-text3)",
+            px: "12px",
+            pb: "4px",
+            textTransform: "uppercase",
+            letterSpacing: "0.06em",
+          }}
+        >
+          {group.label}
+        </Typography>
+      )}
+      {items.map((it) => (
+        <PanelLink key={`${it.to}|${it.label}`} def={it} />
+      ))}
+    </Box>
+  );
+};
 
 const Header = ({
   title,
@@ -524,7 +531,7 @@ const STATIC_PANELS: Partial<Record<SectionKey, SimpleDef>> = {
         label: "Workspace",
         items: [
           { to: "/connectors", label: "Connectors", icon: "material-symbols:power-outline-rounded" },
-          { to: externalLinks.adminConsole, label: "Admin console", icon: "material-symbols:shield-outline-rounded", external: true },
+          { to: externalLinks.adminConsole, label: "Admin console", icon: "material-symbols:shield-outline-rounded", external: true, adminOnly: true },
         ],
       },
     ],

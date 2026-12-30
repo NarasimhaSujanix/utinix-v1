@@ -7,11 +7,12 @@ import Menu from "@mui/material/Menu";
 import MenuItem from "@mui/material/MenuItem";
 import { Icon } from "@iconify/react";
 import { useAuth } from "providers/AuthProvider";
-import { externalLinks } from "routes/paths";
+import AdminConsoleMenuItem from "components/common/AdminConsoleMenuItem";
+import { canOpenAdminConsole } from "lib/adminConsole";
 
 const WorkspaceSwitcher = (): JSX.Element => {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-  const { workspaces, activeWorkspaceId, switchWorkspace } = useAuth();
+  const { me, workspaces, activeWorkspaceId, switchWorkspace } = useAuth();
   const current = workspaces.find((w) => w.id === activeWorkspaceId);
   const close = (): void => {
     setAnchor(null);
@@ -60,13 +61,8 @@ const WorkspaceSwitcher = (): JSX.Element => {
             {w.id === activeWorkspaceId && <Icon icon="material-symbols:check-rounded" width={18} />}
           </MenuItem>
         ))}
-        <Divider />
-        <MenuItem component="a" href={externalLinks.adminConsole} target="_blank" rel="noopener" onClick={close}>
-          <ListItemIcon>
-            <Icon icon="material-symbols:north-east-rounded" width={18} />
-          </ListItemIcon>
-          Manage workspaces (admin)
-        </MenuItem>
+        {canOpenAdminConsole(me) && <Divider />}
+        <AdminConsoleMenuItem label="Manage workspaces (admin)" icon="material-symbols:layers-outline-rounded" onClick={close} />
       </Menu>
     </>
   );

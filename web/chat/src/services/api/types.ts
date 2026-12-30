@@ -28,7 +28,17 @@ export interface Me {
   activeWorkspaceId?: string;
   defaults?: { modelId?: string; styleId?: string };
   usage?: Usage;
-  flags?: Record<string, boolean | string | number>;
+  flags?: MeFlags;
+}
+
+// From the session (I-2); contracts/openapi/chat.yaml Me.flags.
+export interface MeFlags {
+  groups: string[];
+  roles: string[];
+  app: "workspace" | "console";
+  level: "pwd" | "mfa" | "phr";
+  permissions: string[];
+  withheld_roles: string[];
 }
 
 export interface Profile {

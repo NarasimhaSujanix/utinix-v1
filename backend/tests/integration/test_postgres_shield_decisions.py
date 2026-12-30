@@ -12,6 +12,7 @@ from sqlalchemy import Engine, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from utinix.api.shield_adapters import VaultDecisionSink
 from utinix.shield.api import DecisionLogRow, to_log_row
 from utinix.shield.ports import DecisionRecord, Outcome, RailMode, Stage
 from utinix.vault import api as vault
@@ -44,8 +45,8 @@ async def test_shield_decisions_are_stored(
     blocked = record()
     passed = record(request_id=blocked.request_id, stage=Stage.OUTPUT, rail="output_safety",
                     mode=RailMode.SHADOW, outcome=Outcome.PASS, score=None)  # fmt: skip
-    repo = vault.create_shield_decision_repository(api_engine, org)
-    await repo.write([to_log_row(blocked), to_log_row(passed)])
+    sink = VaultDecisionSink(vault.create_shield_decision_repository(api_engine, org))
+    await sink.record([blocked, passed])
     request = uuid.UUID(blocked.request_id)
     assert stored(migrated_engine, org) == [
         (request, "pre_model", "harm", "block", "enforce", Decimal("0.9700"), "v1.0"),

@@ -23,6 +23,7 @@ from uuid import UUID
 
 import pytest
 
+from utinix.api.shield_adapters import VaultDecisionSink
 from utinix.vault.ports import AuditEvent
 from utinix_server import main as server_main
 from utinix_server.main import (
@@ -79,6 +80,7 @@ def _patch_vault(monkeypatch: pytest.MonkeyPatch, *, audit: object | None = None
     monkeypatch.setattr(server_main.vault, "create_audit_repository", fake_audit)
     monkeypatch.setattr(server_main.vault, "create_retrieval", fake_retrieval)
     monkeypatch.setattr(server_main.vault, "create_gateway_request_repository", fake_gateway_repo)
+    monkeypatch.setattr(server_main.vault, "create_shield_decision_repository", fake_gateway_repo)
     monkeypatch.setattr(server_main, "VLLMCortex", fake_cortex)
     monkeypatch.setattr(server_main, "load_catalogue", fake_load_catalogue)
     monkeypatch.setattr(server_main, "Gateway", fake_gateway)
@@ -232,3 +234,46 @@ def test_chat_services_returns_none_without_database_url(tmp_path: Path) -> None
     """An operator that forgot to set the DB URL keeps the old 503 behaviour, not a crash."""
     env: dict[str, Any] = {"UTINIX_HMAC_KEY_FILE": str(_hmac_file(tmp_path))}
     assert chat_services_from_env(env) is None
+
+
+# ---- Shield decisions go to Vault's decision log (AD-SF-11) ------------
+
+
+def _capture_shield_ports(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, object]]:
+    seen: list[dict[str, object]] = []
+
+    def fake_ports(**kwargs: object) -> object:
+        seen.append(kwargs)
+        return object()
+
+    monkeypatch.setattr(server_main.shield, "ShieldPorts", fake_ports)
+
+    def stub(*_a: object, **_kw: object) -> object:
+        return object()
+
+    monkeypatch.setattr(server_main.shield, "Shield", stub)
+    monkeypatch.setattr(server_main, "CortexSafetyClassifier", stub)
+    return seen
+
+
+def test_shield_decisions_are_written_to_vault(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _patch_vault(monkeypatch)
+
+    def guarded_catalogue(_path: object) -> object:
+        return SimpleNamespace(aliases={"guard"})
+
+    monkeypatch.setattr(server_main, "load_catalogue", guarded_catalogue)
+    seen = _capture_shield_ports(monkeypatch)
+
+    services = chat_services_from_env(_dev_env(hmac_file=_hmac_file(tmp_path), audit_url="x"))
+
+    assert services is not None
+    assert [type(p["sink"]) for p in seen] == [VaultDecisionSink]
+
+
+def test_shield_without_an_org_drops_decisions(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen = _capture_shield_ports(monkeypatch)
+    server_main._build_shield(object(), SimpleNamespace(aliases={"guard"}))  # type: ignore[arg-type] - stubs stand in for Cortex and the catalogue
+    assert [type(p["sink"]).__name__ for p in seen] == ["_NullDecisionSink"]

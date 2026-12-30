@@ -362,6 +362,12 @@ class VaultJobStore:
         if row is None:
             return None
         job = to_job(row)
+        # The collection's personal-data rule, read at claim time so a change applies to every
+        # job not yet read (AD-KN-02). A collection archived meanwhile holds nothing: the
+        # chunk store refuses its write anyway.
+        collection = await self._intake.collection(job.collection_id) if job.collection_id else None
+        if collection is not None and collection.hold_personal_data:
+            job = replace(job, hold_personal_data=True)
         self._lost.discard(job.job_id)
         self._keys[job.job_id] = (job.collection_id, document_family(job))
         self._publications.claim(*self._keys[job.job_id], row.id)
@@ -782,9 +788,12 @@ class VaultHeldStore(_FamilyWriter):
         chunks: Sequence[StoredChunk],
         content_sha256: str,
         findings: Sequence[HeldTable],
+        personal_data: bool = False,
     ) -> None:
         pages = tuple(sorted({table.page for table in findings}))
-        if not 1 <= len(findings) <= MAX_HELD_FINDINGS:
+        # A hold for the collection's personal-data review has no findings by design.
+        for_findings = bool(findings) or not personal_data
+        if for_findings and not 1 <= len(findings) <= MAX_HELD_FINDINGS:
             # More doubtful tables than an owner can review (or none, a wiring fault): the
             # document is refused, as every digit mismatch was before there was a held state.
             raise IngestionError(FailureReason.LOW_QUALITY, "digit_mismatch", pages=pages)
@@ -794,6 +803,7 @@ class VaultHeldStore(_FamilyWriter):
             self._worker,
             len(ready.chunks),
             tuple(held_finding(table) for table in findings),
+            personal_data=not for_findings,
         )
         try:
             version = await self._held.hold_version(

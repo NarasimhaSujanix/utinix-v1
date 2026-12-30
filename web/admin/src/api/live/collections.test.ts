@@ -99,6 +99,26 @@ describe("uploads (AD-KN-17)", () => {
     expect(await seen[1]?.json()).toEqual({ collection_id: "c-1", object_ref: "obj-2", filename: "Staff list XXXXXX.xlsx" });
   });
 
+  it("passes the file's effective date to the ingestion when one is given", async () => {
+    answer(
+      [201, { object_ref: "obj-3", name: "Circular.pdf", media_type: "application/pdf", size_bytes: 3 }],
+      [202, { job_id: "job-2", state: "pending" }],
+    );
+    await addFileToCollection("c-1", new File(["abc"], "Circular.pdf"), "2026-04-01");
+    expect(await seen[1]?.json()).toEqual({ collection_id: "c-1", object_ref: "obj-3", filename: "Circular.pdf", effective_from: "2026-04-01" });
+  });
+
+  it("sends the wizard's stored settings in the create body", async () => {
+    answer([201, { id: "c-2", name: "Tariff orders" }]);
+    const body = {
+      name: "Tariff orders", description: "", groups: ["Commercial-CO"], sensitivity: "Internal", department: "d-1", ownerId: null,
+      fileTypes: ["PDF"], exclude: "*draft*", maxFileMb: 50, duplicates: "Keep one copy" as const, pii: "Hold for the owner's review",
+      profile: "Knowledge", effectiveFrom: "I set it per file",
+    };
+    await createCollection(body, "draft-key-2");
+    expect(await seen[0]?.json()).toEqual(body);
+  });
+
   it("does not queue anything when the upload is refused", async () => {
     answer([415, { status: 415, code: "type_not_allowed", detail: "File type not accepted" }]);
     const err = await addFileToCollection("c-1", new File(["MZ"], "setup.exe")).catch((e: unknown) => e);

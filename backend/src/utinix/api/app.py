@@ -201,7 +201,9 @@ def create_app(  # noqa: PLR0913 - keyword-only; one injectable store per group 
     app.include_router(artifacts_router)
     app.include_router(uploads_router)
     app.include_router(
-        build_ingestion_router(ingestion_deps or build_ingestion_deps(), jobs_for, held_review)
+        build_ingestion_router(
+            ingestion_deps or build_ingestion_deps(), jobs_for, held_review, collections
+        )
     )
     app.include_router(build_upload_router(stores_for))
     app.include_router(files_router)

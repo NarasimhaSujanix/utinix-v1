@@ -83,21 +83,44 @@ export interface CollectionRow {
   reading: boolean;
 }
 
+/** The source kinds the wizard lists (admin.yaml SourceType.kind). */
+export type WizardSourceKind = "upload" | "sharepoint" | "gdrive" | "share" | "eoffice" | "web";
+
 export interface SourceType {
-  kind: SourceKind;
+  kind: WizardSourceKind;
   label: string;
   description: string;
-  /** "Connector ready", "Not connected", or "" for uploads and web pages. */
+  /** "" for uploads; "Not connected" for a connector this deployment lacks. */
   connector: string;
+  /** The connector capability flag: false for every kind but upload until its connector is built. */
+  available: boolean;
+}
+
+/** A department from the directory (admin.yaml WizardDepartment). */
+export interface WizardDepartment {
+  id: string;
+  name: string;
+}
+
+/** A file type the Knowledge intake admits, with its lower-case extensions (no dot). */
+export interface FileTypeOption {
+  label: string;
+  extensions: string[];
 }
 
 /** What the new-collection wizard offers. */
 export interface CollectionWizard {
   sourceTypes: SourceType[];
+  /** Department names, in the order of `departmentOptions`. */
   departments: string[];
+  departmentOptions: WizardDepartment[];
+  /** Active knowledge owners and platform admins; `department` is a name or "". */
   owners: { id: string; name: string; department: string }[];
   groups: { name: string; members: number }[];
   fileTypes: string[];
+  fileTypeOptions: FileTypeOption[];
+  /** The most one stored file can be, in MiB. */
+  maxFileMb: number;
   sensitivities: string[];
   piiRules: string[];
   profiles: string[];
@@ -172,19 +195,33 @@ export interface FirstRead {
   failed: number;
 }
 
+/** A collection's "What to include" settings, as stored (admin.yaml CollectionIncludes). */
+export interface CollectionIncludes {
+  fileTypes: string[];
+  /** Comma-separated leave-out patterns; "" when none. */
+  exclude: string;
+  maxFileMb: number;
+  duplicates: "Keep one copy" | "Keep all";
+}
+
 export interface CollectionDetail {
   id: string;
   name: string;
+  /** The department's name; "" when none. */
   department: string;
+  departmentId: string;
   ownerId: string;
   owner: string;
   description: string;
   sensitivity: string;
   access: string;
   groups: string[];
+  includes: CollectionIncludes;
   pii: string;
   ownerUploads: boolean;
   profile: string;
+  /** Where the effective date comes from, as CollectionCreate.effectiveFrom names it. */
+  effectiveFrom: string;
   versions: string;
   refresh: string;
   stats: Stat[];

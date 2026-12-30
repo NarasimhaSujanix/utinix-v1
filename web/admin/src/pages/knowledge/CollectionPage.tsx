@@ -1,7 +1,9 @@
 // Knowledge › one collection (/collection/:id, /collection/:id/overview, /collection/:id/documents).
 // Live: GET /admin/v1/collections/{collectionId} (AD-KN-03), and adding files from the browser,
 // POST /admin/v1/uploads then POST /admin/v1/ingestions per file (AD-KN-17). While any document is
-// still being read the page asks again every few seconds, and stops once none is. Sources and
+// still being read the page asks again every few seconds, and stops once none is. The overview
+// shows the settings the wizard stored. A collection that sets the effective date per file asks
+// for one date for each batch of files uploaded here. Sources and
 // syncs, reading quality, assistants using it and settings are not built yet, so their tabs are
 // hidden, not mocked (web/AGENTS.md).
 import Box from "@mui/material/Box";
@@ -10,7 +12,9 @@ import TextField from "@mui/material/TextField";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link as RouterLink, useLocation, useParams } from "react-router";
-import { PROCESSING_POLL_MS, anyProcessing, collectionKeys, getCollection, type CollectionDetail, type CollectionDoc } from "../../api/live/collections";
+import Alert from "@mui/material/Alert";
+import Button from "@mui/material/Button";
+import { PER_FILE_DATE, PROCESSING_POLL_MS, anyProcessing, collectionKeys, getCollection, type CollectionDetail, type CollectionDoc } from "../../api/live/collections";
 import type { Column } from "../../components";
 import { Crumbs, KeyValues, Loadable, PageHeader, PageTabs, Panel, RowTable, Section, SegmentFilter, Split, StatGrid, StatusChip, Text } from "../../components";
 import { reasonText } from "./IngestionLabels";
@@ -66,6 +70,24 @@ function StatusCounts({ c }: { c: CollectionDetail }) {
   );
 }
 
+/** The stored settings, in the words the wizard used. */
+export function settingsItems(c: CollectionDetail): { label: string; value: string }[] {
+  const inc = c.includes;
+  return [
+    { label: "Department", value: c.department || "None" },
+    { label: "Knowledge owner", value: c.owner || "Unknown" },
+    { label: "File types", value: inc.fileTypes.join(", ") || "None" },
+    { label: "Leaves out", value: inc.exclude || "Nothing" },
+    { label: "Largest file", value: `${String(inc.maxFileMb)} MB` },
+    { label: "Duplicates", value: inc.duplicates },
+    { label: "Personal data", value: c.pii },
+    { label: "Reading profile", value: c.profile },
+    { label: "Effective date", value: c.effectiveFrom },
+    { label: "Newer versions", value: c.versions },
+    { label: "Refresh", value: c.refresh },
+  ].filter((kv) => kv.value);
+}
+
 function Overview({ c }: { c: CollectionDetail }) {
   return (
     <>
@@ -77,18 +99,35 @@ function Overview({ c }: { c: CollectionDetail }) {
         </Panel>
         <Panel title="About" outlined>
           <KeyValues items={[
-            ...(c.owner ? [{ label: "Owner", value: c.owner }] : []),
             { label: "Sensitivity", value: c.sensitivity },
             { label: "Who can find it", value: c.groups.length ? <Box sx={{ display: "flex", gap: 0.75, flexWrap: "wrap" }}>{c.groups.map((g) => <StatusChip key={g} label={g} tone="mut" />)}</Box> : "No groups" },
             ...(c.description ? [{ label: "Description", value: c.description }] : []),
           ]} />
         </Panel>
       </Split>
+      <Panel title="How it is set up" outlined>
+        <KeyValues items={settingsItems(c)} />
+      </Panel>
     </>
   );
 }
 
 const TABS = ["overview", "documents"] as const;
+
+/** Files waiting for the one effective date a per-file collection needs before they upload. */
+function DateForBatch({ count, onCancel, onAdd }: { count: number; onCancel: () => void; onAdd: (date: string) => void }) {
+  const [date, setDate] = useState("");
+  return (
+    <Panel title="Effective date for these files" outlined>
+      <Alert severity="info">{`This collection needs each file’s first day in force. The date applies to the ${String(count)} chosen file${count === 1 ? "" : "s"}.`}</Alert>
+      <Box sx={{ display: "flex", gap: 1.5, alignItems: "center", flexWrap: "wrap" }}>
+        <TextField type="date" size="small" label="Effective from" required value={date} onChange={(e) => { setDate(e.target.value); }} slotProps={{ inputLabel: { shrink: true } }} />
+        <Button variant="contained" disabled={!date} onClick={() => { onAdd(date); }}>Add files</Button>
+        <Button color="inherit" onClick={onCancel}>Cancel</Button>
+      </Box>
+    </Panel>
+  );
+}
 
 export default function CollectionPage() {
   const { id = "" } = useParams();
@@ -100,6 +139,7 @@ export default function CollectionPage() {
     refetchInterval: (query) => (query.state.data && anyProcessing(query.state.data) ? PROCESSING_POLL_MS : false),
   });
   const uploads = useCollectionUploads();
+  const [waiting, setWaiting] = useState<File[]>([]);
   const base = `/collection/${encodeURIComponent(id)}`;
   return (
     <Section>
@@ -110,8 +150,21 @@ export default function CollectionPage() {
             <PageHeader
               title={c.name}
               subtitle={c.description || undefined}
-              actions={<FilePickButton label="Upload files" disabled={uploads.busy} onFiles={(files) => { void uploads.run(c.id, files); }} />}
+              actions={(
+                <FilePickButton
+                  label="Upload files"
+                  disabled={uploads.busy || waiting.length > 0}
+                  onFiles={(files) => { if (c.effectiveFrom === PER_FILE_DATE) setWaiting(files); else void uploads.run(c.id, files); }}
+                />
+              )}
             />
+            {waiting.length ? (
+              <DateForBatch
+                count={waiting.length}
+                onCancel={() => { setWaiting([]); }}
+                onAdd={(date) => { const files = waiting; setWaiting([]); void uploads.run(c.id, files.map((file) => ({ file, effectiveFrom: date }))); }}
+              />
+            ) : null}
             {uploads.items.length ? <Panel title="Adding files" outlined><UploadList items={uploads.items} /></Panel> : null}
             <PageTabs tabs={[
               { label: "Overview", to: `${base}/overview` },

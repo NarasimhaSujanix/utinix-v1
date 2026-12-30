@@ -50,6 +50,9 @@ class FailureReason(StrEnum):
     NO_TEXT_FOUND = "no_text_found"
     LOW_QUALITY = "low_quality"
     TIMEOUT = "timeout"
+    # A held document, not a refusal: Shield masked personal data in it and its collection
+    # holds such documents for the owner's review (`personal_data_review`, AD-KN-02).
+    PERSONAL_DATA = "personal_data"
 
 
 RETRYABLE_REASONS = frozenset(

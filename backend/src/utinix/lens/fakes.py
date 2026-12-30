@@ -263,6 +263,7 @@ class HeldWrite:
 
     write: ChunkWrite
     findings: tuple[HeldTable, ...]
+    personal_data: bool = False
 
 
 class FakeHeldStore:
@@ -281,7 +282,10 @@ class FakeHeldStore:
         chunks: Sequence[StoredChunk],
         content_sha256: str,
         findings: Sequence[HeldTable],
+        personal_data: bool = False,
     ) -> None:
+        if personal_data == bool(findings):
+            raise ValueError("a hold is for personal data or for findings, never both")
         self.writes.append(
             HeldWrite(
                 ChunkWrite(
@@ -292,6 +296,7 @@ class FakeHeldStore:
                     content_sha256=content_sha256,
                 ),
                 tuple(findings),
+                personal_data,
             )
         )
 

@@ -13,6 +13,10 @@ Held documents (ADR 0032): a document whose table numbers two OCR readers disagr
 stored but not searchable until a knowledge owner accepts or rejects it. The list and the
 findings carry places and counts only (I-1). Accept and reject take no body at all: the
 decider is the session's user, and Vault checks the role again in SQL (I-5).
+
+A collection's "What to include" settings (AD-KN-02) are enforced when a job is created, before
+it exists: `collections_admin.admit` reads the collection and the stored object from Vault as
+the caller and refuses with a typed Problem, which the console shows next to the file.
 """
 
 from __future__ import annotations
@@ -30,6 +34,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from utinix.api.auth import authenticate, forbidden
+from utinix.api.collections_admin import Refusal, admit
 from utinix.api.lens_adapters import to_job
 from utinix.api.problems import Problem, problem_response
 from utinix.keystone import Principal
@@ -42,7 +47,14 @@ from utinix.lens.api import (
     JobStorePort,
     check_filename,
 )
-from utinix.vault.ports import DECIDERS, Caller, HeldReview, IngestionJobRow, ReviewOutcome
+from utinix.vault.ports import (
+    DECIDERS,
+    Caller,
+    CollectionAdmin,
+    HeldReview,
+    IngestionJobRow,
+    ReviewOutcome,
+)
 
 _log = logging.getLogger("utinix.api.ingestion")
 
@@ -250,6 +262,19 @@ _CONFLICTS: Final[dict[ReviewOutcome, tuple[str, str]]] = {
 }
 
 
+def _replayed(existing: IngestionJob, fingerprint: str) -> IngestionAccepted | JSONResponse:
+    """The answer to a key already used: the same job for the same body, else a 409."""
+    if existing.request_fingerprint != fingerprint:
+        # Returning the first job here would silently drop this document.
+        return problem_response(
+            status_code=status.HTTP_409_CONFLICT,
+            title="Idempotency-Key reused",
+            code="idempotency_key_reused",
+            detail="This key was already used for a different request body.",
+        )
+    return IngestionAccepted(job_id=existing.job_id, state=existing.state)
+
+
 def _job_not_found() -> JSONResponse:
     return problem_response(
         status_code=status.HTTP_404_NOT_FOUND,
@@ -347,7 +372,10 @@ async def _decide(
 
 
 def build_router(  # noqa: PLR0915 - one closure per route; the routes themselves are short
-    deps: IngestionDeps, jobs_for: JobsFor | None = None, review: HeldReview | None = None
+    deps: IngestionDeps,
+    jobs_for: JobsFor | None = None,
+    review: HeldReview | None = None,
+    collections: CollectionAdmin | None = None,
 ) -> APIRouter:
     """Wire the ingest routes to one set of adapters.
 
@@ -359,6 +387,8 @@ def build_router(  # noqa: PLR0915 - one closure per route; the routes themselve
 
     The held routes are never open: a decision needs a decider, so they always authenticate.
     `review` is Vault's held store; None (no database configured) answers 503.
+    `collections` is Vault's collection store, which a new job is admitted against; None (no
+    database configured, or the open fakes) admits as before.
     """
     router = APIRouter()
 
@@ -384,16 +414,40 @@ def build_router(  # noqa: PLR0915 - one closure per route; the routes themselve
             return _job_not_found()
         return await _decide(store, caller, parsed, accept=accept)
 
-    async def jobs(request: Request, roles: tuple[str, ...]) -> JobStorePort | JSONResponse:
+    async def caller_jobs(
+        request: Request, roles: tuple[str, ...]
+    ) -> tuple[JobStorePort, Principal | None] | JSONResponse:
         app = request.app.state
         if getattr(app, "keystone", None) is None and getattr(app, "dev_principal", None) is None:
-            return deps.jobs
+            return deps.jobs, None
         who = await authenticate(request)
         if isinstance(who, JSONResponse):
             return who
         if not who.has_any_role(*roles):
             return forbidden("Ingestion needs the knowledge owner or platform admin role.")
-        return jobs_for(who) if jobs_for is not None else deps.jobs
+        return (jobs_for(who) if jobs_for is not None else deps.jobs), who
+
+    async def admitted(
+        who: Principal | None, request: IngestionRequest
+    ) -> date | JSONResponse | None:
+        """The job's effective date once the collection admits the file, or its refusal."""
+        if who is None or collections is None:
+            return request.effective_from
+        try:
+            return await admit(
+                collections,
+                who,
+                collection_ref=request.collection_id,
+                object_ref=request.object_ref,
+                filename=request.filename,
+                effective_from=request.effective_from,
+            )
+        except Refusal as refused:
+            return refused.response()
+
+    async def jobs(request: Request, roles: tuple[str, ...]) -> JobStorePort | JSONResponse:
+        found = await caller_jobs(request, roles)
+        return found if isinstance(found, JSONResponse) else found[0]
 
     @router.post(
         "/admin/v1/ingestions",
@@ -407,9 +461,10 @@ def build_router(  # noqa: PLR0915 - one closure per route; the routes themselve
         response: Response,
         idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
     ) -> IngestionAccepted | JSONResponse:
-        store = await jobs(http, WRITERS)
-        if isinstance(store, JSONResponse):
-            return store
+        found = await caller_jobs(http, WRITERS)
+        if isinstance(found, JSONResponse):
+            return found
+        store, who = found
         bad_key = _key_problem(idempotency_key) or _filename_problem(request.filename)
         if bad_key is not None:
             return bad_key
@@ -417,17 +472,11 @@ def build_router(  # noqa: PLR0915 - one closure per route; the routes themselve
         fingerprint = request_fingerprint(request)
         existing = await store.find_by_key(idempotency_key)
         if existing is not None:
-            if existing.request_fingerprint != fingerprint:
-                # Returning the first job here would silently drop this document.
-                return problem_response(
-                    status_code=status.HTTP_409_CONFLICT,
-                    title="Idempotency-Key reused",
-                    code="idempotency_key_reused",
-                    detail="This key was already used for a different request body.",
-                )
             response.status_code = status.HTTP_202_ACCEPTED
-            return IngestionAccepted(job_id=existing.job_id, state=existing.state)
-
+            return _replayed(existing, fingerprint)
+        effective_from = await admitted(who, request)
+        if isinstance(effective_from, JSONResponse):
+            return effective_from
         job = IngestionJob(
             job_id=str(uuid.uuid4()),
             collection_id=request.collection_id,
@@ -435,7 +484,7 @@ def build_router(  # noqa: PLR0915 - one closure per route; the routes themselve
             doc_family_id=request.doc_family_id,
             state=JobState.PENDING,
             filename=request.filename,
-            effective_from=request.effective_from,
+            effective_from=effective_from,
             effective_to=request.effective_to,
             request_fingerprint=fingerprint,
         )

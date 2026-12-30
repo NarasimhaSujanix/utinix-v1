@@ -76,6 +76,7 @@ Built in 0001–0002: `collection`, `document`, `document_version`, `clause`, `c
 | Table / column | Notes |
 |---|---|
 | `collection` + `description`, `status`, `owner_user_id`, `default_audience text[]` | AD-KN-01/02/10 wizard and access step |
+| `collection` + `department_id` (FK with `org_id` to `identity.department`), `include_extensions text[]`, `exclude_patterns text[]`, `max_file_bytes`, `skip_duplicates`, `personal_data` (`mask`, `hold`), `reading_profile` (`knowledge`), `effective_from_rule` (`document`, `upload`, `per_file`) (0034) | AD-KN-02 wizard steps; the API enforces them at `POST /admin/v1/ingestions` before a job exists. Defaults keep a collection made before 0034 as it was |
 | `collection_source` | `kind` (`upload`, `smb`; P1 `sharepoint`, `web`), `config jsonb` without secrets, `enabled` |
 | `document` + `source_id`, `external_ref` | where the file came from |
 | `document_version` + `sha256`, `byte_size`, `mime_type`, `page_count`, `uploaded_by`, `approved_by`, `approved_at` | four-eyes: uploader never approves (Verity V0012) |
@@ -112,6 +113,12 @@ not agree on instead of refusing it:
   versions or chunks. The organisation and the role are checked in SQL from the request context
   (I-5), and each decision adds an `ops.outbox` row (`audit.ingestion_accepted` or
   `audit.ingestion_rejected`: ids and counts only) in the same transaction.
+
+Held for personal data (0034, AD-KN-02). In a collection whose `personal_data` is `hold`, a
+document in which Shield masked anything is held the same way, with NULL `findings`,
+`error_code` `personal_data` and `failure_detail` `personal_data_review`; the held-draft check
+allows NULL findings for exactly that pair. Accept and reject are unchanged. It is still masked
+(I-6): the hold is a review, not an unmask.
 
 ### `retrieval` (P0): functions only
 

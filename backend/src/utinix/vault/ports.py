@@ -153,12 +153,25 @@ class ChunkRepository(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class JobHold:
-    """The ingestion job to set `held` in the same transaction as its draft, and why."""
+    """The ingestion job to set `held` in the same transaction as its draft, and why: the
+    doubtful tables of a digit mismatch, or none at all for a document held because its
+    collection holds personal data for review (`personal_data`)."""
 
     job_id: UUID
     worker: str
     chunk_count: int
     findings: Sequence[HeldFinding]
+    personal_data: bool = False
+
+
+def check_job_hold(hold: JobHold) -> None:
+    """Shared by the Postgres adapter and its fake: a personal-data hold has no findings, a
+    digit-mismatch hold has 1 to `MAX_HELD_FINDINGS`."""
+    if hold.personal_data:
+        if hold.findings:
+            raise ValueError("a personal-data hold carries no findings")
+        return
+    check_held_findings(hold.findings)
 
 
 class HeldVersions(Protocol):
@@ -666,6 +679,9 @@ class CollectionRef:
     name: str
     privacy_class: PrivacyClass
     audience: frozenset[str]
+    # The collection holds a document in which anything was masked for an owner's review
+    # instead of publishing it (`knowledge.collection.personal_data = 'hold'`, AD-KN-02).
+    hold_personal_data: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -1152,9 +1168,62 @@ CollectionDocumentState = Literal[
 ]  # fmt: skip
 
 
+# What a collection admits and how it reads (AD-KN-02, migration 0034).
+PersonalDataRule = Literal["mask", "hold"]
+EffectiveFromRule = Literal["document", "upload", "per_file"]
+ReadingProfile = Literal["knowledge"]
+COLLECTION_MAX_FILE_BYTES: Final = 200 * 1024 * 1024  # one Vault object's cap
+COLLECTION_EXTENSIONS_MAX: Final = 32
+COLLECTION_PATTERNS_MAX: Final = 20
+COLLECTION_PATTERN_CHARS: Final = 100
+_EXTENSION = re.compile(r"^[a-z0-9]{1,10}$")
+_PATTERN = re.compile(r"^[^,\x00-\x1f\x7f]+$")
+
+
+@dataclass(frozen=True, slots=True)
+class CollectionSettings:
+    """What the wizard stores on a collection. The defaults are a collection made before the
+    wizard stored anything: every type, no patterns, Vault's cap, duplicates kept, masked
+    documents published, the Knowledge profile and the document's own date."""
+
+    include_extensions: tuple[str, ...] = ()  # lower-case, no dot; empty: every type
+    exclude_patterns: tuple[str, ...] = ()  # globs on the file name, case-insensitive
+    max_file_bytes: int | None = None  # None: COLLECTION_MAX_FILE_BYTES
+    skip_duplicates: bool = False
+    personal_data: PersonalDataRule = "mask"
+    reading_profile: ReadingProfile = "knowledge"
+    effective_from_rule: EffectiveFromRule = "document"
+
+
+def check_collection_settings(settings: CollectionSettings) -> None:
+    """Shared by the Postgres adapter and its fake: what migration 0034's checks accept."""
+    extensions = settings.include_extensions
+    if len(extensions) > COLLECTION_EXTENSIONS_MAX or len(set(extensions)) != len(extensions):
+        raise ValueError(f"at most {COLLECTION_EXTENSIONS_MAX} distinct extensions")
+    if not all(_EXTENSION.fullmatch(ext) for ext in extensions):
+        raise ValueError("an extension is 1 to 10 lower-case letters or digits")
+    patterns = settings.exclude_patterns
+    if len(patterns) > COLLECTION_PATTERNS_MAX:
+        raise ValueError(f"at most {COLLECTION_PATTERNS_MAX} leave-out patterns")
+    if not all(len(p) <= COLLECTION_PATTERN_CHARS and _PATTERN.fullmatch(p) for p in patterns):
+        raise ValueError(
+            f"a leave-out pattern is 1 to {COLLECTION_PATTERN_CHARS} characters, no comma"
+        )
+    size = settings.max_file_bytes
+    if size is not None and not 1 <= size <= COLLECTION_MAX_FILE_BYTES:
+        raise ValueError(f"the largest file is 1 to {COLLECTION_MAX_FILE_BYTES} bytes")
+    if settings.personal_data not in get_args(PersonalDataRule):
+        raise ValueError("unknown personal-data rule")
+    if settings.reading_profile not in get_args(ReadingProfile):
+        raise ValueError("unknown reading profile")
+    if settings.effective_from_rule not in get_args(EffectiveFromRule):
+        raise ValueError("unknown effective-date rule")
+
+
 @dataclass(frozen=True, slots=True)
 class CollectionSummary:
-    """One collection as the list shows it. `owner_name` is "" when the owner is unknown."""
+    """One collection as the list shows it. `owner_name` is "" when the owner is unknown, and
+    `department_name` when it has no department."""
 
     id: UUID
     name: str
@@ -1164,6 +1233,8 @@ class CollectionSummary:
     documents: int  # documents with a published (not draft) version
     last_activity: datetime  # the newest ingestion job's creation, else the collection's
     reading: bool  # an ingestion job is queued or running
+    department_id: UUID | None = None
+    department_name: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -1186,22 +1257,58 @@ class CollectionDetailRow:
     description: str
     audience: tuple[str, ...]  # `default_audience`: the groups every chunk is published to
     documents: tuple[CollectionDocumentRow, ...]
+    settings: CollectionSettings = CollectionSettings()
 
 
 @dataclass(frozen=True, slots=True)
 class NewCollection:
-    """A collection to create. The owner is the caller, never a field (I-2)."""
+    """A collection to create. The creator is the caller, never a field (I-2). The knowledge
+    owner is the creator unless `owner_user_id` names another user, whom the store checks is
+    an active knowledge owner or platform admin of the organisation."""
 
     name: str
     privacy_class: PrivacyClass
     audience: tuple[str, ...]
     description: str | None = None
+    department_id: UUID | None = None
+    owner_user_id: UUID | None = None
+    settings: CollectionSettings = CollectionSettings()
 
 
 @dataclass(frozen=True, slots=True)
 class GroupInfo:
     name: str
     members: int
+
+
+@dataclass(frozen=True, slots=True)
+class DepartmentInfo:
+    id: UUID
+    name: str
+
+
+@dataclass(frozen=True, slots=True)
+class OwnerInfo:
+    """A user who may own a collection: active, with a writer's role (`COLLECTION_WRITERS`).
+    `department` is the name of the user's department, or ""."""
+
+    id: UUID
+    name: str
+    department: str
+
+
+@dataclass(frozen=True, slots=True)
+class CollectionIntake:
+    """What the API needs to admit one stored object into a collection (AD-KN-02): the
+    collection's settings, the object's size and sniffed type, and whether a file with the
+    same SHA-256 is already in the collection (a job that is not failed, quarantined or
+    rejected)."""
+
+    collection_id: UUID
+    settings: CollectionSettings
+    size_bytes: int
+    media_type: str
+    duplicate: bool
 
 
 class CollectionNameTakenError(Exception):
@@ -1214,6 +1321,14 @@ class UnknownGroupsError(ValueError):
     def __init__(self, missing: int) -> None:
         super().__init__(f"{missing} audience group(s) are not this organisation's")
         self.missing = missing
+
+
+class UnknownDepartmentError(ValueError):
+    """The department is not one of the organisation's."""
+
+
+class InvalidOwnerError(ValueError):
+    """The chosen owner is not an active user of the organisation with a writer's role."""
 
 
 def check_new_collection(new: NewCollection) -> None:
@@ -1229,6 +1344,7 @@ def check_new_collection(new: NewCollection) -> None:
         raise ValueError("audience must not repeat a group")
     if not all(_GROUP_NAME.fullmatch(group) for group in new.audience):
         raise ValueError("an audience group name is 1 to 120 characters without a comma")
+    check_collection_settings(new.settings)
 
 
 class CollectionAdmin(Protocol):
@@ -1250,14 +1366,31 @@ class CollectionAdmin(Protocol):
         ...
 
     async def create(self, caller: Caller, new: NewCollection) -> CollectionSummary:
-        """Create an active collection owned by the caller, publishing to `new.audience`.
-        Raises `CollectionNameTakenError`, `UnknownGroupsError` (a group the organisation does
-        not have) or `PermissionError`. Leaves an `ops.outbox` audit row of ids and codes in
-        the same transaction, never the name."""
+        """Create an active collection publishing to `new.audience`, with its settings and an
+        `upload` source row. Owned by `new.owner_user_id`, else the caller. Raises
+        `CollectionNameTakenError`, `UnknownGroupsError` (a group the organisation does not
+        have), `UnknownDepartmentError`, `InvalidOwnerError` or `PermissionError`. Leaves an
+        `ops.outbox` audit row of ids and codes in the same transaction, never the name."""
         ...
 
     async def groups(self, caller: Caller) -> list[GroupInfo]:
         """The organisation's groups with their member counts, by name."""
+        ...
+
+    async def departments(self, caller: Caller) -> list[DepartmentInfo]:
+        """The organisation's departments, by name."""
+        ...
+
+    async def owners(self, caller: Caller) -> list[OwnerInfo]:
+        """The organisation's active users with a role in `COLLECTION_WRITERS` that has not
+        expired, by name."""
+        ...
+
+    async def intake(
+        self, caller: Caller, collection_ref: str, object_id: UUID
+    ) -> CollectionIntake | None:
+        """What admitting `object_id` into the active collection `collection_ref` (an id or
+        an exact name) is judged on; None when either is unknown to the caller."""
         ...
 
 

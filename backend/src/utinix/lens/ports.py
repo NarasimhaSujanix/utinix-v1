@@ -144,6 +144,9 @@ class IngestionJob:
     declared_media_type: str | None = None
     """The Content-Type the client sent, if any. Never trusted: it can only add a refusal
     (`declared_type_mismatch`), never admit a file the bytes do not support."""
+    hold_personal_data: bool = False
+    """The collection holds a document in which Shield masked anything for its owner's review
+    instead of publishing it (AD-KN-02). Set by the job store when the job is claimed."""
 
 
 @runtime_checkable
@@ -279,6 +282,9 @@ class HeldStorePort(Protocol):
     One transaction, like `ChunkStorePort.write`, with two differences: the version is written
     where search and dedup do not see it, and `findings` is stored beside it. Accepting it (it
     becomes the version in force, as written) or rejecting it is the owner's act, outside Lens.
+
+    `personal_data` holds a document for its collection's personal-data review instead
+    (AD-KN-02): Shield masked something in it. It has no findings; one or the other, never both.
     """
 
     async def write_held(  # noqa: PLR0913 - one document's write, every argument a keyword
@@ -290,6 +296,7 @@ class HeldStorePort(Protocol):
         chunks: Sequence[StoredChunk],
         content_sha256: str,
         findings: Sequence[HeldTable],
+        personal_data: bool = False,
     ) -> None: ...
 
 

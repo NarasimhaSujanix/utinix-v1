@@ -499,6 +499,90 @@ async def test_without_a_held_store_a_digit_mismatch_is_still_a_refusal() -> Non
     assert deps.audit.events[-1].event == "document_rejected"
 
 
+# ------------------------------------------------------- personal data held for review (AD-KN-02)
+
+WITH_AADHAAR = f"{TEXT} The applicant's Aadhaar 1234 5678 9012 is on the form."
+
+
+def _one_page(text: str) -> IngestionDeps:
+    """A one-page PDF with a text layer, so nothing but the masker decides."""
+    document = ParsedDocument(
+        DocumentMeta("", "application/pdf", page_count=1),
+        (Block(BlockKind.PARAGRAPH, text, 1),),
+        (PageFacts(1, len(text), 0.0),),
+    )
+    return _deps(PDF, ExtractorRegistry((PdfStub(document),)))
+
+
+async def test_a_collection_that_holds_personal_data_holds_a_document_with_any_masked() -> None:
+    held_store = FakeHeldStore()
+    deps = replace(_one_page(WITH_AADHAAR), held_store=held_store)
+    result = await ingest_object(deps, _job(Profile.KNOWLEDGE, hold_personal_data=True))
+
+    assert result.state is JobState.HELD
+    assert result.failure is not None
+    assert (result.failure.reason, result.failure.detail_code, result.failure.retryable) == (
+        FailureReason.PERSONAL_DATA,
+        "personal_data_review",
+        False,
+    )
+    assert _stored(deps) == []  # nothing a search could return until an owner accepts it
+    (held,) = held_store.writes
+    assert (held.personal_data, held.findings) == (True, ())
+    text = " ".join(chunk.text for chunk in held.write.chunks)
+    assert "1234 5678 9012" not in text  # held documents are masked too (I-6)
+    assert REDACTION in text
+    assert isinstance(deps.audit, FakeAudit)
+    assert deps.audit.events[-1].event == "document_held"
+    assert deps.audit.events[-1].redaction_count >= 1
+
+
+async def test_a_document_with_nothing_masked_is_published_even_when_the_rule_holds() -> None:
+    held_store = FakeHeldStore()
+    deps = replace(_one_page(TEXT), held_store=held_store)
+    result = await ingest_object(deps, _job(Profile.KNOWLEDGE, hold_personal_data=True))
+    assert result.state is JobState.SUCCEEDED
+    assert held_store.writes == []
+    assert _stored(deps)
+
+
+async def test_the_mask_rule_publishes_a_masked_document_as_before() -> None:
+    held_store = FakeHeldStore()
+    deps = replace(_one_page(WITH_AADHAAR), held_store=held_store)
+    result = await ingest_object(deps, _job(Profile.KNOWLEDGE))
+    assert result.state is JobState.SUCCEEDED
+    assert held_store.writes == []
+    stored = " ".join(_stored(deps))
+    assert "1234 5678 9012" not in stored
+    assert REDACTION in stored
+
+
+async def test_without_a_held_store_the_hold_rule_refuses_rather_than_publishes() -> None:
+    deps = _one_page(WITH_AADHAAR)
+    result = await ingest_object(deps, _job(Profile.KNOWLEDGE, hold_personal_data=True))
+    assert result.state is JobState.QUARANTINED
+    assert result.failure is not None
+    assert (result.failure.reason, result.failure.detail_code) == (
+        FailureReason.PERSONAL_DATA,
+        "personal_data_review",
+    )
+    assert _stored(deps) == []
+
+
+async def test_a_held_store_refuses_a_hold_with_both_reasons_or_neither() -> None:
+    held_store = FakeHeldStore()
+    meta = DocumentMeta("", "application/pdf")
+    with pytest.raises(ValueError, match="never both"):
+        await held_store.write_held(
+            collection_id="c1",
+            doc_family_id="fam1",
+            meta=meta,
+            chunks=(),
+            content_sha256="0" * 64,
+            findings=(),
+        )
+
+
 async def test_a_held_document_an_owner_accepted_is_not_held_again(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

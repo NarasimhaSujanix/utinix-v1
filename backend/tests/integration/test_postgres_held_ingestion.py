@@ -10,7 +10,7 @@ import hashlib
 import json
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -26,7 +26,17 @@ from tests.db_fixtures import alembic_config
 from tests.unit.test_api_held_ingestion import ScannedTariff, two_readers
 from utinix.api.lens_adapters import build_worker_deps, to_job
 from utinix.cortex.fakes import FakeEmbedder
-from utinix.lens.api import ExtractorRegistry, JobState, run_pending_job
+from utinix.lens.api import (
+    Block,
+    BlockKind,
+    DocumentMeta,
+    ExtractorRegistry,
+    FailureReason,
+    JobState,
+    PageFacts,
+    ParsedDocument,
+    run_pending_job,
+)
 from utinix.vault.api import (
     create_chunk_repository,
     create_held_review,
@@ -296,6 +306,128 @@ async def test_the_worker_holds_a_doubtful_table_and_the_api_reads_it_back(world
     found = await world.search()
     assert len(found) == done.chunk_count
     assert any("3.70" in content for content in found), "as read; nothing is read again"
+
+
+async def test_a_personal_data_hold_has_no_findings_and_is_accepted_like_any_other(
+    world: World,
+) -> None:
+    """Migration 0034: a collection that holds personal data for review (AD-KN-02)."""
+    job_id = await world.running_job("k-personal")
+    draft = await create_held_versions(world.worker).hold_version(
+        world.org_id,
+        await world.document(),
+        [chunk("tariff 2026 [masked]")],
+        datetime.now(UTC) - timedelta(seconds=1),
+        hold=JobHold(job_id, "w1", 1, (), personal_data=True),
+        sha256=sha("tariff 2026 [masked]"),
+    )
+    assert await world.search() == set()
+    review, owner = create_held_review(world.api), world.owner()
+    (row,) = await review.held(owner, 10)
+    assert (row.id, row.document_version_id, row.findings) == (job_id, draft, ())
+    assert (row.error_code, row.failure_detail, row.failure_retryable) == (
+        "personal_data",
+        "personal_data_review",
+        False,
+    )
+    assert world.scalar(
+        "SELECT findings IS NULL FROM knowledge.ingestion_job WHERE id = :j", j=job_id
+    )
+    job = to_job(row)
+    assert job.state is JobState.HELD
+    assert job.failure is not None
+    assert (job.failure.reason, job.failure.pages) == (FailureReason.PERSONAL_DATA, ())
+
+    assert await review.accept(owner, job_id) == "accepted"
+    assert await world.search() == {"tariff 2026 [masked]"}
+    [(topic, payload)] = world.audit(job_id)
+    assert (topic, payload["finding_count"]) == ("audit.ingestion_accepted", None)
+
+
+async def test_a_hold_without_findings_needs_the_personal_data_reason(world: World) -> None:
+    job_id = await world.running_job("k-no-findings")
+    with pytest.raises(ValueError, match="no findings"):
+        await create_held_versions(world.worker).hold_version(
+            world.org_id,
+            await world.document(),
+            [chunk("tariff 2026")],
+            datetime.now(UTC) - timedelta(seconds=1),
+            hold=JobHold(job_id, "w1", 1, FINDINGS, personal_data=True),
+        )
+    digit, _ = await world.hold("tariff 2027", "k-digit")
+    # A digit-mismatch hold cannot lose its findings, and no other reason may go without them.
+    for statement in (
+        "UPDATE knowledge.ingestion_job SET findings = NULL WHERE id = :j",
+        "UPDATE knowledge.ingestion_job SET findings = NULL, error_code = 'personal_data' "
+        "WHERE id = :j",
+    ):
+        with pytest.raises(IntegrityError), world.root.begin() as conn:
+            conn.execute(text(statement), {"j": digit})
+
+
+class FormWithAPhone:
+    """A PDF parser stub: one page of text with a phone number Shield masks."""
+
+    media_types = frozenset({"application/pdf"})
+    parser_name = "pdfium"
+
+    def parse(self, payload: bytes, meta: DocumentMeta) -> ParsedDocument:
+        del payload
+        text_ = "Call the consumer on 9876543210 about the revised tariff. " * 4
+        return ParsedDocument(
+            replace(meta, page_count=1),
+            (Block(BlockKind.PARAGRAPH, text_, 1),),
+            (PageFacts(1, len(text_), 0.0),),
+        )
+
+
+async def test_the_worker_holds_a_masked_document_in_a_collection_that_holds_them(
+    world: World,
+) -> None:
+    """The collection's rule is read when the job is claimed, then Lens holds what Shield masked."""
+    with world.root.begin() as conn:
+        conn.execute(
+            text("UPDATE knowledge.collection SET personal_data = 'hold' WHERE id = :c"),
+            {"c": world.collection},
+        )
+    objects = create_object_store(world.api, world.org_id, world.tmp)
+    object_id = await objects.put(b"%PDF-1.7 form", mime="application/pdf", privacy_class="ORG")
+    scanner = LocalObjectStore(world.worker, world.org_id, world.tmp, roles=("scanner",))
+    await scanner.record_verdict(object_id, "clean", move_to="ut-documents", engine="clamav:test")
+    queued = await create_ingestion_queue(world.api, world.org_id, OWNER).create(
+        NewIngestionJob(
+            collection_id=world.collection,
+            object_id=object_id,
+            idempotency_key="k-personal-worker",
+            request_fingerprint=sha("k-personal-worker"),
+            doc_family_id="form",
+            source_ext="pdf",
+        )
+    )
+    deps = build_worker_deps(
+        org_id=world.org_id,
+        worker="w1",
+        queue=create_ingestion_queue(world.worker, world.org_id),
+        intake=create_knowledge_intake(world.worker, world.org_id),
+        chunks=create_chunk_repository(world.worker),
+        objects=create_object_store(world.worker, world.org_id, world.tmp),
+        embedder=FakeEmbedder(dim=1024),
+        registry=ExtractorRegistry((FormWithAPhone(),)),
+        held=create_held_versions(world.worker),
+    )
+
+    done = await run_pending_job(deps)
+
+    assert done is not None
+    assert (done.job_id, done.state) == (str(queued.id), JobState.HELD)
+    assert await world.search() == set()
+    review, owner = create_held_review(world.api), world.owner()
+    (row,) = await review.held(owner, 10)
+    assert (row.id, row.error_code, row.findings) == (queued.id, "personal_data", ())
+    assert await review.accept(owner, queued.id) == "accepted"
+    found = await world.search()
+    assert found
+    assert not any("9876543210" in content for content in found)  # masked, never unmasked
 
 
 async def test_reject_discards_the_draft_and_leaves_the_version_in_force(world: World) -> None:

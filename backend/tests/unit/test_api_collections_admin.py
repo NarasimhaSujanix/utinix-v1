@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
@@ -16,16 +17,20 @@ import pytest
 from fastapi import FastAPI
 
 from utinix.api.app import create_app
-from utinix.api.collections_admin import file_types
+from utinix.api.collections_admin import CONNECTORS_AVAILABLE, file_type_options, file_types
 from utinix.keystone import Principal
 from utinix.vault.fakes import FakeCollectionAdmin
 from utinix.vault.ports import (
     Caller,
     CollectionDetailRow,
     CollectionDocumentRow,
+    CollectionIntake,
+    CollectionSettings,
     CollectionSummary,
+    DepartmentInfo,
     GroupInfo,
     NewCollection,
+    OwnerInfo,
 )
 from utinix_server import main as server_main
 from utinix_server.main import collection_admin_from_env
@@ -42,6 +47,9 @@ BODY: dict[str, Any] = {
     "sensitivity": "Internal",
 }
 GROUPS = {"all-staff": 120, "billing": 14, "hr": 9}
+COMMERCIAL = uuid.uuid4()
+OWNER = uuid.uuid4()  # another knowledge owner in the directory
+CLERK = uuid.uuid4()  # a user with no writer's role
 
 
 def _who(*roles: str, org_id: uuid.UUID = ORG, user_id: str = str(USER)) -> Principal:
@@ -49,7 +57,13 @@ def _who(*roles: str, org_id: uuid.UUID = ORG, user_id: str = str(USER)) -> Prin
 
 
 def _store() -> FakeCollectionAdmin:
-    return FakeCollectionAdmin(org_id=ORG, groups_by_name=dict(GROUPS), users={USER: "Asha Rao"})
+    return FakeCollectionAdmin(
+        org_id=ORG,
+        groups_by_name=dict(GROUPS),
+        users={USER: "Asha Rao", OWNER: "Bikash Das", CLERK: "Chitra Nayak"},
+        departments_by_id={COMMERCIAL: "Commercial"},
+        writers={USER: "Commercial", OWNER: ""},
+    )
 
 
 def _app(who: Principal | None, store: Any) -> FastAPI:
@@ -157,22 +171,96 @@ async def test_the_sensitivity_maps_to_one_privacy_class(
     assert next(iter(store.rows.values())).summary.privacy_class == privacy_class
 
 
-async def test_the_wizards_other_fields_are_accepted_and_ignored() -> None:
+WIZARD_BODY: dict[str, Any] = {
+    **BODY,
+    "department": str(COMMERCIAL),
+    "ownerId": str(OWNER),
+    "fileTypes": ["PDF", "Word"],
+    "exclude": "*draft*, */Archive/*, ~$*, *draft*",
+    "maxFileMb": 50,
+    "duplicates": "Keep one copy",
+    "pii": "Hold for the owner's review",
+    "profile": "Knowledge",
+    "effectiveFrom": "I set it per file",
+}
+
+
+async def test_every_wizard_step_is_stored_and_shown_on_the_collection() -> None:
     store = _store()
-    someone_else = str(uuid.uuid4())
+    app = _app(_who("knowledge_owner"), store)
+    response = await _create(app, WIZARD_BODY)
+    assert response.status_code == 201, response.text
+    row = response.json()
+    assert (row["department"], row["ownerId"], row["owner"]) == (
+        "Commercial",
+        str(OWNER),
+        "Bikash Das",
+    )
+    found = store.rows[uuid.UUID(row["id"])]
+    assert found.settings == CollectionSettings(
+        include_extensions=("docx", "pdf"),
+        exclude_patterns=("*draft*", "*/Archive/*", "~$*"),
+        max_file_bytes=50 * 1024 * 1024,
+        skip_duplicates=True,
+        personal_data="hold",
+        reading_profile="knowledge",
+        effective_from_rule="per_file",
+    )
+    assert found.sources == ["upload"]
+
+    detail = (await _call(app, "GET", f"{LIST}/{row['id']}")).json()
+    assert (detail["department"], detail["departmentId"]) == ("Commercial", str(COMMERCIAL))
+    assert detail["includes"] == {
+        "fileTypes": ["PDF", "Word"],
+        "exclude": "*draft*, */Archive/*, ~$*",
+        "maxFileMb": 50,
+        "duplicates": "Keep one copy",
+    }
+    assert (detail["pii"], detail["profile"], detail["effectiveFrom"]) == (
+        "Hold for the owner's review",
+        "Knowledge",
+        "I set it per file",
+    )
+    assert (detail["access"], detail["ownerUploads"]) == ("Groups", False)
+    assert detail["refresh"] == "Uploads don't need a refresh"
+    assert "newer version" in detail["versions"]
+
+
+async def test_a_body_without_the_wizards_steps_keeps_the_old_defaults() -> None:
+    store = _store()
+    app = _app(_who("knowledge_owner"), store)
+    created = (await _create(app)).json()
+    assert store.rows[uuid.UUID(created["id"])].settings == CollectionSettings()
+    detail = (await _call(app, "GET", f"{LIST}/{created['id']}")).json()
+    assert detail["includes"] == {
+        "fileTypes": file_types(),
+        "exclude": "",
+        "maxFileMb": 200,
+        "duplicates": "Keep all",
+    }
+    assert (detail["pii"], detail["effectiveFrom"], detail["department"]) == (
+        "Mask and publish",
+        "The document's own date, else when it is read",
+        "",
+    )
+
+
+async def test_choosing_every_file_type_stores_no_list() -> None:
+    store = _store()
+    response = await _create(
+        _app(_who("knowledge_owner"), store), {**BODY, "fileTypes": file_types()}
+    )
+    assert store.rows[uuid.UUID(response.json()["id"])].settings.include_extensions == ()
+
+
+async def test_the_fields_this_phase_has_no_use_for_are_ignored() -> None:
+    store = _store()
     wizard = {
         **BODY,
-        "department": "Commercial",
-        "ownerId": someone_else,
         "sources": [{"kind": "sharepoint", "path": "/sites/x", "files": 3}],
         "uploads": ["a.pdf"],
-        "fileTypes": ["PDF"],
-        "exclude": "drafts",
         "access": "Named people",
-        "pii": "Mask",
         "ownerUploads": True,
-        "profile": "Standard",
-        "effectiveFrom": "Upload date",
         "schedule": "Daily",
     }
     response = await _create(_app(_who("knowledge_owner"), store), wizard)
@@ -180,7 +268,15 @@ async def test_the_wizards_other_fields_are_accepted_and_ignored() -> None:
     row = response.json()
     assert (row["ownerId"], row["department"], row["refresh"]) == (str(USER), "", "Manual")
     assert (row["source"], row["moreSources"]) == ({"kind": "upload", "name": "Uploads"}, 0)
-    assert someone_else not in response.text
+    assert next(iter(store.rows.values())).sources == ["upload"]
+
+
+@pytest.mark.parametrize("owner", [None, "", str(USER)])
+async def test_the_creator_owns_the_collection_unless_another_owner_is_chosen(
+    owner: str | None,
+) -> None:
+    response = await _create(_app(_who("knowledge_owner"), _store()), {**BODY, "ownerId": owner})
+    assert (response.status_code, response.json()["ownerId"]) == (201, str(USER))
 
 
 async def test_the_name_is_trimmed_and_unique_in_any_case() -> None:
@@ -216,6 +312,13 @@ async def test_a_create_leaves_an_audit_row_with_ids_and_codes_and_never_logs_th
                 "privacy_class": "ORG",
                 "group_count": 2,
                 "actor_id": str(USER),
+                "owner_id": str(USER),
+                "department_id": None,
+                "personal_data": "mask",
+                "effective_from_rule": "document",
+                "skip_duplicates": False,
+                "extension_count": 0,
+                "pattern_count": 0,
             },
         )
     ]
@@ -298,6 +401,22 @@ async def test_an_unknown_collection_is_a_404(collection_id: str) -> None:
         ({"sensitivity": "Secret"}, "invalid_collection"),
         ({"sensitivity": "ORG"}, "invalid_collection"),
         ({"name": 7}, "invalid_collection"),
+        ({"department": str(uuid.uuid4())}, "unknown_department"),
+        ({"department": "Commercial"}, "unknown_department"),
+        ({"ownerId": str(CLERK)}, "invalid_owner"),
+        ({"ownerId": str(uuid.uuid4())}, "invalid_owner"),
+        ({"ownerId": "Asha"}, "invalid_owner"),
+        ({"fileTypes": []}, "file_types_required"),
+        ({"fileTypes": ["PDF", "EXE"]}, "invalid_file_types"),
+        ({"exclude": ", ".join(f"*{i}*" for i in range(21))}, "invalid_exclude"),
+        ({"exclude": "a" * 101}, "invalid_exclude"),
+        ({"exclude": "bad\tpattern"}, "invalid_exclude"),
+        ({"maxFileMb": 0}, "invalid_collection"),
+        ({"maxFileMb": 201}, "invalid_collection"),
+        ({"duplicates": "Keep two"}, "invalid_collection"),
+        ({"pii": "Unmask"}, "invalid_collection"),
+        ({"profile": "Chat"}, "invalid_collection"),
+        ({"effectiveFrom": "Tomorrow"}, "invalid_collection"),
     ],
 )
 async def test_a_body_that_breaks_a_rule_is_a_400_naming_the_rule(
@@ -352,7 +471,7 @@ async def test_a_body_that_is_not_a_json_object_is_a_400(content: bytes) -> None
 # --------------------------------------------------------------------------- the wizard
 
 
-async def test_the_wizard_offers_the_organisations_groups_and_this_phases_choices() -> None:
+async def test_the_wizard_offers_the_directory_and_what_lens_really_does() -> None:
     response = await _call(_app(_who("knowledge_owner"), _store()), "GET", WIZARD)
     assert response.status_code == 200, response.text
     body = response.json()
@@ -361,26 +480,32 @@ async def test_the_wizard_offers_the_organisations_groups_and_this_phases_choice
         {"name": "billing", "members": 14},
         {"name": "hr", "members": 9},
     ]
-    assert body["sourceTypes"] == [
-        {
-            "kind": "upload",
-            "label": "Upload files",
-            "description": "Upload PDF, Word, Excel or text files.",
-            "connector": "",
-        }
+    assert body["departmentOptions"] == [{"id": str(COMMERCIAL), "name": "Commercial"}]
+    assert body["departments"] == ["Commercial"]
+    assert body["owners"] == [
+        {"id": str(USER), "name": "Asha Rao", "department": "Commercial"},
+        {"id": str(OWNER), "name": "Bikash Das", "department": ""},
     ]
     assert body["sensitivities"] == ["Public", "Internal", "Restricted"]
     assert body["fileTypes"] == file_types()
     assert {"PDF", "Word", "Excel", "Text"} <= set(body["fileTypes"])
-    assert (body["piiRules"], body["profiles"], body["schedules"]) == (
-        ["Mask"],
-        ["Standard"],
-        ["Manual"],
+    options = {o["label"]: o["extensions"] for o in body["fileTypeOptions"]}
+    assert (options["PDF"], options["Word"], options["JPEG image"]) == (
+        ["pdf"],
+        ["docx"],
+        ["jpg", "jpeg"],
     )
-    assert body["effectiveFrom"] == ["Upload date"]
+    assert [o.label for o in file_type_options()] == body["fileTypes"]
+    assert body["maxFileMb"] == 200
+    assert body["piiRules"] == ["Mask and publish", "Hold for the owner's review"]
+    assert body["profiles"] == ["Knowledge"]
+    assert body["effectiveFrom"] == [
+        "The document's own date, else when it is read",
+        "Upload date",
+        "I set it per file",
+    ]
     for empty in (
-        "departments",
-        "owners",
+        "schedules",
         "sharepointSites",
         "sharepointLibraries",
         "driveFolders",
@@ -388,6 +513,16 @@ async def test_the_wizard_offers_the_organisations_groups_and_this_phases_choice
         "sampleFiles",
     ):
         assert body[empty] == [], empty
+
+
+async def test_the_wizard_lists_all_six_sources_and_only_uploads_are_available() -> None:
+    body = (await _call(_app(_who("knowledge_owner"), _store()), "GET", WIZARD)).json()
+    tiles = {t["kind"]: t for t in body["sourceTypes"]}
+    assert list(tiles) == ["upload", "sharepoint", "gdrive", "share", "eoffice", "web"]
+    assert (tiles["upload"]["available"], tiles["upload"]["connector"]) == (True, "")
+    for kind in ("sharepoint", "gdrive", "share", "eoffice", "web"):
+        assert (tiles[kind]["available"], tiles[kind]["connector"]) == (False, "Not connected")
+    assert frozenset() == CONNECTORS_AVAILABLE, "no connector is built in this phase"
 
 
 # --------------------------------------------------------------------------- documents
@@ -521,6 +656,17 @@ class _DownStore:
     async def groups(self, caller: Caller) -> list[GroupInfo]:
         raise ConnectionError
 
+    async def departments(self, caller: Caller) -> list[DepartmentInfo]:
+        raise ConnectionError
+
+    async def owners(self, caller: Caller) -> list[OwnerInfo]:
+        raise ConnectionError
+
+    async def intake(
+        self, caller: Caller, collection_ref: str, object_id: uuid.UUID
+    ) -> CollectionIntake | None:
+        raise ConnectionError
+
 
 @pytest.mark.parametrize(
     ("method", "path"),
@@ -552,6 +698,21 @@ async def test_the_fake_refuses_a_caller_without_a_writers_role() -> None:
         await store.create(caller, new)
     with pytest.raises(PermissionError):
         await store.create(Caller(ORG, None, frozenset({"knowledge_owner"})), new)
+    assert not store.rows
+
+
+async def test_the_fake_refuses_an_unknown_department_and_an_owner_without_the_role() -> None:
+    store = _store()
+    caller = Caller(ORG, USER, frozenset({"knowledge_owner"}))
+    base = NewCollection(name=NAME, privacy_class="ORG", audience=("billing",))
+    with pytest.raises(ValueError, match="department"):
+        await store.create(caller, replace(base, department_id=uuid.uuid4()))
+    with pytest.raises(ValueError, match="owner"):
+        await store.create(caller, replace(base, owner_user_id=CLERK))
+    with pytest.raises(ValueError, match="extension"):
+        await store.create(
+            caller, replace(base, settings=CollectionSettings(include_extensions=(".pdf",)))
+        )
     assert not store.rows
 
 

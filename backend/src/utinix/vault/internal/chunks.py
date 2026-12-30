@@ -28,6 +28,7 @@ from utinix.vault.ports import (
     JobHold,
     NewChunk,
     VersionChangedError,
+    check_job_hold,
     held_findings_json,
     validate_new_chunks,
     validate_window,
@@ -127,7 +128,9 @@ class PostgresChunkRepository:
         effective_to: datetime | None = None,
     ) -> uuid.UUID:
         _validate(chunks, effective_from, effective_to, sha256)
-        findings = held_findings_json(hold.findings)
+        check_job_hold(hold)
+        # NULL findings hold the job for personal data (migration 0034).
+        findings = None if hold.personal_data else held_findings_json(hold.findings)
         version = _Version(uuid.uuid4(), org_id, document_id, effective_from, effective_to)
         async with _begin(self._engine) as conn:
             await conn.execute(

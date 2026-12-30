@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, cast, get_args
 
 import httpx
 import pytest
@@ -17,8 +17,14 @@ from pydantic import BaseModel
 from utinix.api import collections_admin as c
 from utinix.api.app import create_app
 from utinix.keystone import Principal
-from utinix.vault.fakes import FakeCollectionAdmin
-from utinix.vault.ports import CollectionDocumentRow, CollectionDocumentState
+from utinix.vault.fakes import FakeCollectionAdmin, FakeStoredObject
+from utinix.vault.ports import (
+    Caller,
+    CollectionDocumentRow,
+    CollectionDocumentState,
+    CollectionSettings,
+    NewCollection,
+)
 
 REPO = Path(__file__).resolve().parents[3]
 ADMIN = REPO / "contracts" / "openapi" / "admin.yaml"
@@ -47,6 +53,9 @@ def _errors(schema_name: str, body: object) -> list[str]:
         ("CollectionRow", c.CollectionRow),
         ("CollectionsView", c.CollectionsView),
         ("SourceType", c.SourceType),
+        ("WizardDepartment", c.WizardDepartment),
+        ("FileTypeOption", c.FileTypeOption),
+        ("CollectionIncludes", c.CollectionIncludes),
         ("WizardGroup", c.WizardGroup),
         ("WizardOwner", c.WizardOwner),
         ("CollectionWizard", c.CollectionWizard),
@@ -76,6 +85,19 @@ def test_the_create_body_reads_the_declared_fields_and_requires_the_same() -> No
     assert set(declared["required"]) == required
     assert declared["additionalProperties"] is True, "the wizard's other fields are ignored"
     assert declared["properties"]["sensitivity"]["enum"] == ["Public", "Internal", "Restricted"]
+    properties = declared["properties"]
+    assert properties["pii"]["enum"] == list(get_args(c.PiiLabel))
+    assert properties["profile"]["enum"] == list(get_args(c.ProfileLabel))
+    assert properties["effectiveFrom"]["enum"] == list(get_args(c.EffectiveFromLabel))
+    assert properties["duplicates"]["enum"] == list(get_args(c.Duplicates))
+    assert properties["maxFileMb"]["maximum"] == 200
+
+
+def test_the_source_kinds_and_the_includes_match_the_contract() -> None:
+    schemas = _spec()["components"]["schemas"]
+    assert schemas["SourceType"]["properties"]["kind"]["enum"] == list(get_args(c.SourceKind))
+    duplicates = schemas["CollectionIncludes"]["properties"]["duplicates"]["enum"]
+    assert duplicates == list(get_args(c.Duplicates))
 
 
 def test_the_router_serves_exactly_the_contract_operations() -> None:
@@ -120,10 +142,27 @@ def _app(store: FakeCollectionAdmin | None) -> Any:
 
 
 async def test_every_answer_validates_against_its_schema() -> None:
-    store = FakeCollectionAdmin(org_id=ORG, groups_by_name={"safety": 40})
+    department = uuid.uuid4()
+    store = FakeCollectionAdmin(
+        org_id=ORG,
+        groups_by_name={"safety": 40},
+        departments_by_id={department: "Operations"},
+    )
     transport = httpx.ASGITransport(app=_app(store))
+    wizard = {
+        **BODY,
+        "department": str(department),
+        "fileTypes": ["PDF"],
+        "exclude": "*draft*",
+        "maxFileMb": 50,
+        "duplicates": "Keep one copy",
+        "pii": "Hold for the owner's review",
+        "profile": "Knowledge",
+        "effectiveFrom": "Upload date",
+    }
+    assert _errors("CollectionCreate", wizard) == []
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-        created = await client.post(LIST, json=BODY)
+        created = await client.post(LIST, json=wizard)
         assert created.status_code == 201, created.text
         assert _errors("CollectionRow", created.json()) == []
         collection_id = created.json()["id"]
@@ -167,4 +206,53 @@ async def test_a_503_validates_against_problem() -> None:
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         response = await client.get(LIST)
     assert response.status_code == 503
+    assert _errors("Problem", response.json()) == []
+
+
+def test_create_ingestion_declares_every_collection_refusal() -> None:
+    responses = _spec()["paths"]["/admin/v1/ingestions"]["post"]["responses"]
+    for status_code, code in [
+        ("409", "collection_duplicate"),
+        ("413", "collection_file_too_large"),
+        ("415", "collection_file_type"),
+        ("422", "collection_file_excluded"),
+        ("422", "effective_date_required"),
+    ]:
+        assert code in responses[status_code]["description"], code
+
+
+def test_every_create_refusal_code_is_declared() -> None:
+    described = _spec()["paths"][LIST]["post"]["responses"]["400"]["description"]
+    for code in (
+        "unknown_department",
+        "invalid_owner",
+        "file_types_required",
+        "invalid_file_types",
+        "invalid_exclude",
+    ):
+        assert code in described, code
+
+
+async def test_a_collection_refusal_validates_against_problem() -> None:
+    store = FakeCollectionAdmin(org_id=ORG, groups_by_name={"safety": 40})
+    caller = Caller(ORG, uuid.uuid4(), frozenset({"knowledge_owner"}))
+    created = await store.create(
+        caller,
+        NewCollection(
+            name="Safety",
+            privacy_class="ORG",
+            audience=("safety",),
+            settings=CollectionSettings(include_extensions=("pdf",)),
+        ),
+    )
+    object_id = uuid.uuid4()
+    store.objects[object_id] = FakeStoredObject(10, "text/plain", "b" * 64)
+    transport = httpx.ASGITransport(app=_app(store))
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.post(
+            "/admin/v1/ingestions",
+            json={"collection_id": str(created.id), "object_ref": str(object_id)},
+            headers={"Idempotency-Key": "contract-key-1"},
+        )
+    assert (response.status_code, response.json()["code"]) == (415, "collection_file_type")
     assert _errors("Problem", response.json()) == []

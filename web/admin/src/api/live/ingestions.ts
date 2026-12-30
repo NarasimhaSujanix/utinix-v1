@@ -17,7 +17,7 @@ export type FailureReason =
   | "undecodable" | "injection_suspected" | "extraction_failed" | "dependency_unavailable"
   | "malware_found" | "scanner_unavailable" | "signatures_stale" | "type_not_allowed"
   | "type_mismatch" | "macros_present" | "too_many_pages" | "archive_not_supported"
-  | "no_text_found" | "low_quality" | "timeout";
+  | "no_text_found" | "low_quality" | "timeout" | "personal_data";
 
 export interface IngestionRequest {
   collection_id: string;

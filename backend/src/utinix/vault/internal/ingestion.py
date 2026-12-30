@@ -326,7 +326,7 @@ class PostgresKnowledgeIntake:
             row = (
                 await conn.execute(
                     sql(
-                        "SELECT id, name, privacy_class, default_audience "
+                        "SELECT id, name, privacy_class, default_audience, personal_data "
                         "FROM knowledge.collection WHERE org_id = :o AND status = 'active' "
                         "AND (id = :i OR (CAST(:i AS uuid) IS NULL AND name = :n))"
                     ),
@@ -343,6 +343,7 @@ class PostgresKnowledgeIntake:
             name=str(row.name),
             privacy_class=cast("PrivacyClass", privacy),
             audience=frozenset(cast("list[str]", row.default_audience)),
+            hold_personal_data=row.personal_data == "hold",
         )
 
     async def family_document(self, collection_id: uuid.UUID, family: str, title: str) -> uuid.UUID:

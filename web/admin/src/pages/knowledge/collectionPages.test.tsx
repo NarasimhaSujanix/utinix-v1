@@ -10,6 +10,9 @@ import { makeTheme } from "../../theme";
 import CollectionPage from "./CollectionPage";
 import KnowledgeCollectionsPage from "./KnowledgeCollectionsPage";
 import KnowledgeNewPage from "./KnowledgeNewPage";
+import { startDraft, type ChosenFile, type CollectionDraft, type DraftErrors } from "./collectionForm";
+import { addFiles, type FileUpload } from "./collectionParts";
+import { AccessStep, BasicsStep, IncludeStep, ReadingStep, ReviewStep, SourcesStep, Stepper } from "./wizardSteps";
 
 /** Renders a page at `path` with the cache already holding the server's answers; nothing is fetched. */
 async function render(page: ReactElement, route: string, path: string, data: [readonly unknown[], unknown][], errors: [readonly unknown[], Error][] = []) {
@@ -33,17 +36,43 @@ const row = (over: Partial<CollectionRow> = {}): CollectionRow => ({
   source: { kind: "upload", name: "Uploads" }, moreSources: 0, refresh: "Manual", lastSync: "", reading: false, ...over,
 });
 
+const tile = (kind: CollectionWizard["sourceTypes"][number]["kind"], label: string, available = false) => ({
+  kind, label, description: `${label} description`, connector: available ? "" : "Not connected", available,
+});
+
 const wizard = (groups: CollectionWizard["groups"]): CollectionWizard => ({
-  sourceTypes: [{ kind: "upload", label: "Upload files", description: "", connector: "" }], departments: [], owners: [], groups, fileTypes: [],
-  sensitivities: ["Public", "Internal", "Restricted"], piiRules: [], profiles: [], effectiveFrom: [], schedules: [], sharepointSites: [],
+  sourceTypes: [
+    tile("upload", "Upload files", true), tile("sharepoint", "SharePoint"), tile("gdrive", "Google Drive"), tile("share", "Windows share"),
+    tile("eoffice", "NIC e-Office"), tile("web", "Web pages"),
+  ],
+  departments: ["Commercial"], departmentOptions: [{ id: "d-1", name: "Commercial" }],
+  owners: [{ id: "u-1", name: "Owner One", department: "Commercial" }], groups, fileTypes: ["PDF", "Word"],
+  fileTypeOptions: [{ label: "PDF", extensions: ["pdf"] }, { label: "Word", extensions: ["docx"] }], maxFileMb: 200,
+  sensitivities: ["Public", "Internal", "Restricted"], piiRules: ["Mask and publish", "Hold for the owner's review"], profiles: ["Knowledge"],
+  effectiveFrom: ["The document's own date, else when it is read", "Upload date", "I set it per file"], schedules: [], sharepointSites: [],
   sharepointLibraries: [], driveFolders: [], eofficeCategories: [], sampleFiles: [],
 });
+
+const W = wizard([{ name: "HR-CO", members: 12 }, { name: "Board", members: 1 }]);
+const draft = (over: Partial<CollectionDraft> = {}): CollectionDraft => ({ ...startDraft(W), name: "HR rules", groups: ["HR-CO"], ...over });
+const noop = () => undefined;
+const none: DraftErrors = {};
+const chosen = (name: string, bytes = 2048, date = ""): ChosenFile => ({ key: name, file: new File([new Uint8Array(bytes)], name), date });
+
+/** Static markup of one step, in the theme; steps take everything as props. */
+const step = (el: ReactElement) => renderToStaticMarkup(<ThemeProvider theme={makeTheme("light")}>{el}</ThemeProvider>);
+
+/** The opening tag of the button whose accessible name starts with `label`. */
+const buttonTag = (html: string, label: string) => new RegExp(`<button[^>]*aria-label="${label}[^"]*"[^>]*>`).exec(html)?.[0] ?? "";
 
 const doc = (index: number, name: string, status: string, note = "") => ({ index, name, type: "PDF", path: "", version: "", status, effective: "", pages: 0, quality: 0, tables: 0, note, addedBy: "" });
 
 const detail: CollectionDetail = {
   id: "c-1", name: "HR rules and circulars", department: "", ownerId: "u-1", owner: "Owner One", description: "Leave, transfers and allowances",
-  sensitivity: "Restricted", access: "Groups", groups: ["HR-CO", "HR-Contract"], pii: "", ownerUploads: false, profile: "", versions: "", refresh: "Manual",
+  sensitivity: "Restricted", access: "Groups", groups: ["HR-CO", "HR-Contract"], departmentId: "d-1",
+  includes: { fileTypes: ["PDF", "Word"], exclude: "*draft*, ~$*", maxFileMb: 50, duplicates: "Keep one copy" },
+  pii: "Hold for the owner's review", ownerUploads: false, profile: "Knowledge", effectiveFrom: "Upload date",
+  versions: "The version with the later effective date is in force.", refresh: "Uploads don't need a refresh",
   stats: [], firstRead: null,
   sources: [{ index: 0, kind: "upload", label: "Uploads", path: "", schedule: "Manual", last: "", status: "", files: 4, permissions: "", signsInAs: "", credentials: "", changeDetection: "" }],
   documents: [doc(0, "Leave rules 2024.pdf", "Live"), doc(1, "Transfer policy.pdf", "Processing"), doc(2, "Old circular.pdf", "Quarantined", "encrypted"), doc(3, "HRA table.pdf", "Held")],
@@ -78,23 +107,122 @@ describe("Knowledge › Collections (AD-KN-01)", () => {
 });
 
 describe("Knowledge › New collection (AD-KN-02)", () => {
-  it("offers only what is built: name, description, sensitivity, groups with member counts, files", async () => {
-    const html = await render(<KnowledgeNewPage />, "/knowledge/new", "/knowledge/new", [[collectionKeys.wizard, wizard([{ name: "HR-CO", members: 12 }, { name: "Board", members: 1 }])]]);
+  it("opens on Basics, with the six steps as buttons and the current one marked", async () => {
+    const html = await render(<KnowledgeNewPage />, "/knowledge/new", "/knowledge/new", [[collectionKeys.wizard, W]]);
+    for (const s of ["Basics", "Sources", "What to include", "Access", "Reading &amp; refresh", "Review"]) expect(html).toContain(s);
+    expect(html).toContain('aria-current="step"');
+    expect(html).toContain("Step 1 of 6: Basics");
+    expect(html).toContain("Next: Sources");
     expect(html).toContain("Name");
-    expect(html).toContain("Sensitivity");
-    expect(html).toContain("Who can find its documents");
-    expect(html).toContain("HR-CO · 12 members");
-    expect(html).toContain("Board · 1 member");
-    expect(html).toContain("Choose files");
-    expect(html).toContain("Create collection");
-    for (const hidden of ["SharePoint", "Google Drive", "Reading profile", "Refresh", "Personal data"]) expect(html, hidden).not.toContain(hidden);
   });
 
-  it("cannot create a collection nobody could find: no groups, no create", async () => {
-    const html = await render(<KnowledgeNewPage />, "/knowledge/new", "/knowledge/new", [[collectionKeys.wizard, wizard([])]]);
-    expect(html).toContain("no groups to choose from");
-    const submit = /<button[^>]*type="submit"[^>]*>/.exec(html)?.[0] ?? "";
-    expect(submit).toContain("disabled");
+  it("stepper: one may go back or to the next step, never further ahead", () => {
+    const html = step(<Stepper step={2} onStep={noop} />);
+    expect(html).toContain("Step 1 of 6: Basics, done");
+    expect(buttonTag(html, "Step 4 of 6")).not.toContain("disabled");
+    expect(buttonTag(html, "Step 5 of 6")).toContain("disabled");
+  });
+
+  it("Basics: department from the directory, the knowledge owner defaults to you, and a name error shows", () => {
+    const html = step(<BasicsStep w={W} d={draft({ name: "" })} edit={noop} errors={{ name: "Give the collection a name." }} meId="u-9" />);
+    expect(html).toContain("Department");
+    expect(html).toContain("Knowledge owner");
+    expect(html).toContain("You (the creator)");
+    expect(html).toContain("the server checks the role");
+    expect(html).toContain("Give the collection a name.");
+  });
+
+  it("Sources: six tiles; the five connectors are disabled and say Not connected; uploads open the picker", () => {
+    const html = step(<SourcesStep w={W} d={draft()} files={[]} picking onPick={noop} onFiles={noop} onRemove={noop} onDate={noop} />);
+    for (const label of ["Upload files", "SharePoint", "Google Drive", "Windows share", "NIC e-Office", "Web pages"]) expect(html).toContain(label);
+    for (const label of ["SharePoint", "Google Drive", "Windows share", "NIC e-Office", "Web pages"]) {
+      const tag = buttonTag(html, label);
+      expect(tag, label).toContain('aria-disabled="true"');
+      expect(tag, label).toContain('tabindex="-1"');
+    }
+    expect(buttonTag(html, "Upload files")).not.toContain("aria-disabled");
+    expect(html.match(/>Not connected</g)).toHaveLength(5);
+    expect(html).toContain("Choose files");
+    for (const fake of ["Test access", "Connect Google Drive", "Use sample files"]) expect(html, fake).not.toContain(fake);
+  });
+
+  it("Sources: chosen files show in the collection's sources with their count, size and a way to remove them", () => {
+    const files = [chosen("Leave rules.pdf", 2048), chosen("HRA table draft.pdf", 1024)];
+    const html = step(<SourcesStep w={W} d={draft()} files={files} picking={false} onPick={noop} onFiles={noop} onRemove={noop} onDate={noop} />);
+    expect(html).toContain("Sources in this collection");
+    expect(html).toContain("2 files · 3 KB");
+    expect(html).toContain("Remove Leave rules.pdf");
+    expect(html).toContain("Left out");
+    expect(html).toContain("Added");
+  });
+
+  it("What to include: every type checked, the design's patterns, 200 MB, one copy, and the honest OCR note", () => {
+    const html = step(<IncludeStep w={W} d={draft()} edit={noop} errors={none} />);
+    expect(html).toContain("File types");
+    expect((html.match(/checked=""/g) ?? []).length).toBe(2);
+    expect(html).toContain("*draft*, */Archive/*, ~$*");
+    expect(html).toContain("checked by the server");
+    expect(html).toContain("last-modified time in this browser");
+    expect(html).toContain("200 MB");
+    expect(html).toContain("Keep one copy");
+    expect(html).toContain("UTINIX_LENS_OCR");
+    expect(html).not.toContain("Bengali");
+  });
+
+  it("Access: groups are real; mirroring and named people are disabled with their reason; owner uploads are off", () => {
+    const html = step(<AccessStep w={W} d={draft()} edit={noop} errors={{ groups: "Choose at least one group." }} />);
+    expect(html).toContain("Everyone in chosen groups");
+    expect(html).toContain("Needs a connector; none is connected in this phase.");
+    expect(html).toContain("Search filters by group, not by person");
+    expect((html.match(/<input[^>]*type="radio"[^>]*>/g) ?? []).filter((tag) => tag.includes('disabled=""'))).toHaveLength(2);
+    expect(html).toContain("HR-CO · 12 members");
+    expect(html).toContain("Board · 1 member");
+    expect(html).toContain('aria-pressed="true"');
+    expect(html).toContain("Choose at least one group.");
+    expect(html).toContain("always masked");
+    expect(html).toContain("Comes in a later phase");
+    expect(/<input[^>]*aria-label="Assistant owners can add documents[^"]*"[^>]*>/.exec(html)?.[0]).toContain("disabled");
+  });
+
+  it("Reading & refresh: the fixed versions text, no refresh schedule for uploads, and per-file dates when asked", () => {
+    const plain = step(<ReadingStep w={W} d={draft()} edit={noop} errors={none} />);
+    expect(plain).toContain("Reading profile");
+    expect(plain).toContain("Effective date comes from");
+    expect(plain).toContain("A file with the same name is a newer version");
+    expect(plain).toContain("Uploads don’t need a refresh");
+    expect(plain).not.toContain("Every night");
+    const dated = step(<ReadingStep w={W} d={draft({ effectiveFrom: "I set it per file" })} edit={noop} errors={{ dates: "Set the effective date of 1 file." }} />);
+    expect(dated).toContain("Set each file’s effective date");
+    expect(dated).toContain("Set the effective date of 1 file.");
+  });
+
+  it("Review: the whole summary and only real figures, files chosen and their size", () => {
+    const html = step(<ReviewStep w={W} d={draft({ department: "d-1", ownerId: "u-1" })} files={[chosen("Leave rules.pdf", 2048), chosen("notes draft.pdf")]} />);
+    for (const text of ["Commercial", "Owner One", "Upload files · 1 file", "PDF, Word", "Groups: HR-CO · Internal", "Mask and publish", "Knowledge", "Files chosen", "Total size", "2 KB", "1 left out"]) {
+      expect(html, text).toContain(text);
+    }
+    for (const fake of ["GPU", "Vault", "Pages to read"]) expect(html, fake).not.toContain(fake);
+  });
+
+  it("adds each file in turn, with its date, and keeps a refused file's reason in words", async () => {
+    const items: FileUpload[] = [];
+    const calls: [string, string, string | undefined][] = [];
+    const ok = await addFiles(
+      "c-1",
+      [{ file: new File(["a"], "a.pdf"), effectiveFrom: "2026-04-01" }, { file: new File(["b"], "b.pdf") }],
+      (batch, key, change) => {
+        if (batch) items.push(...batch);
+        else Object.assign(items.find((u) => u.key === key) ?? {}, change);
+      },
+      (collectionId, f, date) => {
+        calls.push([collectionId, f.name, date]);
+        return f.name === "b.pdf" ? Promise.reject(new ApiError(409, { code: "collection_duplicate" })) : Promise.resolve({ job_id: "j", state: "pending" });
+      },
+    );
+    expect(ok).toBe(false);
+    expect(calls).toEqual([["c-1", "a.pdf", "2026-04-01"], ["c-1", "b.pdf", undefined]]);
+    expect(items.map((u) => u.state)).toEqual(["queued", "failed"]);
+    expect(items[1]?.error).toMatch(/already in this collection/);
   });
 });
 
@@ -108,6 +236,13 @@ describe("Knowledge › one collection (AD-KN-03, AD-KN-17)", () => {
     expect(html).toContain("HR-Contract");
     expect(html).toContain("Upload files");
     expect(html).toContain("Processing · 1");
+  });
+
+  it("shows the settings the wizard stored", async () => {
+    const html = await render(<CollectionPage />, "/collection/:id", "/collection/c-1", [[collectionKeys.detail("c-1"), detail]]);
+    for (const text of ["How it is set up", "PDF, Word", "*draft*, ~$*", "50 MB", "Keep one copy", "Hold for the owner&#x27;s review", "Knowledge", "Upload date", "Uploads don&#x27;t need a refresh"]) {
+      expect(html, text).toContain(text);
+    }
   });
 
   it("lists the documents with their status, the failure in words and where to review", async () => {

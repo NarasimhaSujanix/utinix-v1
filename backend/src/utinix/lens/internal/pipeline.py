@@ -508,6 +508,7 @@ async def _embed_and_store(  # noqa: PLR0913 - one document's write and why it m
     content_sha256: str,
     *,
     findings: tuple[HeldTable, ...] = (),
+    personal_data: bool = False,
     refresh: bool = False,
 ) -> None:
     """One batched embedding call for the whole document, then one write.
@@ -515,6 +516,8 @@ async def _embed_and_store(  # noqa: PLR0913 - one document's write and why it m
     `refresh` replaces the passages of the version that holds this text already.
     With `findings` the write goes to the held store, where search does not see it, and never
     to the chunk store: a document whose numbers are in doubt is not published by this path.
+    `personal_data` does the same for a document its collection holds for review because
+    Shield masked something in it; findings, when there are any, are the reason recorded.
     """
     # The header goes into the embedding only; what is stored (and cited) is the raw span.
     title = document.meta.title
@@ -531,7 +534,7 @@ async def _embed_and_store(  # noqa: PLR0913 - one document's write and why it m
         job.effective_from, job.effective_to, document.meta
     )
     meta = replace(document.meta, effective_from=effective_from, effective_to=effective_to)
-    if refresh or not findings:
+    if refresh or not (findings or personal_data):
         save = deps.chunks.refresh if refresh else deps.chunks.write
         await save(
             collection_id=job.collection_id,
@@ -542,10 +545,13 @@ async def _embed_and_store(  # noqa: PLR0913 - one document's write and why it m
         )
     elif deps.held_store is None:
         # `_pipeline` asks the ladder to hold only when there is a held store, so this is a
-        # wiring fault. Refuse; the other branch would publish numbers nobody agreed on.
-        raise IngestionError(
-            FailureReason.LOW_QUALITY, "digit_mismatch", pages=_held_pages(findings)
-        )
+        # wiring fault. Refuse; the other branch would publish numbers nobody agreed on, or
+        # personal data the collection wants an owner to see first (fail closed).
+        if findings:
+            raise IngestionError(
+                FailureReason.LOW_QUALITY, "digit_mismatch", pages=_held_pages(findings)
+            )
+        raise IngestionError(FailureReason.PERSONAL_DATA, _PERSONAL_DATA_REVIEW)
     else:
         await deps.held_store.write_held(
             collection_id=job.collection_id,
@@ -554,8 +560,12 @@ async def _embed_and_store(  # noqa: PLR0913 - one document's write and why it m
             chunks=_stored(chunks, embeddings),
             content_sha256=content_sha256,
             findings=findings,
+            personal_data=not findings,
         )
     lap.mark("store", None)
+
+
+_PERSONAL_DATA_REVIEW: Final = "personal_data_review"
 
 
 def _held_pages(findings: tuple[HeldTable, ...]) -> tuple[int, ...]:
@@ -780,9 +790,18 @@ async def _pipeline(
 
     # The same text has the same numbers, and they are published already: nothing to hold.
     refresh = match is StoredMatch.OUTDATED
+    # The collection's personal-data rule (AD-KN-02): hold when Shield masked anything.
+    hold_personal = job.hold_personal_data and masked.redaction_count > 0
     with _dependency("embed_or_store"):
         await _embed_and_store(
-            deps, job, masked, chunks, content_sha256, findings=findings, refresh=refresh
+            deps,
+            job,
+            masked,
+            chunks,
+            content_sha256,
+            findings=findings,
+            personal_data=hold_personal,
+            refresh=refresh,
         )
 
     if findings and not refresh:
@@ -797,6 +816,17 @@ async def _pipeline(
                 detail_code="digit_mismatch",
                 retryable=False,
                 pages=_held_pages(findings),
+            ),
+        )
+    if hold_personal and not refresh:
+        return _Outcome(
+            state=JobState.HELD,
+            chunk_count=len(chunks),
+            redaction_count=masked.redaction_count,
+            failure=FailureRecord(
+                reason=FailureReason.PERSONAL_DATA,
+                detail_code=_PERSONAL_DATA_REVIEW,
+                retryable=False,
             ),
         )
     return _Outcome(

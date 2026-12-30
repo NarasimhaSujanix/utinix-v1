@@ -151,6 +151,14 @@ paths:
         Ingestion is asynchronous: poll the job for progress. Audience groups are inherited
         from the collection, so this request never carries permissions. Identity comes from
         the session cookie; no request carries a user id (invariant I-2).
+
+        The collection's "What to include" settings are enforced here, before a job exists
+        (AD-KN-02): its file types (by the stored object's sniffed type and the filename's
+        extension), its leave-out patterns (globs on `filename`, case-insensitive), its largest
+        file and, when it keeps one copy, a file whose SHA-256 is already in the collection.
+        A collection whose effective date is the upload date gets today's date (India) when the
+        request has none; one where the date is set per file needs `effective_from`. Each
+        refusal is a typed Problem the console shows next to the file.
       parameters:
         - name: Idempotency-Key
           in: header
@@ -184,13 +192,34 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         "409":
-          description: The Idempotency-Key was reused with a different body
+          description: |
+            `idempotency_key_reused`: the Idempotency-Key was reused with a different body.
+            `collection_duplicate`: the collection keeps one copy and a file with the same
+            SHA-256 is already in it (not counting failed, quarantined or rejected ones).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "413":
+          description: |
+            `collection_file_too_large`: the file is larger than the collection's largest file.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "415":
+          description: |
+            `collection_file_type`: the collection does not take this type of file.
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
         "422":
-          description: The request body is not valid
+          description: |
+            The request body is not valid. Among the codes: `unknown_reference` (no such
+            collection or object), `collection_file_excluded` (the filename matches one of the
+            collection's leave-out patterns) and `effective_date_required` (the collection sets
+            the effective date per file and the request has none).
           content:
             application/problem+json:
               schema:
@@ -232,7 +261,9 @@ paths:
         A held document is stored but not searchable: two OCR readers did not agree on the
         numbers of at least one table. Each item's failure entry names the reason
         (`low_quality`, `digit_mismatch`) and the pages; `getIngestionFindings` says where on
-        each page. Most recently held first. Carries places and counts only, never document
+        each page. A document can also be held because its collection holds documents with
+        personal data for review (`personal_data`, `personal_data_review`); it has no
+        findings. Most recently held first. Carries places and counts only, never document
         text, filenames or the numbers themselves (invariant I-1). Needs the knowledge owner,
         platform admin or auditor role.
       parameters:
@@ -501,14 +532,18 @@ paths:
       operationId: createCollection
       summary: Create a knowledge collection (AD-KN-02)
       description: |
-        The owner is the signed-in user; no request names one (invariant I-2). The groups
-        become the audience of everything published into the collection, so at least one is
-        required, and each must be one of the organisation's groups. Fields of the wizard this
-        phase does not use (department, ownerId, sources, uploads, fileTypes, exclude, access,
-        pii, ownerUploads, profile, effectiveFrom, schedule) are accepted and ignored. Upload
-        documents afterwards with `uploadKnowledgeFile` then `createIngestion`. Needs the
-        knowledge owner or platform admin role and the CSRF token. The audit row carries the
-        new id, never the name.
+        The creator is the signed-in user; no request names who is asking (invariant I-2).
+        The knowledge owner is the creator unless `ownerId` names another user of the
+        organisation, which the server checks holds the knowledge owner or platform admin
+        role. The groups become the audience of everything published into the collection, so
+        at least one is required, and each must be one of the organisation's groups. The
+        department, what to include, the personal-data rule, the reading profile and where
+        the effective date comes from are stored and enforced (AD-KN-02); an `upload` source
+        row is recorded. Fields of the wizard this phase does not use (sources, uploads,
+        access, ownerUploads, schedule) are accepted and ignored. Upload documents afterwards
+        with `uploadKnowledgeFile` then `createIngestion`. Needs the knowledge owner or
+        platform admin role and the CSRF token. The audit row carries ids and codes, never
+        the name.
       parameters:
         - name: Idempotency-Key
           in: header
@@ -537,8 +572,13 @@ paths:
           description: |
             The body is not valid. `code` says which rule: `invalid_body` (not a JSON object),
             `invalid_collection` (a field is missing or of the wrong type, or too many groups),
-            `invalid_name`, `invalid_description`, `groups_required` or `unknown_groups` (a
-            group that is not the organisation's). The detail names fields, never values.
+            `invalid_name`, `invalid_description`, `groups_required`, `unknown_groups` (a
+            group that is not the organisation's), `unknown_department` (not one of the
+            organisation's departments), `invalid_owner` (not an active user of the
+            organisation with the knowledge owner or platform admin role),
+            `file_types_required` (an empty list of file types), `invalid_file_types` (a type
+            the wizard does not offer) or `invalid_exclude` (too many or too long leave-out
+            patterns). The detail names fields, never values.
           content:
             application/problem+json:
               schema:
@@ -574,9 +614,12 @@ paths:
       operationId: getCollectionWizard
       summary: What the new-collection wizard offers (AD-KN-02)
       description: |
-        The organisation's groups with their member counts, the file types the Knowledge
-        intake admits, and the choices this phase supports (uploads only, manual refresh).
-        Needs the knowledge owner, platform admin or auditor role.
+        The organisation's departments, the users who may own a collection (knowledge owners
+        and platform admins), its groups with their member counts, the file types the
+        Knowledge intake admits with their extensions, and the choices Lens really has. Every
+        source type is listed; `available` is false for a connector this deployment does not
+        have (all but uploads in this phase), which the console shows disabled. Needs the
+        knowledge owner, platform admin or auditor role.
       responses:
         "200":
           description: The wizard's choices
@@ -1121,8 +1164,10 @@ components:
           description: |
             Why the document did not become chunks. The first nine are the original set; the
             rest name what the intake gate, the virus scan, the OCR quality gate and the chat
-            deadline refuse (Lens two-lane ingestion). A client must show an unknown reason
-            as a generic failure and never drop the row.
+            deadline refuse (Lens two-lane ingestion). `personal_data` is a held document
+            (state `held`, detail `personal_data_review`): its collection holds documents in
+            which Shield masked personal data for the owner's review. A client must show an
+            unknown reason as a generic failure and never drop the row.
           enum:
             - unsupported_type
             - empty_document
@@ -1144,6 +1189,7 @@ components:
             - no_text_found
             - low_quality
             - timeout
+            - personal_data
         detail_code:
           type: string
           description: A short stable slug. Never document content.
@@ -1760,7 +1806,7 @@ components:
         name: { type: string }
         department:
           type: string
-          description: Empty in this phase.
+          description: The department's name; empty when the collection has none.
         ownerId:
           type: string
           description: The owner's user id; empty when the collection has none.
@@ -1803,7 +1849,9 @@ components:
       type: object
       description: |
         The wizard's body. Only these fields are read; any other field is accepted and
-        ignored. Nothing in it names an owner (invariant I-2).
+        ignored. Nothing in it says who is asking (invariant I-2): the creator is the session's
+        user, and `ownerId` is checked against the directory and the roles. An optional field
+        that is absent takes the default its description names.
       additionalProperties: true
       required: [name, groups, sensitivity]
       properties:
@@ -1822,17 +1870,97 @@ components:
         sensitivity:
           type: string
           enum: [Public, Internal, Restricted]
+        department:
+          type: [string, 'null']
+          description: |
+            The id of one of the organisation's departments (`departmentOptions`). Absent,
+            null or empty: none.
+        ownerId:
+          type: [string, 'null']
+          description: |
+            The knowledge owner's user id (`owners`): an active user of the organisation with
+            the knowledge owner or platform admin role. Absent, null or empty: the creator.
+        fileTypes:
+          type: array
+          maxItems: 32
+          description: |
+            Labels from `fileTypeOptions`; a file of any other type is refused at ingestion.
+            Absent: every type the Knowledge intake admits. An empty list is refused.
+          items: { type: string }
+        exclude:
+          type: [string, 'null']
+          description: |
+            Comma-separated glob patterns (`*`, `?`, `[...]`) matched against the file name,
+            case-insensitively; a match is refused at ingestion. At most 20 patterns of at most
+            100 characters. Absent, null or empty: none.
+        maxFileMb:
+          type: integer
+          minimum: 1
+          maximum: 200
+          description: The largest file, in MiB. Absent, 200 (the most one stored file can be).
+        duplicates:
+          type: string
+          enum: [Keep one copy, Keep all]
+          description: |
+            Keep one copy: a file whose SHA-256 is already in the collection is refused at
+            ingestion (409 `collection_duplicate`). Absent, Keep all.
+        pii:
+          type: string
+          enum: [Mask and publish, "Hold for the owner's review"]
+          description: |
+            Aadhaar, phone and consumer numbers are always masked, with no way to unmask
+            (invariant I-6). Hold for the owner's review: a document in which anything was
+            masked is kept out of search, held, until a knowledge owner other than the
+            uploader accepts it. Absent, Mask and publish.
+        profile:
+          type: string
+          enum: [Knowledge]
+          description: The Lens profile documents are read with. Absent, Knowledge.
+        effectiveFrom:
+          type: string
+          enum:
+            - "The document's own date, else when it is read"
+            - Upload date
+            - I set it per file
+          description: |
+            Where a document's first day in force comes from when the ingestion request has
+            none: the date Lens finds in the text, else the moment it is read; the day of the
+            upload (India); or the request must carry `effective_from`. Absent, the first.
     SourceType:
       type: object
       additionalProperties: false
-      required: [kind, label, description, connector]
+      required: [kind, label, description, connector, available]
       properties:
         kind:
           type: string
-          enum: [upload]
+          enum: [upload, sharepoint, gdrive, share, eoffice, web]
         label: { type: string }
         description: { type: string }
-        connector: { type: string }
+        connector:
+          type: string
+          description: Empty for uploads; "Not connected" for a connector this deployment lacks.
+        available:
+          type: boolean
+          description: |
+            Whether a collection can use this source now. The capability flag for connectors:
+            false for every kind but `upload` until its connector is built.
+    WizardDepartment:
+      type: object
+      additionalProperties: false
+      required: [id, name]
+      properties:
+        id: { type: string }
+        name: { type: string }
+    FileTypeOption:
+      type: object
+      additionalProperties: false
+      required: [label, extensions]
+      properties:
+        label: { type: string }
+        extensions:
+          type: array
+          description: Lower-case file extensions without the dot, e.g. docx.
+          items: { type: string }
     WizardGroup:
       type: object
       additionalProperties: false
@@ -1852,9 +1980,9 @@ components:
       type: object
       additionalProperties: false
       required:
-        [sourceTypes, departments, owners, groups, fileTypes, sensitivities, piiRules, profiles,
-         effectiveFrom, schedules, sharepointSites, sharepointLibraries, driveFolders,
-         eofficeCategories, sampleFiles]
+        [sourceTypes, departments, departmentOptions, owners, groups, fileTypes, fileTypeOptions,
+         maxFileMb, sensitivities, piiRules, profiles, effectiveFrom, schedules, sharepointSites,
+         sharepointLibraries, driveFolders, eofficeCategories, sampleFiles]
       properties:
         sourceTypes:
           type: array
@@ -1862,10 +1990,18 @@ components:
             $ref: "#/components/schemas/SourceType"
         departments:
           type: array
+          description: The departments' names, in the order of `departmentOptions`.
           items: { type: string }
+        departmentOptions:
+          type: array
+          description: The organisation's departments from the directory, by name.
+          items:
+            $ref: "#/components/schemas/WizardDepartment"
         owners:
           type: array
-          description: Empty in this phase; the creator owns the collection.
+          description: |
+            Active users of the organisation with the knowledge owner or platform admin role,
+            by name. `department` is the name of theirs, or empty.
           items:
             $ref: "#/components/schemas/WizardOwner"
         groups:
@@ -1876,20 +2012,33 @@ components:
           type: array
           description: What the Knowledge intake gate admits, e.g. PDF, Word, Excel.
           items: { type: string }
+        fileTypeOptions:
+          type: array
+          description: The same types, each with its file extensions.
+          items:
+            $ref: "#/components/schemas/FileTypeOption"
+        maxFileMb:
+          type: integer
+          minimum: 1
+          description: The most one stored file can be, in MiB.
         sensitivities:
           type: array
           items: { type: string }
         piiRules:
           type: array
+          description: The personal-data rules Lens enforces (`CollectionCreate.pii`).
           items: { type: string }
         profiles:
           type: array
+          description: The Lens reading profiles a collection can use.
           items: { type: string }
         effectiveFrom:
           type: array
+          description: Where the effective date can come from (`CollectionCreate.effectiveFrom`).
           items: { type: string }
         schedules:
           type: array
+          description: Refresh schedules; empty while uploads are the only source.
           items: { type: string }
         sharepointSites:
           type: array
@@ -2028,17 +2177,38 @@ components:
       properties:
         id: { type: string }
         name: { type: string }
+    CollectionIncludes:
+      type: object
+      additionalProperties: false
+      required: [fileTypes, exclude, maxFileMb, duplicates]
+      properties:
+        fileTypes:
+          type: array
+          description: The file type labels the collection takes.
+          items: { type: string }
+        exclude:
+          type: string
+          description: The leave-out patterns, comma-separated; empty when none.
+        maxFileMb: { type: integer, minimum: 1 }
+        duplicates:
+          type: string
+          enum: [Keep one copy, Keep all]
     CollectionDetail:
       type: object
       additionalProperties: false
       required:
-        [id, name, department, ownerId, owner, description, sensitivity, access, groups, pii,
-         ownerUploads, profile, versions, refresh, stats, firstRead, sources, documents, syncs,
-         usedBy, quality]
+        [id, name, department, departmentId, ownerId, owner, description, sensitivity, access,
+         groups, includes, pii, ownerUploads, profile, effectiveFrom, versions, refresh, stats,
+         firstRead, sources, documents, syncs, usedBy, quality]
       properties:
         id: { type: string }
         name: { type: string }
-        department: { type: string }
+        department:
+          type: string
+          description: The department's name; empty when none.
+        departmentId:
+          type: string
+          description: The department's id; empty when none.
         ownerId: { type: string }
         owner: { type: string }
         description: { type: string }
@@ -2048,10 +2218,23 @@ components:
           type: array
           description: The audience every chunk published into the collection gets.
           items: { type: string }
-        pii: { type: string }
-        ownerUploads: { type: boolean }
-        profile: { type: string }
-        versions: { type: string }
+        includes:
+          $ref: "#/components/schemas/CollectionIncludes"
+        pii:
+          type: string
+          description: The personal-data rule, as `CollectionCreate.pii` names it.
+        ownerUploads:
+          type: boolean
+          description: Always false in this phase.
+        profile:
+          type: string
+          description: The Lens reading profile, as `CollectionCreate.profile` names it.
+        effectiveFrom:
+          type: string
+          description: Where the effective date comes from, as `CollectionCreate.effectiveFrom`.
+        versions:
+          type: string
+          description: What happens when a newer version arrives; fixed text, there is no choice.
         refresh: { type: string }
         stats:
           type: array

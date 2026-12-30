@@ -7,9 +7,11 @@ import { useTheme } from "@mui/material/styles";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { INTAKE_ACCEPT, addFileToCollection, collectionKeys, type DocumentStatus } from "../../api/live/collections";
+import type { IngestionAccepted } from "../../api/live/ingestions";
 import type { SourceKind } from "../../api/types/knowledge";
 import { Icon, StatusChip, Text } from "../../components";
 import { toneColors, type Tone } from "../../theme";
+import { uploadErrorText } from "./collectionForm";
 
 export const SRC: Record<SourceKind, [string, Tone]> = {
   upload: ["upload", "pri"], sharepoint: ["cloud", "sec"], gdrive: ["cloud", "ok"], share: ["server", "warn"], eoffice: ["file", "pri"], web: ["globe", "sec"], dms: ["folder", "sec"], snow: ["book", "ok"], other: ["plug", "pri"],
@@ -63,6 +65,41 @@ export interface FileUpload {
   error?: string;
 }
 
+/** One file to add, with its first day in force (YYYY-MM-DD) when the collection asks for one. */
+export interface FileToAdd {
+  file: File;
+  effectiveFrom?: string;
+}
+
+type AddFile = (collectionId: string, file: File, effectiveFrom?: string) => Promise<IngestionAccepted>;
+
+/**
+ * Adds files one at a time, reporting each file's progress through `report`. Resolves true when
+ * every file was stored and queued; a file that fails is reported with its error in words.
+ */
+export async function addFiles(
+  collectionId: string,
+  files: FileToAdd[],
+  report: (batch: FileUpload[] | null, key: string, change: Partial<FileUpload>) => void,
+  add: AddFile = addFileToCollection,
+): Promise<boolean> {
+  const batch = files.map(({ file }): FileUpload => ({ key: crypto.randomUUID(), name: file.name, state: "waiting" }));
+  report(batch, "", {});
+  let ok = true;
+  for (const [i, { file, effectiveFrom }] of files.entries()) {
+    const key = batch[i]?.key ?? "";
+    report(null, key, { state: "uploading" });
+    try {
+      await add(collectionId, file, effectiveFrom);
+      report(null, key, { state: "queued" });
+    } catch (e) {
+      ok = false;
+      report(null, key, { state: "failed", error: uploadErrorText(e) });
+    }
+  }
+  return ok;
+}
+
 /**
  * Adds files to a collection one at a time and keeps each file's progress. `run` resolves true when
  * every file was stored and queued; a file that fails keeps its error for the person to see.
@@ -70,22 +107,11 @@ export interface FileUpload {
 export function useCollectionUploads() {
   const client = useQueryClient();
   const [items, setItems] = useState<FileUpload[]>([]);
-  const set = (key: string, change: Partial<FileUpload>) => { setItems((all) => all.map((u) => (u.key === key ? { ...u, ...change } : u))); };
-  const run = async (collectionId: string, files: File[]): Promise<boolean> => {
-    const batch = files.map((f): FileUpload => ({ key: crypto.randomUUID(), name: f.name, state: "waiting" }));
-    setItems((all) => [...batch, ...all]);
-    let ok = true;
-    for (const [i, file] of files.entries()) {
-      const key = batch[i]?.key ?? "";
-      set(key, { state: "uploading" });
-      try {
-        await addFileToCollection(collectionId, file);
-        set(key, { state: "queued" });
-      } catch (e) {
-        ok = false;
-        set(key, { state: "failed", error: e instanceof Error ? e.message : "The file could not be added." });
-      }
-    }
+  const run = async (collectionId: string, files: (File | FileToAdd)[]): Promise<boolean> => {
+    const ok = await addFiles(collectionId, files.map((f) => (f instanceof File ? { file: f } : f)), (batch, key, change) => {
+      if (batch) setItems((all) => [...batch, ...all]);
+      else setItems((all) => all.map((u) => (u.key === key ? { ...u, ...change } : u)));
+    });
     await client.invalidateQueries({ queryKey: collectionKeys.all });
     return ok;
   };

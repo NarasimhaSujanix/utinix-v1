@@ -115,6 +115,7 @@ ignore = ["PLR2004"]
 "src/utinix/weave/internal/verification.py" = ["RUF001"]
 "tests/unit/fixtures/unicode_quotes.py" = ["RUF001"]
 "tests/unit/test_weave_events.py" = ["RUF001"]
+"tests/integration/test_lexical_languages.py" = ["RUF001"]  # real Urdu/Sindhi text
 "tests/unit/test_weave_fsm.py" = ["RUF001"]
 # Synthetic data must be reproducible from a seed: random.Random is the point, not a weakness.
 "src/utinix_synth/**" = ["S311"]

@@ -67,6 +67,23 @@ backup must pass the same suite.
    against a Testcontainers Postgres built by the same migrations. It also runs after a
    backup-and-restore cycle in staging.
 
+### Words in every scheduled language (ADR 0034, #612; migration 0026)
+
+The lexical leg is `to_tsvector('simple', knowledge.lexical_text(content))`, and the query goes
+through the same `knowledge.lexical_text()`. `simple` keeps every script and stems nothing.
+Postgres's word parser takes letters from the database's `LC_CTYPE`: with `en_US.UTF-8` all 22
+scheduled languages and English split correctly, but with `C` (CloudNativePG's default) every
+non-ASCII mark counts as a letter, so `बिल।धन्यवाद` or `بل۔شکریہ` stays one word and neither half
+is found. `lexical_text()` turns the danda, double danda, Urdu and Arabic marks, Ol Chiki and
+Meetei Mayek stops, the no-break space and the General Punctuation block into spaces by code
+point, so the result does not depend on the locale. ZWNJ and ZWJ stay: they sit inside words.
+
+Checked by `tests/integration/test_lexical_languages.py`: one sentence per language is found by
+one of its words through `search_chunks()` with the dense leg off; each mark separates words;
+and a `C`-locale database splits the same way. No language fails today, so none needs a plan.
+Still open, not a splitting fault: no stemming or matra-insensitive match in any Indic language
+(`बिल` does not find `बिलों`); the dense leg covers those until a BM25 engine is chosen.
+
 ## Alternatives considered
 
 | Option | Why not |

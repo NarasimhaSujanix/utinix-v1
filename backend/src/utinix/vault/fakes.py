@@ -111,6 +111,7 @@ from utinix.vault.ports import (
     ScanVerdict,
     SessionRecord,
     ShareView,
+    ShieldLogRow,
     SignIn,
     SpaceUsage,
     StoredArtifact,
@@ -127,6 +128,7 @@ from utinix.vault.ports import (
     WorkflowStep,
     WorkflowStepType,
     check_chat_file_chunks,
+    check_decision_rows,
     check_event,
     check_job_hold,
     check_new_artifact,
@@ -605,6 +607,23 @@ class FakeGatewayRequestReader:
             )
             for (key, alias), rows in ordered
         ]
+
+
+@dataclass
+class FakeShieldDecisionRepository:
+    """Implements `ShieldDecisionRepository`. Set `broken = True` to simulate a storage error.
+
+    Rejects what the adapter rejects before a query (naive time, non-uuid request id) and keeps
+    a call's rows together, like the adapter's one transaction."""
+
+    rows: list[ShieldLogRow] = field(default_factory=list[ShieldLogRow])
+    broken: bool = False
+
+    async def write(self, rows: Sequence[ShieldLogRow]) -> None:
+        check_decision_rows(rows)
+        if self.broken:
+            raise ConnectionError("decision log store down")
+        self.rows.extend(rows)
 
 
 @dataclass

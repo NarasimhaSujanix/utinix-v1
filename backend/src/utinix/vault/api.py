@@ -44,6 +44,7 @@ from utinix.vault.internal.objects import LocalObjectStore, S3ObjectStore, ensur
 from utinix.vault.internal.policy_values import PostgresPolicyValueReader
 from utinix.vault.internal.retrieval import PostgresRetrieval
 from utinix.vault.internal.scanning import ClamdScanner, scan_pending
+from utinix.vault.internal.shield_decisions import PostgresShieldDecisionRepository
 from utinix.vault.internal.tool_policy import PostgresToolPolicyStore
 from utinix.vault.internal.weave_events import PostgresMessageEventBuffer, PostgresWorkflowStepLog
 from utinix.vault.ports import (
@@ -72,6 +73,7 @@ from utinix.vault.ports import (
     RetrievalPort,
     ScannerStore,
     SessionStore,
+    ShieldDecisionRepository,
     ToolPolicyStore,
     VirusScanner,
     WorkflowStepLog,
@@ -146,6 +148,13 @@ def create_gateway_request_repository(
 ) -> GatewayRequestRepository:
     """Conduit's request-log sink. The engine's user must be in `utinix_api`."""
     return PostgresGatewayRequestRepository(engine, org_id)
+
+
+def create_shield_decision_repository(
+    engine: AsyncEngine, org_id: uuid.UUID
+) -> ShieldDecisionRepository:
+    """Shield's decision-log sink (AD-SF-11). The engine's user must be in `utinix_api`."""
+    return PostgresShieldDecisionRepository(engine, org_id)
 
 
 def create_policy_value_reader(engine: AsyncEngine, org_id: uuid.UUID) -> PolicyValueReader:

@@ -21,7 +21,10 @@ truth: [`admin.yaml`](../../contracts/openapi/admin.yaml) and [`chat.yaml`](../.
 | Admin | `POST /admin/v1/read-quality/jobs/{job_id}/reread` | Read the file again; gives a new `job_id` | owner, admin |
 | Employee | `GET /api/v1/knowledge` | The collections this person may see | anyone signed in |
 | Employee | `GET /api/v1/knowledge/{id}` | One collection with its files in `docs` | anyone signed in |
-| Employee | `POST /api/v1/uploads` | A file for a chat message, at most 50 MB | anyone signed in |
+| Employee | `POST /api/v1/uploads` | Store a file for a chat; gives a `fileId` | anyone signed in |
+| Employee | `POST /api/v1/chats/{chat_id}/attachments` | Have Lens read that file into the chat | the chat's owner |
+| Employee | `GET /api/v1/chats/{chat_id}/attachments` | The chat's files, and how far each is read | the chat's owner |
+| Employee | `DELETE /api/v1/chats/{chat_id}/attachments/{attachment_id}` | Remove a file and what was read from it | the chat's owner |
 
 Owner is `knowledge_owner`, admin is `platform_admin`. The `read-quality` routes and the two
 `/api/v1/knowledge` routes above are new; the rest are already on `main`.
@@ -106,6 +109,29 @@ GET /admin/v1/read-quality/collections/{id}?limit=200                         20
 | `table_numbers` | Two readers saw different numbers in a table |
 | `table_unchecked` | Only one reader saw the table |
 | `picture_not_read` | A picture on the page was not read |
+
+## A file in a chat
+
+```http
+POST /api/v1/uploads                      201   multipart/form-data, one part named "file"
+{ "fileId": "7c1f…", "name": "order.pdf", "size": 48211, "kind": "PDF" }
+
+POST /api/v1/chats/{chat_id}/attachments  201   { "fileId": "7c1f…" }
+{ "id": "a90e…", "fileId": "7c1f…", "name": "order.pdf", "kind": "pdf", "size": 48211,
+  "status": "pending", "chunks": null, "error": null }
+
+GET /api/v1/chats/{chat_id}/attachments   200   ask again every 2 seconds while one is not finished
+{ "flow": "lens", "items": [ { "id": "a90e…", "status": "ready", "chunks": 12, … } ] }
+```
+
+- `status` goes `pending` (virus scan, queue), `ingesting`, then `ready`, `failed` or `quarantined`.
+  Send the question once no file is `pending` or `ingesting`; the chat app waits at most 2 minutes.
+- PDF, Word and text files, at most 20 MB and 50 pages each and 50 MB for one chat. Others answer
+  413 or 415. `error` is a code; the texts are in `web/chat/src/lib/chatFileErrors.ts`.
+- Only that chat's answers use the file. A question about policy is answered from the utility's own
+  documents, never from a user's file (I-4, ADR 0035).
+- The server reads chat files with `UTINIX_FILE_FLOW=lens`, on the API and the Lens worker alike.
+  With `normal`, the default, attaching answers 409 `file_reading_off`: the file is only kept.
 
 ## Knowledge in the Employee app
 

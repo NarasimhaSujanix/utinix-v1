@@ -27,3 +27,20 @@ for (const path of ["/", "/chats", "/settings"]) {
     expect(await seriousViolations(page)).toEqual([]);
   });
 }
+
+// Utinix Files (out of phase; a mock build shows it): the list a chat upload lands in.
+test("/files lists the user's files, with no serious axe violations, and removes one by keyboard", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/files");
+  const table = page.getByRole("table", { name: "Your files" });
+  await expect(table).toBeVisible();
+  for (const status of ["Ready", "Scanning", "Reading", "Failed"]) {
+    await expect(table.getByText(status, { exact: true })).toBeVisible();
+  }
+  expect(await seriousViolations(page)).toEqual([]);
+
+  const remove = page.getByRole("button", { name: "Remove Tariff order 2026.pdf" });
+  await remove.focus();
+  await page.keyboard.press("Enter");
+  await expect(table.getByText("Tariff order 2026.pdf")).toHaveCount(0);
+});

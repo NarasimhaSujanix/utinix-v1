@@ -3,6 +3,10 @@
 Every upload waits in quarantine (`scan_status = 'pending'`) until this worker has had ClamAV
 look at it; only then can anyone download it (ADR 0014).
 
+The same process empties the trash of Utinix Files once an hour: entries trashed more than 30
+days ago go, and so do stored files that no entry uses any more. It runs with `UTINIX_FILES` off
+too, so switching the feature off does not keep people's deleted files.
+
 P0: one organisation per worker (the dev org), like the Lens worker.
 
 Environment:
@@ -25,19 +29,22 @@ import logging
 import os
 import signal
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from typing import Final
 from uuid import UUID
 
 from utinix import __version__
 from utinix.pulse import PulseSettings, configure
 from utinix.vault import api as vault
-from utinix.vault.ports import ScannerStore, ScannerUnavailableError, VirusScanner
+from utinix.vault.ports import FileSpace, ScannerStore, ScannerUnavailableError, VirusScanner
 from utinix_server.lens_worker import default_object_root
 
 _log = logging.getLogger("utinix.vault.scan_worker")
 
 IDLE_SECONDS: Final = 3.0
 OUTAGE_BACKOFF_SECONDS: Final = 15.0
+PURGE_SECONDS: Final = 3600.0
+PURGE_BATCH: Final = 100
 
 
 async def _pause(stop: asyncio.Event, seconds: float) -> None:
@@ -62,6 +69,23 @@ async def work(store: ScannerStore, scanner: VirusScanner, stop: asyncio.Event) 
             await _pause(stop, IDLE_SECONDS)
 
 
+async def purge(files: FileSpace, stop: asyncio.Event) -> None:
+    """Empty old trash now and then every `PURGE_SECONDS`, a batch at a time."""
+    while not stop.is_set():
+        purged = 0
+        try:
+            while not stop.is_set():
+                batch = await files.purge_trash(datetime.now(UTC), PURGE_BATCH)
+                purged += batch
+                if batch < PURGE_BATCH:
+                    break
+        except Exception as error:  # noqa: BLE001 - logged, and tried again at the next run
+            _log.error("vault.files.purge_error", extra={"error.type": type(error).__name__})
+        if purged:
+            _log.info("vault.files.purged", extra={"utinix.count": purged})
+        await _pause(stop, PURGE_SECONDS)
+
+
 async def run(env: Mapping[str, str]) -> None:
     database_url = env.get("UTINIX_WORKER_DATABASE_URL", "")
     org = env.get("UTINIX_DEV_ORG_ID", "")
@@ -74,6 +98,9 @@ async def run(env: Mapping[str, str]) -> None:
     scanner = vault.create_clamd_scanner(
         env.get("UTINIX_CLAMD_HOST", "127.0.0.1"), int(env.get("UTINIX_CLAMD_PORT", "3310"))
     )
+    files = vault.create_file_space(
+        engine, org_id, vault.create_object_store_from_env(engine, org_id, env, root)
+    )
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for signum in (signal.SIGTERM, signal.SIGINT):
@@ -81,7 +108,7 @@ async def run(env: Mapping[str, str]) -> None:
             loop.add_signal_handler(signum, stop.set)
     _log.info("vault.scan_worker.started")
     try:
-        await work(store, scanner, stop)
+        await asyncio.gather(work(store, scanner, stop), purge(files, stop))
     finally:
         await engine.dispose()
         _log.info("vault.scan_worker.stopped")

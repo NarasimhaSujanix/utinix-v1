@@ -19,14 +19,16 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import io
 import os
+import shutil
 import uuid
 from collections.abc import AsyncGenerator, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, Protocol, cast
+from typing import TYPE_CHECKING, BinaryIO, Final, Protocol, cast
 
 import boto3
 from botocore.config import Config
@@ -48,6 +50,7 @@ from utinix.vault.ports import (
     PrivacyClass,
     ScanPending,
     ScanVerdict,
+    Upload,
     require_aware,
     require_masked,
 )
@@ -65,6 +68,24 @@ MAX_SWEEP: Final = 1000  # objects one retention sweep releases
 MAX_OBJECT_BYTES: Final = 200 * 1024 * 1024  # the upload limit shown to staff (200 MB a file)
 
 
+def upload_size(data: Upload) -> int:
+    return len(data) if isinstance(data, bytes) else data.seek(0, os.SEEK_END)
+
+
+def _rewound(data: Upload) -> BinaryIO:
+    if isinstance(data, bytes):
+        return io.BytesIO(data)
+    data.seek(0)
+    return data
+
+
+def _digest(data: Upload) -> str:
+    source, digest = _rewound(data), hashlib.sha256()
+    while block := source.read(1024 * 1024):
+        digest.update(block)
+    return digest.hexdigest()
+
+
 def object_key(digest: str) -> str:
     return f"sha256/{digest[:2]}/{digest[2:4]}/{digest}"
 
@@ -77,7 +98,7 @@ class _Bytes(Protocol):
         """True when every bucket's copy of a key is the same bytes (one folder)."""
         ...
 
-    async def write(self, bucket: str, key: str, data: bytes) -> None: ...
+    async def write(self, bucket: str, key: str, data: Upload) -> None: ...
     async def read(self, bucket: str, key: str, size: int) -> bytes:
         """The bytes, refused before reading when the stored size is not `size`."""
         ...
@@ -125,7 +146,7 @@ class _RecordedObjectStore:
 
     async def put(  # noqa: PLR0913 - the row's metadata, all keyword-only
         self,
-        data: bytes,
+        data: Upload,
         *,
         mime: str,
         privacy_class: PrivacyClass,
@@ -136,13 +157,14 @@ class _RecordedObjectStore:
     ) -> uuid.UUID:
         if not MIME.fullmatch(mime):
             raise ValueError("mime must look like type/subtype")
-        if len(data) > MAX_OBJECT_BYTES:
+        size = upload_size(data)
+        if size > MAX_OBJECT_BYTES:
             raise ValueError("object is larger than the upload limit")
         if display_name is not None:
             require_masked(display_name, "file name")
             if not 1 <= len(display_name) <= MAX_NAME:
                 raise ValueError("a file name is 1 to 255 characters")
-        digest = hashlib.sha256(data).hexdigest()
+        digest = await asyncio.to_thread(_digest, data)
         same: dict[str, object] = {
             "o": self._org,
             "s": digest,
@@ -167,7 +189,7 @@ class _RecordedObjectStore:
                     | {
                         "b": QUARANTINE,
                         "k": object_key(digest),
-                        "n": len(data),
+                        "n": size,
                         "m": mime,
                         "d": display_name.value if display_name else None,
                         "c": created_by,
@@ -400,7 +422,7 @@ class _FolderBytes:
             raise ValueError("object key escapes the store")
         return path
 
-    def _write_once(self, path: Path, data: bytes) -> None:
+    def _write_once(self, path: Path, data: Upload) -> None:
         """Write once, atomically: a reader sees the whole file or none of it."""
         if path.exists():
             return
@@ -408,7 +430,7 @@ class _FolderBytes:
         partial = path.with_suffix(f".partial.{uuid.uuid4().hex}")
         fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _BINARY, PRIVATE_FILE)
         with os.fdopen(fd, "wb") as out:
-            out.write(data)
+            shutil.copyfileobj(_rewound(data), out)
         partial.replace(path)
 
     def _private_folders(self, folder: Path) -> None:
@@ -425,7 +447,7 @@ class _FolderBytes:
             raise ValueError("stored bytes do not match their recorded size")
         return path.read_bytes()
 
-    async def write(self, bucket: str, key: str, data: bytes) -> None:
+    async def write(self, bucket: str, key: str, data: Upload) -> None:
         await asyncio.to_thread(self._write_once, self._path(key), data)
 
     async def read(self, bucket: str, key: str, size: int) -> bytes:
@@ -466,10 +488,13 @@ class _S3Bytes:
             raise
         return True
 
-    def _write(self, bucket: str, key: str, data: bytes) -> None:
+    def _write(self, bucket: str, key: str, data: Upload) -> None:
         if not self._exists(bucket, key):
             self._client.put_object(
-                Bucket=bucket, Key=key, Body=data, ContentType="application/octet-stream"
+                Bucket=bucket,
+                Key=key,
+                Body=_rewound(data),
+                ContentType="application/octet-stream",
             )
 
     def _read(self, bucket: str, key: str, size: int) -> bytes:
@@ -487,7 +512,7 @@ class _S3Bytes:
             ExpiresIn=seconds,
         )  # fmt: skip
 
-    async def write(self, bucket: str, key: str, data: bytes) -> None:
+    async def write(self, bucket: str, key: str, data: Upload) -> None:
         await _s3(self._write, bucket, key, data)
 
     async def copy(self, key: str, source: str, target: str) -> None:

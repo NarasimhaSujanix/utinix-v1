@@ -41,6 +41,7 @@ _VERSION = re.compile(r"^ClamAV ([0-9.]+)/([0-9]+)/")
 BUCKET_FOR: Final[dict[OwnerKind | None, CleanBucket]] = {
     "message": "ut-user-files",
     "project": "ut-user-files",
+    "user_space": "ut-user-files",  # Utinix Files: a person's own file space
     "artifact": "ut-artifacts",
     "export": "ut-artifacts",
 }

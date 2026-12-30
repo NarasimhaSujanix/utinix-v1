@@ -9,6 +9,7 @@ export type SectionKey =
   | "knowledge"
   | "projects"
   | "artifacts"
+  | "files"
   | "scheduled"
   | "connectors"
   | "settings";
@@ -33,6 +34,7 @@ export const allRailItems: SitemapItem[] = [
   { key: "chats", label: "Chats", icon: "material-symbols:chat-bubble-outline-rounded", path: "/chats", group: "pin" },
   { key: "assistants", label: "Assistants", icon: "material-symbols:grid-view-outline-rounded", path: "/assistants", group: "build" },
   { key: "projects", label: "Projects", icon: "material-symbols:folder-open-outline-rounded", path: "/projects", group: "work" },
+  { key: "files", label: "Files", icon: "material-symbols:draft-outline-rounded", path: "/files", group: "data" },
   { key: "knowledge", label: "Knowledge", icon: "material-symbols:menu-book-outline-rounded", path: "/knowledge", group: "data" },
   { key: "artifacts", label: "Artifacts", icon: "material-symbols:layers-outline-rounded", path: "/artifacts", group: "work" },
   { key: "tasks", label: "Tasks", icon: "material-symbols:account-tree-outline-rounded", path: "/tasks/todo", group: "pin" },
@@ -90,6 +92,7 @@ const SECTION_PATTERNS: Array<[RegExp, SectionKey]> = [
   [/^\/knowledge(\/|$)/, "knowledge"],
   [/^\/projects?(\/|$)/, "projects"],
   [/^\/artifacts?(\/|$)/, "artifacts"],
+  [/^\/files(\/|$)/, "files"],
   [/^\/scheduled(\/|$)/, "scheduled"],
   [/^\/connectors(\/|$)/, "connectors"],
   [/^\/settings(\/|$)/, "settings"],

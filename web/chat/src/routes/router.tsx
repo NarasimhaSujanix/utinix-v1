@@ -12,6 +12,7 @@ import ChatListArchivedPage from "pages/ChatListArchivedPage";
 import ProjectsPage from "pages/ProjectsPage";
 import ProjectDetailPage from "pages/ProjectDetailPage";
 import ArtifactsPage from "pages/ArtifactsPage";
+import FilesPage from "pages/FilesPage";
 import ArtifactDetailPage from "pages/ArtifactDetailPage";
 import AssistantsPage from "pages/AssistantsPage";
 import AssistantDetailPage from "pages/AssistantDetailPage";
@@ -74,6 +75,9 @@ export const router = createBrowserRouter([
             { path: "artifacts", element: <ArtifactsPage /> },
             { path: "artifacts/:type", element: <ArtifactsPage /> },
             { path: "artifact/:id", element: <ArtifactDetailPage /> },
+
+            // Utinix Files: VITE_FEATURE_SECTIONS=files here, UTINIX_FILES=1 on the server.
+            { path: "files", element: <FilesPage /> },
 
             { path: "assistants", element: <AssistantsPage /> },
             { path: "assistants/:dept", element: <AssistantsPage /> },

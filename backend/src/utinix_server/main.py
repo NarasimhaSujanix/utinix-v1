@@ -23,6 +23,7 @@ from pathlib import Path
 from utinix import __version__
 from utinix.api.app import create_app
 from utinix.api.dev_identity import dev_principal_from_env
+from utinix.api.files import FileServices
 from utinix.api.gateway_admin import GatewayAdmin, ProxyPin
 from utinix.api.lens_adapters import VaultJobStore, build_api_deps
 from utinix.api.wiring import (
@@ -52,8 +53,8 @@ from utinix.relay.oidc import HttpOidcClient
 from utinix.shield import api as shield
 from utinix.shield.ports import DecisionRecord, RailMode
 from utinix.vault import api as vault
-from utinix.vault.ports import AuditRepository, CollectionAdmin, HeldReview, ObjectStore
-from utinix_server.flows import announce
+from utinix.vault.ports import AuditRepository, CollectionAdmin, FileSpace, HeldReview, ObjectStore
+from utinix_server.flows import announce, file_flow
 from utinix_server.gateway_engine import (
     KEYS_FILE_ENV,
     apply_gateway_engine,
@@ -442,6 +443,28 @@ def knowledge_stores_from_env(
     return for_caller
 
 
+def files_from_env(env: Mapping[str, str]) -> FileServices | None:
+    """Each person's file space (Utinix Files, web/files), when ``UTINIX_FILES=1`` and a
+    database is set.
+
+    Bytes go where ``UTINIX_OBJECT_STORE`` says (SeaweedFS, or the local object folder).
+    Uploads wait in quarantine until ``utinix-scan-worker`` scans them.
+    """
+    database_url = env.get("UTINIX_DATABASE_URL")
+    if env.get("UTINIX_FILES") != "1" or not database_url:
+        return None
+    engine = vault.create_engine(database_url)
+    root = default_object_root(env)
+    spool = root / "spool"  # beside the stored files: on disk, and private like them (I-6)
+    spool.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+    def space_for(org_id: uuid.UUID) -> FileSpace:
+        objects = vault.create_object_store_from_env(engine, org_id, env, root)
+        return vault.create_file_space(engine, org_id, objects)
+
+    return FileServices(space_for, vault.object_store_kind(env), file_flow(env), spool)
+
+
 class _NoSink:
     """No principal means no request can pass the gateway, so there is nothing to log."""
 
@@ -463,6 +486,7 @@ def main() -> None:
         stores_for=knowledge_stores_from_env(os.environ),
         held_review=held_review_from_env(os.environ),
         collections=collection_admin_from_env(os.environ),
+        files=files_from_env(os.environ),
         gateway_admin=None if services is None else services.gateway_admin,
     )
     # log_config=None keeps Pulse's logging; the access log would print query strings.

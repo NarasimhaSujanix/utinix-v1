@@ -652,6 +652,51 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+  /admin/v1/files/usage:
+    get:
+      operationId: listFileUsage
+      summary: Storage used per person (platform_admin, auditor); totals only, never file names
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/UserFileUsage" } }
+        "403":
+          description: "`forbidden` or `console_sign_in_required`"
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+  /admin/v1/files/storage:
+    get:
+      operationId: getFileStorage
+      summary: Which store holds the files and whether chat files are read (platform_admin, auditor)
+      responses:
+        "200":
+          description: "The server's UTINIX_OBJECT_STORE and UTINIX_FILE_FLOW; never an endpoint, bucket or path"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FileStorage" }
+        "403":
+          description: "`forbidden` or `console_sign_in_required`"
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+  /admin/v1/files/quotas/{userId}:
+    put:
+      operationId: setFileQuota
+      summary: Set one person's storage limit (platform_admin)
+      parameters:
+        - { name: userId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [bytesLimit]
+              properties: { bytesLimit: { type: integer, minimum: 0 } }
+      responses:
+        "204": { description: set }
+        "403":
+          description: "`forbidden` or `console_sign_in_required`"
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
   /admin/v1/gateway/routing:
     get:
       operationId: getGatewayRouting
@@ -914,6 +959,23 @@ components:
       name: __Host-utinix_session
       description: HttpOnly, Secure, SameSite=Strict BFF session cookie (invariant I-3)
   schemas:
+    FileStorage:
+      type: object
+      additionalProperties: false
+      required: [store, fileFlow]
+      properties:
+        store: { type: string, enum: [seaweedfs, local] }
+        fileFlow: { type: string, enum: [normal, lens] }
+    UserFileUsage:
+      type: object
+      required: [userId, files, bytes, trashedBytes, bytesLimit]
+      properties:
+        userId: { type: string, format: uuid }
+        name: { type: [string, "null"], description: the person's directory name, when known }
+        files: { type: integer }
+        bytes: { type: integer }
+        trashedBytes: { type: integer }
+        bytesLimit: { type: integer }
     Health:
       type: object
       additionalProperties: false

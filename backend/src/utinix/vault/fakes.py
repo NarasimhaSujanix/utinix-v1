@@ -26,6 +26,7 @@ from utinix.vault.ports import (
     COLLECTION_WRITERS,
     CONNECTOR_SLUG,
     DECIDERS,
+    DEFAULT_QUOTA_BYTES,
     HELD_READERS,
     LINK_SECONDS_MAX,
     MIME,
@@ -35,6 +36,7 @@ from utinix.vault.ports import (
     SCAN_TIMEOUT,
     SHA256,
     TOOL_KEY,
+    TRASH_DAYS,
     ArtifactPage,
     ArtifactVersion,
     AssistantReply,
@@ -57,6 +59,12 @@ from utinix.vault.ports import (
     ConnectionInfo,
     ConnectionTokens,
     ConnectorKind,
+    DirectoryMatch,
+    FileAccess,
+    FileEntry,
+    FileExistsInFolderError,
+    FileNotReadyError,
+    FileShare,
     GatewayRequestEntry,
     GatewayRequestGroup,
     GatewayRequestGroupBy,
@@ -81,6 +89,8 @@ from utinix.vault.ports import (
     PendingObject,
     PersonalToolPolicy,
     PrivacyClass,
+    QuotaExceededError,
+    ReadState,
     Requester,
     RetrievalScope,
     RetrievedChunk,
@@ -88,17 +98,21 @@ from utinix.vault.ports import (
     ScannerUnavailableError,
     ScanPending,
     ScanResult,
+    ScanState,
     ScanVerdict,
     SessionRecord,
     ShareView,
     SignIn,
+    SpaceUsage,
     StoredArtifact,
     StoredAttachment,
     StoredMessage,
     ToolCall,
     ToolPolicy,
     UnknownGroupsError,
+    Upload,
     UploadedFile,
+    UserSpaceUsage,
     VersionChangedError,
     WorkflowStep,
     WorkflowStepType,
@@ -1535,7 +1549,7 @@ class FakeObjectStore:
 
     async def put(  # noqa: PLR0913 - mirrors the port
         self,
-        data: bytes,
+        data: Upload,
         *,
         mime: str,
         privacy_class: PrivacyClass,
@@ -1548,6 +1562,9 @@ class FakeObjectStore:
             raise ValueError("mime must look like type/subtype")
         if display_name is not None:
             require_masked(display_name, "file name")
+        if not isinstance(data, bytes):
+            data.seek(0)
+            data = data.read()
         same = (owner, privacy_class, hashlib.sha256(data).hexdigest())
         for object_id, identity in self.identity.items():
             if identity == same and object_id in self.objects:
@@ -2021,6 +2038,393 @@ class FakeWorkflowStepLog:
     async def steps(self, who: Requester, workflow_id: UUID) -> list[WorkflowStep]:
         return [s for (w, _), (owner, s) in self.steps_by_key.items()
                 if w == workflow_id and owner == who]  # fmt: skip  # insertion order
+
+
+@dataclass
+class _Entry:
+    id: UUID
+    org_id: UUID
+    owner_id: UUID
+    parent_id: UUID | None
+    kind: Literal["folder", "file"]
+    name: str
+    object_id: UUID | None
+    created_at: datetime
+    updated_at: datetime
+    trashed_at: datetime | None = None
+
+
+@dataclass
+class FakeFileSpace:
+    """`FileSpace` in memory over a `FakeObjectStore`, with migration 0018's rules: owners see
+    their own entries; others need a share on the entry or a folder above, nothing above in the
+    trash; edit grantees add and rename, only owners move, trash and share."""
+
+    objects: FakeObjectStore = field(default_factory=FakeObjectStore)
+    entries: dict[UUID, _Entry] = field(default_factory=lambda: {})
+    shares_: dict[UUID, tuple[FileShare, UUID]] = field(default_factory=lambda: {})  # share, org
+    quotas: dict[tuple[UUID, UUID], int] = field(default_factory=lambda: {})
+    clock: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
+    people: dict[UUID, str] = field(default_factory=lambda: {})  # directory: id -> name
+    groups: set[str] = field(default_factory=set[str])
+    mimes: dict[UUID, str] = field(default_factory=lambda: {})  # entry id -> type
+    # object id -> how far Lens read it into the owner's chats (conversation.attachment)
+    readings: dict[UUID, ReadState] = field(default_factory=lambda: {})
+
+    def _access(self, who: Caller, entry_id: UUID) -> FileAccess | None:
+        e = self.entries.get(entry_id)
+        if e is None or e.org_id != who.org_id:
+            return None
+        if e.owner_id == who.user_id:
+            return "owner"
+        chain: list[_Entry] = []
+        current: _Entry | None = e
+        while current is not None:
+            chain.append(current)
+            current = self.entries.get(current.parent_id) if current.parent_id else None
+        if any(c.trashed_at is not None for c in chain):
+            return None
+        ids = {c.id for c in chain}
+        found = [
+            s.access
+            for s, org in self.shares_.values()
+            if org == who.org_id
+            and s.entry_id in ids
+            and (s.user_id == who.user_id or (s.group is not None and s.group in who.groups))
+        ]
+        if not found:
+            return None
+        return "edit" if "edit" in found else "view"
+
+    def _view(self, who: Caller, e: _Entry) -> FileEntry:
+        access = self._access(who, e.id)
+        if access is None:
+            raise LookupError("not visible to this caller")
+        data = self.objects.objects.get(e.object_id) if e.object_id else None
+        return FileEntry(
+            id=e.id, owner_id=e.owner_id, parent_id=e.parent_id, kind=e.kind,
+            name=MaskedText(e.name), access=access, created_at=e.created_at,
+            updated_at=e.updated_at, size_bytes=None if data is None else len(data),
+            mime=self.mimes.get(e.id),
+            scan=cast("ScanState", self.objects.status[e.object_id]) if e.object_id else None,
+            trashed_at=e.trashed_at,
+            shared=any(s.entry_id == e.id for s, _ in self.shares_.values()),
+            object_id=e.object_id,
+            reading=self.readings.get(e.object_id) if e.object_id and access == "owner" else None,
+        )  # fmt: skip
+
+    @staticmethod
+    def _me(who: Caller) -> UUID:
+        if who.user_id is None:
+            raise PermissionError("a file space belongs to a person; workers have none")
+        return who.user_id
+
+    @staticmethod
+    def _name(name: MaskedText) -> str:
+        require_masked(name, "file name")
+        v = name.value
+        if not 1 <= len(v) <= 255 or "/" in v or "\\" in v or v in {".", ".."}:
+            raise ValueError("a name is 1 to 255 characters, without slashes")
+        if any(ord(c) < 0x20 for c in v):
+            raise ValueError("a name has no control characters")
+        return v
+
+    def _in_trash(self, folder: UUID | None) -> bool:
+        while folder is not None:
+            e = self.entries[folder]
+            if e.trashed_at is not None:
+                return True
+            folder = e.parent_id
+        return False
+
+    def _owner_of(self, who: Caller, parent: UUID | None, *, add: bool) -> UUID:
+        if parent is None:
+            return self._me(who)
+        access = self._access(who, parent)
+        p = self.entries.get(parent)
+        if access is None or p is None or p.kind != "folder" or p.trashed_at is not None:
+            raise LookupError("no such folder")
+        if add and access == "view":
+            raise PermissionError("this folder is shared with you to view only")
+        if add and self._in_trash(parent):
+            raise LookupError("that folder is in the trash")
+        return p.owner_id
+
+    def _taken(self, owner: UUID, parent: UUID | None, name: str, but: UUID | None = None) -> bool:
+        return any(
+            e.owner_id == owner and e.parent_id == parent and e.trashed_at is None
+            and e.name.lower() == name.lower() and e.id != but
+            for e in self.entries.values()
+        )  # fmt: skip
+
+    def _add(  # noqa: PLR0913, PLR0917 - one entry's fields
+        self, who: Caller, owner: UUID, parent: UUID | None, kind: Literal["folder", "file"],
+        name: str, object_id: UUID | None,
+    ) -> UUID:  # fmt: skip
+        if self._taken(owner, parent, name):
+            raise FileExistsInFolderError(name)
+        now = self.clock()
+        entry = _Entry(uuid.uuid4(), who.org_id, owner, parent, kind, name, object_id, now, now)
+        self.entries[entry.id] = entry
+        return entry.id
+
+    async def children(self, who: Caller, parent: UUID | None) -> list[FileEntry]:
+        owner = self._owner_of(who, parent, add=False)
+        found = [
+            e for e in self.entries.values()
+            if e.trashed_at is None and e.parent_id == parent and e.org_id == who.org_id
+            and (parent is not None or e.owner_id == owner)
+        ]  # fmt: skip
+        found.sort(key=lambda e: (e.kind == "file", e.name.lower(), str(e.id)))
+        return [self._view(who, e) for e in found]
+
+    async def get(self, who: Caller, entry_id: UUID) -> FileEntry | None:
+        e = self.entries.get(entry_id)
+        return None if e is None or self._access(who, entry_id) is None else self._view(who, e)
+
+    async def path(self, who: Caller, entry_id: UUID) -> list[FileEntry]:
+        chain: list[FileEntry] = []
+        current: UUID | None = entry_id
+        while current is not None and (found := await self.get(who, current)) is not None:
+            chain.append(found)
+            current = found.parent_id
+        return chain[::-1]
+
+    async def create_folder(self, who: Caller, parent: UUID | None, name: MaskedText) -> UUID:
+        value = self._name(name)
+        return self._add(who, self._owner_of(who, parent, add=True), parent, "folder", value, None)
+
+    def _usage(self, org: UUID, owner: UUID) -> SpaceUsage:
+        live = trashed = files = 0
+        for e in self.entries.values():
+            if e.org_id != org or e.owner_id != owner:
+                continue
+            if e.object_id is not None:
+                files += 1
+                size = len(self.objects.objects.get(e.object_id, b""))
+                if e.trashed_at is None:
+                    live += size
+                else:
+                    trashed += size
+        limit = self.quotas.get((org, owner), DEFAULT_QUOTA_BYTES)
+        return SpaceUsage(files, live, trashed, limit)
+
+    async def add_file(
+        self, who: Caller, parent: UUID | None, name: MaskedText, data: Upload, mime: str
+    ) -> UUID:
+        value = self._name(name)
+        if not isinstance(data, bytes):
+            data.seek(0)
+            data = data.read()
+        owner = self._owner_of(who, parent, add=True)
+        if self._taken(owner, parent, value):
+            raise FileExistsInFolderError(value)
+        room = self._usage(who.org_id, owner)
+        if room.bytes + room.trashed_bytes + len(data) > room.bytes_limit:
+            raise QuotaExceededError
+        object_id = await self.objects.put(
+            data, mime=mime, privacy_class="PER", owner=ObjectOwner("user_space", owner),
+            display_name=name, created_by=self._me(who),
+        )  # fmt: skip
+        entry_id = self._add(who, owner, parent, "file", value, object_id)
+        self.mimes[entry_id] = mime
+        return entry_id
+
+    async def read(self, who: Caller, entry_id: UUID) -> tuple[FileEntry, bytes]:
+        found = await self.get(who, entry_id)
+        if found is None or found.kind != "file":
+            raise LookupError("no such file")
+        if found.trashed_at is not None and found.access != "owner":
+            raise LookupError("no such file")
+        if found.scan == "pending":
+            raise FileNotReadyError
+        if found.scan == "blocked":
+            raise PermissionError("the scanner blocked this file")
+        object_id = self.entries[entry_id].object_id
+        if object_id is None:
+            raise LookupError("no such file")
+        return found, await self.objects.get(object_id)
+
+    def _touch(self, e: _Entry, **changes: object) -> None:
+        for key, value in changes.items():
+            setattr(e, key, value)
+        e.updated_at = self.clock()
+
+    async def rename(self, who: Caller, entry_id: UUID, name: MaskedText) -> bool:
+        value = self._name(name)
+        e = self.entries.get(entry_id)
+        if e is None or e.trashed_at is not None or self._access(who, entry_id) not in {
+            "owner", "edit"
+        }:  # fmt: skip
+            return False
+        if self._taken(e.owner_id, e.parent_id, value, but=e.id):
+            raise FileExistsInFolderError(value)
+        self._touch(e, name=value)
+        return True
+
+    async def move(self, who: Caller, entry_id: UUID, parent: UUID | None) -> bool:
+        me = self._me(who)
+        e = self.entries.get(entry_id)
+        if parent is not None:
+            target = self.entries.get(parent)
+            if target is None or target.kind != "folder" or target.owner_id != me:
+                raise LookupError("no such folder of yours")
+            if self._in_trash(parent):
+                raise LookupError("that folder is in the trash")
+            up: UUID | None = parent
+            while up is not None:
+                if up == entry_id:
+                    raise ValueError("a folder cannot move into itself")
+                up = self.entries[up].parent_id
+        if e is None or e.owner_id != me or e.trashed_at is not None or e.org_id != who.org_id:
+            return False
+        if self._taken(me, parent, e.name, but=e.id):
+            raise FileExistsInFolderError(e.name)
+        self._touch(e, parent_id=parent)
+        return True
+
+    async def trash(self, who: Caller, entry_id: UUID) -> bool:
+        e = self.entries.get(entry_id)
+        if e is None or e.owner_id != self._me(who) or e.trashed_at is not None:
+            return False
+        self._touch(e, trashed_at=self.clock())
+        return True
+
+    async def restore(self, who: Caller, entry_id: UUID) -> bool:
+        e = self.entries.get(entry_id)
+        if e is None or e.owner_id != self._me(who) or e.trashed_at is None:
+            return False
+        target = None if self._in_trash(e.parent_id) else e.parent_id
+        if self._taken(e.owner_id, target, e.name, but=e.id):
+            raise FileExistsInFolderError(e.name)
+        self._touch(e, trashed_at=None, parent_id=target)
+        return True
+
+    async def trashed(self, who: Caller) -> list[FileEntry]:
+        me = self._me(who)
+        found = [
+            e for e in self.entries.values()
+            if e.owner_id == me and e.org_id == who.org_id and e.trashed_at is not None
+            and not (e.parent_id and self.entries[e.parent_id].trashed_at is not None)
+        ]  # fmt: skip
+        found.sort(key=lambda e: e.trashed_at or e.created_at, reverse=True)
+        return [self._view(who, e) for e in found]
+
+    async def share(
+        self,
+        who: Caller,
+        entry_id: UUID,
+        access: Literal["view", "edit"],
+        *,
+        user_id: UUID | None = None,
+        group: str | None = None,
+    ) -> UUID:
+        if (user_id is None) == (group is None):
+            raise ValueError("share with one person or one group")
+        if group is not None and (not 1 <= len(group) <= 200 or "," in group):
+            raise ValueError("a group name is 1 to 200 characters, without commas")
+        if user_id == who.user_id:
+            raise ValueError("you already own it")
+        if self._access(who, entry_id) != "owner":
+            raise PermissionError("only the owner shares an entry")
+        for sid, (s, _) in list(self.shares_.items()):
+            if s.entry_id == entry_id and (s.user_id, s.group) == (user_id, group):
+                del self.shares_[sid]
+        share = FileShare(uuid.uuid4(), entry_id, access, self.clock(), user_id, group)
+        self.shares_[share.id] = (share, who.org_id)
+        return share.id
+
+    async def unshare(self, who: Caller, share_id: UUID) -> bool:
+        found = self.shares_.get(share_id)
+        if found is None or self._access(who, found[0].entry_id) != "owner":
+            return False
+        del self.shares_[share_id]
+        return True
+
+    async def shares(self, who: Caller, entry_id: UUID) -> list[FileShare]:
+        owner = self._access(who, entry_id) == "owner"
+        return [
+            replace(s, user_name=self.people.get(s.user_id) if s.user_id else None)
+            for s, org in self.shares_.values()
+            if org == who.org_id and s.entry_id == entry_id
+            and (owner or s.user_id == who.user_id or (s.group or "") in who.groups)
+        ]  # fmt: skip
+
+    async def shared_with_me(self, who: Caller) -> list[FileEntry]:
+        direct = {
+            s.entry_id for s, org in self.shares_.values()
+            if org == who.org_id and (s.user_id == who.user_id or (s.group or "") in who.groups)
+        }  # fmt: skip
+        found = [
+            self.entries[i] for i in direct
+            if i in self.entries and self.entries[i].owner_id != who.user_id
+            and self.entries[i].trashed_at is None and self._access(who, i) is not None
+        ]  # fmt: skip
+        found.sort(key=lambda e: (e.kind == "file", e.name.lower(), str(e.id)))
+        return [self._view(who, e) for e in found]
+
+    async def directory(self, who: Caller, query: str, limit: int = 10) -> list[DirectoryMatch]:
+        needle = query.strip().lower()
+        if not needle:
+            return []
+        people = sorted(
+            (name, i) for i, name in self.people.items()
+            if needle in name.lower() and i != who.user_id
+        )  # fmt: skip
+        found = [DirectoryMatch("person", name, i) for name, i in people]
+        found += [DirectoryMatch("group", g) for g in sorted(self.groups) if needle in g.lower()]
+        return found[:limit]
+
+    async def usage(self, who: Caller) -> SpaceUsage:
+        return self._usage(who.org_id, self._me(who))
+
+    async def usage_by_user(self, who: Caller) -> list[UserSpaceUsage]:
+        if who.roles.isdisjoint({"platform_admin", "auditor"}):
+            return []
+        owners = {e.owner_id for e in self.entries.values() if e.org_id == who.org_id}
+        rows = [
+            UserSpaceUsage(o, *astuple_usage(self._usage(who.org_id, o)), self.people.get(o))
+            for o in owners
+        ]
+        return sorted(rows, key=lambda u: (-u.bytes, str(u.user_id)))
+
+    async def set_quota(self, who: Caller, user_id: UUID, bytes_limit: int) -> None:
+        if "platform_admin" not in who.roles:
+            raise PermissionError("only a platform admin sets storage limits")
+        if bytes_limit < 0:
+            raise ValueError("a limit is zero or more bytes")
+        self.quotas[(who.org_id, user_id)] = bytes_limit
+
+    async def purge_trash(self, now: datetime, limit: int = 100) -> int:
+        if not 1 <= limit <= 1000:
+            raise ValueError("limit must be 1 to 1000")
+        cutoff = now - timedelta(days=TRASH_DAYS)
+        old = sorted(
+            (e for e in self.entries.values() if e.trashed_at and e.trashed_at < cutoff),
+            key=lambda e: e.trashed_at or now,
+        )[:limit]
+        doomed = {e.id for e in old}
+        changed = True
+        while changed:
+            more = {e.id for e in self.entries.values() if e.parent_id in doomed} - doomed
+            changed = bool(more)
+            doomed |= more
+        for i in doomed:
+            del self.entries[i]
+        used = {e.object_id for e in self.entries.values()}
+        for object_id, identity in list(self.objects.identity.items()):
+            owner = identity[0]
+            if (
+                isinstance(owner, ObjectOwner)
+                and owner.kind == "user_space"
+                and (object_id not in used and object_id in self.objects.objects)
+            ):
+                await self.objects.release(object_id)
+        return len(old)
+
+
+def astuple_usage(u: SpaceUsage) -> tuple[int, int, int, int]:
+    return (u.files, u.bytes, u.trashed_bytes, u.bytes_limit)
 
 
 EICAR: Final = b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"

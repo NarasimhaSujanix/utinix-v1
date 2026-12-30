@@ -10,7 +10,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
-from typing import Final, Literal, Protocol, cast, get_args
+from typing import BinaryIO, Final, Literal, Protocol, cast, get_args
 from uuid import UUID
 
 from utinix.contracts.text import MaskedText
@@ -875,7 +875,9 @@ class IngestionQueue(Protocol):
         ...
 
 
-OwnerKind = Literal["document_version", "message", "project", "artifact", "test_set", "export"]
+OwnerKind = Literal[
+    "document_version", "message", "project", "artifact", "test_set", "export", "user_space"
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -904,12 +906,17 @@ class ObjectUsage:
     bytes: int
 
 
+# What `put` stores: bytes, or a seekable binary file read from its start in blocks, so a large
+# upload is never held in memory. The caller closes the file.
+Upload = bytes | BinaryIO
+
+
 class ObjectStore(Protocol):
     """Uploaded files, addressed by `storage.stored_object` id. New files land in quarantine."""
 
     async def put(  # noqa: PLR0913 - the row's metadata, all keyword-only
         self,
-        data: bytes,
+        data: Upload,
         *,
         mime: str,
         privacy_class: PrivacyClass,
@@ -1584,6 +1591,7 @@ class Caller:
     org_id: UUID
     user_id: UUID | None
     roles: frozenset[str] = frozenset()
+    groups: frozenset[str] = frozenset()  # directory groups in the session (file shares)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1830,6 +1838,177 @@ class WorkflowStepLog(Protocol):
 
     async def steps(self, who: Requester, workflow_id: UUID) -> list[WorkflowStep]:
         """The workflow's steps in the order they were recorded; `[]` if not the caller's."""
+        ...
+
+
+# --- personal file space (web/files, Utinix Files) -------------------------------------------
+# Each user's own tree of folders and files; shared with people or directory groups, view or
+# edit. The bytes are stored objects owned by `user_space`/<owner>, scanned before download.
+
+FileAccess = Literal["owner", "edit", "view"]
+EntryKind = Literal["folder", "file"]
+ScanState = Literal["pending", "clean", "blocked"]
+# How far Lens has read the file into the caller's own chats (the lens file flow, ADR 0035):
+# `reading` while any attachment waits, `read` once one is ready, `failed` when none could be.
+ReadState = Literal["reading", "read", "failed"]
+DEFAULT_QUOTA_BYTES = 5 * 1024**3  # 5 GB a user unless a platform admin sets another limit
+TRASH_DAYS = 30
+
+
+class FileExistsInFolderError(Exception):
+    """Another live entry in this folder already has that name (case-insensitive)."""
+
+
+class QuotaExceededError(Exception):
+    """The upload would take the owner's space past their limit."""
+
+
+class FileNotReadyError(Exception):
+    """The file is still being scanned; it can be downloaded once it is clean."""
+
+
+@dataclass(frozen=True, slots=True)
+class FileEntry:
+    id: UUID
+    owner_id: UUID
+    parent_id: UUID | None
+    kind: EntryKind
+    name: MaskedText
+    access: FileAccess  # what the caller may do with it
+    created_at: datetime
+    updated_at: datetime
+    size_bytes: int | None = None  # files only
+    mime: str | None = None
+    scan: ScanState | None = None
+    trashed_at: datetime | None = None
+    shared: bool = False  # has at least one share (shown to the owner)
+    object_id: UUID | None = None  # the stored bytes; files only, never sent to a browser
+    reading: ReadState | None = None  # None: never attached to one of the caller's chats
+
+
+@dataclass(frozen=True, slots=True)
+class FileShare:
+    id: UUID
+    entry_id: UUID
+    access: Literal["view", "edit"]
+    created_at: datetime
+    user_id: UUID | None = None
+    group: str | None = None
+    user_name: str | None = None  # the person's directory name, when known
+
+
+@dataclass(frozen=True, slots=True)
+class SpaceUsage:
+    files: int
+    bytes: int
+    trashed_bytes: int
+    bytes_limit: int
+
+
+@dataclass(frozen=True, slots=True)
+class UserSpaceUsage:
+    """One person's totals for the admin page: counts and bytes, never file names (I-1)."""
+
+    user_id: UUID
+    files: int
+    bytes: int
+    trashed_bytes: int
+    bytes_limit: int
+    name: str | None = None  # the person's directory name, when known
+
+
+@dataclass(frozen=True, slots=True)
+class DirectoryMatch:
+    """Someone or a group to share with: a person's id and name, or a group's name."""
+
+    kind: Literal["person", "group"]
+    name: str
+    id: UUID | None = None  # people only
+
+
+class FileSpace(Protocol):
+    """A person's files. Every call is for one `Caller` (org, user, groups, roles)."""
+
+    async def children(self, who: Caller, parent: UUID | None) -> list[FileEntry]:
+        """Folders first, then files, by name. `parent=None` is the caller's own top level.
+        `LookupError` when the folder is not one the caller can see."""
+        ...
+
+    async def get(self, who: Caller, entry_id: UUID) -> FileEntry | None: ...
+
+    async def path(self, who: Caller, entry_id: UUID) -> list[FileEntry]:
+        """The visible folders from the top down to `entry_id`, for breadcrumbs."""
+        ...
+
+    async def create_folder(self, who: Caller, parent: UUID | None, name: MaskedText) -> UUID: ...
+
+    async def add_file(
+        self, who: Caller, parent: UUID | None, name: MaskedText, data: Upload, mime: str
+    ) -> UUID:
+        """Stores the bytes (quarantined until scanned) and adds the entry. Into a folder shared
+        with `edit`, the new file belongs to the folder's owner and counts against their quota.
+        `mime` comes from the bytes, never from the client. `ValueError` for a bad name or
+        `mime`; `LookupError` when the folder is gone, or it or a folder above it is in the
+        trash."""
+        ...
+
+    async def read(self, who: Caller, entry_id: UUID) -> tuple[FileEntry, bytes]:
+        """`FileNotReadyError` while scanning, `PermissionError` when blocked."""
+        ...
+
+    async def rename(self, who: Caller, entry_id: UUID, name: MaskedText) -> bool: ...
+
+    async def move(self, who: Caller, entry_id: UUID, parent: UUID | None) -> bool:
+        """Owner only, within their own space."""
+        ...
+
+    async def trash(self, who: Caller, entry_id: UUID) -> bool: ...
+
+    async def restore(self, who: Caller, entry_id: UUID) -> bool:
+        """Back where it was, or to the top level when any folder above it is in the trash.
+        `FileExistsInFolderError` if the name is taken there now."""
+        ...
+
+    async def trashed(self, who: Caller) -> list[FileEntry]: ...
+
+    async def share(
+        self,
+        who: Caller,
+        entry_id: UUID,
+        access: Literal["view", "edit"],
+        *,
+        user_id: UUID | None = None,
+        group: str | None = None,
+    ) -> UUID:
+        """Owner only. Sharing again with the same person or group changes the access."""
+        ...
+
+    async def unshare(self, who: Caller, share_id: UUID) -> bool: ...
+
+    async def shares(self, who: Caller, entry_id: UUID) -> list[FileShare]: ...
+
+    async def shared_with_me(self, who: Caller) -> list[FileEntry]:
+        """Entries shared directly with the caller or their groups, not their own."""
+        ...
+
+    async def directory(self, who: Caller, query: str, limit: int = 10) -> list[DirectoryMatch]:
+        """Active people (by name or email) and groups (by name) in the caller's organisation
+        whose name contains `query`, for the share dialog. Never the caller."""
+        ...
+
+    async def usage(self, who: Caller) -> SpaceUsage: ...
+
+    async def usage_by_user(self, who: Caller) -> list[UserSpaceUsage]:
+        """`platform_admin` and `auditor` only; everyone else gets an empty list."""
+        ...
+
+    async def set_quota(self, who: Caller, user_id: UUID, bytes_limit: int) -> None:
+        """`platform_admin` only (`PermissionError` otherwise)."""
+        ...
+
+    async def purge_trash(self, now: datetime, limit: int = 100) -> int:
+        """Worker: delete entries trashed more than `TRASH_DAYS` ago and release bytes no
+        entry uses any more. Returns how many trashed entries were purged."""
         ...
 
 

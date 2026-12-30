@@ -6,13 +6,14 @@ import asyncio
 import hashlib
 import re
 import secrets
+import tempfile
 import time
 import urllib.request
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Final, cast
+from typing import BinaryIO, Final, cast
 
 import pytest
 from botocore.exceptions import BotoCoreError, ClientError
@@ -112,6 +113,19 @@ async def test_put_lands_in_quarantine_once_and_reads_back(
             {"i": first},
         ).one()
     assert (row.bucket, row.scan_status) == ("ut-quarantine", "pending")
+
+
+async def test_a_file_on_disk_is_stored_like_its_bytes(
+    api_engine: AsyncEngine, seaweed: dict[str, str]
+) -> None:
+    store = create_s3_object_store(api_engine, uuid.uuid4(), roles=("scanner",), **seaweed)
+    data = secrets.token_bytes(3 * 1024 * 1024 + 7)  # several read blocks
+    with tempfile.TemporaryFile() as opened:
+        opened.write(data)  # left at its end: `put` reads from the start
+        first = await store.put(cast("BinaryIO", opened), mime="text/plain", privacy_class="ORG")
+        assert not opened.closed
+    assert await store.put(data, mime="text/plain", privacy_class="ORG") == first
+    assert await _scan(store).get_for_scan(first) == data
 
 
 async def test_keys_carry_no_names_or_owners(

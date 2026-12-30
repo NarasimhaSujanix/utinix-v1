@@ -33,6 +33,7 @@ tags:
   - name: notifications
   - name: search
   - name: uploads
+  - name: files
   - name: health
 
 paths:
@@ -1149,6 +1150,11 @@ paths:
     post:
       tags: [uploads]
       operationId: uploadFile
+      description: |
+        Stored and virus-scanned (ADR 0014). With Utinix Files on (UTINIX_FILES=1) the file is
+        also kept at the top of the caller's own file space, so it shows in their Files list and
+        they can remove it there; a second file with the same name is saved as "name (2).ext".
+        A full file space answers 413 quota_exceeded.
       requestBody: { required: true, content: { multipart/form-data: { schema: { type: object, properties: { file: { type: string, format: binary } } } } } }
       responses: { "201": { description: created, content: { application/json: { schema: { $ref: '#/components/schemas/FileRef' } } } } }
   # The two file flows (UTINIX_FILE_FLOW, ADR 0035). An upload is stored and scanned in both;
@@ -1211,6 +1217,148 @@ paths:
         "204": { description: removed }
         "404": { description: "No such file in this caller's chat (file_not_found)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
 
+  # ----- files: each person's own file space (web/files, Utinix Files); capability `files` ---------------
+  /api/v1/files:
+    get:
+      tags: [files]
+      operationId: listFiles
+      summary: A folder's contents, folders first then files by name
+      description: Without `folder`, the caller's own top level. 404 for a folder the caller cannot see.
+      parameters:
+        - { name: folder, in: query, required: false, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/FolderListing' } } } }
+        "404": { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [files]
+      operationId: uploadToFiles
+      summary: Upload one file (up to 200 MB) into a folder
+      description: |
+        The file is quarantined until the virus scan finishes (`scan: pending`), then it can be
+        downloaded. Into a folder shared with `edit`, the file belongs to the folder's owner.
+        The name is masked at ingress (I-6).
+        The body is the file itself; its name travels in `X-File-Name` (percent-encoded UTF-8),
+        never in the URL, so it stays out of access logs (I-1).
+      parameters:
+        - { name: folder, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: X-File-Name, in: header, required: true, schema: { type: string, minLength: 1, maxLength: 1024 } }
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        "201": { description: created, content: { application/json: { schema: { $ref: '#/components/schemas/FileItem' } } } }
+        "403": { $ref: '#/components/responses/Forbidden' }
+        "404": { $ref: '#/components/responses/NotFound' }
+        "409": { $ref: '#/components/responses/NameTaken' }
+        "413": { description: "`too_large` (over 200 MB) or `quota_exceeded`", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "422": { description: "`invalid_name` (empty, over 255 characters, slashes or control characters)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/files/folders:
+    post:
+      tags: [files]
+      operationId: createFolder
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/NewFolder' } } } }
+      responses:
+        "201": { description: created, content: { application/json: { schema: { $ref: '#/components/schemas/FileItem' } } } }
+        "403": { $ref: '#/components/responses/Forbidden' }
+        "404": { $ref: '#/components/responses/NotFound' }
+        "409": { $ref: '#/components/responses/NameTaken' }
+  /api/v1/files/shared:
+    get:
+      tags: [files]
+      operationId: listSharedWithMe
+      summary: Files and folders others shared with the caller or their groups
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/FileItem' } } } } } }
+  /api/v1/files/trash:
+    get:
+      tags: [files]
+      operationId: listTrash
+      summary: The caller's trashed entries, newest first; purged 30 days after trashing
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/FileItem' } } } } } }
+  /api/v1/files/usage:
+    get:
+      tags: [files]
+      operationId: getFileUsage
+      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/SpaceUsage' } } } } }
+  /api/v1/files/directory:
+    get:
+      tags: [files]
+      operationId: searchFileDirectory
+      summary: People and groups to share with, by name
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 100 } }
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/DirectoryMatch' } } } } } }
+  /api/v1/files/{id}:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    get:
+      tags: [files]
+      operationId: getFile
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/FileItem' } } } }
+        "404": { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [files]
+      operationId: updateFile
+      summary: Rename (owner or edit) or move within the owner's space (owner only)
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/FilePatch' } } } }
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/FileItem' } } } }
+        "404": { $ref: '#/components/responses/NotFound' }
+        "409": { $ref: '#/components/responses/NameTaken' }
+        "422": { description: "`invalid_move`: a folder cannot move into itself", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+    delete:
+      tags: [files]
+      operationId: trashFile
+      summary: Move to the trash (owner only); restorable for 30 days
+      responses:
+        "204": { description: trashed }
+        "404": { $ref: '#/components/responses/NotFound' }
+  /api/v1/files/{id}:restore:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    post:
+      tags: [files]
+      operationId: restoreFile
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/FileItem' } } } }
+        "404": { $ref: '#/components/responses/NotFound' }
+        "409": { $ref: '#/components/responses/NameTaken' }
+  /api/v1/files/{id}/content:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    get:
+      tags: [files]
+      operationId: downloadFile
+      summary: The file's bytes, as an attachment
+      description: "`file_not_ready` (409) while the scan runs; `file_blocked` (403) when the scanner blocked it."
+      responses:
+        "200": { description: the file, content: { application/octet-stream: { schema: { type: string, format: binary } } } }
+        "403": { $ref: '#/components/responses/Forbidden' }
+        "404": { $ref: '#/components/responses/NotFound' }
+        "409": { description: "`file_not_ready`", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /api/v1/files/{id}/shares:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    get:
+      tags: [files]
+      operationId: listFileShares
+      responses: { "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/FileShare' } } } } } }
+    post:
+      tags: [files]
+      operationId: shareFile
+      summary: Share with one person or one group (owner only); sharing again changes the access
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/NewFileShare' } } } }
+      responses:
+        "201": { description: created, content: { application/json: { schema: { $ref: '#/components/schemas/FileShare' } } } }
+        "403": { $ref: '#/components/responses/Forbidden' }
+        "404": { $ref: '#/components/responses/NotFound' }
+  /api/v1/files/shares/{id}:
+    parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    delete:
+      tags: [files]
+      operationId: unshareFile
+      responses:
+        "204": { description: removed }
+        "404": { $ref: '#/components/responses/NotFound' }
+
 components:
   securitySchemes:
     session:
@@ -1241,6 +1389,16 @@ components:
       name: limit
       in: query
       schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+  responses:
+    NotFound:
+      description: "`not_found`: missing, or not visible to the caller"
+      content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+    Forbidden:
+      description: "`forbidden`, `view_only` or `file_blocked`"
+      content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+    NameTaken:
+      description: "`name_taken`: another entry in that folder has this name (case-insensitive)"
+      content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
   schemas:
     Health:
       type: object
@@ -1292,6 +1450,82 @@ components:
           description: >
             Whether the SPA asked for thinking deltas. Accepted and recorded; P0 emits no
             thinking.delta events yet (playbook: uncertain point, design §9).
+    FileItem:
+      type: object
+      required: [id, kind, name, access, ownerIsMe, createdAt, updatedAt, shared]
+      properties:
+        id: { type: string, format: uuid }
+        parentId: { type: [string, 'null'], format: uuid }
+        kind: { type: string, enum: [folder, file] }
+        name: { type: string, description: masked at ingress (I-6) }
+        access: { type: string, enum: [owner, edit, view] }
+        ownerIsMe: { type: boolean }
+        size: { type: [integer, 'null'] }
+        mime: { type: [string, 'null'] }
+        scan: { type: [string, 'null'], enum: [pending, clean, blocked, null] }
+        reading:
+          type: [string, 'null']
+          enum: [reading, read, failed, null]
+          description: >
+            How far Lens has read the file into the caller's own chats (UTINIX_FILE_FLOW=lens):
+            reading while it waits, read once usable, failed when it could not be read. Null when
+            it was never attached to one of the caller's chats, and always for files shared with
+            the caller.
+        shared: { type: boolean, description: has at least one share }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        trashedAt: { type: [string, 'null'], format: date-time }
+    FolderListing:
+      type: object
+      required: [path, items]
+      properties:
+        folder: { oneOf: [{ $ref: '#/components/schemas/FileItem' }, { type: 'null' }] }
+        path: { type: array, items: { $ref: '#/components/schemas/FileItem' }, description: visible folders from the top down }
+        items: { type: array, items: { $ref: '#/components/schemas/FileItem' } }
+    NewFolder:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 255 }
+        folder: { type: string, format: uuid }
+    FilePatch:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, maxLength: 255 }
+        folder: { type: [string, 'null'], format: uuid, description: "move here; null is the top level" }
+    FileShare:
+      type: object
+      required: [id, access, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        access: { type: string, enum: [view, edit] }
+        personId: { type: [string, 'null'], format: uuid }
+        personName: { type: [string, 'null'] }
+        group: { type: [string, 'null'] }
+        createdAt: { type: string, format: date-time }
+    NewFileShare:
+      type: object
+      required: [access]
+      description: exactly one of personId and group
+      properties:
+        access: { type: string, enum: [view, edit] }
+        personId: { type: string, format: uuid }
+        group: { type: string, minLength: 1, maxLength: 200 }
+    DirectoryMatch:
+      type: object
+      required: [kind, name]
+      properties:
+        kind: { type: string, enum: [person, group] }
+        name: { type: string }
+        id: { type: string, format: uuid, description: people only }
+    SpaceUsage:
+      type: object
+      required: [files, bytes, trashedBytes, bytesLimit]
+      properties:
+        files: { type: integer }
+        bytes: { type: integer }
+        trashedBytes: { type: integer }
+        bytesLimit: { type: integer }
     Problem:
       type: object
       description: RFC 9457 problem details with a stable machine-readable code

@@ -29,6 +29,11 @@ describe("visibleRail", () => {
   it("adds only the sections the flag names", () => {
     expect(keys(visibleRail(all, real(["artifacts"])))).toEqual(["new", "chats", "artifacts"]);
   });
+  it("keeps Files hidden until VITE_FEATURE_SECTIONS names it", () => {
+    expect(keys(visibleRail(allRailItems, real([])))).not.toContain("files");
+    expect(keys(visibleRail(allRailItems, real(["files"])))).toContain("files");
+    expect(sectionForPathname("/files")).toBe("files");
+  });
   it("shows every section with all, and in a mock build", () => {
     expect(keys(visibleRail(all, real("all")))).toEqual(keys(all));
     expect(keys(visibleRail(all, { mock: true, sections: new Set<string>() }))).toEqual(keys(all));

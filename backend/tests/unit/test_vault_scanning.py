@@ -42,3 +42,15 @@ async def test_a_personal_upload_with_no_owner_yet_is_a_users_file() -> None:
     assert await vault.scan_uploads(store, FakeVirusScanner()) == (2, 0)
     assert store.buckets[upload] == "ut-user-files"
     assert store.buckets[knowledge] == "ut-documents"
+
+
+async def test_a_file_in_someones_file_space_is_a_users_file() -> None:
+    """Utinix Files: a clean file owned by `user_space` goes to `ut-user-files`, never with the
+    knowledge documents."""
+    store = FakeObjectStore()
+    mine = await store.put(
+        b"report", mime="text/plain", privacy_class="PER",
+        owner=ObjectOwner("user_space", uuid.uuid4()),
+    )  # fmt: skip
+    assert await vault.scan_uploads(store, FakeVirusScanner()) == (1, 0)
+    assert (store.buckets[mine], store.status[mine]) == ("ut-user-files", "clean")

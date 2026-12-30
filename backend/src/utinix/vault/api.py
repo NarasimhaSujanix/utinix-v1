@@ -27,6 +27,7 @@ from utinix.vault.internal.conversations import (
     PostgresMessageRepository,
 )
 from utinix.vault.internal.crypto import KeyEncryptionKey
+from utinix.vault.internal.files import PostgresFileSpace
 from utinix.vault.internal.gateway_requests import (
     PostgresGatewayRequestReader,
     PostgresGatewayRequestRepository,
@@ -51,6 +52,7 @@ from utinix.vault.ports import (
     ChunkRepository,
     CollectionAdmin,
     ConnectionStore,
+    FileSpace,
     GatewayRequestReader,
     GatewayRequestRepository,
     HeldReview,
@@ -327,6 +329,14 @@ def create_message_event_buffer(engine: AsyncEngine) -> MessageEventBuffer:
 def create_workflow_step_log(engine: AsyncEngine) -> WorkflowStepLog:
     """Weave's durable workflow log (#306), kept 180 days. The `utinix_api` engine."""
     return PostgresWorkflowStepLog(engine)
+
+
+def create_file_space(
+    engine: AsyncEngine, org_id: uuid.UUID, objects: ManagedObjectStore
+) -> FileSpace:
+    """People's own files and shares (Utinix Files). `utinix_api` for people; the trash purge runs
+    on a `utinix_worker` engine. `objects` is the same organisation's object store."""
+    return PostgresFileSpace(engine, org_id, objects)
 
 
 def create_clamd_scanner(host: str, port: int = 3310) -> VirusScanner:

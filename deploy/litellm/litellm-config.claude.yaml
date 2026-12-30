@@ -27,6 +27,8 @@ litellm_settings:
   drop_params: true
 general_settings:
   background_health_checks: false
+  maximum_spend_logs_retention_period: 180d
+  maximum_spend_logs_retention_interval: 1d
 router_settings:
   num_retries: 0
   disable_cooldowns: true

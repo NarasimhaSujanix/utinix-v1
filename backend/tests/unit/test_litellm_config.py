@@ -45,7 +45,12 @@ def test_sovereign_and_backstop_settings() -> None:
     assert "global_max_parallel_requests" not in g
     assert "max_parallel_requests" not in g
     # No prompt every 5 minutes with no user asking.
-    assert g == {"background_health_checks": False}
+    assert g == {
+        "background_health_checks": False,
+        # #585: spend rows kept 180 days, like our request log (I-11); cleaned daily.
+        "maximum_spend_logs_retention_period": "180d",
+        "maximum_spend_logs_retention_interval": "1d",
+    }
 
 
 def test_the_proxy_never_retries_never_parks_a_model_and_gives_up_last() -> None:

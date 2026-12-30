@@ -156,3 +156,38 @@ cli/utinix litellm db off       # back to no database; the data stays in the vol
 Until the teams-and-keys sync job lands, this changes nothing for users. Prices come from `price`
 in `deploy/cortex/catalogue.yaml` (rupees per million tokens); none is set yet.
 
+
+### Spend-log retention, backup and the restore drill (#585)
+
+- **Retention.** The generated config sets `maximum_spend_logs_retention_period: 180d` (cleaned
+  daily), the same 180 days as our request log (I-11), so the nightly audit-vs-spend comparison
+  always finds both sides. It is open source (no licence check) and does nothing without the
+  database. Checked on the pinned image: with the interval cut to 30 s, a spend row dated 200 days
+  ago was deleted and a row from yesterday was kept.
+- **Salt key.** `LITELLM_SALT_KEY` encrypts what LiteLLM stores about keys. Keep it with the
+  backup secrets and never change it once keys exist: a dump restored under another key has
+  unreadable keys.
+- **Backup.** `cli/utinix litellm db backup [DIR]` writes `litellm-<UTC time>.dump` (`pg_dump -Fc`,
+  mode 600, folder 700) and a `.sha256`, then prints the counts. It holds teams, department keys
+  (encrypted), budgets and the spend log: tokens and cost, never prompts
+  (`STORE_PROMPTS_IN_SPEND_LOGS=False`). Run it on the same schedule as our other databases;
+  until the platform backup job exists, a nightly timer on the host.
+- **Restore drill** (Spark A, before the first pilot):
+
+  ```sh
+  cli/utinix litellm db counts                 # 1. note teams, keys, budgets, spend
+  cli/utinix litellm db backup /srv/backups/litellm
+  # 2. simulate the loss on the drill box only, e.g. `litellm db off`, remove volume
+  #    utinix-litellm-db, `litellm db on` (an empty database, migrated)
+  cli/utinix litellm db restore /srv/backups/litellm/litellm-<time>.dump --yes
+  cli/utinix litellm db counts                 # 3. the same numbers as step 1
+  ```
+
+  `restore` checks the `.sha256` and refuses without it (`--no-verify` restores an unchecked
+  dump and says so), stops the proxy while the tables are replaced, restores in one
+  transaction (a failure leaves the database as it was), and starts the proxy again. Tried
+  locally on the pinned images: backup, a deleted team, key and spend, restore; the counts and the
+  team's budget and key came back, read through the proxy itself.
+- **Key rotation** every 90 days goes through the sync job (#577): it issues the new department
+  key, Conduit switches to it, then the old key is deleted, so answers never stop. It is added
+  when #577 lands.

@@ -264,8 +264,86 @@ litellm_db() {
            && echo "LiteLLM runs without a database again. Its data stays in the volume utinix-litellm-db." ;;
     status) if litellm_db_mode; then echo "litellm database: on (utinix-litellm-db, internal network only)"
             else echo "litellm database: off"; fi ;;
+    backup) shift; litellm_db_backup "$@" ;;
+    restore) shift; litellm_db_restore "$@" ;;
+    counts) litellm_db_counts ;;
     *) usage ;;
   esac
+}
+
+# Backup and restore drill for LiteLLM's database (#585, ADR 0033). The dump holds teams, department
+# keys (encrypted with LITELLM_SALT_KEY), budgets and the spend log: tokens and cost, no prompts
+# (I-1). A restore is useless without the same salt key, so keep the key with the backup secrets
+# and never change it once keys exist.
+LITELLM_DB_CONTAINER="${LITELLM_DB_CONTAINER:-utinix-litellm-db}"
+LITELLM_PROXY_CONTAINER="${LITELLM_PROXY_CONTAINER:-utinix-litellm}"
+LITELLM_BACKUP_DIR="${LITELLM_BACKUP_DIR:-${UTINIX_DEV_STATE:-$HOME/.local/state/utinix-dev}/litellm-backups}"
+
+litellm_db_running() {
+  [[ "$(docker inspect -f '{{.State.Running}}' "$LITELLM_DB_CONTAINER" 2>/dev/null)" == true ]] \
+    || { echo "$LITELLM_DB_CONTAINER is not running (\`utinix litellm db on\`)" >&2; return 1; }
+}
+
+litellm_db_backup() {
+  litellm_db_running || return 1
+  local dir="${1:-$LITELLM_BACKUP_DIR}" out
+  mkdir -p "$dir" && chmod 700 "$dir"
+  out="$dir/litellm-$(date -u +%Y%m%dT%H%M%SZ).dump"
+  # Custom format: compressed, and pg_restore can replace objects in place.
+  ( umask 077; docker exec "$LITELLM_DB_CONTAINER" pg_dump -U litellm -d litellm -Fc > "$out" ) \
+    || { rm -f "$out"; echo "backup failed" >&2; return 1; }
+  ( cd "$dir" && sha256sum "$(basename "$out")" > "$(basename "$out").sha256" )
+  echo "backup: $out ($(du -h "$out" | cut -f1))"
+  litellm_db_counts
+  echo "Keep LITELLM_SALT_KEY with the backup secrets: without the same key the restored keys are unreadable."
+}
+
+litellm_db_counts() {
+  litellm_db_running || return 1
+  docker exec "$LITELLM_DB_CONTAINER" psql -U litellm -d litellm -Atc \
+    "SELECT 'teams=' || (SELECT count(*) FROM \"LiteLLM_TeamTable\")
+       || ' keys=' || (SELECT count(*) FROM \"LiteLLM_VerificationToken\")
+       || ' budgets=' || (SELECT count(*) FROM \"LiteLLM_BudgetTable\")
+       || ' team_budget=' || (SELECT coalesce(sum(max_budget), 0) FROM \"LiteLLM_TeamTable\")
+       || ' key_budget=' || (SELECT coalesce(sum(max_budget), 0) FROM \"LiteLLM_VerificationToken\")
+       || ' spend_rows=' || (SELECT count(*) FROM \"LiteLLM_SpendLogs\")
+       || ' spend_total=' || (SELECT coalesce(round(sum(spend)::numeric, 4), 0) FROM \"LiteLLM_SpendLogs\")"
+}
+
+litellm_db_restore() {
+  local file="${1:-}" yes="" verify=1 arg
+  [[ -f "$file" ]] || {
+    echo "usage: utinix litellm db restore FILE --yes [--no-verify]" >&2; return 1; }
+  for arg in "${@:2}"; do
+    case "$arg" in
+      --yes) yes=1 ;;
+      --no-verify) verify="" ;;
+      *) echo "unknown option: $arg" >&2; return 1 ;;
+    esac
+  done
+  [[ -n "$yes" ]] || {
+    echo "This replaces LiteLLM's teams, keys, budgets and spend with $file." >&2
+    echo "Run again with --yes to go ahead." >&2; return 1; }
+  # The checksum is required: a dump without its .sha256 is restored only when asked by name.
+  if [[ -n "$verify" ]]; then
+    [[ -f "$file.sha256" ]] || {
+      echo "no $file.sha256: not restoring (add --no-verify to restore it unchecked)" >&2
+      return 1; }
+    ( cd "$(dirname "$file")" && sha256sum -c --quiet "$(basename "$file").sha256" ) \
+      || { echo "checksum does not match: not restoring" >&2; return 1; }
+  else
+    echo "warning: --no-verify: restoring $file without checking its .sha256" >&2
+  fi
+  litellm_db_running || return 1
+  # No answers are metered while the tables are replaced: stop the proxy, restore, start it.
+  docker stop "$LITELLM_PROXY_CONTAINER" >/dev/null 2>&1 || true
+  docker exec -i "$LITELLM_DB_CONTAINER" pg_restore -U litellm -d litellm --clean --if-exists \
+    --no-owner --single-transaction < "$file" \
+    || { echo "restore failed: the database is unchanged (one transaction)" >&2
+         docker start "$LITELLM_PROXY_CONTAINER" >/dev/null 2>&1; return 1; }
+  docker start "$LITELLM_PROXY_CONTAINER" >/dev/null 2>&1 || true
+  echo "restored from $file"
+  litellm_db_counts
 }
 
 litellm_claude() {
@@ -534,6 +612,10 @@ Parts
   litellm on|off        send the API's answer generation through LiteLLM, or straight to vLLM
                         (saved; restarts the API; UTINIX_GATEWAY_ENGINE overrides it)
   litellm db on|off|status   LiteLLM's own Postgres (ADR 0033): department keys, budgets, spend
+  litellm db backup [DIR]    dump it (teams, keys, budgets, spend) to DIR, private, with a checksum
+  litellm db restore FILE --yes   put a dump back (stops the proxy meanwhile); then compare counts
+                                  (refuses without FILE.sha256 unless --no-verify)
+  litellm db counts          teams, keys, budgets and spend rows: run before and after a drill
   litellm claude on|off|status   Claude (Anthropic) in the chat's model menu (ADR 0030): only a
                         question asked with it leaves; needs the lead's key file first
   pulse  up|down|status|check|alert-test|logs NAME [N]       (NAME: grafana, prometheus, ...)

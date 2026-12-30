@@ -43,7 +43,15 @@ _LITELLM_SETTINGS: dict[str, object] = {
 # No background health check: it sent a real prompt to every model every 5 minutes, with no user
 # asking. Health is `/health/readiness` plus Conduit's circuit breaker. Never probe the proxy's
 # plain `/health`: with this off, it calls every model on each request.
-_GENERAL_SETTINGS: dict[str, object] = {"background_health_checks": False}
+# Spend-log retention (#585, I-11): LiteLLM deletes spend rows older than 180 days, the same period
+# as our request log, so the nightly comparison always finds both sides. Open source (no licence
+# check); it runs only when LiteLLM has its own database (`utinix litellm db on`), else is inert.
+SPEND_LOG_RETENTION = "180d"
+_GENERAL_SETTINGS: dict[str, object] = {
+    "background_health_checks": False,
+    "maximum_spend_logs_retention_period": SPEND_LOG_RETENTION,
+    "maximum_spend_logs_retention_interval": "1d",
+}
 # Conduit's backstop deadline (GatewayConfig.generation_timeout_s, 330 s) plus a margin. The
 # proxy's own default is far longer; pinned so it always gives up *after* Cortex and Conduit, never
 # before them (a shorter proxy timeout would cut answers with an error Conduit cannot explain).

@@ -8,6 +8,8 @@ export interface GatewayOverview {
   health: { model: string; pool: string; p95: string; ok: boolean }[];
   departments: BreakdownItem[];
   attention: { title: string; note: string }[];
+  /** Outside AI providers switched on (ADR 0030); absent in the mock, which has none. */
+  outsideProviders?: string[];
 }
 
 export interface RouteRow {
@@ -29,7 +31,8 @@ export interface RoutingRules {
 
 export interface RoutesView {
   items: RouteRow[];
-  rules: RoutingRules;
+  /** Absent where the backend does not serve the routing rules: the panel is hidden. */
+  rules?: RoutingRules;
   models: string[];
 }
 
@@ -54,7 +57,7 @@ export interface KeyRow {
   rateLimit: string;
   chargedTo: string;
   lastUsed: string;
-  status: "Active" | "Revoked";
+  status: "Active" | "Revoked" | "Not issued";
   profile: string;
   expires: string;
 }
@@ -65,6 +68,8 @@ export interface KeysView {
   departments: string[];
   profiles: string[];
   expiries: string[];
+  /** Shown above the table when set. */
+  note?: string;
 }
 
 export interface KeyDetail {
@@ -109,9 +114,10 @@ export interface BudgetRow {
   id: string;
   department: string;
   owner: string;
-  monthly: number;
+  /** Null while no monthly budget is set. */
+  monthly: number | null;
   usedPct: number;
-  alertAt: number;
+  alertAt: number | null;
   hardLimit: boolean;
   extra: string | null;
 }
@@ -121,6 +127,8 @@ export interface BudgetsView {
   items: BudgetRow[];
   owners: { id: string; name: string }[];
   departments: string[];
+  /** How cost is worked out, under the table; the page has a default. */
+  note?: string;
 }
 
 export interface BudgetUpdate {
@@ -151,14 +159,19 @@ export interface RequestRow {
   tokensIn: number;
   tokensOut: number;
   latency: number;
-  status: number;
-  cost: number;
+  /** An HTTP code in the mock; the gateway's own outcome label on the real log. */
+  status: number | string;
+  /** Chip colour; without it, 200 is ok and anything else an error. */
+  statusTone?: "ok" | "warn" | "err" | "mut";
+  /** Rupees; null when no price is set or the stream was cut (the API never guesses). */
+  cost: number | null;
 }
 
 export interface RequestDetail {
   request: RequestRow;
   statusNote: string;
-  prompt: string;
+  /** Null where prompts are not stored (the real log keeps no text, I-1). */
+  prompt: string | null;
 }
 
 export interface GatewayPolicies {
@@ -166,8 +179,11 @@ export interface GatewayPolicies {
   maxTokens: number;
   storePrompts: string;
   retention: string;
-  blockUnknownApps: boolean;
-  ipAllowlist: string;
+  /** The next three are absent where the backend has no such setting: their rows are hidden. */
+  blockUnknownApps?: boolean;
+  ipAllowlist?: string;
   maxRequestSize: string;
-  defaultProfile: string;
+  defaultProfile?: string;
+  /** Outside models allowed (ADR 0030); absent in the mock, where sovereign mode is locked on. */
+  outsideModels?: string[];
 }

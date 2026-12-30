@@ -8,6 +8,7 @@ import TextField from "@mui/material/TextField";
 import { useState } from "react";
 import * as api from "../../api/endpoints/gateway";
 import { useApiQuery, useApiSend } from "../../api/hooks";
+import { canWrite } from "../../config/capabilities";
 import type { BudgetRow, BudgetsView } from "../../api/types/gateway";
 import { Columns, Icon, Loadable, Modal, PageHeader, PersonAvatar, RowTable, Section, SettingSwitch, StatGrid, Text } from "../../components";
 
@@ -59,7 +60,7 @@ export default function GatewayBudgetsPage() {
       <PageHeader
         title="Budgets"
         subtitle="Department chargeback instead of credit cards. Owners get alerts before a budget runs out."
-        actions={<Button variant="contained" startIcon={<Icon name="plus" fontSize="small" />} onClick={() => { setAdding(true); }}>Add budget</Button>}
+        actions={canWrite(api.createBudget) ? <Button variant="contained" startIcon={<Icon name="plus" fontSize="small" />} onClick={() => { setAdding(true); }}>Add budget</Button> : null}
       />
       <Loadable query={q}>
         {(d) => {
@@ -71,15 +72,15 @@ export default function GatewayBudgetsPage() {
                 rows={d.items}
                 columns={[
                   { label: "Department", width: "16%", render: (x) => <Box><b style={{ fontSize: 13 }}>{x.department}</b>{x.extra ? <Box sx={{ fontSize: 12, color: "text.secondary" }}>{x.extra}</Box> : null}</Box> },
-                  { label: "Owner", width: "17%", render: (x) => <Box sx={{ display: "flex", gap: 1, alignItems: "center", fontSize: 13 }}><PersonAvatar name={x.owner} size={24} />{x.owner}</Box> },
-                  { label: "Monthly budget", width: "13%", align: "right", render: (x) => inr(x.monthly) },
-                  { label: "Used", width: "22%", render: (x) => <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}><LinearProgress variant="determinate" value={x.usedPct} color={x.usedPct >= x.alertAt ? "error" : "primary"} sx={{ flex: 1, height: 6, borderRadius: 3 }} aria-label={`${x.department} used`} /><Box component="span" sx={{ fontSize: 12 }}>{x.usedPct}%</Box></Box> },
-                  { label: "Alert at", width: "8%", align: "right", render: (x) => `${String(x.alertAt)}%` },
+                  { label: "Owner", width: "17%", render: (x) => (x.owner ? <Box sx={{ display: "flex", gap: 1, alignItems: "center", fontSize: 13 }}><PersonAvatar name={x.owner} size={24} />{x.owner}</Box> : <Text muted>Not set</Text>) },
+                  { label: "Monthly budget", width: "13%", align: "right", render: (x) => (x.monthly === null ? "Not set" : inr(x.monthly)) },
+                  { label: "Used", width: "22%", render: (x) => x.monthly === null ? <Text muted>No budget set</Text> : <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}><LinearProgress variant="determinate" value={x.usedPct} color={x.alertAt !== null && x.usedPct >= x.alertAt ? "error" : "primary"} sx={{ flex: 1, height: 6, borderRadius: 3 }} aria-label={`${x.department} used`} /><Box component="span" sx={{ fontSize: 12 }}>{x.usedPct}%</Box></Box> },
+                  { label: "Alert at", width: "8%", align: "right", render: (x) => (x.alertAt === null ? "—" : `${String(x.alertAt)}%`) },
                   { label: "Hard limit", width: "10%", align: "right", render: (x) => <SettingSwitch ep={api.updateBudget} params={{ budgetId: x.id }} field="hardLimit" label={`Hard limit for ${x.department}`} value={x.hardLimit} /> },
-                  { label: "", width: "14%", align: "right", render: (x) => <Button size="small" variant="outlined" onClick={() => { setInc(x.id); }}>Temporary increase</Button> },
+                  { label: "", width: "14%", align: "right", render: (x) => (canWrite(api.increaseBudget) ? <Button size="small" variant="outlined" onClick={() => { setInc(x.id); }}>Temporary increase</Button> : null) },
                 ]}
               />
-              <Text muted>Cost is worked out from GPU time on your own servers, so it shows real usage rather than a vendor bill.</Text>
+              <Text muted>{d.note ?? "Cost is worked out from GPU time on your own servers, so it shows real usage rather than a vendor bill."}</Text>
               {b ? <Increase b={b} onClose={() => { setInc(null); }} /> : null}
               {adding ? <AddBudget view={d} onClose={() => { setAdding(false); }} /> : null}
             </>

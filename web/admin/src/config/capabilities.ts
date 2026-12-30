@@ -18,6 +18,13 @@ const liveRoutes: readonly string[] = [
   "/collection/:id/documents",
   "/knowledge/ingestions",
   "/knowledge/quarantine",
+  // AI gateway (Conduit): read routes only, through src/api/live/gateway.ts.
+  "/gateway/overview",
+  "/gateway/routing",
+  "/gateway/budgets",
+  "/gateway/keys",
+  "/gateway/requests",
+  "/gateway/policies",
 ];
 
 /** A route pattern against a pattern or a real path: `:name` stands for one non-empty segment. */
@@ -31,6 +38,13 @@ export function matchesRoute(pattern: string, path: string): boolean {
 export const isLiveRoute = (path: string): boolean => liveRoutes.some((pattern) => matchesRoute(pattern, path));
 
 export const isLive = (path: string): boolean => mocksOn || isLiveRoute(path);
+
+/** Change endpoints (PATCH, POST) the backend serves. With mocks off, controls bound to any other
+ *  endpoint show their value read-only and action buttons are hidden ("Hidden, not mocked"). Gateway
+ *  changes wait for the four-eyes ChangeRequest flow (I-9) and the ActionRequest flow (I-8). */
+const liveWrites: readonly string[] = [];
+
+export const canWrite = (ep: { id: string }): boolean => mocksOn || liveWrites.includes(ep.id);
 
 /** Where "/" goes when the overview is hidden. */
 export const firstLiveRoute = liveRoutes[0] ?? "/";

@@ -13,6 +13,7 @@ import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import { useState } from "react";
 import * as api from "../../api/endpoints/gateway";
 import { useApiQuery, useApiSend } from "../../api/hooks";
+import { canWrite, mocksOn } from "../../config/capabilities";
 import type { ApiTryResult, KeyRow, KeySecret, KeysView } from "../../api/types/gateway";
 import {
   Callout, CodeBlock, Columns, ConfirmDialog, Field, Icon, IconBox, KeyValues, Loadable, Modal, NavLink, PageHeader, Panel, RowTable, Section, SettingSelect, SidePanel, StatusChip, Text, useNotify,
@@ -48,20 +49,20 @@ function KeyPanel({ k, view, onClose }: { k: KeyRow; view: KeysView; onClose: ()
       title={k.app}
       sub={`App key ${k.key}`}
       icon={<IconBox icon="key" />}
-      footer={active ? <><Button color="error" variant="outlined" onClick={() => { setRevoking(true); }}>Revoke</Button><Box sx={{ flex: 1 }} /><Button loading={rotate.pending} onClick={() => { rotate.send({}, { params: { keyId: k.id }, then: setSecret }); }}>Rotate</Button></> : null}
+      footer={active && canWrite(api.rotateKey) ? <><Button color="error" variant="outlined" onClick={() => { setRevoking(true); }}>Revoke</Button><Box sx={{ flex: 1 }} /><Button loading={rotate.pending} onClick={() => { rotate.send({}, { params: { keyId: k.id }, then: setSecret }); }}>Rotate</Button></> : null}
     >
       <Loadable query={q}>
         {(d) => (
           <>
             <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}><StatusChip label={k.status} /><Text muted>Last used {k.lastUsed}</Text></Box>
             <KeyValues items={[{ label: "Routes", value: k.routes }, { label: "Rate limit", value: k.rateLimit }, { label: "Charged to", value: k.chargedTo }, { label: "Created by", value: d.createdBy }, { label: "Requests (24 h)", value: d.requests24h.toLocaleString("en-IN") }]} />
-            {active ? (
+            {active && mocksOn ? (
               <>
                 <Field label="Guardrail profile"><SettingSelect {...p} field="profile" label="Guardrail profile" value={k.profile} options={view.profiles} /></Field>
                 <Field label="Expires"><SettingSelect {...p} field="expires" label="Expires" value={k.expires} options={view.expiries} /></Field>
               </>
             ) : null}
-            <Callout>The full key is shown only once, when it is created. It is stored in your own secrets vault.</Callout>
+            {mocksOn ? <Callout>The full key is shown only once, when it is created. It is stored in your own secrets vault.</Callout> : null}
           </>
         )}
       </Loadable>
@@ -166,13 +167,14 @@ export default function GatewayKeysPage() {
       <PageHeader
         title="Apps & keys"
         subtitle="Each app gets its own key with the routes, limits and budget it needs. Keys are held by IT, never by vendors."
-        actions={<Button variant="contained" startIcon={<Icon name="plus" fontSize="small" />} onClick={() => { setAdding(true); }}>Create key</Button>}
+        actions={canWrite(api.createKey) ? <Button variant="contained" startIcon={<Icon name="plus" fontSize="small" />} onClick={() => { setAdding(true); }}>Create key</Button> : null}
       />
       <Loadable query={q}>
         {(d) => {
           const k = d.items.find((x) => x.id === open);
           return (
             <>
+              {d.note ? <Callout>{d.note}</Callout> : null}
               <RowTable
                 rows={d.items}
                 onRowClick={(x) => { setOpen(x.id); }}
@@ -187,7 +189,7 @@ export default function GatewayKeysPage() {
                   { label: "Status", width: "10%", render: (x) => <StatusChip label={x.status} /> },
                 ]}
               />
-              <ApiBox view={d} />
+              {mocksOn ? <ApiBox view={d} /> : null}
               {k ? <KeyPanel key={k.id} k={k} view={d} onClose={() => { setOpen(null); }} /> : null}
               {adding ? <NewKey view={d} onClose={() => { setAdding(false); }} /> : null}
             </>

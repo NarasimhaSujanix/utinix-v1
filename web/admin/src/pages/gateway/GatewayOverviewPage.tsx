@@ -7,19 +7,21 @@ import { ActionButton, BarChart, Breakdown, Columns, Icon, Loadable, PageHeader,
 
 export default function GatewayOverviewPage() {
   const q = useApiQuery(api.getGatewayOverview);
+  const outside = q.data?.outsideProviders ?? [];
+  // The provider chip waits for the data: while loading or on an error it would claim sovereign mode.
   return (
     <Section>
       <PageHeader
         title="AI gateway"
         subtitle="Every assistant and app calls one endpoint. Conduit picks the model, checks who is asking, applies budgets and records the cost."
-        actions={<><StatusChip label="No external AI providers · locked by policy" tone="sec" /><ActionButton ep={api.exportGatewayReport} label="Export report" icon="dl" /></>}
+        actions={<>{q.data ? <StatusChip label={outside.length ? `Outside models on · ${outside.join(", ")}` : "No external AI providers · locked by policy"} tone={outside.length ? "warn" : "sec"} /> : null}<ActionButton ep={api.exportGatewayReport} label="Export report" icon="dl" /></>}
       />
       <Loadable query={q}>
         {(d) => (
           <>
             <StatGrid stats={d.stats} />
             <Split>
-              <Panel title="Requests by hour" aside={<Text muted>thousands, today</Text>}><BarChart series={d.hours} /></Panel>
+              <Panel title="Requests by hour" aside={<Text muted>{d.hours.unit === "requests" ? "requests, last 24 h" : "thousands, today"}</Text>}><BarChart series={d.hours} /></Panel>
               <Panel title="Model health">
                 {d.health.map((m) => (
                   <Box key={m.model} sx={{ display: "flex", alignItems: "center", gap: 1, fontSize: 13 }}>

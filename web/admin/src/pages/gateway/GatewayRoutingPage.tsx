@@ -9,6 +9,7 @@ import TextField from "@mui/material/TextField";
 import { useState } from "react";
 import * as api from "../../api/endpoints/gateway";
 import { useApiQuery, useApiSend } from "../../api/hooks";
+import { canWrite, mocksOn } from "../../config/capabilities";
 import type { RouteRow, RoutesView } from "../../api/types/gateway";
 import { Callout, Columns, Field, Icon, Loadable, Modal, PageHeader, Panel, RowTable, Section, SettingRow, SettingSwitch, SidePanel, Text } from "../../components";
 
@@ -60,7 +61,7 @@ export default function GatewayRoutingPage() {
       <PageHeader
         title="Models & routing"
         subtitle="Apps ask for a route, not a model. Change the model behind a route without touching any app."
-        actions={<Button variant="contained" startIcon={<Icon name="plus" fontSize="small" />} onClick={() => { setAdding(true); }}>New route</Button>}
+        actions={canWrite(api.createRoute) ? <Button variant="contained" startIcon={<Icon name="plus" fontSize="small" />} onClick={() => { setAdding(true); }}>New route</Button> : null}
       />
       <Loadable query={q}>
         {(d) => {
@@ -72,18 +73,18 @@ export default function GatewayRoutingPage() {
                 columns={[
                   { label: "Route", width: "16%", render: (x) => <code style={{ fontSize: 13 }}>{x.name}</code> },
                   { label: "Primary model", width: "18%", render: (x) => <b style={{ fontSize: 13 }}>{x.primary}</b> },
-                  { label: "Fallback", width: "18%", render: (x) => <Text>{x.fallback}</Text> },
+                  ...(mocksOn ? [{ label: "Fallback", width: "18%", render: (x: RouteRow) => <Text>{x.fallback}</Text> }] : []),
                   { label: "Used for", width: "28%", render: (x) => <Text muted>{x.usedFor}{x.canary ? ` · canary ${String(x.canary)}%` : ""}</Text> },
                   { label: "Traffic", width: "10%", align: "right", render: (x) => `${String(x.traffic)}%` },
-                  { label: "", width: "10%", align: "right", render: (x) => <Button size="small" variant="outlined" onClick={() => { setOpen(x.id); }}>Edit</Button> },
+                  { label: "", width: "10%", align: "right", render: (x) => (canWrite(api.updateRoute) ? <Button size="small" variant="outlined" onClick={() => { setOpen(x.id); }}>Edit</Button> : null) },
                 ]}
               />
-              <Panel title="Routing rules" outlined>
+              {d.rules ? <Panel title="Routing rules" outlined>
                 <SettingRow label="Fall back to Swift when Reason queue is long" note="When p95 wait exceeds 20 s"><SettingSwitch {...p} field="fallbackOnQueue" label="Fallback" value={d.rules.fallbackOnQueue} /></SettingRow>
                 <SettingRow label="Retry on server error" note="Up to 2 times, then fall back"><SettingSwitch {...p} field="retryOnError" label="Retry" value={d.rules.retryOnError} /></SettingRow>
                 <SettingRow label="Route long documents to the long-context profile" note="Above 60K tokens"><SettingSwitch {...p} field="longContext" label="Long context" value={d.rules.longContext} /></SettingRow>
                 <SettingRow label="Cache identical questions for 10 minutes" note="Within the same permission scope only"><SettingSwitch {...p} field="cacheIdentical" label="Cache" value={d.rules.cacheIdentical} /></SettingRow>
-              </Panel>
+              </Panel> : null}
               {r ? <RoutePanel key={r.id} r={r} view={d} onClose={() => { setOpen(null); }} /> : null}
               {adding ? <NewRoute models={d.models} onClose={() => { setAdding(false); }} /> : null}
             </>

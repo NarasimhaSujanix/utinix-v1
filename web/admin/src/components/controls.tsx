@@ -18,6 +18,7 @@ import { Link as RouterLink, useLocation } from "react-router";
 import { apiFetch, buildPath } from "../api/client";
 import type { EndpointMeta } from "../api/endpoint";
 import type { ActionResult } from "../api/types/common";
+import { canWrite } from "../config/capabilities";
 import { StatusChip } from "./data";
 import { Icon } from "./Icon";
 import { useNotify } from "./notify";
@@ -39,8 +40,13 @@ function useSend<R>(ep: EndpointMeta, params?: Params) {
 const muiVariant = (v: Variant) => (v === "primary" ? "contained" : "outlined");
 const muiColor = (v: Variant) => (v === "danger" ? "error" : "primary");
 
-/** Button that POSTs an action endpoint and shows the API's confirmation. */
-export function ActionButton({ ep, params, label, variant = "default", body, icon }: { ep: EndpointMeta; params?: Params; label: string; variant?: Variant; body?: Record<string, unknown>; icon?: string }) {
+/** Button that POSTs an action endpoint and shows the API's confirmation. Hidden while the backend
+ *  does not serve the endpoint (`canWrite`). */
+export function ActionButton(props: { ep: EndpointMeta; params?: Params; label: string; variant?: Variant; body?: Record<string, unknown>; icon?: string }) {
+  return canWrite(props.ep) ? <SendButton {...props} /> : null;
+}
+
+function SendButton({ ep, params, label, variant = "default", body, icon }: { ep: EndpointMeta; params?: Params; label: string; variant?: Variant; body?: Record<string, unknown>; icon?: string }) {
   const notify = useNotify();
   const send = useSend<ActionResult>(ep, params);
   return (
@@ -73,19 +79,27 @@ interface SettingProps<V> {
   label: string;
 }
 
+/** A setting's value as text, for a setting whose endpoint the backend does not serve yet. */
+function ReadOnly({ value }: { value: string }) {
+  return <Typography variant="body2" sx={{ fontWeight: 700 }}>{value}</Typography>;
+}
+
 export function SettingSwitch({ ep, params, field, value, label }: SettingProps<boolean>) {
   const send = useSend(ep, params);
+  if (!canWrite(ep)) return <ReadOnly value={value ? "On" : "Off"} />;
   return <Switch size="small" checked={value ?? false} disabled={send.isPending} onChange={(_, on) => { send.mutate({ [field]: on }); }} slotProps={{ input: { "aria-label": label } }} />;
 }
 
 export function SettingCheck({ ep, params, field, value, label }: SettingProps<boolean>) {
   const send = useSend(ep, params);
+  if (!canWrite(ep)) return <ReadOnly value={value ? "Yes" : "No"} />;
   return <Checkbox size="small" checked={value ?? false} disabled={send.isPending} onChange={(_, on) => { send.mutate({ [field]: on }); }} slotProps={{ input: { "aria-label": label } }} />;
 }
 
 export function SettingSelect({ ep, params, field, value, label, options }: SettingProps<string> & { options: string[] }) {
   const send = useSend(ep, params);
   const all = value && !options.includes(value) ? [value, ...options] : options;
+  if (!canWrite(ep)) return <ReadOnly value={value ?? "—"} />;
   return (
     <TextField select size="small" value={value ?? ""} onChange={(e) => { send.mutate({ [field]: e.target.value }); }} slotProps={{ htmlInput: { "aria-label": label } }} sx={{ minWidth: 150 }}>
       {all.map((o) => <MenuItem key={o} value={o}>{o}</MenuItem>)}
@@ -97,6 +111,7 @@ export function SettingSelect({ ep, params, field, value, label, options }: Sett
 export function SettingInput({ ep, params, field, value, label, placeholder, multiline = false }: SettingProps<string> & { placeholder?: string; multiline?: boolean }) {
   const send = useSend(ep, params);
   const [draft, setDraft] = useState<string | null>(null);
+  if (!canWrite(ep)) return <ReadOnly value={value ?? "—"} />;
   return (
     <TextField
       size="small"
@@ -114,6 +129,7 @@ export function SettingInput({ ep, params, field, value, label, placeholder, mul
 
 export function SettingSlider({ ep, params, field, value, label, min = 0, max = 100 }: SettingProps<number> & { min?: number; max?: number }) {
   const send = useSend(ep, params);
+  if (!canWrite(ep)) return <ReadOnly value={String(value ?? min)} />;
   return <Slider size="small" value={value ?? min} min={min} max={max} valueLabelDisplay="auto" onChangeCommitted={(_, v) => { send.mutate({ [field]: v }); }} aria-label={label} sx={{ maxWidth: 360 }} />;
 }
 

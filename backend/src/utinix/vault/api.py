@@ -15,6 +15,7 @@ from typing import Final, cast
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
+from utinix.vault.internal.artifacts import PostgresArtifactRepository
 from utinix.vault.internal.attachments import PostgresAttachmentRepository
 from utinix.vault.internal.audit import PostgresAuditRepository
 from utinix.vault.internal.chunks import PostgresChunkRepository
@@ -40,6 +41,7 @@ from utinix.vault.internal.scanning import ClamdScanner, scan_pending
 from utinix.vault.internal.tool_policy import PostgresToolPolicyStore
 from utinix.vault.internal.weave_events import PostgresMessageEventBuffer, PostgresWorkflowStepLog
 from utinix.vault.ports import (
+    ArtifactRepository,
     AttachmentRepository,
     AuditRepository,
     ChatRepository,
@@ -259,6 +261,12 @@ def create_attachment_repository(engine: AsyncEngine) -> AttachmentRepository:
     Lens worker, pass a `utinix_worker` engine. The adapter is one class; the role decides
     which methods make sense to call."""
     return PostgresAttachmentRepository(engine)
+
+
+def create_artifact_repository(engine: AsyncEngine) -> ArtifactRepository:
+    """Document and Code artifacts (ADR 0029). `utinix_api` engine; bodies are stored in
+    Postgres with their version row. Matches ``FakeArtifactRepository`` behaviour-for-behaviour."""
+    return PostgresArtifactRepository(engine)
 
 
 def create_tool_policy_store(engine: AsyncEngine) -> ToolPolicyStore:

@@ -1728,6 +1728,8 @@ def check_new_artifact(new: NewArtifact) -> None:
     body_bytes = new.body.value.encode("utf-8")
     if not body_bytes:
         raise ValueError("artifact body must not be empty")
+    if "\x00" in new.body.value or "\x00" in new.title.value:
+        raise ValueError("artifact title and body must not contain NUL")  # Postgres text cannot
     if len(new.title.value) > MAX_ARTIFACT_TITLE_CHARS:
         raise ValueError(f"artifact title is over {MAX_ARTIFACT_TITLE_CHARS} characters")
     if len(body_bytes) > MAX_ARTIFACT_VERSION_BYTES:

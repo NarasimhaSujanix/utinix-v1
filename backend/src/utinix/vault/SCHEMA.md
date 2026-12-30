@@ -125,6 +125,8 @@ not agree on instead of refusing it:
 | `citation` | `message_id`, `chunk_id`, `document_version_id`, `clause_id`, `quote` ORG, `ordinal` | CH-32: the verified quote |
 | `feedback` | `message_id`, `user_id`, `rating`, `reason`, `comment` PER masked | CH-25/26 |
 | `user_preference` | `user_id`, `key`, `value jsonb` | SH-37 |
+| `artifact` | `user_id`, `chat_id`, `message_id`, `type` (Document, Code), `title` PER masked, `current_version`, `deleted_at` | ADR 0029; owner-only RLS |
+| `artifact_version` | `artifact_id`, `version`, `body` PER masked (≤ 64 KiB, `size_bytes` checked against it), `citations jsonb`, `created_by` | ADR 0029 as amended on #169: bodies in Postgres, append-only |
 | `block`, `source_ref`, `chat_share` (hashed token, I-10), `project`, `project_file`, `memory_item` | P1 | |
 
 ### `assistant` (P0): assistants and Proof records

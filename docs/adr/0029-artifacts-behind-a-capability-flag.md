@@ -37,13 +37,16 @@ precedence".
    inline-mark rule as ADR 0026) and `Code` (language + source text). Dashboard, Diagram, App
    and Report stay P2. **No HTML is ever stored or rendered** (MR-37); the contract's `html`
    field stays empty for these types.
-3. **Store (Vault), as ADR 0014 says.** Bodies go to the `ut-artifacts` bucket of the
-   object store Vault already runs for chat uploads (#487), with 0014's 90-day retention
-   unless pinned. Postgres holds the index the API lists and checks: `artifact` (id, org,
+3. **Store (Vault), in Postgres** *(amended 28 Dec 2026, Vault decision on #169)*. Bodies are
+   a `body` column of `artifact_version`, written with the artifact in one transaction. They
+   are model-written, masked text of at most 64 KiB, kept like chat message text
+   (`conversation.message.text`); this is an exception to ADR 0014 for artifacts only. User
+   uploads and, when they arrive, exported files stay in the object store. 0014's 90-day
+   retention unless pinned still applies, run on these rows. The tables: `artifact` (id, org,
    owner, chat, message, type, title, current version, timestamps) and `artifact_version`
-   (artifact, version, object key, size ≤ 64 KiB, citations, created_at, created_by), in the
-   `conversation` schema. RLS: the owner only (I-5); identity from the verified session
-   (I-2). Masking (I-6) depends on the type:
+   (artifact, version, body, size ≤ 64 KiB checked against the body, citations, created_at,
+   created_by), in the `conversation` schema. RLS: the owner only (I-5); identity from the
+   verified session (I-2). Masking (I-6) depends on the type:
    - **Document:** the body goes through the same masking path as a chat answer
      (`mask_answer`, on every block field) before it is stored.
    - **Code:** never rewritten, because masking number-shaped literals (ports, UUIDs, test
@@ -91,7 +94,11 @@ precedence".
 ## Alternatives rejected
 
 - **Turn the rail item on with no backend.** DNR-06 forbids demo screens.
-- **Bodies in Postgres.** Simpler, but ADR 0014 already places artifacts in `ut-artifacts`
-  with their own retention; this ADR follows it.
+- **Bodies in `ut-artifacts` through quarantine and the scanner (ADR 0014 as written).** Every
+  artifact would wait for a malware scan of text Utinix wrote itself, which catches nothing
+  and delays the artifact; the scanner would also need an owner before the artifact exists.
+  The original choice in this ADR; replaced on #169.
+- **A `SECURITY DEFINER` function writing clean text straight into `ut-artifacts`.** It would
+  break the storage rule that only the scanner marks an object clean.
 - **Let the model emit HTML artifacts.** MR-37; an App type needs a separate-origin sandboxed
   iframe (plan 03) and its own ADR in P2.

@@ -31,6 +31,7 @@ Factories live in `vault.api`; fakes with the same rules live in `vault.fakes`. 
 | `KnowledgeReader.collections`, `.collection`, `.documents` with `Caller` (I-2): the active collections whose audience overlaps the caller's groups, and their documents in force now; row-level security decides (I-5), roles give no extra reach, no groups means nothing | `create_knowledge_reader` | `utinix_api` | API (chat Knowledge reads) |
 | `ChatRepository`, `MessageRepository`: text only as `MaskedText` (I-6); `Requester(org_id, user_id)` | `create_chat_repository`, `create_message_repository` (PRs #57, #58) | `utinix_api` | Weave |
 | `GatewayRequestRepository.write(record)`: Conduit's `GatewayRequestSink` | `create_gateway_request_repository` | `utinix_api` | Conduit |
+| `PolicyValueReader.read(key, scope)`: current `governance.policy_value`, read only (I-9) | `create_policy_value_reader` | `utinix_api` (SELECT only) | Policy |
 | `AuditRepository.record(event)`, `.record_tool_call(call)`: separate `utinix_audit` database, INSERT only | `create_audit_repository` | `utinix_audit_writer` | API, workers, agents |
 
 Not built yet: `BlobStore` over SeaweedFS (ADR 0014; the `storage.stored_object` table exists), the

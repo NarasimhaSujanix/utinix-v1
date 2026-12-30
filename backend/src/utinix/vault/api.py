@@ -41,6 +41,7 @@ from utinix.vault.internal.ingestion import (
 )
 from utinix.vault.internal.knowledge import PostgresKnowledgeReader
 from utinix.vault.internal.objects import LocalObjectStore, S3ObjectStore, ensure_buckets, s3_client
+from utinix.vault.internal.policy_values import PostgresPolicyValueReader
 from utinix.vault.internal.retrieval import PostgresRetrieval
 from utinix.vault.internal.scanning import ClamdScanner, scan_pending
 from utinix.vault.internal.tool_policy import PostgresToolPolicyStore
@@ -67,6 +68,7 @@ from utinix.vault.ports import (
     MessageEventBuffer,
     MessageRepository,
     ObjectStore,
+    PolicyValueReader,
     RetrievalPort,
     ScannerStore,
     SessionStore,
@@ -144,6 +146,11 @@ def create_gateway_request_repository(
 ) -> GatewayRequestRepository:
     """Conduit's request-log sink. The engine's user must be in `utinix_api`."""
     return PostgresGatewayRequestRepository(engine, org_id)
+
+
+def create_policy_value_reader(engine: AsyncEngine, org_id: uuid.UUID) -> PolicyValueReader:
+    """Read-only access to the org's current policy values (I-9). The `utinix_api` engine."""
+    return PostgresPolicyValueReader(engine, org_id)
 
 
 def create_gateway_request_reader(engine: AsyncEngine) -> GatewayRequestReader:

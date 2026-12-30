@@ -131,6 +131,27 @@ it says what failed (the second machine, its login, the database container). Set
 deploy/pulse/compose.yaml logs <service>`. The app keeps working without Pulse; logs wait in
 files and the collector catches up from its checkpoint.
 
+### siem
+`SiemBehind` / `SiemShipperDown`. The audit trail reaches the customer's SIEM through
+`utinix-siem-shipper` (CEF over syslog/TLS, RFC 5425, port 6514). While the SIEM is unreachable
+nothing is lost: rows wait in `utinix_audit`, the cursor in `audit.siem_cursor` stays put, and
+retention refuses to drop a month that still holds unsent rows. Once the SIEM is back the shipper
+catches up from the cursor; the SIEM may see a few lines twice and can drop them by `externalId`
+(`<org>:<seq>`).
+
+1. Is it running? `up{job="utinix-siem-shipper"}`; its logs say `audit.siem.unavailable` with
+   `error.type` `unreachable` (network, firewall, SIEM down) or `tls` (certificate or name).
+2. As an auditor: `SELECT seq, sent_at, failed_at, last_error_code FROM audit.siem_cursor`
+   (set `app.org_id` first).
+3. `tls`: check `UTINIX_SIEM_CA_FILE` signs the SIEM's certificate and `UTINIX_SIEM_SERVER_NAME`
+   matches it; renew the client certificate if the SIEM wants one.
+
+Settings (all from the environment; secrets in files, never in the repo):
+`UTINIX_AUDIT_SHIPPER_DATABASE_URL` (a login in `utinix_audit_shipper`), `UTINIX_SIEM_HOST`,
+`UTINIX_SIEM_PORT` (6514), `UTINIX_SIEM_CA_FILE`, optional `UTINIX_SIEM_SERVER_NAME`,
+`UTINIX_SIEM_CERT_FILE` + `UTINIX_SIEM_KEY_FILE`, `UTINIX_SIEM_HOSTNAME`, and
+`UTINIX_METRICS_PORT=19466` so Prometheus can scrape it. There is no plaintext mode.
+
 ### Watchdog
 Always firing by design. If it is missing from Alertmanager, alerting itself is broken.
 
@@ -201,6 +222,7 @@ head` on an empty database). Record the time it took, then `DROP DATABASE audit_
 ## CERT-In (I-11)
 
 - Logs: 180 days on local disk (in India by definition), `loki.yaml` `retention_period`.
+- Audit trail to the SIEM: `utinix-siem-shipper`, syslog over TLS in CEF (see [siem](#siem)).
 - Clock: NIC/NPL via systemd-timesyncd (`timesyncd-utinix.conf`), alerts on drift. Not yet
   applied on Spark A: it still syncs to ntp.ubuntu.com.
 - 6-hour reporting: the Answers dashboard's incident clock shows hours since the oldest

@@ -552,6 +552,55 @@ class AuditRepository(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
+class AuditRecord:
+    """A stored audit event with its place in the org's chain, as the SIEM shipper reads it."""
+
+    org_id: UUID
+    seq: int
+    at: datetime
+    actor_kind: ActorKind
+    actor_hmac: str | None
+    action: str
+    object_type: str
+    object_id: str | None
+    outcome: AuditOutcome
+    request_id: UUID | None
+    details: Mapping[str, DetailValue]
+    prev_hash: str
+    hash: str
+
+
+@dataclass(frozen=True, slots=True)
+class ChainPosition:
+    """Where an org's chain ends (`head`) and how far the SIEM has been sent (`sent`)."""
+
+    org_id: UUID
+    head: int
+    sent: int
+
+    @property
+    def behind(self) -> int:
+        return max(self.head - self.sent, 0)
+
+
+class AuditFeed(Protocol):
+    """Reads `utinix_audit` in chain order for the SIEM, as `utinix_audit_shipper`. Errors raise.
+
+    The cursor only moves forward, and the database refuses to drop a month that still holds
+    rows past an org's cursor, so whatever `read_after` returns stays until it is acknowledged.
+    `positions` starts an org after the rows retention removed before it had a cursor.
+    """
+
+    async def positions(self) -> Sequence[ChainPosition]: ...
+
+    async def read_after(self, org_id: UUID, seq: int, limit: int) -> Sequence[AuditRecord]: ...
+
+    async def acknowledge(self, org_id: UUID, seq: int) -> None: ...
+
+    async def note_failure(self, org_id: UUID, code: str) -> None: ...
+
+
+@dataclass(frozen=True, slots=True)
 class Requester:
     """Whose chats these are. Built by Keystone from the verified session only (I-2)."""
 

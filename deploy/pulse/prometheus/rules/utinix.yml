@@ -198,6 +198,24 @@ groups:
           summary: "Collector failing to export traces or logs"
           runbook: "deploy/pulse/README.md#pulse-down"
 
+      - alert: SiemBehind
+        # Rows wait in utinix_audit, so nothing is lost; CERT-In still expects them in the SIEM.
+        expr: |
+          utinix_siem_lag_rows > 0
+          and (time() - utinix_siem_last_success_timestamp_seconds) > 900
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value }} audit rows not yet in the SIEM for over 15 minutes"
+          runbook: "deploy/pulse/README.md#siem"
+      - alert: SiemShipperDown
+        expr: up{job="utinix-siem-shipper"} == 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "The SIEM shipper is not running; audit rows are queuing in Postgres"
+          runbook: "deploy/pulse/README.md#siem"
+
       - alert: Watchdog
         expr: vector(1)
         labels: {severity: none}

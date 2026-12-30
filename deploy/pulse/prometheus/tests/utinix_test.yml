@@ -126,6 +126,39 @@ tests:
           - exp_labels: {severity: warning}
             exp_annotations: {summary: "Pulse component  is down", runbook: "deploy/pulse/README.md#pulse-down"}
 
+  - name: SIEM behind for 15 minutes warns; caught up stays quiet
+    interval: 1m
+    input_series:
+      - {series: 'utinix_siem_lag_rows{job="utinix-siem-shipper",instance="s"}', values: '40x30'}
+      - {series: 'utinix_siem_last_success_timestamp_seconds{job="utinix-siem-shipper",instance="s"}', values: '0x30'}
+    alert_rule_test:
+      - {eval_time: 18m, alertname: SiemBehind, exp_alerts: []}  # 15 min behind, not yet 5 min of it
+      - eval_time: 25m
+        alertname: SiemBehind
+        exp_alerts:
+          - exp_labels: {severity: warning, job: utinix-siem-shipper, instance: s}
+            exp_annotations: {summary: "40 audit rows not yet in the SIEM for over 15 minutes", runbook: "deploy/pulse/README.md#siem"}
+
+  - name: SIEM caught up does not warn
+    interval: 1m
+    input_series:
+      - {series: 'utinix_siem_lag_rows{job="utinix-siem-shipper",instance="s"}', values: '0x30'}
+      - {series: 'utinix_siem_last_success_timestamp_seconds{job="utinix-siem-shipper",instance="s"}', values: '0x30'}
+    alert_rule_test:
+      - {eval_time: 20m, alertname: SiemBehind, exp_alerts: []}
+
+  - name: SIEM shipper down
+    interval: 1m
+    input_series:
+      - {series: 'up{job="utinix-siem-shipper",instance="s"}', values: '1 0 0 0 0 0 0 0'}
+    alert_rule_test:
+      - {eval_time: 3m, alertname: SiemShipperDown, exp_alerts: []}
+      - eval_time: 7m
+        alertname: SiemShipperDown
+        exp_alerts:
+          - exp_labels: {severity: warning, job: utinix-siem-shipper, instance: s}
+            exp_annotations: {summary: "The SIEM shipper is not running; audit rows are queuing in Postgres", runbook: "deploy/pulse/README.md#siem"}
+
   - name: search slow for 15 minutes warns
     interval: 1m
     input_series:

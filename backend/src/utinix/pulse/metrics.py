@@ -22,6 +22,7 @@ OUTCOMES = frozenset(
 METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"})
 ANSWER_OUTCOMES = frozenset({"answered", "partial", "refused", "stopped", "error"})
 CITATION_RESULTS = frozenset({"verified", "failed"})
+SIEM_FAILURES = frozenset({"unreachable", "tls", "store", "error"})
 PARSERS = frozenset({"docling", "pypdf", "docx", "other"})
 PARSE_OUTCOMES = frozenset(
     {"ok", "failed", "timeout", "memory_cap", "crashed", "bad_reply", "unavailable"}
@@ -140,6 +141,22 @@ class Metrics:
         self.citations = Counter(
             "utinix_citation_checks", "Quote verification results", ["result"], registry=r
         )
+        self.siem_rows_sent = Counter(
+            "utinix_siem_rows_sent", "Audit rows sent to the SIEM", registry=r
+        )
+        self.siem_failures = Counter(
+            "utinix_siem_send_failures", "Failed SIEM sends by reason", ["reason"], registry=r
+        )
+        self.siem_lag_rows = Gauge(
+            "utinix_siem_lag_rows", "Audit rows not yet sent to the SIEM, all orgs", registry=r
+        )
+        self.siem_last_success = Gauge(
+            "utinix_siem_last_success_timestamp_seconds",
+            "When the SIEM last accepted a batch (Unix time)",
+            registry=r,
+        )
+        for reason in SIEM_FAILURES:
+            self.siem_failures.labels(reason)
         self.lens_parses = Counter(
             "utinix_lens_parse",
             "Document parses by parser and outcome",
@@ -331,6 +348,16 @@ class Metrics:
 
     def citation_check(self, result: str) -> None:
         self.citations.labels(label(result, CITATION_RESULTS)).inc()
+
+    def siem_sent(self, rows: int, *, at: float) -> None:
+        self.siem_rows_sent.inc(rows)
+        self.siem_last_success.set(at)
+
+    def siem_lag(self, rows: int) -> None:
+        self.siem_lag_rows.set(rows)
+
+    def siem_failure(self, reason: str) -> None:
+        self.siem_failures.labels(label(reason, SIEM_FAILURES)).inc()
 
     def lens_parse(self, parser: str, outcome: str, seconds: float) -> None:
         p, o = label(parser, PARSERS), label(outcome, PARSE_OUTCOMES)

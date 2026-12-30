@@ -49,7 +49,8 @@ Chat passes a page line OCR is unsure of to the vision model.
 ² Human-checked blocks of books, papers and forms, 2026-12-29:
 [ocr-accuracy-handwriting-languages.md](../../../../docs/lens/ocr-accuracy-handwriting-languages.md).
 A script marked **poor** comes back as text that looks right and is wrong in a quarter or more of its
-characters, and the gate cannot tell. `ROUTE_SCRIPTS` still lists it as read, because that map only
+characters, and the gate cannot tell. An optional second reader takes most of them to between 14 and
+38 % (Odia and Santali stay above 50 %): see the same page. `ROUTE_SCRIPTS` still lists it as read, because that map only
 decides whether an *empty* reading can be trusted to mean a blank page. All numbers are from one
 Windows PC (RTX 5080); not yet run on the Spark (#557).
 ³ Not in the reader's language list. A deployment configured for one of these scripts refuses

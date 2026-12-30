@@ -13,7 +13,7 @@ refused as `needs_ocr`, as before.
 | `compose.local.yaml` | Publishes the OCR service on `127.0.0.1:8119` for a worker run as a local process |
 | `ocr/service.py`, `ocr/Dockerfile` | The OCR service, on PaddleOCR's own image |
 | `worker.Dockerfile` | The Lens worker with every parser; x86-64 and arm64 |
-| `ocr-weights.sha256` | The pinned weights; `ocr-weights-onnx.sha256` is the set for ONNX Runtime ([dgx-spark](../dgx-spark/README.md)), `docling-weights.sha256` is Docling's |
+| `ocr-weights.sha256` | The pinned weights; `ocr-weights-onnx.sha256` is the set for ONNX Runtime ([dgx-spark](../dgx-spark/README.md)), `ocr-weights-indic.sha256` the optional second reader's, `docling-weights.sha256` is Docling's |
 
 **Not on the Spark A budget sheet.** `deploy/cortex/catalogue.yaml` has no entry for these two
 models, and the sheet has no room for them today. Do not start this on Spark A until the lead and

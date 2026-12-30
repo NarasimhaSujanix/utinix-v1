@@ -108,3 +108,29 @@ def test_the_weights_are_fetched_with_uvs_own_python() -> None:
     calls = [line for line in script.splitlines() if "uvx " in line and not line.startswith("#")]
     assert calls
     assert all("--managed-python --python 3.13 " in line for line in calls)
+
+
+def test_the_second_ocr_reader_is_started_only_when_asked_for() -> None:
+    # It takes GPU memory every other model on the card would like to have.
+    assert "OCR_INDIC_URL" not in _services("compose.yaml")["ocr"]["environment"]
+    added = _services("compose.indic.yaml")
+    assert added["ocr"]["environment"] == {"OCR_INDIC_URL": "http://indic:8118/v1"}
+    assert added["ocr"]["depends_on"] == {"indic": {"condition": "service_healthy"}}
+    # Hardened, offline and on the network with no way out: all as the vision model beside it.
+    assert added["indic"]["extends"] == {"file": "compose.yaml", "service": "vlm"}
+    assert not {"networks", "ports", "environment"} & set(added["indic"])
+
+
+def test_the_second_ocr_reader_is_the_pinned_one_under_the_name_the_service_asks_for() -> None:
+    lens = _FOLDER.parent / "lens"
+    service = (lens / "ocr" / "service.py").read_text(encoding="utf-8")
+    name = re.search(r'^INDIC_MODEL = "(.+)"$', service, re.M)
+    assert name is not None
+    command = cast("list[str]", _services("compose.indic.yaml")["indic"]["command"])
+    assert f"--served-model-name={name[1]}" in command
+    pins = (lens / "ocr-weights-indic.sha256").read_text(encoding="utf-8")
+    pinned = re.search(r"^# repo (\S+) revision ([0-9a-f]{40})$", pins, re.M)
+    assert pinned is not None
+    script = (_FOLDER / "fetch-models.sh").read_text(encoding="utf-8")
+    assert f"fetch {pinned[1]} {pinned[2]}" in script
+    assert "model.safetensors" in pins

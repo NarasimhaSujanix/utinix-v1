@@ -21,7 +21,8 @@ ZIP files are not recommended                   every archive is `archive_not_su
 Macros, hidden scripts                          VBA projects, XLM macro sheets, ActiveX, remote
                                                 templates
 PDF JavaScript, launch actions, embedded files  refused (`macros_present`) with a named detail;
-                                                XFA forms too
+                                                XFA forms too. The page notes of the Adobe Scan
+                                                app are the one embedded file let through
 Images: resource limits                         pixel cap read from the header, nothing decoded
 ==============================================  ==============================================
 
@@ -88,6 +89,7 @@ from utinix.lens.internal.detect import (
 )
 from utinix.lens.internal.failures import FailureReason, IngestionError
 from utinix.lens.internal.filename import CheckedName, check_filename
+from utinix.lens.internal.pdf_notes import FOREIGN_ENTRY, only_scan_notes
 
 _MIB: Final = 1024 * 1024
 
@@ -314,25 +316,30 @@ _PDF_FLATE_FILTER: Final = re.compile(
     rb"|\[[\x00\t\n\x0c\r ]{0,64}/(?:FlateDecode|Fl)[\x00\t\n\x0c\r ]{0,64}\])"
     rb"(?![^\x00\t\n\x0c\r ()<>\[\]{}/%])"
 )
+_EMBEDDED: Final = b"EmbeddedFile"
 # Checked in this order; the first found names the refusal.
 _PDF_ACTIVE_NAMES: Final[tuple[tuple[bytes, str], ...]] = (
     (b"JavaScript", "pdf_javascript"),
     (b"JS", "pdf_javascript"),
     (b"XFA", "pdf_xfa"),
     (b"Launch", "pdf_launch_action"),
-    (b"EmbeddedFile", "pdf_embedded_file"),
+    (_EMBEDDED, "pdf_embedded_file"),
     (b"EmbeddedFiles", "pdf_embedded_file"),
     (b"RichMedia", "pdf_rich_media"),
     (b"Rendition", "pdf_rich_media"),
 )
-_PDF_NAMES: Final = tuple(name for name, _ in _PDF_ACTIVE_NAMES)
+# The entry of an embedded file that is not the Adobe Scan app's page note (`pdf_notes`). It
+# refuses nothing alone: it only takes away the exception made for a PDF whose every embedded
+# file is such a note.
+_PDF_FOREIGN_ENTRY: Final = b"EF"
+_PDF_NAMES: Final = (*(name for name, _ in _PDF_ACTIVE_NAMES), _PDF_FOREIGN_ENTRY)
 # `/JS` is three bytes. In 50 MiB of compressed image data three given bytes followed by a
 # delimiter turn up by chance about once in five files, so it is looked for only where objects
 # are written: outside stream data, and inside decoded object streams. The other names cannot
 # occur by chance and are looked for everywhere, which also covers a file built to hide its
 # objects behind a fake `stream` keyword: every JavaScript action carries `/S /JavaScript`
-# beside its `/JS`.
-_PDF_NARROW_NAMES: Final = (b"JS",)
+# beside its `/JS`. `/EF` is as short, and treated the same.
+_PDF_NARROW_NAMES: Final = (b"JS", _PDF_FOREIGN_ENTRY)
 _PDF_WIDE_NAMES: Final = tuple(name for name in _PDF_NAMES if name not in _PDF_NARROW_NAMES)
 
 
@@ -394,6 +401,7 @@ _PDF_VALUE_AFTER: Final = {
     b"JS": rb"(?=" + _after_gap(rb"[(<]|" + _PDF_REFERENCE) + rb")",
     b"XFA": rb"(?=" + _after_gap(rb"\[|" + _PDF_REFERENCE) + rb")",
     b"JavaScript": rb"(?!\))",
+    _PDF_FOREIGN_ENTRY: FOREIGN_ENTRY,
 }
 _PDF_ACTIVE_SOURCE: Final = {
     name: _name_source(name) + _PDF_VALUE_AFTER.get(name, b"") for name in _PDF_NAMES
@@ -1151,8 +1159,16 @@ def _check_pdf(payload: bytes, policy: IntakePolicy) -> None:
     # through cannot refuse the ones it cannot read: that would turn away every owner-password
     # PDF it means to admit. Active content in real ciphertext gets past this gate under such
     # a profile. `/Encrypt` proves nothing by itself, so whatever does inflate is searched.
-    if not _ObjectStreams(payload, found, encrypted=encrypted).readable():
+    packed: set[bytes] = set()
+    if not _ObjectStreams(payload, packed, encrypted=encrypted).readable():
         raise IngestionError(FailureReason.TYPE_NOT_ALLOWED, "pdf_unscannable")
+    # An embedded file is a stream, so its own name is never inside an object stream: there it
+    # is something else, and no exception is made. Nor for ciphertext, which proves nothing.
+    noted = not encrypted and _EMBEDDED not in packed and _EMBEDDED in found
+    found |= packed
+    foreign = found & {b"EmbeddedFiles", _PDF_FOREIGN_ENTRY}
+    if noted and not foreign and only_scan_notes(payload, _PDF_ACTIVE[_EMBEDDED]):
+        found.discard(_EMBEDDED)
     for name, detail in _PDF_ACTIVE_NAMES:
         if name in found:
             raise IngestionError(FailureReason.MACROS_PRESENT, detail)

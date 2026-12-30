@@ -619,7 +619,7 @@ paths:
   /admin/v1/gateway/usage:
     get:
       operationId: getGatewayUsage
-      summary: Usage and cost per department, alias or day
+      summary: Usage and cost per department, alias, day or hour
       description: Defaults to the last 30 days. Cost is tokens times the catalogue's price per alias, in
         rupees; it is the same price the LiteLLM proxy meters with. Needs the view-dashboards permission;
         the request log itself is shown only to platform admins, budget owners and auditors (row-level security),
@@ -636,6 +636,7 @@ paths:
           - department
           - alias
           - day
+          - hour
           default: department
       responses:
         '200':
@@ -646,6 +647,24 @@ paths:
                 $ref: '#/components/schemas/GatewayUsage'
         '400': *id007
         '422': *id004
+        '401': *id001
+        '403': *id002
+        '503': *id003
+  /admin/v1/gateway/budgets:
+    get:
+      operationId: getGatewayBudgets
+      summary: What each department has spent on the gateway this month
+      description: The calendar month in India time, from the request log, priced like getGatewayUsage.
+        No monthly limit is set yet, so `enabled` is false and each row's `limit_inr` and `used_pct`
+        are null; they are filled once Policy holds department budgets. Needs the view-dashboards
+        permission; the request log is shown only to platform admins, budget owners and auditors.
+      responses:
+        '200':
+          description: This month's spend per department
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GatewayBudgets'
         '401': *id001
         '403': *id002
         '503': *id003
@@ -1328,5 +1347,54 @@ components:
           type:
           - number
           - 'null'
+    GatewayBudgetRow:
+      type: object
+      additionalProperties: false
+      required: [department, requests, prompt_tokens, completion_tokens, cost_inr, limit_inr, used_pct]
+      properties:
+        department:
+          type: [string, 'null']
+          description: Null for requests with no department
+        requests:
+          type: integer
+          minimum: 0
+        prompt_tokens:
+          type: integer
+          minimum: 0
+        completion_tokens:
+          type: integer
+          minimum: 0
+        cost_inr:
+          type: [number, 'null']
+          description: Null when a model on the path has no price
+        limit_inr:
+          type: [number, 'null']
+          description: The department's monthly budget in rupees; null while none is set
+        used_pct:
+          type: [number, 'null']
+          description: cost_inr as a percentage of limit_inr; null without a limit or a price
+    GatewayBudgets:
+      type: object
+      additionalProperties: false
+      required: [since, until, enabled, priced, rows, total]
+      properties:
+        since:
+          type: string
+          format: date-time
+          description: 00:00 on the 1st of this month, India time
+        until:
+          type: string
+          format: date-time
+        enabled:
+          type: boolean
+          description: Whether monthly department budgets are enforced
+        priced:
+          type: boolean
+        rows:
+          type: array
+          items:
+            $ref: '#/components/schemas/GatewayBudgetRow'
+        total:
+          $ref: '#/components/schemas/UsageRow'
 security:
   - session: []

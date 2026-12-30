@@ -294,7 +294,7 @@ class GatewayRequestRepository(Protocol):
     async def write(self, record: GatewayRequestRow) -> None: ...
 
 
-GatewayRequestGroupBy = Literal["alias", "department", "outcome", "day"]
+GatewayRequestGroupBy = Literal["alias", "department", "outcome", "day", "hour"]
 MAX_GATEWAY_PAGE: Final = 500  # rows in one page of the request log
 
 
@@ -342,8 +342,9 @@ class GatewayRequestQuery:
 @dataclass(frozen=True, slots=True)
 class GatewayRequestGroup:
     """Totals for one (group, alias) pair in a time window. `key` is the group's value (the
-    alias, department, outcome, or the day as YYYY-MM-DD in India time); `None` for a request
-    with no department. Percentiles are over the pair's rows; `None` when it has none."""
+    alias, department, outcome, the day as YYYY-MM-DD or the hour as YYYY-MM-DDTHH, in India
+    time); `None` for a request with no department. Percentiles are over the pair's rows; `None`
+    when it has none. `last_started_at` is the pair's newest request."""
 
     key: str | None
     alias: str
@@ -353,6 +354,7 @@ class GatewayRequestGroup:
     p50_latency_ms: int | None
     p95_latency_ms: int | None
     p95_first_token_ms: int | None
+    last_started_at: datetime | None = None
 
 
 class GatewayRequestReader(Protocol):

@@ -16,7 +16,7 @@ import httpx
 import pytest
 
 from utinix.api.app import create_app
-from utinix.api.gateway_admin import USER_REF_CHARS, GatewayAdmin, ProxyPin
+from utinix.api.gateway_admin import USER_REF_CHARS, GatewayAdmin, ProxyPin, month_start
 from utinix.conduit.config import GatewayConfig, general_route
 from utinix.conduit.fakes import FakePolicy
 from utinix.conduit.ports import GatewayRequestRecord
@@ -267,6 +267,7 @@ async def test_a_member_without_the_permission_is_forbidden() -> None:
         "/admin/v1/gateway/requests",
         "/admin/v1/gateway/overview",
         "/admin/v1/gateway/usage",
+        "/admin/v1/gateway/budgets",
     ],
 )
 async def test_every_route_answers_503_without_its_data(path: str) -> None:
@@ -342,3 +343,49 @@ async def test_usage_by_day_uses_india_time() -> None:
         )
     ).json()
     assert [r["key"] for r in body["rows"]] == ["2026-12-29"]
+
+
+async def test_usage_by_hour_uses_india_time() -> None:
+    late = datetime(2026, 12, 28, 19, 10, tzinfo=UTC)  # 00:40 on 29 Dec in India
+    body = (
+        await _get(
+            "/admin/v1/gateway/usage",
+            _deps([_row(0, started_at=late), _row(0, started_at=late + timedelta(minutes=5))]),
+            params={
+                "group_by": "hour",
+                "since": "2026-12-28T00:00:00Z",
+                "until": "2026-12-29T00:00:00Z",
+            },
+        )
+    ).json()
+    assert [(r["key"], r["requests"]) for r in body["rows"]] == [("2026-12-29T00", 2)]
+
+
+# ---- budgets --------------------------------------------------------------------------------
+
+
+def test_a_budget_month_starts_on_the_first_in_india() -> None:
+    assert month_start(datetime(2027, 1, 31, 20, 0, tzinfo=UTC)).isoformat() == (
+        "2027-02-01T00:00:00+05:30"  # 01:30 on 1 Feb in India is February already
+    )
+
+
+async def test_budgets_show_this_months_spend_per_department_and_no_invented_limit() -> None:
+    rows = [_row(1), _row(2, department="HR"), _row(3, department="HR", alias="swift")]
+    body = (await _get("/admin/v1/gateway/budgets", _deps(rows, priced=True))).json()
+    by = {r["department"]: r for r in body["rows"]}
+    assert by["HR"]["requests"] == 2
+    assert by["HR"]["cost_inr"] == pytest.approx(2 * 0.03, abs=0.01)
+    assert {r["limit_inr"] for r in body["rows"]} == {None}  # no monthly limit is set yet
+    assert {r["used_pct"] for r in body["rows"]} == {None}
+    assert body["enabled"] is False
+    assert body["total"]["requests"] == 3
+    assert body["since"] == month_start(NOW).isoformat()
+
+
+async def test_budgets_leave_out_last_months_requests() -> None:
+    old = month_start(NOW) - timedelta(minutes=1)
+    body = (
+        await _get("/admin/v1/gateway/budgets", _deps([_row(1), _row(0, started_at=old)]))
+    ).json()
+    assert body["total"]["requests"] == 1

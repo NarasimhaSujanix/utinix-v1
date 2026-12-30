@@ -476,8 +476,9 @@ def _percentile(values: list[int], fraction: float) -> int | None:
 
 
 def _group_key(row: GatewayRequestRow, by: GatewayRequestGroupBy) -> str | None:
-    if by == "day":
-        return (row.started_at.astimezone(UTC) + _INDIA).strftime("%Y-%m-%d")
+    if by in {"day", "hour"}:
+        local = row.started_at.astimezone(UTC) + _INDIA
+        return local.strftime("%Y-%m-%d" if by == "day" else "%Y-%m-%dT%H")
     return cast("str | None", getattr(row, by))
 
 
@@ -548,6 +549,7 @@ class FakeGatewayRequestReader:
                 p95_first_token_ms=_percentile(
                     [r.first_token_ms for r in rows if r.first_token_ms is not None], 0.95
                 ),
+                last_started_at=max(r.started_at for r in rows),
             )
             for (key, alias), rows in ordered
         ]

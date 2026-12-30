@@ -32,6 +32,7 @@ PATHS = {
     "/admin/v1/gateway/requests": "GatewayRequestPage",
     "/admin/v1/gateway/overview": "GatewayOverview",
     "/admin/v1/gateway/usage": "GatewayUsage",
+    "/admin/v1/gateway/budgets": "GatewayBudgets",
 }
 
 
@@ -61,6 +62,8 @@ def _errors(schema_name: str, body: object) -> list[str]:
         ("AliasStats", g.AliasStats),
         ("GatewayUsage", g.GatewayUsage),
         ("UsageRow", g.UsageRow),
+        ("GatewayBudgets", g.GatewayBudgets),
+        ("GatewayBudgetRow", g.GatewayBudgetRow),
     ],
 )
 def test_every_hand_written_model_matches_the_contract_schema(

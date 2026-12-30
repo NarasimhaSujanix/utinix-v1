@@ -92,6 +92,7 @@ _GROUP_COLUMN: Final[dict[GatewayRequestGroupBy, str]] = {
     "department": "department",
     "outcome": "outcome",
     "day": "to_char(started_at AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD')",
+    "hour": "to_char(started_at AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD\"T\"HH24')",
 }
 _TOTALS: Final = {
     by: text(
@@ -100,7 +101,8 @@ _TOTALS: Final = {
         "coalesce(sum(completion_tokens), 0) AS completion_tokens, "
         "percentile_disc(0.5) WITHIN GROUP (ORDER BY latency_ms) AS p50_latency_ms, "
         "percentile_disc(0.95) WITHIN GROUP (ORDER BY latency_ms) AS p95_latency_ms, "
-        "percentile_disc(0.95) WITHIN GROUP (ORDER BY first_token_ms) AS p95_first_token_ms "
+        "percentile_disc(0.95) WITHIN GROUP (ORDER BY first_token_ms) AS p95_first_token_ms, "
+        "max(started_at) AS last_started_at "
         "FROM gateway.gateway_request WHERE started_at >= :since AND started_at < :until "
         "GROUP BY 1, 2 ORDER BY 1 NULLS LAST, 2"
     )
@@ -158,6 +160,7 @@ class PostgresGatewayRequestReader:
                     p50_latency_ms=r["p50_latency_ms"],
                     p95_latency_ms=r["p95_latency_ms"],
                     p95_first_token_ms=r["p95_first_token_ms"],
+                    last_started_at=r["last_started_at"],
                 )
                 for r in rows.mappings()
             ]

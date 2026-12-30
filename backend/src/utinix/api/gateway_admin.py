@@ -4,7 +4,7 @@
 only because the generator does not exist yet; a contract test asserts they match the YAML.
 
 Everything here is read-only and comes from our own side: Conduit's configuration and the
-Cortex catalogue (routes, models, caps, prices), Policy (per-minute limits) and Vault's copy of
+Cortex catalogue (routes, models, caps, prices), Policy (per-minute limits), Vault's copy of
 Conduit's request log (AD-GW-10). The console never calls the LiteLLM proxy. Identity comes
 from the console session only (I-2); the request log is filtered by row-level security in
 Vault, so a role that may not read it gets an empty answer, never someone else's rows (I-5).
@@ -24,6 +24,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Final, Literal, get_args
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Query, Request, status
 from fastapi.responses import JSONResponse
@@ -51,7 +52,8 @@ _log = logging.getLogger("utinix.api.gateway_admin")
 
 Provider = Literal["ours", "anthropic"]
 Engine = Literal["vllm", "litellm"]
-UsageGroup = Literal["department", "alias", "day"]
+UsageGroup = Literal["department", "alias", "day", "hour"]
+_INDIA: Final = ZoneInfo("Asia/Kolkata")  # budgets run by the utility's calendar month
 
 _PURPOSE: Final[Mapping[str, str]] = {
     ChatAlias.REASON.value: "Grounded answers",
@@ -228,6 +230,25 @@ class GatewayUsage(BaseModel):
     group_by: UsageGroup
     priced: bool
     rows: list[UsageRow]
+    total: UsageRow
+
+
+class GatewayBudgetRow(BaseModel):
+    department: str | None
+    requests: int
+    prompt_tokens: int
+    completion_tokens: int
+    cost_inr: float | None
+    limit_inr: float | None
+    used_pct: float | None
+
+
+class GatewayBudgets(BaseModel):
+    since: datetime
+    until: datetime
+    enabled: bool
+    priced: bool
+    rows: list[GatewayBudgetRow]
     total: UsageRow
 
 
@@ -534,6 +555,34 @@ def usage_view(
     )
 
 
+def month_start(now: datetime) -> datetime:
+    """00:00 on the 1st of `now`'s month, India time: the period a monthly budget covers."""
+    return now.astimezone(_INDIA).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+
+
+def budgets_view(
+    cat: Catalogue, since: datetime, until: datetime, groups: list[GatewayRequestGroup]
+) -> GatewayBudgets:
+    """Each department's spend this month. No monthly limit is set yet (#586): `limit_inr` and
+    `used_pct` stay `None` until Policy holds one, so the console never shows an invented cap."""
+    usage = usage_view(cat, since, until, "department", groups)
+    rows = [
+        GatewayBudgetRow(
+            department=r.key,
+            requests=r.requests,
+            prompt_tokens=r.prompt_tokens,
+            completion_tokens=r.completion_tokens,
+            cost_inr=r.cost_inr,
+            limit_inr=None,
+            used_pct=None,
+        )
+        for r in usage.rows
+    ]
+    return GatewayBudgets(
+        since=since, until=until, enabled=False, priced=usage.priced, rows=rows, total=usage.total
+    )
+
+
 def _request_query(  # noqa: PLR0913, PLR0917 - the request-log filters, checked in one place
     since: datetime | None,
     until: datetime | None,
@@ -692,4 +741,32 @@ def build_router(deps: GatewayAdmin | None) -> APIRouter:
             return _unavailable("request log")
         return usage_view(deps.catalogue, window[0], window[1], group_by, groups)
 
+    _spend_routes(router, deps)
     return router
+
+
+def _spend_routes(router: APIRouter, deps: GatewayAdmin | None) -> None:
+    """Budgets: what each department spends this month."""
+
+    async def _who(request: Request) -> Principal | JSONResponse:
+        return await require_permission(request, Permission.VIEW_DASHBOARDS)
+
+    @router.get(
+        "/admin/v1/gateway/budgets",
+        operation_id="getGatewayBudgets",
+        response_model=GatewayBudgets,
+    )
+    async def get_budgets(request: Request) -> GatewayBudgets | JSONResponse:
+        who = await _who(request)
+        if isinstance(who, JSONResponse):
+            return who
+        if deps is None or deps.requests is None:
+            return _unavailable("request log")
+        until = datetime.now(UTC)
+        since = month_start(until)
+        try:
+            groups = await deps.requests.totals(_caller(who), since, until, "department")
+        except ConnectionError:
+            _log.warning("api.gateway_admin.request_log_unavailable")
+            return _unavailable("request log")
+        return budgets_view(deps.catalogue, since, until, groups)

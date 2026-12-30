@@ -149,3 +149,21 @@ async def test_the_reader_totals_by_alias_with_percentiles(api_engine: AsyncEngi
     assert by["reason"].p50_latency_ms == 200
     assert by["reason"].p95_latency_ms == 3000
     assert by["swift"].p95_first_token_ms is None
+
+
+async def test_the_reader_totals_by_india_hour_with_the_newest_request(
+    api_engine: AsyncEngine,
+) -> None:
+    org = uuid.uuid4()
+    sink = vault.create_gateway_request_repository(api_engine, org)
+    # Ten past the hour, two hours ago: inside this month's partition, hour key in India time.
+    late = (datetime.now(UTC) - timedelta(hours=2)).replace(minute=10, second=0, microsecond=0)
+    india_hour = (late + timedelta(hours=5, minutes=30)).strftime("%Y-%m-%dT%H")
+    await sink.write(record(started_at=late))
+    await sink.write(record(started_at=late + timedelta(minutes=5)))
+    reader = vault.create_gateway_request_reader(api_engine)
+    groups = await reader.totals(
+        _caller(org, "platform_admin"), late - timedelta(hours=1), late + timedelta(hours=1), "hour"
+    )
+    assert [(g.key, g.requests) for g in groups] == [(india_hour, 2)]
+    assert groups[0].last_started_at == late + timedelta(minutes=5)

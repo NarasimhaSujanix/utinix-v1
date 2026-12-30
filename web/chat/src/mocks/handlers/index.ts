@@ -43,11 +43,15 @@ const UPLOAD_PATH = /\/uploads$/;
 const FILES_PATH = /\/v1\/files(\/|$)/;
 // A chat's files: the real backend stores the chat, so it attaches and reads its files too.
 const CHAT_FILES_PATH = /\/chats\/:[A-Za-z_]\w*\/attachments$/;
-// Knowledge reads: the real backend lists the collections the session's groups may read, one
-// collection and its published documents. The rest of Knowledge is hidden with it (knowledgeEdits).
+// Knowledge: the real backend lists the collections the session's groups may read, one collection
+// and its published documents, and takes files sent in for review. The rest of Knowledge is hidden
+// with it (knowledgeEdits).
 const KNOWLEDGE_READ_PATH = /\/v1\/knowledge(\/:[A-Za-z_]\w*(\/docs)?)?$/;
-const isRealKnowledgeRead = (info: { method?: string; path?: unknown }): boolean =>
-  realChat && info.method === "GET" && typeof info.path === "string" && KNOWLEDGE_READ_PATH.test(info.path);
+const KNOWLEDGE_REVIEW_PATH = /\/v1\/knowledge\/:[A-Za-z_]\w*\/(docs\\:suggest|review\/.+)$/;
+const isRealKnowledge = (info: { method?: string; path?: unknown }): boolean =>
+  realChat &&
+  typeof info.path === "string" &&
+  ((info.method === "GET" && KNOWLEDGE_READ_PATH.test(info.path)) || KNOWLEDGE_REVIEW_PATH.test(info.path));
 const areaHandlers = [
   ...meHandlers,
   ...chatHandlers,
@@ -87,12 +91,12 @@ const areaHandlers = [
   if (realChat && typeof info.path === "string" && (FILES_PATH.test(info.path) || CHAT_FILES_PATH.test(info.path))) {
     return false;
   }
-  if (isRealKnowledgeRead(info)) return false;
+  if (isRealKnowledge(info)) return false;
   if (info.method !== "GET" || typeof info.path !== "string") return true;
   return !LIST_ROOTS.has(info.path.replace(/^.*\/api\/v1/, "").replace(/^\/api\/v1/, ""));
 });
 
 export const handlers = [
   ...areaHandlers,
-  ...resourceHandlers.filter((h) => !isRealKnowledgeRead(h.info as { method?: string; path?: unknown })),
+  ...resourceHandlers.filter((h) => !isRealKnowledge(h.info as { method?: string; path?: unknown })),
 ];

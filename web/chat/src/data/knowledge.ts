@@ -186,6 +186,7 @@ export const toKnowledgeItem = (k: MockKnowledge, withDocs: boolean): KnowledgeI
     sources: k.noAccess ? [] : k.sources,
     usedBy: k.usedBy,
     reviewCount: k.review.length,
+    canReview: roleOf(k) === "owner",
     mySuggestions: k.mySuggestions,
     ...(withDocs && !k.noAccess && { docs: docs.map(stripInternal), review: k.review.map(stripInternal) }),
   };

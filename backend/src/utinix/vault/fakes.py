@@ -14,7 +14,7 @@ import secrets
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Final, Literal, cast
 from uuid import UUID
 
@@ -37,6 +37,9 @@ from utinix.vault.ports import (
     SCAN_ENGINE,
     SCAN_TIMEOUT,
     SHA256,
+    SUGGESTION_REJECTED_SHOWN,
+    SUGGESTIONS_SHOWN_MAX,
+    SUGGESTIONS_WAITING_MAX,
     TOOL_KEY,
     TRASH_DAYS,
     ArtifactPage,
@@ -47,6 +50,7 @@ from utinix.vault.ports import (
     AuditPage,
     AuditQuery,
     AuditRecord,
+    BlockedFileError,
     BlockReason,
     BufferedEvent,
     Caller,
@@ -97,6 +101,7 @@ from utinix.vault.ports import (
     NewChunk,
     NewCollection,
     NewIngestionJob,
+    NewSuggestion,
     OAuthTokens,
     ObjectOwner,
     ObjectUsage,
@@ -128,8 +133,11 @@ from utinix.vault.ports import (
     StoredArtifact,
     StoredAttachment,
     StoredMessage,
+    Suggestion,
+    SuggestionOutcome,
     ToolCall,
     ToolPolicy,
+    TooManySuggestionsError,
     UnknownDepartmentError,
     UnknownGroupsError,
     Upload,
@@ -1901,6 +1909,129 @@ class FakeKnowledgeReader:
             return None
         newest = sorted(shelf.documents, key=lambda d: (d.published_at, d.id), reverse=True)
         return newest[:KNOWLEDGE_DOCUMENTS_MAX]
+
+
+@dataclass
+class FakeKnowledgeSuggestions:
+    """`KnowledgeSuggestions` with migration 0037's rules, over a `FakeKnowledgeReader`'s
+    collections. `queued` is what the approvals gave Lens to read."""
+
+    reader: FakeKnowledgeReader
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC)
+    names: dict[UUID, str] = field(default_factory=lambda: {})  # user -> display name
+    # (collection, document family) with a version in force
+    in_force: set[tuple[UUID, str]] = field(default_factory=set[tuple[UUID, str]])
+    blocked: set[UUID] = field(default_factory=set[UUID])  # objects the scanner stopped
+    queued: list[tuple[NewSuggestion, date | None]] = field(default_factory=lambda: [])
+    rows: dict[UUID, tuple[NewSuggestion, Suggestion]] = field(default_factory=lambda: {})
+    decided: dict[UUID, datetime] = field(default_factory=lambda: {})
+
+    async def suggest(self, caller: Caller, new: NewSuggestion) -> UUID | None:
+        if caller.user_id is None:
+            raise PermissionError("no signed-in user")
+        if await self.reader.collection(caller, new.collection_id) is None:
+            return None
+        if "\x00" in new.file_name.value + (new.reason.value if new.reason else ""):
+            raise ValueError("PostgreSQL text fields cannot contain NUL (0x00) bytes")
+        if new.object_id in self.blocked:
+            raise BlockedFileError
+        waiting = self._waiting(caller)
+        for row in waiting:
+            if (row.collection_id, row.object_id) == (new.collection_id, new.object_id):
+                return row.id
+        if len(waiting) >= SUGGESTIONS_WAITING_MAX:
+            raise TooManySuggestionsError
+        made = Suggestion(
+            id=uuid.uuid4(),
+            collection_id=new.collection_id,
+            object_id=new.object_id,
+            file_name=new.file_name.value,
+            source_ext=new.source_ext,
+            reason=None if new.reason is None else new.reason.value,
+            sent_by=caller.user_id,
+            sent_by_name=self.names.get(caller.user_id, ""),
+            sent_at=self.clock(),
+            status="waiting",
+            mine=False,
+            replaces=False,
+        )
+        self.rows[made.id] = (new, made)
+        return made.id
+
+    def _waiting(self, caller: Caller) -> list[Suggestion]:
+        return [
+            row
+            for _, row in self.rows.values()
+            if row.sent_by == caller.user_id and row.id not in self.decided
+        ]
+
+    async def waiting(self, caller: Caller) -> int:
+        return len(self._waiting(caller))
+
+    def _replaces(self, new: NewSuggestion, row: Suggestion) -> bool:
+        name = (new.collection_id, new.doc_family_id)
+        others = [n for n, r in self.rows.values() if r.id != row.id and r.id not in self.decided]
+        others += [n for n, _ in self.queued]
+        return name in self.in_force or name in {(n.collection_id, n.doc_family_id) for n in others}
+
+    async def visible(self, caller: Caller, collection_id: UUID | None = None) -> list[Suggestion]:
+        return (await self._visible(caller, collection_id))[:SUGGESTIONS_SHOWN_MAX]
+
+    async def one(
+        self, caller: Caller, collection_id: UUID, suggestion_id: UUID
+    ) -> Suggestion | None:
+        rows = await self._visible(caller, collection_id)
+        return next((row for row in rows if row.id == suggestion_id), None)
+
+    async def _visible(self, caller: Caller, collection_id: UUID | None) -> list[Suggestion]:
+        open_to_caller = {row.id for row in await self.reader.collections(caller)}
+        found: list[Suggestion] = []
+        for new, row in self.rows.values():
+            mine = row.sent_by == caller.user_id
+            told = row.status == "waiting" or (
+                mine and self.clock() - self.decided[row.id] < SUGGESTION_REJECTED_SHOWN
+            )
+            if (
+                row.collection_id in open_to_caller
+                and collection_id in {None, row.collection_id}
+                and (mine or caller.roles & DECIDERS)
+                and told
+            ):
+                found.append(replace(row, mine=mine, replaces=self._replaces(new, row)))
+        return sorted(found, key=lambda row: row.sent_at)
+
+    async def decide(
+        self,
+        caller: Caller,
+        collection_id: UUID,
+        suggestion_id: UUID,
+        *,
+        approve: bool,
+        effective_from: date | None = None,
+    ) -> SuggestionOutcome:
+        if caller.user_id is None or not caller.roles & DECIDERS:
+            raise PermissionError("only a knowledge owner decides a suggestion")
+        found = self.rows.get(suggestion_id)
+        if (
+            found is None
+            or found[1].collection_id != collection_id
+            or await self.reader.collection(caller, collection_id) is None
+        ):
+            return "not_found"
+        new, row = found
+        if suggestion_id in self.decided:
+            return "already_decided"
+        if row.sent_by == caller.user_id:
+            return "self_approval"
+        if approve and new.object_id in self.blocked:
+            return "blocked"
+        self.decided[suggestion_id] = self.clock()
+        if approve:
+            self.queued.append((new, effective_from))
+            del self.rows[suggestion_id]
+            return "approved"
+        self.rows[suggestion_id] = (new, replace(row, status="rejected"))
+        return "rejected"
 
 
 @dataclass

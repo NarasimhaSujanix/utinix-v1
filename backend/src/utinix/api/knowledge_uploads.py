@@ -24,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable
+from dataclasses import dataclass
 from email.message import Message
 from email.parser import BytesHeaderParser
 from email.policy import HTTP
@@ -50,6 +51,7 @@ MAX_KNOWLEDGE_BYTES: Final = 200 * 1024 * 1024
 _FORM_OVERHEAD: Final = 64 * 1024  # boundaries and part headers
 _NAME_MAX: Final = 255
 _PART_HEADERS_MAX: Final = 16 * 1024
+_REASON_BYTES_MAX: Final = 16 * 1024
 _READ_SECONDS: Final = 900.0  # 200 MB at about 2 Mbit/s
 _AT_ONCE: Final = 2  # bodies are held in memory: two of the largest are 400 MB
 
@@ -134,6 +136,30 @@ def form_file(body: bytes | bytearray, boundary: bytes) -> tuple[str, bytes] | N
     return headers.get_filename() or "", bytes(body[start:end])
 
 
+def take_reason(body: bytearray, boundary: bytes) -> str | None:
+    """Take a leading text field `reason` off the form and return it; None when it has none.
+
+    What is left is again a form of one part, the file, for `form_file` to judge. Only a first
+    part of that name is taken, so a form still cannot hide a second file."""
+    opening, closing = b"--" + boundary + b"\r\n", b"\r\n--" + boundary
+    if not body.startswith(opening):
+        return None
+    headers_end = body.find(b"\r\n\r\n", len(opening), len(opening) + _PART_HEADERS_MAX)
+    end = body.find(closing, headers_end + 4, headers_end + 4 + _REASON_BYTES_MAX)
+    if headers_end < 0 or end < 0:
+        return None
+    headers = BytesHeaderParser(policy=HTTP).parsebytes(bytes(body[len(opening) : headers_end + 4]))
+    if (
+        headers.get_content_disposition() != "form-data"
+        or headers.get_param("name", header="content-disposition") != "reason"
+        or headers.get_filename() is not None
+    ):
+        return None
+    reason = bytes(body[headers_end + 4 : end]).decode("utf-8", errors="replace")
+    del body[: end + 2]  # up to the next part's own boundary line
+    return reason
+
+
 def masked_name(filename: str) -> MaskedText:
     """The name shown to staff: masked first (I-6), then cut to the column's length."""
     name = " ".join(shield.mask(filename).value.split())[:_NAME_MAX]
@@ -167,12 +193,14 @@ def _bad_form() -> JSONResponse:
     )
 
 
-async def _read_file(request: Request) -> tuple[str, bytes] | JSONResponse:
+async def _read_file(
+    request: Request, seconds: float, *, with_reason: bool
+) -> tuple[str, bytes, str | None] | JSONResponse:
     boundary = _boundary(request.headers.get("content-type", ""))
     if boundary is None:
         return _bad_form()
     try:
-        async with asyncio.timeout(_READ_SECONDS):
+        async with asyncio.timeout(seconds):
             body = await _body(request)
     except _TooLarge:
         return problem_response(
@@ -188,7 +216,67 @@ async def _read_file(request: Request) -> tuple[str, bytes] | JSONResponse:
             code="upload_timeout",
             detail="The file did not arrive in time. Try again.",
         )
-    return await asyncio.to_thread(form_file, body, boundary) or _bad_form()
+    reason = take_reason(body, boundary) if with_reason else None
+    found = await asyncio.to_thread(form_file, body, boundary)
+    return _bad_form() if found is None else (*found, reason)
+
+
+@dataclass(frozen=True, slots=True)
+class StoredFile:
+    upload: KnowledgeUpload
+    reason: str | None  # as typed: mask it before it goes anywhere
+
+
+class KnowledgeFiles:
+    """Checks one uploaded file and stores it: for the console's upload route and, as another
+    instance, for the files employees send in (`knowledge_suggestions`), so both refuse the same
+    files. Each instance has its own `_AT_ONCE` slots: employees never hold up the console.
+
+    `stores_for` gives the caller's organisation's store; None (no database configured)
+    answers 503. Who may send is the route's to check, before anything is read."""
+
+    def __init__(self, stores_for: StoresFor | None, read_seconds: float = _READ_SECONDS) -> None:
+        self.stores_for = stores_for
+        self._read_seconds = read_seconds
+        self._slots = asyncio.Semaphore(_AT_ONCE)
+
+    async def store(
+        self, request: Request, who: Principal, *, with_reason: bool = False
+    ) -> StoredFile | JSONResponse:
+        if self.stores_for is None:
+            return store_problem()
+        async with self._slots:  # a caller waiting here has sent nothing held in memory
+            found = await _read_file(request, self._read_seconds, with_reason=with_reason)
+            if isinstance(found, JSONResponse):
+                return found
+            filename, data, why = found
+            try:
+                # A form with no filename is judged by its bytes alone, as the lane allows.
+                report = await asyncio.to_thread(admit, data, filename or None, KNOWLEDGE.intake)
+            except IngestionError as error:
+                reason = error.reason.value
+                _log.info("api.knowledge_upload.refused", extra={"utinix.outcome": reason})
+                return _refused(error)
+            name = masked_name(filename)
+            try:
+                object_id = await self.stores_for(who).put(
+                    data,
+                    mime=report.media_type,
+                    privacy_class="ORG",
+                    display_name=name,
+                    created_by=_staff_id(who),
+                )
+            except ConnectionError:
+                _log.warning("api.knowledge_upload.store_unavailable")
+                return store_problem()
+        _log.info("api.knowledge_upload.stored")
+        upload = KnowledgeUpload(
+            object_ref=str(object_id),
+            name=name.value,
+            media_type=report.media_type,
+            size_bytes=len(data),
+        )
+        return StoredFile(upload, why)
 
 
 async def _writer(request: Request) -> Principal | JSONResponse:
@@ -198,11 +286,9 @@ async def _writer(request: Request) -> Principal | JSONResponse:
     return forbidden("Uploading needs the knowledge owner or platform admin role.")
 
 
-def build_upload_router(stores_for: StoresFor | None) -> APIRouter:
-    """The upload route. `stores_for` gives the caller's organisation's store; None (no
-    database configured) answers 503."""
+def build_upload_router(files: KnowledgeFiles) -> APIRouter:
+    """The console's upload route."""
     router = APIRouter()
-    slots = asyncio.Semaphore(_AT_ONCE)
 
     @router.post(
         "/admin/v1/uploads",
@@ -214,44 +300,13 @@ def build_upload_router(stores_for: StoresFor | None) -> APIRouter:
         who = await _writer(request)
         if isinstance(who, JSONResponse):
             return who
-        if stores_for is None:
-            return _store_problem()
-        async with slots:  # a caller waiting here has sent nothing that is held in memory
-            found = await _read_file(request)
-            if isinstance(found, JSONResponse):
-                return found
-            filename, data = found
-            try:
-                # A form with no filename is judged by its bytes alone, as the lane allows.
-                report = await asyncio.to_thread(admit, data, filename or None, KNOWLEDGE.intake)
-            except IngestionError as error:
-                reason = error.reason.value
-                _log.info("api.knowledge_upload.refused", extra={"utinix.outcome": reason})
-                return _refused(error)
-            name = masked_name(filename)
-            try:
-                object_id = await stores_for(who).put(
-                    data,
-                    mime=report.media_type,
-                    privacy_class="ORG",
-                    display_name=name,
-                    created_by=_staff_id(who),
-                )
-            except ConnectionError:
-                _log.warning("api.knowledge_upload.store_unavailable")
-                return _store_problem()
-        _log.info("api.knowledge_upload.stored")
-        return KnowledgeUpload(
-            object_ref=str(object_id),
-            name=name.value,
-            media_type=report.media_type,
-            size_bytes=len(data),
-        )
+        stored = await files.store(request, who)
+        return stored if isinstance(stored, JSONResponse) else stored.upload
 
     return router
 
 
-def _store_problem() -> JSONResponse:
+def store_problem() -> JSONResponse:
     return problem_response(
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
         title="File store unavailable",

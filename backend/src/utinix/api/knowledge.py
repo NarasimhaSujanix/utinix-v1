@@ -13,9 +13,12 @@ answers. Vault enforces it in SQL with row-level security (I-5); nothing here fi
 give no extra reach: an admin reads in the admin console. Only documents with a version in
 force now are listed. Fields there is no data for yet are empty or zero, never made up.
 
-The other knowledge operations in the contract (search, add, suggest, review, access requests)
-are not served; the chat app hides what calls them. Collection names and document titles are
-user text: nothing here logs them (I-1).
+Files sent in for a collection (`knowledge_suggestions`) are listed here too: the sender's own,
+and every waiting one for a knowledge owner. Vault decides which in SQL.
+
+The other knowledge operations in the contract (search, add, access requests) are not served;
+the chat app hides what calls them. Collection names and document titles are user text: nothing
+here logs them (I-1).
 
 Owner: Vault (Indra), with Converse chat (Ajith) for the screens.
 """
@@ -35,11 +38,14 @@ from utinix.api.auth import authenticate
 from utinix.api.files import caller_for
 from utinix.api.problems import problem_response
 from utinix.vault.ports import (
+    DECIDERS,
     Caller,
     KnowledgeReader,
+    KnowledgeSuggestions,
     PrivacyClass,
     PublishedDocument,
     ReadableCollection,
+    Suggestion,
 )
 
 _log = logging.getLogger("utinix.api.knowledge")
@@ -80,10 +86,14 @@ class KnowledgeSource(BaseModel):
 class KnowledgeDoc(BaseModel):
     id: str
     name: str
-    status: Literal["live"]
-    effectiveAt: datetime
-    updatedAt: datetime
+    type: str | None = None
+    by: UserRef | None = None
+    status: Literal["live", "review", "rejected"]
+    effectiveAt: datetime | None = None
+    updatedAt: datetime | None = None
     pages: int | None = None
+    reason: str | None = None  # why its sender thinks it belongs here
+    replaces: bool | None = None  # a file waiting for review: one of its name is in force
 
 
 class KnowledgeCollection(BaseModel):
@@ -99,6 +109,7 @@ class KnowledgeCollection(BaseModel):
     sources: list[KnowledgeSource]
     usedBy: list[str]
     reviewCount: int
+    canReview: bool
     mySuggestions: list[str]
     quality: list[float]
     docs: list[KnowledgeDoc] | None = None
@@ -127,9 +138,29 @@ def _doc(row: PublishedDocument) -> KnowledgeDoc:
     )
 
 
+def suggested(row: Suggestion) -> KnowledgeDoc:
+    return KnowledgeDoc(
+        id=str(row.id),
+        name=row.file_name,
+        type=None if row.source_ext is None else row.source_ext.upper(),
+        by=UserRef(id=str(row.sent_by), name=row.sent_by_name) if row.sent_by_name else None,
+        status="review" if row.status == "waiting" else "rejected",
+        updatedAt=row.sent_at,
+        reason=row.reason,
+        replaces=row.replaces,
+    )
+
+
 def _collection(
-    row: ReadableCollection, caller: Caller, docs: list[PublishedDocument] | None = None
+    row: ReadableCollection,
+    caller: Caller,
+    sent_in: list[Suggestion],
+    docs: list[PublishedDocument] | None = None,
 ) -> KnowledgeCollection:
+    here = [s for s in sent_in if s.collection_id == row.id]
+    # The sender is told of a refusal in the list; nobody decides on a file of their own.
+    refused = [s for s in here if s.status == "rejected"]
+    review = [s for s in here if s.status == "waiting" and not s.mine]
     owner = None
     if row.owner_user_id is not None and row.owner_name:
         owner = UserRef(id=str(row.owner_user_id), name=row.owner_name)
@@ -146,19 +177,20 @@ def _collection(
         role="owner" if mine else "reader",
         sources=[],
         usedBy=[],
-        reviewCount=0,
-        mySuggestions=[],
+        reviewCount=len(review),
+        canReview=bool(caller.roles & DECIDERS),
+        mySuggestions=[s.file_name for s in here if s.mine and s.status == "waiting"],
         quality=[],
         # The single-collection read carries its documents; the list does not.
-        docs=None if docs is None else [_doc(d) for d in docs],
-        review=None if docs is None else [],
+        docs=None if docs is None else [*map(suggested, refused), *map(_doc, docs)],
+        review=None if docs is None else [suggested(s) for s in review],
     )
 
 
 # ---- problems -------------------------------------------------------------------------------
 
 
-def _unavailable() -> JSONResponse:
+def knowledge_unavailable() -> JSONResponse:
     return problem_response(
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
         title="Knowledge unavailable",
@@ -167,7 +199,7 @@ def _unavailable() -> JSONResponse:
     )
 
 
-def _not_found() -> JSONResponse:
+def knowledge_not_found() -> JSONResponse:
     # Unknown and not readable are the same answer: the caller learns nothing (fail closed).
     return problem_response(
         status_code=status.HTTP_404_NOT_FOUND,
@@ -180,16 +212,19 @@ def _not_found() -> JSONResponse:
 # ---- routes ---------------------------------------------------------------------------------
 
 
-def build_router(store: KnowledgeReader | None) -> APIRouter:
+def build_router(
+    store: KnowledgeReader | None, suggestions: KnowledgeSuggestions | None = None
+) -> APIRouter:
     """The knowledge reads over Vault's store; None (no database configured) answers 503.
-    They always authenticate first, so an anonymous caller gets 401 either way."""
+    Without `suggestions` nothing is ever listed as waiting. They always authenticate
+    first, so an anonymous caller gets 401 either way."""
     router = APIRouter()
 
     async def caller(request: Request) -> tuple[KnowledgeReader, Caller] | JSONResponse:
         who = await authenticate(request)
         if isinstance(who, JSONResponse):
             return who
-        return _unavailable() if store is None else (store, caller_for(who))
+        return knowledge_unavailable() if store is None else (store, caller_for(who))
 
     @router.get(
         LIST_PATH,
@@ -204,10 +239,11 @@ def build_router(store: KnowledgeReader | None) -> APIRouter:
         reader, who = found
         try:
             rows = await reader.collections(who)
+            sent_in = [] if suggestions is None else await suggestions.visible(who)
         except ConnectionError:
             _log.warning("api.knowledge.unavailable")
-            return _unavailable()
-        return KnowledgePage(items=[_collection(row, who) for row in rows])
+            return knowledge_unavailable()
+        return KnowledgePage(items=[_collection(row, who, sent_in) for row in rows])
 
     @router.get(
         DETAIL_PATH,
@@ -220,18 +256,19 @@ def build_router(store: KnowledgeReader | None) -> APIRouter:
         if isinstance(found, JSONResponse):
             return found
         reader, who = found
-        collection_id = _parsed(id)
+        collection_id = parsed_id(id)
         if collection_id is None:
-            return _not_found()
+            return knowledge_not_found()
         try:
             row = await reader.collection(who, collection_id)
             docs = None if row is None else await reader.documents(who, collection_id)
+            sent_in = [] if suggestions is None else await suggestions.visible(who, collection_id)
         except ConnectionError:
             _log.warning("api.knowledge.unavailable")
-            return _unavailable()
+            return knowledge_unavailable()
         if row is None or docs is None:
-            return _not_found()
-        return _collection(row, who, docs)
+            return knowledge_not_found()
+        return _collection(row, who, sent_in, docs)
 
     @router.get(
         DOCS_PATH,
@@ -244,20 +281,24 @@ def build_router(store: KnowledgeReader | None) -> APIRouter:
         if isinstance(found, JSONResponse):
             return found
         reader, who = found
-        collection_id = _parsed(id)
+        collection_id = parsed_id(id)
         if collection_id is None:
-            return _not_found()
+            return knowledge_not_found()
         try:
             docs = await reader.documents(who, collection_id)
         except ConnectionError:
             _log.warning("api.knowledge.unavailable")
-            return _unavailable()
-        return _not_found() if docs is None else KnowledgeDocPage(items=[_doc(d) for d in docs])
+            return knowledge_unavailable()
+        return (
+            knowledge_not_found()
+            if docs is None
+            else KnowledgeDocPage(items=[_doc(d) for d in docs])
+        )
 
     return router
 
 
-def _parsed(raw: str) -> uuid.UUID | None:
+def parsed_id(raw: str) -> uuid.UUID | None:
     try:
         return uuid.UUID(raw)
     except ValueError:
@@ -273,4 +314,8 @@ __all__ = [
     "KnowledgeSource",
     "UserRef",
     "build_router",
+    "knowledge_not_found",
+    "knowledge_unavailable",
+    "parsed_id",
+    "suggested",
 ]

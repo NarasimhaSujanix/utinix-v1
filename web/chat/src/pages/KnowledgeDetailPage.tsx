@@ -19,6 +19,7 @@ import SuggestDocDialog from "components/sections/knowledge/SuggestDocDialog";
 import ConfirmDialog from "components/sections/projects/ConfirmDialog";
 import FilePreviewDrawer, { type PreviewFile } from "components/sections/projects/FilePreviewDrawer";
 import { useAuth } from "providers/AuthProvider";
+import { decided, openSuggestion } from "pages/knowledge/decide";
 import { paths } from "routes/paths";
 import {
   addDocs,
@@ -33,6 +34,7 @@ import {
   type KnowledgeDocItem,
   type KnowledgeItem,
 } from "services/api/knowledge";
+import type { ApiError } from "services/api/types";
 
 const isTab = (v: string): v is KnowledgeTab => knowledgeTabs.some((t) => t === v);
 
@@ -67,11 +69,11 @@ const KnowledgeDetailPage = (): JSX.Element => {
 
   if (segment === "" || !isTab(segment)) return <Navigate to={paths.knowledgeDetail(id)} replace />;
   const tab: KnowledgeTab = segment;
-  if (tab === "review" && k !== undefined && k.role !== "owner" && k.role !== "none") {
+  if (tab === "review" && k !== undefined && !k.canReview && k.role !== "none") {
     return <Navigate to={paths.knowledgeDetail(id)} replace />;
   }
-  // Tabs with no server behind them (review, reading quality) are hidden, and their URLs lead back.
-  if ((tab === "review" || tab === "quality") && !knowledgeEdits) {
+  // Reading quality has no server behind it yet: the tab is hidden, and its URL leads back.
+  if (tab === "quality" && !knowledgeEdits) {
     return <Navigate to={paths.knowledgeDetail(id)} replace />;
   }
 
@@ -81,11 +83,12 @@ const KnowledgeDetailPage = (): JSX.Element => {
   const run = async (action: () => Promise<unknown>, success: string): Promise<void> => {
     try {
       await action();
-      await refresh();
       enqueueSnackbar(success, { variant: "success" });
-    } catch {
-      enqueueSnackbar("Something went wrong. Try again.", { variant: "error" });
+    } catch (e) {
+      const why = (e as Partial<ApiError>).detail;
+      enqueueSnackbar(why ?? "Something went wrong. Try again.", { variant: "error" });
     }
+    await refresh(); // after a refusal too: someone else may have decided meanwhile
   };
 
   if (error !== undefined && k === undefined) {
@@ -135,11 +138,10 @@ const KnowledgeDetailPage = (): JSX.Element => {
           <KnowledgeDocuments
             docs={docs}
             canEdit={canEdit}
-            ownerName={ownerName}
             mySuggestions={k.mySuggestions}
             onPickFiles={(files) => { upload(files); }}
             onUseSamples={() => void run(() => addSampleDocs(id), "3 sample files uploading")}
-            onSuggest={knowledgeEdits ? () => { setSuggestOpen(true); } : undefined}
+            onSuggest={() => { setSuggestOpen(true); }}
             onPreview={(d) => { setPreview(toPreview(d)); }}
             onReplace={(d) => { setReplaceTarget(d); replaceInput.current?.click(); }}
             onSupersede={(d) => void run(() => patchDoc(id, d.id, { status: "superseded" }), "Marked as superseded - answers use newer documents")}
@@ -151,9 +153,8 @@ const KnowledgeDetailPage = (): JSX.Element => {
         return (
           <KnowledgeReview
             items={k.review ?? []}
-            onDecide={(did, decision) =>
-              run(() => review(id, did, { decision }), decision === "approve" ? "Added to the collection" : "Not added")
-            }
+            onDecide={(did, decision) => run(() => review(id, did, { decision }), decided(decision))}
+            onOpen={(d) => openSuggestion(id, d)}
           />
         );
       case "quality":
@@ -184,7 +185,7 @@ const KnowledgeDetailPage = (): JSX.Element => {
     <KnowledgeLayout
       id={id}
       collection={k}
-      docCount={docs.length}
+      docCount={docs.filter((d) => d.status !== "rejected").length}
       tab={tab}
       onAddDocuments={() => {
         if (tab !== "documents") void navigate(paths.knowledgeDetail(id));
@@ -224,7 +225,7 @@ const KnowledgeDetailPage = (): JSX.Element => {
         open={suggestOpen}
         onClose={() => { setSuggestOpen(false); }}
         onSuggest={async (file, reason) => {
-          await run(() => suggestDoc(id, file?.name ?? "", reason), `Sent to ${ownerName} for review`);
+          if (file !== null) await run(() => suggestDoc(id, file, reason), "Sent for review");
         }}
       />
       <RequestAccessDialog

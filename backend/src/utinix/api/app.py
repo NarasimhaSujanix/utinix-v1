@@ -21,6 +21,7 @@ from utinix import __version__
 from utinix.api.artifacts import router as artifacts_router
 from utinix.api.auth import router as auth_router
 from utinix.api.chat import router as chat_router
+from utinix.api.chat_files import router as chat_files_router
 from utinix.api.chats import router as chats_router
 from utinix.api.collections_admin import build_router as build_collections_router
 from utinix.api.gateway_admin import GatewayAdmin
@@ -186,6 +187,7 @@ def create_app(  # noqa: PLR0913 - keyword-only; one injectable store per group 
     app.include_router(auth_router)
     app.include_router(chat_router)
     app.include_router(chats_router)
+    app.include_router(chat_files_router)
     app.include_router(suggestions_router)
     app.include_router(artifacts_router)
     app.include_router(uploads_router)

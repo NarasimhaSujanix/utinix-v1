@@ -84,6 +84,9 @@ class CitationEvent(_Envelope):
     title: _NonEmpty
     page: int | None = Field(default=None, ge=1)
     quote: _NonEmpty
+    # ``user_file``: the quote is from a file the user attached to this chat, not one of the
+    # utility's documents (I-4, ADR 0035). Absent (``None``) for the utility's documents.
+    source: Literal["user_file"] | None = None
     # The chunk the quote came from, so the API can store the citation (#134). Not part of the
     # SSE contract: excluded from every dump, so it never reaches the wire.
     chunk_id: str | None = Field(default=None, exclude=True)
@@ -220,6 +223,7 @@ class EventEmitter:
         page: int | None,
         quote: str,
         chunk_id: str | None = None,
+        source: Literal["user_file"] | None = None,
     ) -> CitationEvent:
         seq, ts = self._next()
         return CitationEvent(
@@ -233,6 +237,7 @@ class EventEmitter:
             page=page,
             quote=quote,
             chunk_id=chunk_id,
+            source=source,
         )
 
     def heartbeat(self) -> Heartbeat:

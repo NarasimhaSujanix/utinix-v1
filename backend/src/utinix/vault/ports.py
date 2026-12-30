@@ -1384,6 +1384,113 @@ def check_new_attachment(new: NewAttachment) -> None:
         raise ValueError(f"size_bytes must be in (0, {MAX_ATTACHMENT_BYTES}]")
 
 
+# The Lens file flow (UTINIX_FILE_FLOW=lens, migration 0027): what Lens read from a chat file,
+# so the next answer in that chat can quote it. Only the chat's owner can search it (I-5).
+
+CHAT_FILE_SEARCH_MAX = 50  # the search function's own cap on k
+
+
+@dataclass(frozen=True, slots=True)
+class UploadedFile:
+    """A file this person uploaded (`POST /api/v1/uploads`), as attaching it to a chat needs."""
+
+    object_id: UUID
+    sha256: str
+    size_bytes: int
+    mime: str
+    display_name: MaskedText  # masked at upload (I-6)
+    blocked: bool  # the scanner refused it: never attach it
+
+
+@dataclass(frozen=True, slots=True)
+class ClaimedChatFile:
+    """A chat file one worker now holds. No filename and no user: the worker needs neither."""
+
+    attachment_id: UUID
+    object_id: UUID
+    kind: AttachmentKind
+    mime: str
+    created_at: datetime  # when it was attached: the start of "time until usable"
+
+
+@dataclass(frozen=True, slots=True)
+class ChatFileChunk:
+    """One chunk Lens read from a chat file. Its text and breadcrumb are already masked."""
+
+    ordinal: int
+    content: str
+    breadcrumb: tuple[str, ...]
+    page: int | None
+    embedding: tuple[float, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ChatFileHit:
+    """A chunk of the caller's own chat file that matched a question."""
+
+    chunk_id: UUID
+    attachment_id: UUID
+    filename: MaskedText
+    content: str
+    page: int | None
+    breadcrumb: tuple[str, ...]
+    score: float
+
+
+class ChatFileStore(Protocol):
+    """Chunks of chat files (migration 0027).
+
+    The API (`utinix_api`) finds a person's upload and searches their own chat's files; row
+    level security decides what it sees, so another person's chat gives `[]` (I-5). The Lens
+    worker (`utinix_worker`, one organisation) claims, stores, releases and reaps through
+    functions that check its claim; it never reads a chunk back.
+    """
+
+    async def uploaded_file(self, who: Requester, object_id: UUID) -> UploadedFile | None:
+        """The upload, if `who` made it in their organisation and it is not deleted."""
+        ...
+
+    async def search(
+        self, who: Requester, chat_id: UUID, query: str, dense: Sequence[float], k: int = 10
+    ) -> list[ChatFileHit]:
+        """Keyword and vector search over the chat's ready files, best first."""
+        ...
+
+    async def claim_next(self, worker: str) -> ClaimedChatFile | None:
+        """The oldest pending file whose scan has a verdict, now `ingesting` for `worker`."""
+        ...
+
+    async def store_chunks(
+        self, worker: str, attachment_id: UUID, chunks: Sequence[ChatFileChunk]
+    ) -> bool:
+        """Replace the file's chunks. False: `worker` does not hold it any more."""
+        ...
+
+    async def release(self, worker: str, attachment_id: UUID) -> bool:
+        """Back to `pending`, chunks dropped (a service the read needs is down)."""
+        ...
+
+    async def reap(self, older_than: timedelta) -> int:
+        """Claims older than `older_than` go back to `pending`; how many did."""
+        ...
+
+
+MAX_CHAT_FILE_CHUNKS = 2000  # per chat file; a longer file is refused as too_large
+
+
+def check_chat_file_chunks(chunks: Sequence[ChatFileChunk]) -> None:
+    """Shared by the Postgres store and its fake, so both refuse the same input."""
+    if len(chunks) > MAX_CHAT_FILE_CHUNKS:
+        raise ValueError(f"a chat file has at most {MAX_CHAT_FILE_CHUNKS} chunks")
+    for chunk in chunks:
+        if chunk.ordinal < 0 or not chunk.content or len(chunk.content) > 20000:
+            raise ValueError("chunk ordinal or content out of range")
+        if len(chunk.embedding) != 1024:
+            raise ValueError("embedding must have 1024 dimensions")
+        if chunk.page is not None and chunk.page < 1:
+            raise ValueError("page starts at 1")
+
+
 # Sessions for Keystone: the server side of the BFF cookie (migration 0014).
 
 

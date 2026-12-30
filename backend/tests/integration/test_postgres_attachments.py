@@ -247,8 +247,10 @@ def test_the_worker_moves_rows_only_through_definer_functions(migrated_engine: E
         ).all()
         assert [(r[0], r[1], r[2]) for r in rows] == [
             ("claim_attachment", True, "utinix_attachment_owner"),
+            ("claim_next_attachment", True, "utinix_attachment_owner"),  # 0027, the Lens flow
             ("finish_attachment", True, "utinix_attachment_owner"),
             ("quarantine_attachment", True, "utinix_attachment_owner"),
+            ("release_attachment", True, "utinix_attachment_owner"),  # 0027
         ]
         assert all(r[3] == ["search_path=pg_catalog, pg_temp"] for r in rows)
         c.execute(text("SET LOCAL ROLE utinix_worker"))

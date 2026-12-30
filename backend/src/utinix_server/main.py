@@ -53,6 +53,7 @@ from utinix.shield import api as shield
 from utinix.shield.ports import DecisionRecord, RailMode
 from utinix.vault import api as vault
 from utinix.vault.ports import AuditRepository, CollectionAdmin, HeldReview, ObjectStore
+from utinix_server.flows import announce
 from utinix_server.gateway_engine import (
     KEYS_FILE_ENV,
     apply_gateway_engine,
@@ -300,6 +301,7 @@ def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
     engine_name = apply_gateway_engine(env)  # ADR 0027: optionally route reason via the proxy
     cortex = VLLMCortex(cat) if auth is None else VLLMCortex(cat, proxy_auth=auth)
     hmac_key = load_hmac_key(env)
+    flow, store = announce(env)  # UTINIX_FILE_FLOW and UTINIX_OBJECT_STORE; a bad value stops here
     audit_repo = audit_repository_from_env(env)
     sink = vault.create_gateway_request_repository(engine, org_id) if org_id is not None else None
     gateway_config = GatewayConfig(
@@ -340,6 +342,10 @@ def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
         shield_engine=_build_shield(cortex, cat),
         objects=object_stores_from_env(engine, env),
         answer_format=answer_format_from_env(env),
+        object_store=store,
+        file_flow=flow,
+        attachments=vault.create_attachment_repository(engine),
+        chat_files=vault.create_chat_file_store(engine) if flow == "lens" else None,
         claude_enabled=claude,
         gateway_admin=gateway_admin,
     )
@@ -348,9 +354,10 @@ def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
 def object_stores_from_env(
     engine: vault.AsyncEngine, env: Mapping[str, str]
 ) -> Callable[[uuid.UUID], ObjectStore]:
-    """Vault's object store for an organisation, for POST /api/v1/uploads: SeaweedFS when
-    ``UTINIX_S3_ENDPOINT`` is set (with its access key and secret), otherwise the local folder
-    (``UTINIX_OBJECT_ROOT``). The workers use the same settings, so they read what the API
+    """Vault's object store for an organisation, for POST /api/v1/uploads: the one
+    ``UTINIX_OBJECT_STORE`` names (``seaweedfs``: ``UTINIX_S3_*``; ``local``:
+    ``UTINIX_OBJECT_ROOT``; unset: SeaweedFS when ``UTINIX_S3_ENDPOINT`` is set).
+    The workers use the same settings, so they read what the API
     stored. A half-set S3 configuration stops start-up here, not at the first upload."""
     root = default_object_root(env)
     vault.create_object_store_from_env(engine, uuid.UUID(int=0), env, root)  # validate once

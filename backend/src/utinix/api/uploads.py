@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from email.parser import BytesParser
 from email.policy import HTTP
 from typing import Final
@@ -35,6 +36,7 @@ from utinix.api.chat import problem
 from utinix.api.wiring import ChatServices
 from utinix.contracts.text import MaskedText
 from utinix.lens.api import detect_type, refine_container
+from utinix.pulse import METRICS
 from utinix.shield import api as shield
 
 router = APIRouter()
@@ -139,6 +141,7 @@ async def upload_file(request: Request) -> Response:
     kind = KINDS[media_type]
     name = _masked_name(filename)
     who = services.requester_for(principal)
+    started = time.perf_counter()
     try:
         file_id = await services.objects(principal.org_id).put(
             data,
@@ -150,6 +153,7 @@ async def upload_file(request: Request) -> Response:
     except ConnectionError:
         _log.warning("api.upload.store_unavailable")
         return problem(503, "storage_unavailable", "The file store is not answering")
+    METRICS.store_op(services.object_store, "put", time.perf_counter() - started)
     _log.info("api.upload.stored", extra={"utinix.kind": kind, "utinix.bytes": len(data)})
     return JSONResponse(
         {"fileId": str(file_id), "name": name.value, "size": len(data), "kind": kind},

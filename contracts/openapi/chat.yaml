@@ -1151,6 +1151,65 @@ paths:
       operationId: uploadFile
       requestBody: { required: true, content: { multipart/form-data: { schema: { type: object, properties: { file: { type: string, format: binary } } } } } }
       responses: { "201": { description: created, content: { application/json: { schema: { $ref: '#/components/schemas/FileRef' } } } } }
+  # The two file flows (UTINIX_FILE_FLOW, ADR 0035). An upload is stored and scanned in both;
+  # only the lens flow reads a chat's files into its answers.
+  /api/v1/chats/{chat_id}/attachments:
+    parameters:
+      - { name: chat_id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [uploads]
+      operationId: attachChatFile
+      summary: Ask Lens to read an uploaded file into this chat (UTINIX_FILE_FLOW=lens only)
+      description: |
+        The file must be the caller's own upload (POST /api/v1/uploads) and the chat the
+        caller's own (I-2, I-5). Name, size and type come from Vault's record of the upload,
+        never from this body. The file is `pending` until the virus scan and Lens have read
+        it; then answers in this chat may quote it, labelled "Your uploaded file: <name>".
+        With UTINIX_FILE_FLOW=normal, files are kept but not read: 409 file_reading_off.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [fileId]
+              properties: { fileId: { type: string, format: uuid } }
+      responses:
+        "201": { description: "Attached; waiting to be read", content: { application/json: { schema: { $ref: '#/components/schemas/ChatFile' } } } }
+        "400": { description: "The chat id or file id is not valid (invalid_request)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "404": { description: "No such file or chat for this caller (file_not_found, chat_not_found)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "409": { description: "This server keeps files but does not read them (file_reading_off)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "413": { description: "Over 20 MB, or the chat's 50 MB (file_too_large, chat_files_full)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "415": { description: "Only PDF, Word and text are read (unsupported_type)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "422": { description: "The virus scan refused the file (file_blocked)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "503": { description: "Chat files are not set up (chat_files_unavailable)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+    get:
+      tags: [uploads]
+      operationId: listChatFiles
+      summary: The chat's files and how far each has been read, plus the server's file flow
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, flow]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/ChatFile' } }
+                  flow: { type: string, enum: [lens, normal] }
+  /api/v1/chats/{chat_id}/attachments/{attachment_id}:
+    delete:
+      tags: [uploads]
+      operationId: removeChatFile
+      summary: Remove a file from the chat; answers stop quoting it at once
+      parameters:
+        - { name: chat_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: attachment_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "204": { description: removed }
+        "404": { description: "No such file in this caller's chat (file_not_found)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
 
 components:
   securitySchemes:
@@ -2126,6 +2185,18 @@ components:
           properties:
             held: { type: boolean }
             reason: { type: string }
+    ChatFile:
+      type: object
+      required: [id, fileId, name, kind, size, status]
+      properties:
+        id: { type: string, format: uuid }
+        fileId: { type: string, format: uuid }
+        name: { type: string, description: masked at upload (I-6) }
+        kind: { type: string, enum: [pdf, docx, txt] }
+        size: { type: integer }
+        status: { type: string, enum: [pending, ingesting, ready, failed, quarantined] }
+        chunks: { type: [integer, "null"], description: set when ready }
+        error: { type: [string, "null"], description: a reason code when failed or quarantined }
 
 security:
   - session: []

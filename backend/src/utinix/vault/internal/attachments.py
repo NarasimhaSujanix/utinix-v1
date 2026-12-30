@@ -90,7 +90,10 @@ class PostgresAttachmentRepository:
             if found is not None:
                 return _row_to_stored(found)
             chat_exists = await conn.execute(
-                sql("SELECT 1 FROM conversation.chat WHERE id = :c AND deleted_at IS NULL"),
+                # Locked, so a chat being removed cannot miss this file (0027's trigger).
+                sql(
+                    "SELECT 1 FROM conversation.chat WHERE id = :c AND deleted_at IS NULL FOR SHARE"
+                ),
                 {"c": new.chat_id},
             )
             if chat_exists.first() is None:

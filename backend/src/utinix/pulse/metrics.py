@@ -20,7 +20,7 @@ OUTCOMES = frozenset(
     {"ok", "timeout", "overloaded", "unavailable", "bad_output", "cancelled", "refused", "error"}
 )
 METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"})
-ANSWER_OUTCOMES = frozenset({"answered", "refused", "error"})
+ANSWER_OUTCOMES = frozenset({"answered", "partial", "refused", "stopped", "error"})
 CITATION_RESULTS = frozenset({"verified", "failed"})
 PARSERS = frozenset({"docling", "pypdf", "docx", "other"})
 PARSE_OUTCOMES = frozenset(
@@ -57,6 +57,12 @@ INJECTION_FLAGS = frozenset(
         "instruction_exfiltration",
     }
 )
+
+SEARCH_STAGES = frozenset({"embed", "knowledge", "chat_files", "rerank", "total"})
+STORES = frozenset({"seaweedfs", "local"})
+STORE_OPS = frozenset({"put", "get"})
+FILE_FLOWS = frozenset({"lens", "normal"})
+CHAT_FILE_OUTCOMES = frozenset({"ready", "failed", "quarantined", "released"})
 
 _LATENCY = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 1.5, 2.5, 5.0, 10.0, 30.0, 60.0)
 _PARSE = (0.05, 0.25, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0, 900.0)
@@ -171,6 +177,56 @@ class Metrics:
             ["flag"],
             registry=r,
         )
+        # Speed (MD review, 28 Dec): how long an answer, a search and a file take.
+        self.answer_first_text = Histogram(
+            "utinix_answer_first_text_seconds",
+            "Question received to the first answer text on the wire",
+            buckets=_FIRST_TOKEN,
+            registry=r,
+        )
+        self.answer_duration = Histogram(
+            "utinix_answer_seconds",
+            "Question received to the answer's last event",
+            ["outcome"],
+            buckets=_LATENCY,
+            registry=r,
+        )
+        self.search_duration = Histogram(
+            "utinix_search_seconds",
+            "Document search by stage (embed, knowledge, chat_files, rerank, total)",
+            ["stage"],
+            buckets=_LATENCY,
+            registry=r,
+        )
+        self.store_duration = Histogram(
+            "utinix_file_store_seconds",
+            "Object store put and get by store",
+            ["store", "op"],
+            buckets=_LATENCY,
+            registry=r,
+        )
+        self.chat_files = Counter(
+            "utinix_chat_files", "Chat files read by Lens, by outcome", ["outcome"], registry=r
+        )
+        self.chat_file_read = Histogram(
+            "utinix_chat_file_read_seconds",
+            "Lens reading one chat file (fetch, read, embed, store)",
+            ["outcome"],
+            buckets=_PARSE,
+            registry=r,
+        )
+        self.chat_file_ready = Histogram(
+            "utinix_chat_file_ready_seconds",
+            "File attached to file usable in answers (scan and queue wait included)",
+            buckets=_PARSE,
+            registry=r,
+        )
+        self.file_flow = Gauge(
+            "utinix_file_flow_info",
+            "The file flow and object store this process runs with (value 1)",
+            ["flow", "store"],
+            registry=r,
+        )
         # Create every closed-set series at 0 up front. Otherwise an error series is born at 1,
         # rate() never sees that first error, and "no errors" reads as "no data".
         for alias in ALIASES:
@@ -178,6 +234,8 @@ class Metrics:
                 self.model_calls.labels(alias, outcome)
         for outcome in ANSWER_OUTCOMES:
             self.answers.labels(outcome)
+            self.answer_duration.labels(outcome)
+        self._zero_speed()
         for result in CITATION_RESULTS:
             self.citations.labels(result)
         for parser in PARSERS:
@@ -193,6 +251,16 @@ class Metrics:
             self.lens_quality.labels(finding)
         for flag in INJECTION_FLAGS:
             self.lens_injection.labels(flag)
+
+    def _zero_speed(self) -> None:
+        for stage in SEARCH_STAGES:
+            self.search_duration.labels(stage)
+        for store in STORES:
+            for op in STORE_OPS:
+                self.store_duration.labels(store, op)
+        for outcome in CHAT_FILE_OUTCOMES:
+            self.chat_files.labels(outcome)
+            self.chat_file_read.labels(outcome)
 
     def http_request(self, route: str, method: str, status: int, seconds: float) -> None:
         r, m = label(route), label(method, METHODS)
@@ -215,6 +283,35 @@ class Metrics:
 
     def answer(self, outcome: str) -> None:
         self.answers.labels(label(outcome, ANSWER_OUTCOMES)).inc()
+
+    def answer_timing(
+        self, outcome: str, seconds: float, first_text_s: float | None = None
+    ) -> None:
+        """One answer: counted by outcome, timed in full and to its first text."""
+        o = label(outcome, ANSWER_OUTCOMES)
+        self.answers.labels(o).inc()
+        ex = _exemplar()
+        self.answer_duration.labels(o).observe(seconds, exemplar=ex)
+        if first_text_s is not None:
+            self.answer_first_text.observe(first_text_s, exemplar=ex)
+
+    def search_stage(self, stage: str, seconds: float) -> None:
+        self.search_duration.labels(label(stage, SEARCH_STAGES)).observe(
+            seconds, exemplar=_exemplar()
+        )
+
+    def store_op(self, store: str, op: str, seconds: float) -> None:
+        self.store_duration.labels(label(store, STORES), label(op, STORE_OPS)).observe(seconds)
+
+    def chat_file(self, outcome: str, seconds: float, ready_after_s: float | None = None) -> None:
+        o = label(outcome, CHAT_FILE_OUTCOMES)
+        self.chat_files.labels(o).inc()
+        self.chat_file_read.labels(o).observe(seconds)
+        if ready_after_s is not None:
+            self.chat_file_ready.observe(ready_after_s)
+
+    def file_flow_info(self, flow: str, store: str) -> None:
+        self.file_flow.labels(label(flow, FILE_FLOWS), label(store, STORES)).set(1)
 
     def citation_check(self, result: str) -> None:
         self.citations.labels(label(result, CITATION_RESULTS)).inc()

@@ -28,7 +28,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from utinix.api.auth import authenticate
 from utinix.api.chat import problem
 from utinix.api.dev_identity import Principal
-from utinix.api.wiring import ChatServices
+from utinix.api.wiring import UPLOAD_TITLE, ChatServices
 from utinix.contracts.text import MaskedText
 from utinix.shield import api as shield
 from utinix.vault.ports import (
@@ -193,13 +193,14 @@ def _message_json(message: StoredMessage, *, rich: bool = False) -> dict[str, An
     return out
 
 
-def chat_json(
+def chat_json(  # noqa: PLR0913 - keyword-only past the first four
     chat: ChatSummary,
     history: Sequence[StoredMessage],
     titles: Mapping[UUID, str],
     now: datetime,
     *,
     rich: bool = False,
+    user_files: frozenset[UUID] = frozenset(),
 ) -> dict[str, Any]:
     """``#/components/schemas/Chat``: the summary, the messages, and their citations.
 
@@ -216,7 +217,12 @@ def chat_json(
             sources[source_id] = {
                 "id": source_id,
                 "title": titles.get(cite.document_version_id, "Source"),
-                "kind": "knowledge-article",
+                # A quote from a file the user attached is shown as theirs (ADR 0035).
+                "kind": (
+                    "pdf-attached"
+                    if cite.document_version_id in user_files
+                    else "knowledge-article"
+                ),
                 "via": str(cite.clause_id or cite.chunk_id),
                 "excerpt": cite.quote,
                 "accessOk": True,
@@ -361,11 +367,7 @@ async def export_chat_markdown(chat_id: str, request: Request) -> Response:
     if chat is None or wanted is None:
         return problem(404, "chat_not_found", "No such chat")
     history = await bound.messages.history(who, wanted, limit=_EXPORT_MAX_MESSAGES)
-    versions = {c.document_version_id for m in history for c in m.citations}
-    titles: dict[UUID, str] = {}
-    if versions:
-        described = await bound.services.sources.describe(versions)
-        titles = {version: source.title for version, source in described.items()}
+    titles, _ = await _cited_titles(bound, who, wanted, history)
     body = chat_to_markdown(chat, history, titles)
     return PlainTextResponse(
         body,
@@ -385,14 +387,37 @@ async def get_chat(chat_id: str, request: Request) -> Response:
     if chat is None or wanted is None:
         return problem(404, "chat_not_found", "No such chat")
     history = await bound.messages.history(who, wanted)
-    versions = {c.document_version_id for m in history for c in m.citations}
-    titles: dict[UUID, str] = {}
-    if versions:
-        described = await bound.services.sources.describe(versions)
-        titles = {version: source.title for version, source in described.items()}
+    titles, user_files = await _cited_titles(bound, who, wanted, history)
     now = bound.services.clock.now()
     rich = bound.services.answer_format == "blocks"
-    return JSONResponse(chat_json(chat, history, titles, now, rich=rich))
+    return JSONResponse(chat_json(chat, history, titles, now, rich=rich, user_files=user_files))
+
+
+async def _cited_titles(
+    bound: _Bound, who: Requester, chat_id: UUID, history: Sequence[StoredMessage]
+) -> tuple[dict[UUID, str], frozenset[UUID]]:
+    """The title of every source the chat's answers cite, and which of them are the user's files.
+
+    The utility's documents come from Lens's source lookup. A quote from a file the user attached
+    to this chat (the Lens file flow, ADR 0035) is titled ``UPLOAD_TITLE`` + its masked name, so
+    a reopened answer still shows it as their own file, never as one of the utility's documents.
+    """
+    versions = {c.document_version_id for m in history for c in m.citations}
+    if not versions:
+        return {}, frozenset()
+    described = await bound.services.sources.describe(versions)
+    titles = {version: source.title for version, source in described.items()}
+    attachments = bound.services.attachments
+    missing = versions - titles.keys()
+    if not missing or attachments is None:
+        return titles, frozenset()
+    files = {
+        row.id: row.filename.value
+        for row in await attachments.list_for_chat(who, chat_id)
+        if row.id in missing
+    }
+    titles.update({file_id: UPLOAD_TITLE + name for file_id, name in files.items()})
+    return titles, frozenset(files)
 
 
 # ---- share-chat tokens (I-10, ADR 0025, #163) ---------------------------------

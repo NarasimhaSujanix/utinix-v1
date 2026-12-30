@@ -125,3 +125,31 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning}
             exp_annotations: {summary: "Pulse component  is down", runbook: "deploy/pulse/README.md#pulse-down"}
+
+  - name: search slow for 15 minutes warns
+    interval: 1m
+    input_series:
+      - {series: 'utinix_search_seconds_bucket{stage="total",le="1"}', values: '0+10x40'}
+      - {series: 'utinix_search_seconds_bucket{stage="total",le="2.5"}', values: '0+10x40'}
+      - {series: 'utinix_search_seconds_bucket{stage="total",le="5"}', values: '0+100x40'}
+      - {series: 'utinix_search_seconds_bucket{stage="total",le="+Inf"}', values: '0+100x40'}
+    alert_rule_test:
+      - {eval_time: 10m, alertname: SearchSlow, exp_alerts: []}
+      - eval_time: 30m
+        alertname: SearchSlow
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "Document search p95 is 4.861s, over 2 s", runbook: "deploy/pulse/README.md#search-slow"}
+
+  - name: chat files given back and never read warns
+    interval: 1m
+    input_series:
+      - {series: 'utinix_chat_files_total{outcome="released"}', values: '0+2x40'}
+      - {series: 'utinix_chat_files_total{outcome="ready"}', values: '0x40'}
+    alert_rule_test:
+      - {eval_time: 10m, alertname: ChatFilesNotRead, exp_alerts: []}
+      - eval_time: 35m
+        alertname: ChatFilesNotRead
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "Chat files keep waiting: Lens gives every one back and reads none", runbook: "deploy/pulse/README.md#chat-files-not-read"}

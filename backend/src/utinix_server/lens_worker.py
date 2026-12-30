@@ -16,6 +16,9 @@ Environment:
     UTINIX_DOCLING_ARTIFACTS    Docling's model weights folder; required when that flag is on
     UTINIX_LENS_OCR             ``on`` or ``off`` (default): read scanned pages with the OCR
                                 service at UTINIX_OCR_URL (``parser_registry`` lists the rest)
+    UTINIX_FILE_FLOW            ``lens``: also read files attached to chats, ahead of each
+                                knowledge job (``chat_file_reader``); ``normal`` (default): no
+    UTINIX_OBJECT_STORE         ``seaweedfs`` or ``local``; the same value as the API
 
 Stopping waits for a parse in flight: up to 780 s (the parse cap) plus 5 s per busy sandbox
 slot, so the service manager's stop timeout must allow for that.
@@ -44,7 +47,7 @@ from typing import Final
 from uuid import UUID
 
 from utinix import __version__
-from utinix.api.lens_adapters import CortexOcr, build_worker_deps
+from utinix.api.lens_adapters import CortexOcr, build_attachment_deps, build_worker_deps
 from utinix.cortex.catalogue import load_catalogue
 from utinix.cortex.client import VLLMCortex
 from utinix.cortex.ocr import HttpOcrReader
@@ -52,6 +55,12 @@ from utinix.lens.api import IngestionDeps, WorkerMustStop, run_pending_job
 from utinix.pulse import PulseSettings, configure
 from utinix.vault import api as vault
 from utinix.vault.ports import DatabaseConfigError, IngestionQueue
+from utinix_server.chat_file_reader import (
+    ChatFileReader,
+    read_next_chat_file,
+    reap_chat_files,
+)
+from utinix_server.flows import announce
 from utinix_server.parser_registry import ocr_service_url, worker_ocr, worker_parsers
 from utinix_server.parser_sandbox import SandboxLimits
 
@@ -97,16 +106,28 @@ async def _pause(stop: asyncio.Event, seconds: float) -> None:
         return
 
 
-async def work(deps: IngestionDeps, queue: IngestionQueue, stop: asyncio.Event) -> None:
+async def work(
+    deps: IngestionDeps,
+    queue: IngestionQueue,
+    stop: asyncio.Event,
+    chat_files: ChatFileReader | None = None,
+) -> None:
     """Run jobs until `stop` is set. A job in flight finishes first; Lens never raises for a
-    bad document, so an error here is the queue or the database itself."""
+    bad document, so an error here is the queue or the database itself. With `chat_files`
+    (the Lens file flow), one waiting chat file is read before each job: a person is waiting
+    for it, and alternating keeps either queue from starving the other."""
     last_reap = 0.0
     while not stop.is_set():
+        read: str | None = None
         try:
             if time.monotonic() - last_reap > REAP_EVERY_SECONDS:
                 if reaped := await queue.reap(STALE_AFTER):
                     _log.warning("lens.worker.reaped", extra={"utinix.items": reaped})
+                if chat_files is not None:
+                    await reap_chat_files(chat_files)
                 last_reap = time.monotonic()
+            if chat_files is not None:
+                read = await _chat_step(chat_files)
             job = await run_pending_job(deps)
         except (WorkerMustStop, DatabaseConfigError) as error:
             # No retry fixes a refused login, and a document must not pay for it (#442): stop
@@ -120,13 +141,26 @@ async def work(deps: IngestionDeps, queue: IngestionQueue, stop: asyncio.Event) 
             _log.error("lens.worker.error", extra={"error.type": type(error).__name__})
             await _pause(stop, ERROR_BACKOFF_SECONDS)
             continue
-        if job is None:
+        if job is None and read in {None, "released"}:
+            # Nothing done, or a chat file waits on a service that is down: do not spin.
             await _pause(stop, IDLE_SECONDS)
-        else:
+        elif job is not None:
             _log.info(
                 "lens.worker.job",
                 extra={"utinix.outcome": job.state.value, "utinix.items": job.chunk_count},
             )
+
+
+async def _chat_step(chat_files: ChatFileReader) -> str | None:
+    """One chat file, never in the way of the knowledge job after it (Lens review of #575):
+    an error here is logged by type and the loop goes on to the job."""
+    try:
+        return await read_next_chat_file(chat_files)
+    except (WorkerMustStop, DatabaseConfigError):
+        raise
+    except Exception as error:  # noqa: BLE001 - logged; the knowledge job still runs
+        _log.error("lens.worker.chat_file_error", extra={"error.type": type(error).__name__})
+        return "released"
 
 
 async def run(env: Mapping[str, str]) -> None:
@@ -137,6 +171,7 @@ async def run(env: Mapping[str, str]) -> None:
     org_id = UUID(org)
     catalogue = env.get("UTINIX_CORTEX_CATALOGUE", str(REPO / "deploy/cortex/catalogue.yaml"))
     sources = env.get("UTINIX_DEV_SOURCES")
+    flow, store = announce(env)  # UTINIX_FILE_FLOW, UTINIX_OBJECT_STORE: as the API's
     parsers = worker_parsers(env)  # a bad flag stops start-up here, before any connection
     ocr_url = ocr_service_url(env)
     reader = None if ocr_url is None else HttpOcrReader(ocr_url)
@@ -145,13 +180,15 @@ async def run(env: Mapping[str, str]) -> None:
     engine = vault.create_engine(database_url)
     cortex = VLLMCortex(load_catalogue(catalogue))
     queue = vault.create_ingestion_queue(engine, org_id)
+    objects = vault.create_object_store_from_env(engine, org_id, env, default_object_root(env))
+    worker = f"lens-{socket.gethostname()}-{os.getpid()}"
     deps = build_worker_deps(
         org_id=org_id,
-        worker=f"lens-{socket.gethostname()}-{os.getpid()}",
+        worker=worker,
         queue=queue,
         intake=vault.create_knowledge_intake(engine, org_id),
         chunks=vault.create_chunk_repository(engine),
-        objects=vault.create_object_store_from_env(engine, org_id, env, default_object_root(env)),
+        objects=objects,
         embedder=cortex,
         manifest=Path(sources) if sources else None,
         registry=parsers.registry,
@@ -159,6 +196,23 @@ async def run(env: Mapping[str, str]) -> None:
         # A document whose table numbers two readers disagree on is kept as a draft for a
         # knowledge owner to accept or reject, and is not refused outright (ADR 0032).
         held=vault.create_held_versions(engine),
+    )
+    chat_files = (
+        ChatFileReader(
+            files=vault.create_chat_file_store(engine, org_id),
+            attachments=vault.create_attachment_repository(engine),
+            objects=objects,
+            # A user's file goes to the sandboxed parsers, as a knowledge document does.
+            lens=build_attachment_deps(
+                embedder=cortex,
+                registry=parsers.registry,
+                ocr=None if ocr is None else ocr.deps,
+            ),
+            worker=worker,
+            store=store,
+        )
+        if flow == "lens"
+        else None
     )
     try:
         longest_chain = max(
@@ -176,7 +230,7 @@ async def run(env: Mapping[str, str]) -> None:
         _log.info("lens.worker.started")
         if ocr is not None:
             _log.info("lens.worker.ocr_on")
-        await work(deps, queue, stop)
+        await work(deps, queue, stop, chat_files)
     finally:
         await asyncio.to_thread(parsers.close)  # blocks while a parse is in flight
         if ocr is not None:

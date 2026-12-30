@@ -469,7 +469,9 @@ const ChatProvider = ({ children }: { children: ReactNode }): JSX.Element => {
         const source: Source = {
           id: sourceId,
           title: str(d.title, sourceId),
-          kind: "knowledge-article",
+          // A quote from a file the user attached is shown as theirs, never as the utility's
+          // document (ADR 0035, I-4).
+          kind: d.source === "user_file" ? "pdf-attached" : "knowledge-article",
           via: str(d.clause_id),
           excerpt: str(d.quote),
           accessOk: true,

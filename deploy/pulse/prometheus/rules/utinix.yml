@@ -77,6 +77,21 @@ groups:
           summary: "First word slow above budget for hours"
           runbook: "deploy/pulse/README.md#first-word-slow"
 
+      - alert: SearchSlow
+        expr: histogram_quantile(0.95, sum by (le) (rate(utinix_search_seconds_bucket{stage="total"}[10m]))) > 2
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "Document search p95 is {{ $value | humanizeDuration }}, over 2 s"
+          runbook: "deploy/pulse/README.md#search-slow"
+      - alert: ChatFilesNotRead
+        expr: sum(rate(utinix_chat_files_total{outcome="released"}[15m])) > 0 and sum(rate(utinix_chat_files_total{outcome="ready"}[15m])) == 0
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "Chat files keep waiting: Lens gives every one back and reads none"
+          runbook: "deploy/pulse/README.md#chat-files-not-read"
+
       - alert: MemoryFloorWarning
         expr: node_memory_MemAvailable_bytes < 34 * 1024^3
         for: 2m

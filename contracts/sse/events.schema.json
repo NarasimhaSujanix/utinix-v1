@@ -117,7 +117,8 @@
         "clause_id": { "type": "string" },
         "title": { "type": "string" },
         "page": { "type": ["integer", "null"], "minimum": 1 },
-        "quote": { "type": "string", "description": "Exact span of the cited chunk, verified before emission (invariant I-4)" }
+        "quote": { "type": "string", "description": "Exact span of the cited chunk, verified before emission (invariant I-4)" },
+        "source": { "enum": ["document", "user_file"], "description": "user_file: the quote is from a file the user attached to this chat (ADR 0035), not one of the utility's documents; show it as the user's own file. Absent means document. A policy answer never cites a user_file (I-4)." }
       },
       "required": ["ref", "document_version_id", "clause_id", "title", "quote"],
       "unevaluatedProperties": false

@@ -13,7 +13,7 @@ interface Props {
 const kindLabel: Record<Source["kind"], string> = {
   "db-table": "Database table",
   "pdf-project": "Project knowledge",
-  "pdf-attached": "Attached PDF",
+  "pdf-attached": "Your uploaded file",
   "sharepoint-doc": "SharePoint document",
   "knowledge-article": "Knowledge article",
 };

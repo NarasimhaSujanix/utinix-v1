@@ -38,6 +38,9 @@ class RefusalType(StrEnum):
     OUT_OF_SCOPE = "out_of_scope"
 
 
+EvidenceSource = Literal["document", "user_file"]
+
+
 class Lane(StrEnum):
     """Query lanes assigned by Swift before retrieval (plan §4.4 step 4)."""
 
@@ -81,6 +84,10 @@ class EvidenceChunk:
     doc_id: str
     page: int | None = None
     score: float | None = None
+    # Where the passage comes from (I-4, ADR 0035): ``document`` is one of the utility's own
+    # documents; ``user_file`` is a file the user attached to this chat. The FSM never lets a
+    # user file back a policy answer, and its citation tells the reader it is their own file.
+    source: EvidenceSource = "document"
 
 
 @dataclass(frozen=True, slots=True)
@@ -450,6 +457,10 @@ class WeavePorts:
     usage: UsageTracker = field(default_factory=UsageTracker)
     # ADR 0026's server switch: free-text replies (general chat) go out as blocks too.
     rich_answers: bool = False
+    # The Lens file flow (ADR 0035): the retriever can search this chat's own attached files.
+    # A question routed to general chat is then first tried against them, and answered from
+    # them only with verified quotes cited as the user's file. ``False``: never tried.
+    user_files: bool = False
 
 
 def verify_citations(

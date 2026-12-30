@@ -75,6 +75,18 @@ for it ([alert-email](#alert-email)). Watchdog never emails.
 same, so the engine is slow (queue, KV cache, long prompts); ours higher, so time is lost
 before the model (retrieval, masking). Click an exemplar for the slow trace.
 
+### search-slow
+`SearchSlow` (search p95 over 2 s for 15 min). Speed dashboard, "Search p95 by stage": `embed`
+or `rerank` high means the embed or rerank server (Models dashboard); `knowledge` high means
+Vault's `retrieval.search_chunks` (Postgres load, a missing index); `chat_files` high means a
+chat with many large files (lens flow only).
+
+### chat-files-not-read
+`ChatFilesNotRead` (lens flow only). The Lens worker claims chat files but gives every one back:
+a service the read needs is down (embed server, OCR, a parser sandbox). Check the embed server,
+then the Lens worker log for `vault.chat_file.read` with outcome `released`. The files wait and
+are read once it is back; nothing is lost. Speed dashboard, "Chat files read by outcome".
+
 ### memory
 `MemoryFloorWarning` (< 34 GiB) / `MemoryFloorCritical` (< 30 GiB). Box dashboard. Stop what
 is not serving first: CI, staging, benchmarks. Never stop another team's service without

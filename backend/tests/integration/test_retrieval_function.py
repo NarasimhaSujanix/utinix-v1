@@ -40,7 +40,9 @@ def add_chunk(  # noqa: PLR0913 - test data builder
     status: str = "effective",
     valid: str = "[2026-01-01,)",
     hot: int = 0,
-) -> None:
+    title: str = "t",
+) -> uuid.UUID:
+    """Adds one chunk in its own collection, document and version; returns the document id."""
     ids = {k: uuid.uuid4() for k in ("col", "doc", "ver", "chunk")}
     conn.execute(
         text("INSERT INTO knowledge.collection VALUES (:col, :o, :n, 'ORG')"),
@@ -49,9 +51,9 @@ def add_chunk(  # noqa: PLR0913 - test data builder
     conn.execute(
         text(
             "INSERT INTO knowledge.document (id, org_id, collection_id, title) "
-            "VALUES (:doc, :o, :col, 't')"
+            "VALUES (:doc, :o, :col, :t)"
         ),
-        {**ids, "o": org},
+        {**ids, "o": org, "t": title},
     )
     conn.execute(
         text(
@@ -68,6 +70,7 @@ def add_chunk(  # noqa: PLR0913 - test data builder
         ),
         {**ids, "o": org, "a": audience, "s": status, "v": valid, "c": content, "e": vec(hot)},
     )
+    return ids["doc"]
 
 
 def search(
@@ -191,3 +194,24 @@ def test_section_path_is_gone(conn: Connection) -> None:
         )
     ).scalars()
     assert "section_path" not in set(columns)
+
+
+def test_search_chunks_names_each_chunks_document(conn: Connection) -> None:
+    """0029: each result carries its document's id and title, so an answer can cite it; a
+    chunk outside the caller's groups or organisation brings no title with it."""
+    leave = add_chunk(conn, "leave rules", ["HR-CO"], title="Leave Rules 2026")
+    add_chunk(conn, "leave rules for field staff", ["FIELD"], title="Field Leave Annex")
+    add_chunk(conn, "leave rules other org", ["HR-CO"], org=OTHER_ORG, title="Other Org Rules")
+    conn.execute(text("SET LOCAL ROLE utinix_api"))
+    params = {"org": ORG, "groups": ["HR-CO"], "q": "leave rules", "dense": vec(0), "as_of": NOW}
+    rows = conn.execute(
+        text(
+            "SELECT content, document_id, title FROM retrieval.search_chunks("
+            ":org, :groups, :q, CAST(:dense AS vector), :as_of)"
+        ),
+        params,
+    ).all()
+    conn.execute(text("RESET ROLE"))
+    assert [(r.content, r.document_id, r.title) for r in rows] == [
+        ("leave rules", leave, "Leave Rules 2026")
+    ]

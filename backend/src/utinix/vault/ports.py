@@ -38,6 +38,9 @@ class RetrievedChunk:
     page_start: int | None = None
     page_end: int | None = None
     breadcrumb: tuple[str, ...] = ()
+    # The source document, so an answer can name it (0029). ORG data, never a person.
+    document_id: UUID | None = None
+    title: str | None = None
 
 
 class RetrievalPort(Protocol):

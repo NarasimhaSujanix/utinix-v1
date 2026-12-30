@@ -146,7 +146,8 @@ class Source:
 
 
 class SourceLookup(Protocol):
-    """Titles for document versions. Vault's search does not return them yet."""
+    """Titles for document versions that Vault's search returned without one. Since migration
+    0029 `search_chunks` returns each chunk's document id and title, so this is a fallback."""
 
     async def describe(self, version_ids: Collection[UUID]) -> Mapping[UUID, Source]: ...
 
@@ -155,10 +156,9 @@ class SourceLookup(Protocol):
 class ManifestSources:
     """Dev-only ``SourceLookup``: the manifest ``scripts/dev_seed.py`` writes.
 
-    Vault's ``search_chunks`` returns no title, and ordinary staff may not read
-    ``knowledge.document``. Until Vault returns provenance with each chunk, the dev seed records
-    title by version id. A version missing from the manifest has no provenance and is dropped
-    (fail closed: nothing uncitable reaches the model).
+    Only for chunks that come back without a title (a database before migration 0029, or a
+    fake). A chunk with neither a title from Vault nor a manifest entry has no provenance and is
+    dropped (fail closed: nothing uncitable reaches the model).
     """
 
     path: Path
@@ -469,14 +469,19 @@ class VaultRetriever:
             METRICS.search_stage("rerank", clock_time.perf_counter() - reranking)
         except CortexError as exc:
             raise _retrieval_unavailable(exc) from exc
-        sources = await self.sources.describe({h.document_version_id for h in hits})
+        untitled = {h.document_version_id for h in hits if h.title is None or h.document_id is None}
+        sources: Mapping[UUID, Source] = await self.sources.describe(untitled) if untitled else {}
         evidence: list[EvidenceChunk] = []
         for rank in ranked:
             if rank.index >= len(hits):
                 evidence.append(_file_evidence(files[rank.index - len(hits)], rank.score))
                 continue
             hit = hits[rank.index]
-            source = sources.get(hit.document_version_id)
+            source = (
+                Source(hit.document_id, hit.title)
+                if hit.document_id is not None and hit.title
+                else sources.get(hit.document_version_id)
+            )
             if source is None:
                 continue
             evidence.append(

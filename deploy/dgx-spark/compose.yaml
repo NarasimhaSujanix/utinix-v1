@@ -33,6 +33,11 @@ x-models: &model-urls
   UTINIX_CORTEX_URL_RERANK: ${UTINIX_CORTEX_URL_RERANK:-http://rerank:8002}
   UTINIX_CORTEX_URL_GUARD: ${UTINIX_CORTEX_URL_GUARD:-http://guard:8006}
 
+# `lens`: files attached to a chat are read into that chat's answers. `normal`, the product's own
+# default until #455 is ruled, keeps them unread (ADR 0035). The API and the worker must agree.
+x-file-flow: &file-flow
+  UTINIX_FILE_FLOW: ${UTINIX_FILE_FLOW:-lens}
+
 services:
   # ------------------------------------------------------------------ once, at each start
   secrets:
@@ -78,7 +83,7 @@ services:
     <<: *app
     command: [api]
     environment:
-      <<: *model-urls
+      <<: [*model-urls, *file-flow]
       UTINIX_OIDC_ISSUER: ${UTINIX_OIDC_ISSUER:-}
       UTINIX_OIDC_CLIENT_ID: ${UTINIX_OIDC_CLIENT_ID:-}
       UTINIX_OIDC_CLIENT_SECRET: ${UTINIX_OIDC_CLIENT_SECRET:-}
@@ -116,7 +121,7 @@ services:
     <<: *app
     command: [lens-worker]
     environment:
-      <<: *model-urls
+      <<: [*model-urls, *file-flow]
       UTINIX_LENS_OCR: "on"
       UTINIX_OCR_URL: http://ocr:8119
       UTINIX_OCR_CONCURRENCY: ${UTINIX_OCR_CONCURRENCY:-2}

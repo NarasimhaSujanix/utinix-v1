@@ -61,6 +61,7 @@ from utinix.vault.ports import (
     FileSpace,
     HeldReview,
     KnowledgeReader,
+    MonitoringStore,
     ObjectStore,
 )
 from utinix_server.flows import announce, file_flow
@@ -449,6 +450,15 @@ def knowledge_reader_from_env(env: Mapping[str, str]) -> KnowledgeReader | None:
     return vault.create_knowledge_reader(vault.create_engine(database_url))
 
 
+def monitoring_from_env(env: Mapping[str, str]) -> MonitoringStore | None:
+    """Vault's usage totals and feedback reviews, for Monitoring & audit (AD-MO-01), or None with
+    no database. Every call takes the verified caller, and the database checks the roles."""
+    database_url = env.get("UTINIX_DATABASE_URL")
+    if not database_url:
+        return None
+    return vault.create_monitoring_store(vault.create_engine(database_url))
+
+
 def knowledge_stores_from_env(
     env: Mapping[str, str],
 ) -> Callable[[Principal], ObjectStore] | None:
@@ -516,6 +526,7 @@ def main() -> None:
         held_review=held_review_from_env(os.environ),
         collections=collection_admin_from_env(os.environ),
         knowledge=knowledge_reader_from_env(os.environ),
+        monitoring=monitoring_from_env(os.environ),
         files=files_from_env(os.environ),
         gateway_admin=None if services is None else services.gateway_admin,
     )

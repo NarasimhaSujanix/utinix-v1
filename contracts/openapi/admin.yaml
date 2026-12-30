@@ -994,6 +994,89 @@ paths:
         '401': *id001
         '403': *id002
         '503': *id003
+  /admin/v1/monitoring/usage:
+    get:
+      operationId: getMonitoringUsage
+      summary: Questions, active staff and helpful ratings by day, department and assistant (AD-MO-01)
+      description: |
+        Counts only. A department where fewer than 5 people asked is not shown on its own: small
+        ones are added up as "Other departments", or left out if that is under 5 too. Days are India's calendar and today is the last one.
+        An answer may be up to five minutes old. `offices` is empty until the directory holds
+        offices. Needs the view-dashboards permission.
+      parameters:
+        - name: period
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [Last 30 days, Last 7 days, This quarter]
+            default: Last 30 days
+      responses:
+        "200":
+          description: The usage
+          content: { application/json: { schema: { $ref: "#/components/schemas/UsageView" } } }
+        "400":
+          description: "period is not one of the three (`invalid_request`)"
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        "401":
+          description: Nobody is signed in
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        "403":
+          description: The caller lacks the view-dashboards permission, or is not signed in to the console
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        "503":
+          description: Usage and feedback cannot be read or changed now (`monitoring_unavailable`)
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+  /admin/v1/monitoring/feedback:
+    get:
+      operationId: listFeedback
+      summary: Thumbs-down answers to review, and this month's rating totals (AD-MO-01)
+      description: |
+        Open reviews first, then those closed this month. Comments were masked when given (I-6).
+        A platform admin sees all of them; an assistant's owner sees that assistant's only, and
+        the totals cover the same ratings. Needs the edit-assistants permission.
+      responses:
+        "200":
+          description: The feedback
+          content: { application/json: { schema: { $ref: "#/components/schemas/FeedbackView" } } }
+        "401":
+          description: Nobody is signed in
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        "403":
+          description: The caller lacks the edit-assistants permission, or is not signed in to the console
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        "503":
+          description: Usage and feedback cannot be read or changed now (`monitoring_unavailable`)
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+  /admin/v1/monitoring/feedback/{feedbackId}/actions:
+    post:
+      operationId: actOnFeedback
+      summary: Close the review of one rating (AD-MO-01)
+      description: Closing twice is fine. If the person changes the rating, the review opens again.
+      parameters:
+        - { name: feedbackId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/FeedbackAction" } } }
+      responses:
+        "200":
+          description: The review is closed
+          content: { application/json: { schema: { $ref: "#/components/schemas/FeedbackActionResult" } } }
+        "400":
+          description: "The id or the action is not valid (`invalid_request`)"
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        "404":
+          description: No such feedback, or not one the caller may close (`feedback_not_found`)
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        "401":
+          description: Nobody is signed in
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        "403":
+          description: The caller lacks the edit-assistants permission, or is not signed in to the console
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        "503":
+          description: Usage and feedback cannot be read or changed now (`monitoring_unavailable`)
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
 components:
   securitySchemes:
     session:
@@ -2262,5 +2345,84 @@ components:
             $ref: "#/components/schemas/UsedBy"
         quality:
           $ref: "#/components/schemas/CollectionQuality"
+    MonitoringStat:
+      type: object
+      additionalProperties: false
+      required: [label, value, tone, icon]
+      properties:
+        label: { type: string }
+        value: { type: string }
+        tone: { type: string, enum: [ok, warn, err, pri, sec, mut] }
+        icon: { type: string }
+    UsageSeries:
+      type: object
+      additionalProperties: false
+      required: [labels, values, unit]
+      properties:
+        labels: { type: array, items: { type: string } }
+        values: { type: array, items: { type: integer, minimum: 0 } }
+        unit: { type: string }
+    UsageBar:
+      type: object
+      additionalProperties: false
+      required: [label, value, pct]
+      properties:
+        label: { type: string }
+        value: { type: string }
+        pct: { type: number, minimum: 0, maximum: 100 }
+    AssistantUsage:
+      type: object
+      additionalProperties: false
+      required: [id, name, questions, users, helpful, trend]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        questions: { type: integer, minimum: 0 }
+        users: { type: integer, minimum: 0 }
+        helpful: { type: [integer, "null"], description: "Percent of its ratings; null with none" }
+        trend: { type: [integer, "null"], description: "Percent change on the period before; null with nothing to compare" }
+    UsageView:
+      type: object
+      additionalProperties: false
+      required: [stats, days, departments, offices, assistants]
+      properties:
+        stats: { type: array, items: { $ref: "#/components/schemas/MonitoringStat" } }
+        days: { $ref: "#/components/schemas/UsageSeries" }
+        departments: { type: array, items: { $ref: "#/components/schemas/UsageBar" } }
+        offices: { type: array, items: { $ref: "#/components/schemas/UsageBar" } }
+        assistants: { type: array, items: { $ref: "#/components/schemas/AssistantUsage" } }
+    FeedbackItem:
+      type: object
+      additionalProperties: false
+      required: [id, assistant, comment, reason, from, when, status]
+      properties:
+        id: { type: string, format: uuid }
+        assistant: { type: string }
+        comment: { type: string }
+        reason: { type: string }
+        from: { type: string, description: Display name of who gave it }
+        when: { type: string }
+        status: { type: string, enum: [Open, Closed] }
+    FeedbackView:
+      type: object
+      additionalProperties: false
+      required: [stats, items]
+      properties:
+        stats: { type: array, items: { $ref: "#/components/schemas/MonitoringStat" } }
+        items: { type: array, items: { $ref: "#/components/schemas/FeedbackItem" } }
+    FeedbackAction:
+      type: object
+      additionalProperties: false
+      required: [action]
+      properties:
+        action: { type: string, enum: [close] }
+    FeedbackActionResult:
+      type: object
+      additionalProperties: false
+      required: [ok, message, id]
+      properties:
+        ok: { type: boolean }
+        message: { type: string }
+        id: { type: string, format: uuid }
 security:
   - session: []

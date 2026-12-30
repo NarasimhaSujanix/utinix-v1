@@ -125,6 +125,7 @@ class FakeGenerator:
     # One entry per stream() call; ``None`` on the first attempt, then the hint for retries.
     # Tests use it to check that the FSM asks for a specific regenerate (#77).
     regenerate_hints: list[str | None] = field(default_factory=list[str | None])
+    lanes_seen: list[Lane] = field(default_factory=list[Lane])  # one per stream() call
 
     def stream(  # noqa: PLR0913 - matches Generator port signature
         self,
@@ -137,7 +138,8 @@ class FakeGenerator:
         regenerate_hint: str | None = None,
         history: Sequence[PriorTurn] = (),
     ) -> AsyncIterator[GenToken]:
-        del lane, as_of, mode
+        del as_of, mode
+        self.lanes_seen.append(lane)
         self.query_seen = query
         self.evidence_seen = tuple(evidence)
         self.history_seen = tuple(history)

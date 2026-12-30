@@ -361,11 +361,14 @@ def as_of_time(value: str | None, clock: Clock) -> datetime:
     return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=IST)
 
 
-# Lanes whose answers may quote the user's own chat files: a draft (with the utility's
+# Lanes whose *retrieval* searches the user's own chat files: a draft (with the utility's
 # documents) and a general question (only the files; Weave tries them before general chat).
-# Policy answers never do: the quote verifier cannot tell a doctored "tariff order" from the
-# utility's own (I-4, review of #575). Weave drops a user file from policy evidence too, and
-# cites one as ``source="user_file"`` with a notice (ADR 0035).
+# Policy retrieval never does: the quote verifier cannot tell a doctored "tariff order" from the
+# utility's own (I-4, review of #575), and Weave drops a user file from policy evidence too.
+# Outside this retriever, Weave asks ``VaultUserFiles`` for the chat's file in two more cases:
+# a small-talk question, and a policy or draft question the utility's documents could not
+# answer (ADR 0035, amendment of 30 Dec). That answer is from the file only, never mixed with
+# policy evidence, and every citation of it is ``source="user_file"`` with the notice.
 UPLOAD_LANES: frozenset[Lane] = frozenset({Lane.DRAFT, Lane.OUT_OF_SCOPE})
 # Lanes that search only the user's files, never the utility's documents.
 FILE_ONLY_LANES: frozenset[Lane] = frozenset({Lane.OUT_OF_SCOPE})
@@ -509,6 +512,10 @@ def _retrieval_unavailable(exc: CortexError) -> PortFailure:
 @dataclass
 class VaultUserFiles:
     """Weave ``UserFiles``: one chat's ready files, read as their owner (I-2, I-5).
+
+    Weave asks for them on a general or small-talk question about the file, and as the fallback
+    for a policy or draft question the utility's documents could not answer (ADR 0035). Either
+    way the answer is from the file only and cited as the user's file, never the utility's.
 
     Files holding at most ``CHAT_FILE_WHOLE_K`` chunks together come whole, in document order,
     unranked (``score=None``); larger ones are searched and reranked, and the best

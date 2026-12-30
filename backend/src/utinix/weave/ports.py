@@ -146,7 +146,9 @@ class UserFiles(Protocol):
 
     The composition root binds the chat and its verified owner (I-2); the store reads them as
     that owner under row-level security (I-5). The FSM asks for them on a general or small-talk
-    question ("summarise this file") and answers from them only with verified quotes (I-4).
+    question ("summarise this file"), and on a policy or draft question the utility's documents
+    could not answer (a follow-up about the file, ADR 0035 amendment of 30 Dec). It answers
+    from them only, with verified quotes cited as the user's file, never as policy (I-4).
     """
 
     async def evidence(self, *, query: str) -> Sequence[EvidenceChunk]:

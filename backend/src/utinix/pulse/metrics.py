@@ -63,6 +63,9 @@ STORES = frozenset({"seaweedfs", "local"})
 STORE_OPS = frozenset({"put", "get"})
 FILE_FLOWS = frozenset({"lens", "normal"})
 CHAT_FILE_OUTCOMES = frozenset({"ready", "failed", "quarantined", "released"})
+# Lanes whose question may fall back to the chat's own file when the utility's documents have
+# nothing (ADR 0035, amendment of 30 Dec).
+USER_FILE_FALLBACK_LANES = frozenset({"policy", "draft"})
 
 _LATENCY = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 1.5, 2.5, 5.0, 10.0, 30.0, 60.0)
 _PARSE = (0.05, 0.25, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0, 900.0)
@@ -221,6 +224,13 @@ class Metrics:
             buckets=_PARSE,
             registry=r,
         )
+        self.user_file_fallbacks = Counter(
+            "utinix_user_file_fallbacks",
+            "Questions answered from the chat's own file after the utility's documents had "
+            "nothing, by lane (counts only)",
+            ["lane"],
+            registry=r,
+        )
         self.file_flow = Gauge(
             "utinix_file_flow_info",
             "The file flow and object store this process runs with (value 1)",
@@ -261,6 +271,8 @@ class Metrics:
         for outcome in CHAT_FILE_OUTCOMES:
             self.chat_files.labels(outcome)
             self.chat_file_read.labels(outcome)
+        for lane in USER_FILE_FALLBACK_LANES:
+            self.user_file_fallbacks.labels(lane)
 
     def http_request(self, route: str, method: str, status: int, seconds: float) -> None:
         r, m = label(route), label(method, METHODS)
@@ -309,6 +321,10 @@ class Metrics:
         self.chat_file_read.labels(o).observe(seconds)
         if ready_after_s is not None:
             self.chat_file_ready.observe(ready_after_s)
+
+    def user_file_fallback(self, lane: str) -> None:
+        """A question in ``lane`` that took the chat's own file after the documents had nothing."""
+        self.user_file_fallbacks.labels(label(lane, USER_FILE_FALLBACK_LANES)).inc()
 
     def file_flow_info(self, flow: str, store: str) -> None:
         self.file_flow.labels(label(flow, FILE_FLOWS), label(store, STORES)).set(1)

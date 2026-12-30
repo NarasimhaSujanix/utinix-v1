@@ -103,3 +103,32 @@ above ("if they answer the question ... otherwise general chat") is replaced:
   second failed verify), general chat replies as it would without the file, behind Shield's
   output rails.
 - Policy answers still never use chat files.
+
+## Amendment (2026-12-30, lead decision): follow-ups about the chat's file
+
+A follow-up about an attached file ("what rating does it ask for?", "what is the price?") is
+often classified `policy`, because a tender's terms read like a utility rule, or `draft`. The
+utility's documents have nothing about the file, so it was refused `not_found` before any
+generation, although the first question about the same file was answered. The rule "a policy
+question is answered from the utility's documents or refused" is amended, in a chat with at
+least one ready file (`WeavePorts.user_files`):
+
+- **Policy:** the normal policy path runs first. If knowledge retrieval is sufficient (after
+  the reworded search), the answer comes from the utility's documents exactly as before, and
+  the chat's files are never asked for or mixed into policy evidence. If it is not sufficient,
+  Weave does not refuse yet: it takes the user-file path above (the whole file when the chat's
+  ready files hold at most `CHAT_FILE_WHOLE_K` chunks, else the best matches with no
+  threshold, searched with the standalone follow-up). The answer is generated with the
+  file-only prompt, from the user's file only, every citation is `source: "user_file"`, and
+  the `info` notice says it comes from the user's file, not the utility's documents.
+- **Draft:** when the combined retrieval is not sufficient, the same user-file path is taken
+  instead of refusing.
+- The quote verifier still decides (I-4): a failed verify regenerates once, then refuses
+  `not_found`. A user file is never cited as the utility's rule.
+- Without a ready file nothing changes.
+- Pulse counts each fallback taken in `utinix_user_file_fallbacks{lane}` (`policy`, `draft`),
+  with no content (I-1).
+
+The doctored "tariff order" risk above is unchanged in kind: such a file can now back an
+answer to a policy-shaped question, but only as the user's own file, labelled so before the
+answer and on every citation, never as a verified quote of the utility's documents.

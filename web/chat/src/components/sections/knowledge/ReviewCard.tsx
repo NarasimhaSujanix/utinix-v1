@@ -5,13 +5,24 @@ import Button from "@mui/material/Button";
 import Paper from "@mui/material/Paper";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
-import type { KnowledgeDocItem } from "services/api/knowledge";
+import { useSnackbar } from "notistack";
+import { formatDay, knowledgeEdits, type KnowledgeDocItem } from "services/api/knowledge";
+import type { ApiError } from "services/api/types";
 
 export interface ReviewCardProps {
   doc: KnowledgeDocItem;
   collectionName?: string;
   onDecide: (decision: "approve" | "reject") => Promise<void> | void;
+  /** Save the file, to read it before deciding. */
+  onOpen: () => Promise<void>;
 }
+
+const sentBy = (doc: KnowledgeDocItem): string => {
+  if (doc.note !== undefined) return doc.note;
+  const day = doc.updatedAt === undefined ? "" : ` on ${formatDay(doc.updatedAt)}`;
+  const reason = doc.reason === undefined ? "" : ` - ${doc.reason}`;
+  return `Suggested by ${doc.by?.name ?? "a colleague"}${day}${reason}`;
+};
 
 const Fact = ({ icon, text }: { icon: string; text: string }): JSX.Element => (
   <Stack direction="row" spacing={0.5} sx={{ alignItems: "center", color: "text.secondary" }}>
@@ -20,8 +31,21 @@ const Fact = ({ icon, text }: { icon: string; text: string }): JSX.Element => (
   </Stack>
 );
 
-const ReviewCard = ({ doc, collectionName, onDecide }: ReviewCardProps): JSX.Element => {
+const ReviewCard = ({ doc, collectionName, onDecide, onOpen }: ReviewCardProps): JSX.Element => {
   const [busy, setBusy] = useState(false);
+  const { enqueueSnackbar } = useSnackbar();
+  const open = async (): Promise<void> => {
+    try {
+      await onOpen();
+    } catch (e) {
+      // 409 while the virus scan runs, 403 when it blocked the file.
+      const status = (e as Partial<ApiError>).status;
+      const why = status === 409 ? "Still checking this file for viruses. Try again shortly."
+        : status === 403 ? "The virus scanner blocked this file."
+        : "The file cannot be opened now. Try again later.";
+      enqueueSnackbar(why, { variant: "error" });
+    }
+  };
   const decide = async (d: "approve" | "reject"): Promise<void> => {
     setBusy(true);
     try {
@@ -39,17 +63,21 @@ const ReviewCard = ({ doc, collectionName, onDecide }: ReviewCardProps): JSX.Ele
         <Box sx={{ flex: 1, minWidth: 240 }}>
           <Typography sx={{ fontWeight: 600 }}>{doc.name}</Typography>
           <Typography variant="caption" sx={{ color: "text.secondary" }}>
-            {doc.note ?? `Added by ${doc.by?.name ?? "someone"}`}
+            {sentBy(doc)}
             {collectionName !== undefined ? ` - for ${collectionName}` : ""}
           </Typography>
           <Stack direction="row" spacing={2} useFlexGap sx={{ mt: 0.75, flexWrap: "wrap" }}>
-            <Fact icon="material-symbols:description-outline-rounded" text={`${String(doc.pages ?? 0)} pages`} />
-            <Fact icon="material-symbols:check-rounded" text={`read cleanly ${String(doc.quality ?? 0)}%`} />
-            <Fact icon="material-symbols:shield-outline-rounded" text="no personal data" />
-            <Fact icon="material-symbols:schedule-outline-rounded" text={`effective ${doc.effectiveAt ?? "today"}`} />
+            {doc.pages !== undefined && <Fact icon="material-symbols:description-outline-rounded" text={`${String(doc.pages)} pages`} />}
+            {doc.quality !== undefined && <Fact icon="material-symbols:check-rounded" text={`read cleanly ${String(doc.quality)}%`} />}
+            {/* The server has read nothing before an approval, so nothing about the content is claimed. */}
+            {knowledgeEdits && <Fact icon="material-symbols:shield-outline-rounded" text="no personal data" />}
+            {!knowledgeEdits && <Fact icon="material-symbols:info-outline-rounded" text="not read yet: open it before you decide" />}
+            {doc.effectiveAt !== undefined && <Fact icon="material-symbols:schedule-outline-rounded" text={`effective ${doc.effectiveAt}`} />}
+            {doc.replaces === true && <Fact icon="material-symbols:warning-outline-rounded" text="same name as another file: the last one approved is the one people find" />}
           </Stack>
         </Box>
         <Stack direction="row" spacing={1}>
+          <Button size="small" onClick={() => void open()}>Download</Button>
           <Button size="small" disabled={busy} onClick={() => void decide("reject")}>Don&apos;t add</Button>
           <Button size="small" variant="contained" disabled={busy} onClick={() => void decide("approve")}>Add to collection</Button>
         </Stack>

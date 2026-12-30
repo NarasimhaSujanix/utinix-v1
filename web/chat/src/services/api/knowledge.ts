@@ -9,10 +9,10 @@ import type {
 
 export type KnowledgeRole = "owner" | "editor" | "reader" | "none";
 
-// The server serves three reads (contracts/openapi/chat.yaml, tag `knowledge`): the collections
-// you may read, one collection with its published documents, and those documents. Creating
-// collections, adding, suggesting and reviewing documents, asking for access, reading quality
-// and giving a collection to an assistant exist only in the mock API. Wherever the real backend
+// The server serves (contracts/openapi/chat.yaml, tag `knowledge`) the collections you may read,
+// one collection with its published documents, and sending a file in for a knowledge owner to
+// decide on (ADR 0042). Creating collections, adding documents straight away, asking for access,
+// reading quality and giving a collection to an assistant exist only in the mock API. Wherever the real backend
 // answers (VITE_REAL_CHAT, or no mock at all), the screens hide them (DNR-06): nothing is shown
 // that would only fail.
 export const knowledgeEdits: boolean = mockEnabled && !realChat;
@@ -37,7 +37,9 @@ export interface KnowledgeItem extends KnowledgeCollection {
   role: KnowledgeRole;
   sources: KnowledgeSource[];
   usedBy: string[];
+  /** Files waiting for this person's decision; `canReview` says whether they may decide. */
   reviewCount: number;
+  canReview: boolean;
   mySuggestions: string[];
 }
 
@@ -83,20 +85,27 @@ export const patchDoc = async (
 export const removeDoc = async (id: string, docId: string): Promise<void> => {
   await axiosInstance.delete(`/knowledge/${id}/docs/${docId}`);
 };
-export const suggestDoc = async (id: string, name: string, reason: string): Promise<void> => {
-  await axiosInstance.post(`/knowledge/${id}/suggestions`, { name, reason });
+/** Send a file in for a collection. The server reads the reason only when it comes first. */
+export const suggestDoc = async (id: string, file: File, reason: string): Promise<KnowledgeDocItem> => {
+  const form = new FormData();
+  if (reason.trim() !== "") form.append("reason", reason.trim());
+  form.append("file", file);
+  const res = await axiosInstance.post<KnowledgeDocItem>(`/knowledge/${id}/docs:suggest`, form, {
+    headers: { "Content-Type": "multipart/form-data" },
+  });
+  return res.data;
 };
-export const listReview = async (id: string): Promise<KnowledgeDocItem[]> =>
-  (await axiosInstance.get<Page<KnowledgeDocItem>>(`/knowledge/${id}/review`)).data.items;
+
+/** The waiting file itself, to look at before deciding. */
+export const suggestionContent = async (id: string, did: string): Promise<Blob> =>
+  (await axiosInstance.get<Blob>(`/knowledge/${id}/review/${did}/content`, { responseType: "blob" })).data;
 
 export const review = async (
   id: string,
   did: string,
-  body: { decision: "approve" | "reject"; comment?: string },
+  body: { decision: "approve" | "reject" },
 ): Promise<void> => {
-  await axiosInstance.post(`/knowledge/${id}/review/${did}/${body.decision}`, {
-    comment: body.comment,
-  });
+  await axiosInstance.post(`/knowledge/${id}/review/${did}`, body);
 };
 export const requestAccess = async (id: string, reason: string): Promise<void> => {
   await axiosInstance.post(`/knowledge/${id}/access-requests`, { reason });

@@ -15,6 +15,7 @@ const collection = (over: Partial<KnowledgeItem> = {}): KnowledgeItem => ({
   sources: [],
   usedBy: [],
   reviewCount: 0,
+  canReview: false,
   mySuggestions: [],
   ...over,
 });
@@ -61,7 +62,13 @@ describe("KnowledgePage on the real backend", () => {
     expect(html).not.toContain("You don't have access");
   });
 
-  it("hides what has no server yet: new collection, review and the add/suggest steps", async () => {
+  it("counts the files waiting for someone who may decide on them", async () => {
+    const html = text(await render([collection({ canReview: true, reviewCount: 2 })]));
+    expect(html).toContain("Waiting for my review (2)");
+    expect(html).toContain("2 waiting for review");
+  });
+
+  it("hides what has no server yet, and the review from those who may not decide", async () => {
     const html = text(await render([collection()]));
     expect(html).not.toContain("New collection");
     expect(html).not.toContain("Waiting for my review");

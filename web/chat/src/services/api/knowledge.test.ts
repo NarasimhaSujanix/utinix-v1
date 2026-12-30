@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { formatDay } from "./knowledge";
+import { axiosInstance } from "services/axios/client";
+import { formatDay, suggestDoc } from "./knowledge";
 
 const editsWith = async (env: { mock: boolean; real: boolean }): Promise<boolean> => {
   vi.resetModules();
@@ -14,10 +15,23 @@ describe("knowledgeEdits", () => {
   it("is on only where the mock API answers knowledge", async () => {
     expect(await editsWith({ mock: true, real: false })).toBe(true);
   });
-  it("is off wherever the real backend answers, which serves the reads only", async () => {
+  it("is off wherever the real backend answers, which has none of them", async () => {
     expect(await editsWith({ mock: true, real: true })).toBe(false);
     expect(await editsWith({ mock: false, real: false })).toBe(false);
     expect(await editsWith({ mock: false, real: true })).toBe(false);
+  });
+});
+
+describe("suggestDoc", () => {
+  it("sends the reason before the file, and no empty reason", async () => {
+    const post = vi.spyOn(axiosInstance, "post").mockResolvedValue({ data: {} });
+    const file = new File(["x"], "a.txt");
+    await suggestDoc("c1", file, " Asked for ");
+    await suggestDoc("c1", file, "  ");
+    const forms = post.mock.calls.map(([, form]) => [...(form as FormData).keys()]);
+    expect(post.mock.calls[0]?.[0]).toBe("/knowledge/c1/docs:suggest");
+    expect(forms).toEqual([["reason", "file"], ["file"]]);
+    post.mockRestore();
   });
 });
 

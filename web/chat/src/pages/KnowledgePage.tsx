@@ -14,6 +14,7 @@ import EmptyState from "components/common/EmptyState";
 import KnowledgeCard from "components/sections/knowledge/KnowledgeCard";
 import NewCollectionDialog from "components/sections/knowledge/NewCollectionDialog";
 import ReviewCard from "components/sections/knowledge/ReviewCard";
+import { decided, openSuggestion } from "pages/knowledge/decide";
 import { paths } from "routes/paths";
 import {
   createKnowledge,
@@ -22,7 +23,7 @@ import {
   type KnowledgeDocItem,
   type KnowledgeItem,
 } from "services/api/knowledge";
-import type { Page } from "services/api/types";
+import type { ApiError, Page } from "services/api/types";
 
 const steps = [
   { icon: "material-symbols:upload-rounded", tone: "primary", title: "1 - Add", text: "Upload files, or suggest them if you're not an editor." },
@@ -41,20 +42,25 @@ const Group = ({ title, items }: { title: string; items: KnowledgeItem[] }): JSX
     </Stack>
   );
 
-// One collection's pending suggestions (owner only).
+// One collection's files waiting for this person's decision.
 const CollectionReview = ({ k }: { k: KnowledgeItem }): JSX.Element => {
-  const { data } = useSWR<Page<KnowledgeDocItem>>(`/knowledge/${k.id}/review`);
+  const { data } = useSWR<KnowledgeItem>(`/knowledge/${k.id}`);
   const { mutate } = useSWRConfig();
   const { enqueueSnackbar } = useSnackbar();
   const decide = async (d: KnowledgeDocItem, decision: "approve" | "reject"): Promise<void> => {
-    await review(k.id, d.id, { decision });
+    try {
+      await review(k.id, d.id, { decision });
+      enqueueSnackbar(decided(decision), { variant: "success" });
+    } catch (e) {
+      const why = (e as Partial<ApiError>).detail;
+      enqueueSnackbar(why ?? "Something went wrong. Try again.", { variant: "error" });
+    }
     await mutate((key) => typeof key === "string" && key.startsWith("/knowledge"));
-    enqueueSnackbar(decision === "approve" ? `Added to ${k.name}` : "Not added", { variant: "success" });
   };
   return (
     <>
-      {(data?.items ?? []).map((d) => (
-        <ReviewCard key={d.id} doc={d} collectionName={k.name} onDecide={(dec) => decide(d, dec)} />
+      {(data?.review ?? []).map((d) => (
+        <ReviewCard key={d.id} doc={d} collectionName={k.name} onDecide={(dec) => decide(d, dec)} onOpen={() => openSuggestion(k.id, d)} />
       ))}
     </>
   );
@@ -63,8 +69,7 @@ const CollectionReview = ({ k }: { k: KnowledgeItem }): JSX.Element => {
 const NO_COLLECTIONS = "You don't have access to any knowledge collections yet";
 
 const KnowledgePage = (): JSX.Element => {
-  // Review is a mock-only flow; where the real backend answers, /knowledge/review is the list.
-  const onReview = useMatch("/knowledge/review") !== null && knowledgeEdits;
+  const onReview = useMatch("/knowledge/review") !== null;
   const navigate = useNavigate();
   const { mutate } = useSWRConfig();
   const { enqueueSnackbar } = useSnackbar();
@@ -73,7 +78,7 @@ const KnowledgePage = (): JSX.Element => {
   const all = data?.items ?? [];
   const empty = !isLoading && error === undefined && data !== undefined && all.length === 0;
   const mine = all.filter((k) => k.role === "owner" || k.role === "editor");
-  const toReview = all.filter((k) => k.role === "owner" && k.reviewCount > 0);
+  const toReview = all.filter((k) => k.canReview && k.reviewCount > 0);
   const totalReview = toReview.reduce((n, k) => n + k.reviewCount, 0);
 
   return (
@@ -82,10 +87,12 @@ const KnowledgePage = (): JSX.Element => {
         title={onReview ? "Waiting for my review" : "Knowledge"}
         description={
           onReview
-            ? "Documents other people suggested for collections you own. Lens has already read and checked them."
+            ? knowledgeEdits
+              ? "Documents other people suggested for collections you own. Lens has already read and checked them."
+              : "Files other people sent in. Nobody can find them until an owner approves."
             : knowledgeEdits
               ? "The collections assistants answer from. Add documents to the ones you look after, suggest documents for others, and give collections to assistants you own."
-              : "The collections assistants answer from, and the documents in each one that you can read."
+              : "The collections assistants answer from. Open one to see its documents, or to suggest a new one."
         }
         actions={
           knowledgeEdits ? (
@@ -95,7 +102,7 @@ const KnowledgePage = (): JSX.Element => {
           ) : undefined
         }
       />
-      {knowledgeEdits && (
+      {(knowledgeEdits || onReview || all.some((k) => k.canReview)) && (
         <Tabs
           value={onReview ? "review" : "all"}
           onChange={(v) => void navigate(v === "review" ? "/knowledge/review" : paths.knowledge())}

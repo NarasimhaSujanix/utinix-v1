@@ -92,6 +92,18 @@ active `collection` whose `default_audience` overlaps the session's groups, that
 It backs the chat app's Knowledge section (`KnowledgeReader`); the groups come only from the
 verified session (I-2), and no groups means no rows (I-5).
 
+Files sent in for a collection (0037, ADR 0042). `suggestion` holds a file someone sent for a
+collection they can read: its masked name and reason, who sent it, and the decision. Only two
+functions write it, both owned by `utinix_suggestion_desk` (no login):
+
+- `suggest_document()`: the collection must be readable to the session's groups; at most 20
+  waiting for each person. The same file sent twice is one row.
+- `decide_suggestion()`: a `knowledge_owner` who can read the collection and is not the sender.
+  Approving inserts the `ingestion_job` in the same transaction; until then there is none, so
+  Lens never sees the file.
+
+`utinix_api` reads its own rows and, as a knowledge owner, every waiting one it may decide on.
+
 Held documents (0022, ADR 0032). Lens holds a document whose table numbers two OCR readers did
 not agree on instead of refusing it:
 

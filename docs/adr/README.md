@@ -44,3 +44,4 @@ Every switch away from a default in plan 03 section 3 needs an ADR.
 | [0034](0034-indian-languages-in-every-layer.md) | The 22 scheduled languages and English in every layer | Proposed | Shield + Proof (Kartick) |
 | [0035](0035-file-flows-switch.md) | Two file flows behind one switch: `normal` (kept) and `lens` (read into the chat) | Proposed | Vault (Indra) |
 | [0038](0038-retrieval-upgrades-through-the-recall-harness.md) | Retrieval upgrades land through the recall harness | Proposed | Vault (Indra) + Lens (Narasimha) |
+| [0042](0042-files-sent-in-for-a-collection.md) | Employees send files in for a collection; a knowledge owner decides | Proposed | Lens (Narasimha) + Vault (Indra) |

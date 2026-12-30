@@ -62,6 +62,7 @@ from utinix.vault.ports import (
     FileSpace,
     HeldReview,
     KnowledgeReader,
+    KnowledgeSuggestions,
     MonitoringStore,
     ObjectStore,
 )
@@ -477,6 +478,15 @@ def monitoring_from_env(env: Mapping[str, str]) -> MonitoringStore | None:
     return vault.create_monitoring_store(vault.create_engine(database_url))
 
 
+def knowledge_suggestions_from_env(env: Mapping[str, str]) -> KnowledgeSuggestions | None:
+    """Files employees send in for a collection, and an owner's answer (ADR 0042), or None with
+    no database. The database decides who may send, see and approve (I-5, I-8)."""
+    database_url = env.get("UTINIX_DATABASE_URL")
+    if not database_url:
+        return None
+    return vault.create_knowledge_suggestions(vault.create_engine(database_url))
+
+
 def knowledge_stores_from_env(
     env: Mapping[str, str],
 ) -> Callable[[Principal], ObjectStore] | None:
@@ -545,6 +555,7 @@ def main() -> None:
         collections=collection_admin_from_env(os.environ),
         knowledge=knowledge_reader_from_env(os.environ),
         monitoring=monitoring_from_env(os.environ),
+        knowledge_suggestions=knowledge_suggestions_from_env(os.environ),
         files=files_from_env(os.environ),
         gateway_admin=None if services is None else services.gateway_admin,
     )

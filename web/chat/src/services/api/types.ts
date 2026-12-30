@@ -866,6 +866,8 @@ export interface KnowledgeDoc {
   pages?: number;
   stage?: string;
   reason?: string;
+  /** A file waiting for review: its name is in force, being read or waiting too. */
+  replaces?: boolean;
 }
 export interface KnowledgeSearchHit {
   snippet: string;

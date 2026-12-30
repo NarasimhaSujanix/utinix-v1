@@ -2756,3 +2756,13 @@ class FakeArtifactRepository:
         page = mine[:clamped]
         next_cursor = str(page[-1].meta.id) if len(mine) > clamped else None
         return ArtifactPage(items=tuple(r.meta for r in page), cursor=next_cursor)
+
+
+@dataclass
+class FakeDepartmentDirectory:
+    """Implements ``DepartmentDirectory``: department codes per org, as RLS would show them."""
+
+    by_org: dict[UUID, list[str]] = field(default_factory=dict[UUID, list[str]])
+
+    async def codes(self, org_id: UUID) -> list[str]:
+        return sorted(self.by_org.get(org_id, []))

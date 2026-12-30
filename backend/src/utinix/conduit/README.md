@@ -120,3 +120,13 @@ A department with no key for our models uses the proxy's default key (no budget 
 outside-model key cannot use Claude. Unset, every call uses the default key, as before. When the
 proxy refuses for a spent budget (HTTP 422 `budget_exceeded`), the chat gets
 `user_budget_exceeded` or `department_budget_exceeded`.
+
+## Department teams and keys sync (#577)
+
+`uv run utinix-litellm-sync` (in `backend/`) makes LiteLLM's teams and keys match the
+departments in `identity.department`: team `dept-<code>` for our models, `dept-<code>-external`
+for Claude (only the departments in the lead's `outside_departments`), and one key per team,
+written to `UTINIX_LITELLM_KEYS_FILE` (mode 600), which the API reads (#578). Needs the proxy's
+database (`utinix litellm db on`), the master key file and the lead's budgets file; see the
+module docstring of `utinix_server/litellm_sync.py`. Run it again after any department or
+budget change; a second run changes nothing.

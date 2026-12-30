@@ -1791,6 +1791,12 @@ class Secret:
         raise TypeError("a Secret cannot be pickled")
 
 
+class DepartmentDirectory(Protocol):
+    """The org's department codes, for the LiteLLM team sync (#577). RLS limits it to the org."""
+
+    async def codes(self, org_id: UUID) -> list[str]: ...
+
+
 @dataclass(frozen=True, slots=True)
 class Caller:
     """Who is acting, from the verified session only (I-2). A worker has no user."""

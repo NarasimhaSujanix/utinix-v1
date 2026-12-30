@@ -31,7 +31,7 @@ from utinix.api.gateway_admin import build_router as build_gateway_admin_router
 from utinix.api.ingestion import JobsFor
 from utinix.api.ingestion import build_router as build_ingestion_router
 from utinix.api.knowledge import build_router as build_knowledge_router
-from utinix.api.knowledge_uploads import StoresFor, build_upload_router
+from utinix.api.knowledge_uploads import KnowledgeFiles, StoresFor, build_upload_router
 from utinix.api.problems import problem_response
 from utinix.api.read_quality import build_router as build_read_quality_router
 from utinix.api.suggestions import router as suggestions_router
@@ -163,7 +163,7 @@ def create_app(  # noqa: PLR0913 - keyword-only; one injectable store per group 
     `wiring`. With `keystone`, every route takes its caller from a signed-in session; without
     it, from the dev principal in `chat` (server configuration). `jobs_for` gives the ingestion
     routes a job store scoped to each caller's organisation and roles, and `stores_for` gives
-    the knowledge upload route their object store; omitted, that route answers 503.
+    the two knowledge upload routes their object store; omitted, those answer 503.
     `held_review` is Vault's store of held documents, for the routes that list, accept and
     reject them; omitted, those routes answer 503.
     routes a job store scoped to each caller's organisation and roles. Without `files`, the
@@ -206,9 +206,10 @@ def create_app(  # noqa: PLR0913 - keyword-only; one injectable store per group 
         build_ingestion_router(ingestion_deps or build_ingestion_deps(), jobs_for, held_review)
     )
     app.include_router(build_read_quality_router(readings))
-    app.include_router(build_knowledge_router(knowledge))
-    app.include_router(build_upload_router(stores_for))
     app.include_router(files_router)
+    knowledge_files = KnowledgeFiles(stores_for)  # one for both routes: they share its memory bound
+    app.include_router(build_knowledge_router(knowledge, knowledge_files, jobs_for, readings))
+    app.include_router(build_upload_router(knowledge_files))
     app.include_router(build_gateway_admin_router(gateway_admin))
     app.include_router(build_collections_router(collections))
     app.state.chat = chat  # None: the chat endpoint answers 503

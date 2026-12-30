@@ -74,8 +74,9 @@ export const mockPublic = import.meta.env.VITE_FEATURE_MOCK_PUBLIC === "1";
 // With VITE_REAL_CHAT=1 the mock API leaves what the real server has to it, through the dev proxy or
 // the web server in front: stored chats, messages, uploads, the model list and Knowledge.
 export const realChat = import.meta.env.VITE_REAL_CHAT === "1";
-// The real API lists collections and files only. Adding, suggesting, reviewing and the About tab
-// show with the mock API until their endpoints exist (ADR 0036; hidden, never a demo button).
+// The real API lists collections and files, and takes files from a knowledge owner. Suggesting,
+// reviewing, removing and the About tab show with the mock API until their endpoints exist (ADR
+// 0036; hidden, never a demo button).
 export const knowledgeActions = mockEnabled && !realChat;
 // For a machine where our own model does not run: leave it out of the model menu when the server
 // offers another one. Off by default: ADR 0030 always lists our own model.

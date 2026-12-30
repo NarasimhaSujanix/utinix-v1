@@ -191,32 +191,21 @@ async def _read_file(request: Request) -> tuple[str, bytes] | JSONResponse:
     return await asyncio.to_thread(form_file, body, boundary) or _bad_form()
 
 
-async def _writer(request: Request) -> Principal | JSONResponse:
-    who = await authenticate(request)
-    if isinstance(who, JSONResponse) or who.has_any_role(*WRITERS):
-        return who
-    return forbidden("Uploading needs the knowledge owner or platform admin role.")
+class KnowledgeFiles:
+    """Checks one uploaded file and stores it: the console's upload route and the Employee
+    app's (`knowledge`) share it, so both refuse the same files and share the memory bound.
 
+    `stores_for` gives the caller's organisation's store; None (no database configured)
+    answers 503. The caller's role is the route's to check, before anything is read."""
 
-def build_upload_router(stores_for: StoresFor | None) -> APIRouter:
-    """The upload route. `stores_for` gives the caller's organisation's store; None (no
-    database configured) answers 503."""
-    router = APIRouter()
-    slots = asyncio.Semaphore(_AT_ONCE)
+    def __init__(self, stores_for: StoresFor | None) -> None:
+        self._stores_for = stores_for
+        self._slots = asyncio.Semaphore(_AT_ONCE)
 
-    @router.post(
-        "/admin/v1/uploads",
-        operation_id="uploadKnowledgeFile",
-        status_code=status.HTTP_201_CREATED,
-        response_model=KnowledgeUpload,
-    )
-    async def upload_knowledge_file(request: Request) -> KnowledgeUpload | JSONResponse:
-        who = await _writer(request)
-        if isinstance(who, JSONResponse):
-            return who
-        if stores_for is None:
+    async def store(self, request: Request, who: Principal) -> KnowledgeUpload | JSONResponse:
+        if self._stores_for is None:
             return _store_problem()
-        async with slots:  # a caller waiting here has sent nothing that is held in memory
+        async with self._slots:  # a caller waiting here has sent nothing held in memory
             found = await _read_file(request)
             if isinstance(found, JSONResponse):
                 return found
@@ -230,7 +219,7 @@ def build_upload_router(stores_for: StoresFor | None) -> APIRouter:
                 return _refused(error)
             name = masked_name(filename)
             try:
-                object_id = await stores_for(who).put(
+                object_id = await self._stores_for(who).put(
                     data,
                     mime=report.media_type,
                     privacy_class="ORG",
@@ -247,6 +236,29 @@ def build_upload_router(stores_for: StoresFor | None) -> APIRouter:
             media_type=report.media_type,
             size_bytes=len(data),
         )
+
+
+async def writer(request: Request) -> Principal | JSONResponse:
+    """The signed-in caller, when their role may add knowledge files; else 401 or 403."""
+    who = await authenticate(request)
+    if isinstance(who, JSONResponse) or who.has_any_role(*WRITERS):
+        return who
+    return forbidden("Uploading needs the knowledge owner or platform admin role.")
+
+
+def build_upload_router(files: KnowledgeFiles) -> APIRouter:
+    """The console's upload route."""
+    router = APIRouter()
+
+    @router.post(
+        "/admin/v1/uploads",
+        operation_id="uploadKnowledgeFile",
+        status_code=status.HTTP_201_CREATED,
+        response_model=KnowledgeUpload,
+    )
+    async def upload_knowledge_file(request: Request) -> KnowledgeUpload | JSONResponse:
+        who = await writer(request)
+        return who if isinstance(who, JSONResponse) else await files.store(request, who)
 
     return router
 

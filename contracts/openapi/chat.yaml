@@ -1072,8 +1072,22 @@ paths:
     post:
       tags: [knowledge]
       operationId: addKnowledgeDoc
-      requestBody: { required: true, content: { multipart/form-data: { schema: { type: object, properties: { file: { type: string, format: binary } } } } } }
-      responses: { "202": { description: queued, content: { application/json: { schema: { $ref: '#/components/schemas/KnowledgeDoc' } } } } }
+      description: >-
+        Adds one file to a collection the caller can open. Needs the knowledge owner or platform
+        admin role, as in the admin console. The answer comes before the file is scanned and read;
+        getKnowledge lists it to a knowledge owner as processing, then live, held or rejected.
+      requestBody: { required: true, content: { multipart/form-data: { schema: { type: object, required: [file], properties: { file: { type: string, format: binary } } } } } }
+      responses:
+        "202": { description: queued, content: { application/json: { schema: { $ref: '#/components/schemas/KnowledgeDoc' } } } }
+        "400": { description: No file in the form (code invalid_form), content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "401": { description: Not signed in, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "403": { description: The caller's role may not add files, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "404": { description: No collection with this id that the caller can open (code collection_not_found), content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "408": { description: The file did not arrive in time (code upload_timeout), content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "413": { description: The file is too large (code too_large), content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "415": { description: Lens does not read this type of file, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "422": { description: The file was refused before it was stored; the code says why, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "503": { description: The file store or the queue is not answering, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /api/v1/knowledge/{id}/docs:suggest:
     parameters: [{ $ref: '#/components/parameters/IdPath' }]
     post:
@@ -2331,7 +2345,7 @@ components:
         type: { type: string }
         by: { $ref: '#/components/schemas/UserRef' }
         effectiveAt: { type: string, format: date-time }
-        status: { type: string, enum: [live, superseded, review, held, rejected, processing] }
+        status: { type: string, enum: [live, superseded, review, held, rejected, processing], description: Anything but live is listed to a knowledge owner only }
         quality: { type: number, description: "Read Quality in percent, as the collection's; absent for a file without a reading" }
         pages: { type: integer }
         version: { type: integer }
@@ -2341,7 +2355,7 @@ components:
           items: { $ref: '#/components/schemas/KnowledgeConcern' }
         checked: { type: boolean, description: A knowledge owner compared the reading with the file and accepted it }
         stage: { type: string }
-        reason: { type: string }
+        reason: { type: string, description: "Why it is held or rejected: a code (low_quality, encrypted, ...), never text" }
     KnowledgeConcern:
       type: object
       required: [problem]

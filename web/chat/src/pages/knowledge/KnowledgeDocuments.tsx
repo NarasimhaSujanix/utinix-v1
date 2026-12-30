@@ -20,10 +20,14 @@ import IngestionStageChip, {
 } from "components/sections/assistants/IngestionStageChip";
 import { effectiveText, toLookAt } from "components/sections/knowledge/readQuality";
 import { knowledgeActions } from "config";
+import { knowledgeFileError } from "lib/knowledgeFiles";
 import type { KnowledgeDocItem } from "services/api/knowledge";
 
 export interface KnowledgeDocumentsProps {
   docs: KnowledgeDocItem[];
+  /** May add files. The row menu and the samples need `canEdit`, which the real API lacks. */
+  canAdd: boolean;
+  uploading: boolean;
   canEdit: boolean;
   ownerName: string;
   mySuggestions: string[];
@@ -41,8 +45,18 @@ const stages: readonly string[] = ["uploading", "reading", "checkingPii", "index
 
 const StatusCell = ({ d, canEdit, onMask }: { d: KnowledgeDocItem; canEdit: boolean; onMask: () => void }): JSX.Element => {
   if (d.status === "processing") {
-    const stage = stages.includes(d.stage ?? "") ? (d.stage as IngestionStage) : "indexing";
+    const stage = stages.includes(d.stage ?? "") ? (d.stage as IngestionStage) : knowledgeActions ? "indexing" : "reading";
     return <IngestionStageChip stage={stage} />;
+  }
+  if (d.status === "held" && !knowledgeActions) {
+    return (
+      <Stack spacing={0.5} sx={{ alignItems: "flex-start" }}>
+        <StatusChip tone="held" label="Waiting for a check" />
+        <Typography variant="caption" sx={{ color: "text.secondary" }}>
+          The numbers in a table are not certain. A knowledge owner accepts or rejects it in the admin console.
+        </Typography>
+      </Stack>
+    );
   }
   if (d.status === "held") {
     return (
@@ -54,7 +68,16 @@ const StatusCell = ({ d, canEdit, onMask }: { d: KnowledgeDocItem; canEdit: bool
     );
   }
   if (d.status === "review") return <StatusChip tone="warn" label="Waiting for review" />;
-  if (d.status === "rejected") return <StatusChip tone="rejected" label="Not added" />;
+  if (d.status === "rejected") {
+    return (
+      <Stack spacing={0.5} sx={{ alignItems: "flex-start" }}>
+        <StatusChip tone="rejected" label="Not added" />
+        {!knowledgeActions && d.reason !== undefined && (
+          <Typography variant="caption" sx={{ color: "text.secondary" }}>{knowledgeFileError(d.reason)}</Typography>
+        )}
+      </Stack>
+    );
+  }
   if (d.status === "superseded") return <StatusChip tone="superseded" label="Superseded" />;
   if (d.concerns === undefined ? (d.quality ?? 100) < 95 && d.reason !== undefined : toLookAt(d) !== undefined) return <StatusChip tone="warn" label="Live - some pages unclear" />;
   return <StatusChip tone="live" label="Live" />;
@@ -75,6 +98,8 @@ const QualityBar = ({ d: { quality: q, status } }: { d: KnowledgeDocItem }): JSX
 
 const KnowledgeDocuments = ({
   docs,
+  canAdd,
+  uploading,
   canEdit,
   ownerName,
   mySuggestions,
@@ -93,7 +118,7 @@ const KnowledgeDocuments = ({
 
   return (
     <Stack spacing={2.5}>
-      {canEdit ? (
+      {canAdd ? (
         <Paper
           component="label"
           htmlFor="knowledge-file-input"
@@ -103,7 +128,7 @@ const KnowledgeDocuments = ({
           onDrop={(e: React.DragEvent) => {
             e.preventDefault();
             setOver(false);
-            onPickFiles(Array.from(e.dataTransfer.files));
+            if (!uploading) onPickFiles(Array.from(e.dataTransfer.files));
           }}
           sx={{
             display: "flex",
@@ -121,12 +146,14 @@ const KnowledgeDocuments = ({
             <Icon icon="material-symbols:upload-rounded" width={22} />
           </Box>
           <Box sx={{ flex: 1 }}>
-            <Typography variant="body2" sx={{ fontWeight: 700 }}>Drop files here or choose files</Typography>
+            <Typography variant="body2" sx={{ fontWeight: 700 }}>{uploading ? "Uploading..." : "Drop files here or choose files"}</Typography>
             <Typography variant="caption" sx={{ color: "text.secondary", display: "block" }}>
-              Lens reads each file, checks it for personal data and duplicates, and shows how cleanly it was read. They go live straight away.
+              {knowledgeActions
+                ? "Lens reads each file, checks it for personal data and duplicates, and shows how cleanly it was read. They go live straight away."
+                : "Each file is scanned for viruses, then Lens reads it. It goes live once it is read. A file with the same name replaces the one that is live."}
             </Typography>
           </Box>
-          <Button size="small" type="button" onClick={(e) => { e.preventDefault(); onUseSamples(); }}>Use sample files</Button>
+          {canEdit && <Button size="small" type="button" onClick={(e) => { e.preventDefault(); onUseSamples(); }}>Use sample files</Button>}
         </Paper>
       ) : knowledgeActions && (
         <Paper elevation={0} sx={{ p: 2, borderRadius: 3, bgcolor: "var(--color-bg2)" }}>
@@ -167,7 +194,7 @@ const KnowledgeDocuments = ({
           </TableHead>
           <TableBody>
             {docs.map((d) => (
-              <TableRow key={d.id} hover sx={{ opacity: d.status === "superseded" || d.status === "rejected" ? 0.6 : 1 }}>
+              <TableRow key={d.id} hover sx={{ opacity: d.status === "superseded" || (knowledgeActions && d.status === "rejected") ? 0.6 : 1 }}>
                 <TableCell>
                   <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
                     <Box sx={{ width: 30, height: 30, borderRadius: 1, display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 9.5, fontWeight: 700, flexShrink: 0, bgcolor: d.type?.startsWith("XLS") === true ? "var(--color-ok-l)" : d.type?.startsWith("DOC") === true ? "var(--color-secondary-l)" : "var(--color-primary-l)", color: d.type?.startsWith("XLS") === true ? "var(--color-ok-t)" : d.type?.startsWith("DOC") === true ? "var(--color-secondary-t)" : "var(--color-primary-t)" }}>

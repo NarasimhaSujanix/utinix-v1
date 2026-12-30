@@ -147,12 +147,27 @@ GET /api/v1/knowledge/{id}                200   the same object, with docs
 - A collection's `quality` is a list: pages first, then tables. It can be absent or have one item.
 - A person sees only what their own searches can find. A collection they may not see answers 404
   `collection_not_found`, exactly like one that does not exist. Do not tell the two apart on screen.
-- At most 500 files come back; `count` is all of them.
+- At most 500 files in force come back; `count` is all of them.
+
+A knowledge owner or platform admin adds a file here with one call; the admin console's two calls
+stay as they are and do the same.
+
+```http
+POST /api/v1/knowledge/{id}/docs          202   multipart/form-data, one part named "file"
+{ "id": "5b0c…", "name": "order.pdf", "type": "PDF", "status": "processing" }
+```
+
+- Ask `GET /api/v1/knowledge/{id}` again every 3 seconds while a file is `processing`. It then becomes
+  `live`, `held` (table numbers in doubt: an owner accepts or rejects it in the admin console) or
+  `rejected`, with a code in `reason`. Only a knowledge owner is sent files that are not live.
+- A file with the same name in the same collection replaces the live one, once it is read.
+- 403: the role may not add. 413, 415, 422: Lens refused the file before storing it, with a `code`.
+  The texts are in `web/chat/src/lib/knowledgeFiles.ts`.
 
 ## Not built yet: keep these hidden
 
-- Employee upload to Knowledge, suggest, review and request access. The routes are in `chat.yaml`, but
-  nothing answers them. They wait for ADR 0036.
+- For employees who are not owners: suggest a file, and request access. Also review and remove in the
+  Employee app. The routes are in `chat.yaml`, but nothing answers them. They wait for ADR 0036.
 - Search inside one collection (`/api/v1/knowledge/{id}/search`).
 - Google Drive, SharePoint and other sources. Files come from the browser only.
 - Progress in percent while a file is read, and continuing a broken upload.

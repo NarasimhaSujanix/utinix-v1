@@ -21,17 +21,22 @@ import FilePreviewDrawer, { type PreviewFile } from "components/sections/project
 import { useAuth } from "providers/AuthProvider";
 import { knowledgeActions } from "config";
 import { paths } from "routes/paths";
+import { addEach, KNOWLEDGE_FILE_TYPES } from "lib/knowledgeFiles";
 import {
-  addDocs,
+  addDoc,
   addSampleDocs,
   patchDoc,
   removeDoc,
+  replaceDoc,
   requestAccess,
   review,
   suggestDoc,
   type KnowledgeDocItem,
   type KnowledgeItem,
 } from "services/api/knowledge";
+
+// The mock API moves a file one step a second; the real one reads for seconds to minutes.
+const POLL_MS = knowledgeActions ? 1000 : 3000;
 
 const isTab = (v: string): v is KnowledgeTab => knowledgeTabs.some((t) => t === v);
 
@@ -57,11 +62,12 @@ const KnowledgeDetailPage = (): JSX.Element => {
   const [toRemove, setToRemove] = useState<KnowledgeDocItem | null>(null);
   const [preview, setPreview] = useState<PreviewFile | null>(null);
   const [replaceTarget, setReplaceTarget] = useState<KnowledgeDocItem | null>(null);
+  const [uploading, setUploading] = useState(false);
   const replaceInput = useRef<HTMLInputElement | null>(null);
 
   const { data: k, error } = useSWR<KnowledgeItem, Error>(id === "" ? null : `/knowledge/${id}`, {
     // Poll while documents are still being read/checked.
-    refreshInterval: (latest) => (latest?.docs?.some((d) => d.status === "processing") === true ? 1000 : 0),
+    refreshInterval: (latest) => (latest?.docs?.some((d) => d.status === "processing") === true ? POLL_MS : 0),
   });
 
   if (segment === "" || !isTab(segment)) return <Navigate to={paths.knowledgeDetail(id)} replace />;
@@ -96,15 +102,24 @@ const KnowledgeDetailPage = (): JSX.Element => {
   }
 
   const docs = k?.docs ?? [];
-  const canEdit = knowledgeActions && (k?.role === "owner" || k?.role === "editor");
+  const live = docs.filter((d) => d.status === "live").length;
+  const canAdd = k?.role === "owner" || k?.role === "editor";
+  const canEdit = knowledgeActions && canAdd;
   const ownerName = k?.owner?.name ?? "the owner";
 
-  const upload = (files: File[], replaces?: string): void => {
+  const upload = async (files: File[]): Promise<void> => {
     if (files.length === 0) return;
-    void run(
-      () => addDocs(id, files.map((f) => f.name), replaces),
-      `${String(files.length)} file${files.length === 1 ? "" : "s"} uploading`,
-    );
+    setUploading(true);
+    try {
+      const { added, refused } = await addEach(files, async (f) => {
+        await addDoc(id, f);
+        await refresh();
+      });
+      if (added > 0) enqueueSnackbar(`${String(added)} file${added === 1 ? "" : "s"} added. Lens is reading.`, { variant: "success" });
+      for (const why of refused) enqueueSnackbar(why, { variant: "error" });
+    } finally {
+      setUploading(false);
+    }
   };
 
   const body = ((): JSX.Element => {
@@ -126,10 +141,12 @@ const KnowledgeDetailPage = (): JSX.Element => {
         return (
           <KnowledgeDocuments
             docs={docs}
+            canAdd={canAdd}
+            uploading={uploading}
             canEdit={canEdit}
             ownerName={ownerName}
             mySuggestions={k.mySuggestions ?? []}
-            onPickFiles={(files) => { upload(files); }}
+            onPickFiles={(files) => void upload(files)}
             onUseSamples={() => void run(() => addSampleDocs(id), "3 sample files uploading")}
             onSuggest={() => { setSuggestOpen(true); }}
             onPreview={(d) => { setPreview(toPreview(d)); }}
@@ -186,9 +203,9 @@ const KnowledgeDetailPage = (): JSX.Element => {
       onAddToAssistant={() => { setAssistantOpen(true); }}
     >
       {body}
-      {!knowledgeActions && docs.length < (k?.count ?? 0) && (
+      {!knowledgeActions && live < (k?.count ?? 0) && (
         <Typography variant="body2" sx={{ mt: 2, color: "text.secondary" }}>
-          Showing the first {docs.length.toLocaleString("en-IN")} of {(k?.count ?? 0).toLocaleString("en-IN")} documents, by name.
+          Showing the first {live.toLocaleString("en-IN")} of {(k?.count ?? 0).toLocaleString("en-IN")} documents, by name.
         </Typography>
       )}
       {knowledgeActions && k !== undefined && (
@@ -199,9 +216,11 @@ const KnowledgeDetailPage = (): JSX.Element => {
         type="file"
         multiple
         hidden
+        disabled={!canAdd || uploading}
+        accept={KNOWLEDGE_FILE_TYPES}
         aria-label="Add documents"
         onChange={(e) => {
-          upload(Array.from(e.target.files ?? []));
+          void upload(Array.from(e.target.files ?? []));
           e.target.value = "";
         }}
       />
@@ -212,7 +231,9 @@ const KnowledgeDetailPage = (): JSX.Element => {
         aria-label="Upload a newer version"
         onChange={(e) => {
           const f = e.target.files?.[0];
-          if (f !== undefined) upload([f], replaceTarget?.id);
+          if (f !== undefined && replaceTarget !== null) {
+            void run(() => replaceDoc(id, f.name, replaceTarget.id), "1 file uploading");
+          }
           setReplaceTarget(null);
           e.target.value = "";
         }}

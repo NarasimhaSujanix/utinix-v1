@@ -77,7 +77,7 @@ describe("knowledgeActions", () => {
     return (await import("config")).knowledgeActions;
   };
 
-  it("shows add, suggest and review only where the mock API answers Knowledge", async () => {
+  it("shows suggest, review and remove only where the mock API answers Knowledge", async () => {
     expect(await actions("1", "0")).toBe(true);
     expect(await actions("1", "1")).toBe(false);
     expect(await actions("0", "0")).toBe(false);

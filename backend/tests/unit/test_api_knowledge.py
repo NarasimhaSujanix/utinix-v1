@@ -22,6 +22,7 @@ from jsonschema import Draft202012Validator
 
 from utinix.api import knowledge
 from utinix.api.app import create_app
+from utinix.api.knowledge_uploads import KnowledgeFiles
 from utinix.keystone import Principal
 from utinix.vault.fakes import FakeKnowledgeReader
 from utinix.vault.ports import ReadableDocument, Reading, ReadingConcern
@@ -147,13 +148,18 @@ async def test_logs_name_no_file_or_collection(caplog: pytest.LogCaptureFixture)
 def test_the_router_serves_contract_operations() -> None:
     spec = yaml.safe_load(CHAT.read_text(encoding="utf-8"))
     served = {
-        (route.path.replace("{collection_id}", "{id}"), route.operation_id)
-        for route in knowledge.build_router(None).routes
+        (method.lower(), route.path.replace("{collection_id}", "{id}"), route.operation_id)
+        for route in knowledge.build_router(None, KnowledgeFiles(None)).routes
         if isinstance(route, APIRoute)
+        for method in route.methods or ()
     }
     assert served == {
-        (path, spec["paths"][path]["get"]["operationId"])
-        for path in ("/api/v1/knowledge", "/api/v1/knowledge/{id}")
+        (method, path, spec["paths"][path][method]["operationId"])
+        for method, path in (
+            ("get", "/api/v1/knowledge"),
+            ("get", "/api/v1/knowledge/{id}"),
+            ("post", "/api/v1/knowledge/{id}/docs"),
+        )
     }
 
 

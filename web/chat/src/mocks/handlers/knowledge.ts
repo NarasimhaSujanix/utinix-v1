@@ -78,6 +78,11 @@ export const knowledgeHandlers = [
   http.post(api("/knowledge/:id/docs"), async ({ params, request }) => {
     const k = guard(params.id);
     if (isErr(k)) return k;
+    if (request.headers.get("content-type")?.startsWith("multipart/form-data") === true) {
+      const file = (await request.formData()).get("file");
+      const [doc] = file instanceof File ? ingest(k, [file.name]) : [];
+      return doc === undefined ? new HttpResponse(null, { status: 400 }) : HttpResponse.json(stripInternal(doc), { status: 202 });
+    }
     const body = (await request.json()) as { names?: string[]; sample?: boolean; replaces?: string };
     if (body.replaces !== undefined) {
       const old = k.docs.find((d) => d.id === body.replaces);

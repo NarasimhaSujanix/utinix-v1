@@ -51,8 +51,17 @@ export const search = async (id: string, q: string): Promise<KnowledgeSearchHit[
 export const listDocs = async (id: string): Promise<KnowledgeDocItem[]> =>
   (await axiosInstance.get<Page<KnowledgeDocItem>>(`/knowledge/${id}/docs`)).data.items;
 
-export const addDocs = async (id: string, names: string[], replaces?: string): Promise<void> => {
-  await axiosInstance.post(`/knowledge/${id}/docs`, { names, replaces });
+/** Adds one file (chat.yaml addKnowledgeDoc). Resolves once it is stored and waits to be read. */
+export const addDoc = async (id: string, file: File): Promise<void> => {
+  const form = new FormData();
+  form.append("file", file);
+  await axiosInstance.post(`/knowledge/${id}/docs`, form, {
+    headers: { "Content-Type": "multipart/form-data" },
+  });
+};
+/** Mock API only, as the calls below: the server replaces a file when its name is added again. */
+export const replaceDoc = async (id: string, name: string, replaces: string): Promise<void> => {
+  await axiosInstance.post(`/knowledge/${id}/docs`, { names: [name], replaces });
 };
 export const addSampleDocs = async (id: string): Promise<void> => {
   await axiosInstance.post(`/knowledge/${id}/docs`, { sample: true });

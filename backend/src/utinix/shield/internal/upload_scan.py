@@ -214,7 +214,9 @@ def _scan_docx(payload: bytes) -> UploadVerdict | None:
                         declared = part.read(_MAX_DOCX_PART_READ).lower()
                     if any(marker in declared for marker in _DOCX_MACRO_MARKERS):
                         return macro
-    except (zipfile.BadZipFile, zlib.error, NotImplementedError, EOFError):
+    # RuntimeError: an encrypted entry ("password required"); we never read what we cannot
+    # open, and an escaping error would leave a chat file claimed forever (#644 review).
+    except (zipfile.BadZipFile, zlib.error, NotImplementedError, EOFError, RuntimeError):
         return UploadVerdict(Outcome.BLOCK, reason="docx_bad_zip", rail="docx_policy")
     return None
 

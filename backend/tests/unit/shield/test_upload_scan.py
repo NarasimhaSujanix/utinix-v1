@@ -133,6 +133,24 @@ async def test_a_docx_that_is_not_a_valid_zip_is_refused() -> None:
     assert verdict.reason == "docx_bad_zip"
 
 
+def _encrypted_entry(docx: bytes) -> bytes:
+    """Mark the first entry ([Content_Types].xml) encrypted in its local and central headers,
+    so ``ZipFile.open`` raises ``RuntimeError`` ("password required")."""
+    data = bytearray(docx)
+    local, central = data.find(b"PK\x03\x04"), data.find(b"PK\x01\x02")
+    data[local + 6] |= 0x01  # general purpose flag, bit 0: encrypted
+    data[central + 8] |= 0x01
+    return bytes(data)
+
+
+async def test_a_docx_with_an_encrypted_entry_is_refused_not_raised() -> None:
+    """#644 review: an encrypted entry raised ``RuntimeError`` out of the scan, so the chat
+    file worker never released or counted the file and it stayed claimed forever."""
+    verdict = await scan_upload(_encrypted_entry(_tiny_docx()), DOCX)
+    assert verdict.outcome is Outcome.BLOCK
+    assert verdict.reason == "docx_bad_zip"
+
+
 async def test_a_plug_in_scanner_is_called_after_the_format_rules() -> None:
     scanner = _FakeScanner(UploadVerdict(Outcome.PASS))
     verdict = await scan_upload(b"hello", TXT, scanner=scanner)

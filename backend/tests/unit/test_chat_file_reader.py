@@ -1,11 +1,16 @@
 """The Lens file flow's worker step on fakes: a chat file becomes masked chunks for its chat.
 
 Each outcome is pinned: ready (chunks stored, counted, timed), failed (Lens refused it),
-quarantined (the scan blocked it), released (a service was down, or the scan is not done)."""
+quarantined (ClamAV or Shield's file scan blocked it), released (a service was down, or the
+scan is not done)."""
 
 from __future__ import annotations
 
+import io
+import logging
+import zipfile
 from collections.abc import Sequence
+from typing import NoReturn
 from uuid import UUID, uuid4
 
 import pytest
@@ -16,7 +21,7 @@ from utinix.lens.fakes import FakeMask
 from utinix.lens.ports import Embedding
 from utinix.pulse import METRICS
 from utinix.vault.fakes import FakeAttachmentRepository, FakeChatFileStore, FakeObjectStore
-from utinix.vault.ports import ATTACHMENT_MIME, NewAttachment, Requester
+from utinix.vault.ports import ATTACHMENT_MIME, AttachmentKind, NewAttachment, Requester
 from utinix_server import chat_file_reader
 from utinix_server.chat_file_reader import MAX_RELEASES, ChatFileReader, read_next_chat_file
 
@@ -37,10 +42,15 @@ class Embedder:
 
 
 async def _world(
-    data: bytes = TEXT, verdict: str = "clean", *, embedder_down: bool = False
+    data: bytes = TEXT,
+    verdict: str = "clean",
+    *,
+    embedder_down: bool = False,
+    kind: AttachmentKind = "txt",
 ) -> tuple[ChatFileReader, FakeChatFileStore, UUID, UUID]:
     objects = FakeObjectStore()
-    obj = await objects.put(data, mime="text/plain", privacy_class="PER", created_by=ME.user_id)
+    mime = ATTACHMENT_MIME[kind]
+    obj = await objects.put(data, mime=mime, privacy_class="PER", created_by=ME.user_id)
     objects.status[obj] = verdict
     attachments = FakeAttachmentRepository()
     chat = uuid4()
@@ -48,9 +58,9 @@ async def _world(
         ME,
         NewAttachment(
             chat_id=chat,
-            filename=MaskedText("leave.txt"),
-            kind="txt",
-            mime=ATTACHMENT_MIME["txt"],
+            filename=MaskedText(f"leave.{kind}"),
+            kind=kind,
+            mime=mime,
             size_bytes=len(data),
             sha256="a" * 64,
             object_id=obj,
@@ -95,6 +105,82 @@ async def test_a_blocked_file_is_quarantined_and_never_read() -> None:
     assert row.status == "quarantined"
     assert row.error_code == "blocked_by_scan"
     assert file_id not in files.chunks
+
+
+def _docx_with_macros() -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as archive:
+        archive.writestr("[Content_Types].xml", b"<?xml version='1.0'?><Types/>")
+        archive.writestr("word/document.xml", b"<?xml version='1.0'?><document/>")
+        archive.writestr("word/vbaProject.bin", b"MACRO")
+    return buf.getvalue()
+
+
+def _docx_with_an_encrypted_entry() -> bytes:
+    """[Content_Types].xml flagged encrypted, so opening it raises ``RuntimeError`` (#644)."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as archive:
+        archive.writestr("[Content_Types].xml", b"<?xml version='1.0'?><Types/>")
+        archive.writestr("word/document.xml", b"<?xml version='1.0'?><document/>")
+    data = bytearray(buf.getvalue())
+    data[data.find(b"PK\x03\x04") + 6] |= 0x01  # local header flag bit 0: encrypted
+    data[data.find(b"PK\x01\x02") + 8] |= 0x01  # central directory flag bit 0
+    return bytes(data)
+
+
+PDF_WITH_JAVASCRIPT = b"%PDF-1.4\n1 0 obj\n<< /S /JavaScript /JS (alert(1)) >>\nendobj\n%%EOF\n"
+# The AV test string, in two parts so the whole signature never sits in one literal.
+EICAR = b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$" + b"EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
+
+
+@pytest.mark.parametrize(
+    ("kind", "data"),
+    [
+        pytest.param("pdf", PDF_WITH_JAVASCRIPT, id="pdf-javascript"),
+        pytest.param("docx", _docx_with_macros(), id="docx-macros"),
+        pytest.param("docx", _docx_with_an_encrypted_entry(), id="docx-encrypted-entry"),
+        pytest.param("txt", b"notes " + EICAR, id="eicar"),
+    ],
+)
+async def test_a_file_clamav_passed_but_shield_refuses_is_quarantined_unread(
+    kind: AttachmentKind, data: bytes
+) -> None:
+    """#594: ClamAV passes macros and PDF JavaScript, so Shield's scan runs before Lens reads."""
+    reader, files, chat, file_id = await _world(data, kind=kind)
+    before = _count("quarantined")
+    assert await read_next_chat_file(reader) == "quarantined"
+    row = await reader.attachments.get(ME, chat, file_id)
+    assert row is not None
+    assert (row.status, row.error_code) == ("quarantined", "blocked_by_scan")
+    assert file_id not in files.chunks
+    assert _count("quarantined") == before + 1
+
+
+async def test_a_file_shield_cannot_scan_is_quarantined_unread_not_left_claimed(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Fail closed (#644 review): an error inside Shield's scan must not leave the file claimed,
+    reaped and retried for ever, and must never let Lens read it. The log names the error type,
+    never its message, which could quote the file (I-1)."""
+    reader, files, chat, file_id = await _world()
+
+    async def broken_scan(payload: bytes, mime: str) -> NoReturn:
+        del payload, mime
+        raise OverflowError("entry 'secret-name.xml' could not be read")
+
+    monkeypatch.setattr(chat_file_reader, "scan_upload", broken_scan)
+    before = _count("quarantined")
+    with caplog.at_level(logging.ERROR, logger="utinix.vault.chat_files"):
+        assert await read_next_chat_file(reader) == "quarantined"
+    row = await reader.attachments.get(ME, chat, file_id)
+    assert row is not None
+    assert (row.status, row.error_code) == ("quarantined", "blocked_by_scan")
+    assert file_id not in files.chunks
+    assert _count("quarantined") == before + 1
+    [record] = [r for r in caplog.records if r.getMessage() == "vault.chat_file.scan_error"]
+    assert getattr(record, "error.type") == "OverflowError"
+    assert "secret-name" not in caplog.text
+    assert await read_next_chat_file(reader) is None, "not claimed again"
 
 
 async def test_a_file_waiting_for_its_scan_is_not_claimed() -> None:

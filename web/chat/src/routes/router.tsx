@@ -63,7 +63,8 @@ export const router = createBrowserRouter([
           { path: "chats", element: <ChatListPage /> },
           { path: "chats/archived", element: <ChatListArchivedPage /> },
 
-          // Out-of-phase sections (ADR 0019) exist only while the mock API is on; otherwise they redirect home.
+          // Out-of-phase sections (ADR 0019) exist while the mock API is on, or when VITE_FEATURE_SECTIONS
+          // switches them on (ADR 0029); otherwise they redirect home.
           {
             element: <PhaseGate />,
             children: [

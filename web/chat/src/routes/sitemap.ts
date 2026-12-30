@@ -1,4 +1,4 @@
-import { mockEnabled } from "config";
+import { mockEnabled, previewSections } from "config";
 
 export type SectionKey =
   | "new"
@@ -28,7 +28,7 @@ export interface SitemapGroup {
 }
 
 // Left-rail order follows the reference design: daily use first, then occasional tools.
-const allRailItems: SitemapItem[] = [
+export const allRailItems: SitemapItem[] = [
   { key: "new", label: "New chat", icon: "material-symbols:add-rounded", path: "/", group: "pin" },
   { key: "chats", label: "Chats", icon: "material-symbols:chat-bubble-outline-rounded", path: "/chats", group: "pin" },
   { key: "assistants", label: "Assistants", icon: "material-symbols:grid-view-outline-rounded", path: "/assistants", group: "build" },
@@ -41,12 +41,25 @@ const allRailItems: SitemapItem[] = [
   { key: "connectors", label: "Connectors", icon: "material-symbols:power-outline-rounded", path: "/connectors", group: "data" },
 ];
 
-// P0 serves chat only; every other section waits for its backend (DNR-06, ADR 0019).
-const P0_SECTIONS = new Set<SectionKey>(["new", "chats", "settings"]);
+// P0 serves chat only; every other section waits for its backend (DNR-06, ADR 0019), unless
+// VITE_FEATURE_SECTIONS shows it ahead of time (ADR 0029).
+const P0_SECTIONS: ReadonlySet<SectionKey> = new Set<SectionKey>(["new", "chats", "settings"]);
 
-export const railItems: SitemapItem[] = mockEnabled
-  ? allRailItems
-  : allRailItems.filter((i) => P0_SECTIONS.has(i.key));
+export interface SectionFlags {
+  mock: boolean;
+  sections: "all" | ReadonlySet<string>;
+}
+
+/** Whether an out-of-phase section is switched on; P0 sections are not this flag's business. */
+export const previewed = (key: SectionKey, flags: SectionFlags): boolean =>
+  flags.mock || flags.sections === "all" || (!P0_SECTIONS.has(key) && flags.sections.has(key));
+
+export const visibleRail = (items: readonly SitemapItem[], flags: SectionFlags): SitemapItem[] =>
+  items.filter((i) => P0_SECTIONS.has(i.key) || previewed(i.key, flags));
+
+export const sectionFlags: SectionFlags = { mock: mockEnabled, sections: previewSections };
+
+export const railItems: SitemapItem[] = visibleRail(allRailItems, sectionFlags);
 
 const GROUP_LABEL: Record<SitemapGroup["id"], string> = {
   pin: "Pinned",

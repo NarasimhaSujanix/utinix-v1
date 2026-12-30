@@ -54,6 +54,16 @@ export const brand = {
 
 export const apiBase: string = (import.meta.env.VITE_API_URL as string | undefined) ?? "/api/v1";
 export const mockEnabled = import.meta.env.VITE_FEATURE_MOCK === "1";
+// Out-of-phase sections on the real backend, for local review before their API exists (ADR 0029,
+// DNR-06). VITE_FEATURE_SECTIONS="artifacts,projects" names sections, "all" shows every one. The
+// pages call the real API, never mock data, so a section with no backend shows its empty state.
+// Off by default; a mock build always shows everything. Names are the rail's section keys
+// (routes/sitemap.ts SectionKey) and are read case-insensitively, so "Artifacts" and "ALL" work.
+const sectionsFlag = ((import.meta.env.VITE_FEATURE_SECTIONS as string | undefined) ?? "").toLowerCase();
+export const previewSections: "all" | ReadonlySet<string> =
+  sectionsFlag.trim() === "all"
+    ? "all"
+    : new Set(sectionsFlag.split(",").map((s) => s.trim()).filter((s) => s !== ""));
 // A mock build starts MSW only on localhost unless it also opts in to a public demo (the Amplify
 // preview) with VITE_FEATURE_MOCK_PUBLIC=1 (issue #156, #54). See mocks/host.ts.
 export const mockPublic = import.meta.env.VITE_FEATURE_MOCK_PUBLIC === "1";

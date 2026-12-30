@@ -98,6 +98,35 @@ class GatewayRequestRecord:
     # The chat answer this call served (Weave's message id; Shield's request_id). An id only,
     # never content (I-1). None for calls outside a chat answer. Traces join on it (#560).
     message_id: UUID | None = None
+    # ADR 0033 (#579): who served it, what it cost at the catalogue price, and LiteLLM's call id.
+    provider: str | None = None  # "local" (our vLLM) or the outside provider, e.g. "anthropic"
+    cost_inr: float | None = None  # None when the catalogue has no price for the alias
+    litellm_call_id: str | None = None  # None with the direct engine
+
+
+@dataclass(frozen=True, slots=True)
+class AliasPricing:
+    """Who serves an alias and its catalogue price in rupees per million tokens (ADR 0033).
+
+    Built from Cortex's catalogue at start-up; Conduit only multiplies. A price of None means the
+    catalogue sets none: the row's cost is then NULL, never a guess.
+    """
+
+    provider: str
+    input_per_mtok: float | None = None
+    output_per_mtok: float | None = None
+
+    def cost_inr(self, prompt_tokens: int, completion_tokens: int) -> float | None:
+        if self.input_per_mtok is None or self.output_per_mtok is None:
+            return None
+        rupees = prompt_tokens * self.input_per_mtok + completion_tokens * self.output_per_mtok
+        return round(rupees / 1_000_000, 4)
+
+
+class PricingLookup(Protocol):
+    """The provider and price for an alias, or None when the catalogue does not know it."""
+
+    def __call__(self, alias: str) -> AliasPricing | None: ...
 
 
 class Clock(Protocol):

@@ -560,3 +560,108 @@ async def test_claude_without_the_proxy_address_is_never_called(catalogue: Catal
 
     with pytest.raises(CortexError, match="only through the LiteLLM proxy"):
         await make(catalogue, handler).complete(ChatAlias.CLAUDE, MSGS)
+
+
+# ------------------------------------------------------------------ LiteLLM call id (ADR 0033)
+@pytest.mark.parametrize(
+    ("headers", "expected"),
+    [
+        (
+            {"x-litellm-call-id": "6f1c2a7e-0d1b-4a39-9f4e-2b9d7c8e1a55"},
+            "6f1c2a7e-0d1b-4a39-9f4e-2b9d7c8e1a55",
+        ),
+        ({}, None),  # vLLM directly sends no such header
+        ({"x-litellm-call-id": "bad id; drop table"}, None),  # not a plain id: dropped
+        ({"x-litellm-call-id": "x" * 129}, None),  # too long
+    ],
+)
+async def test_finished_carries_the_litellm_call_id_only_when_it_is_a_plain_id(
+    catalogue: Catalogue, headers: dict[str, str], expected: str | None
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            content=sse(chunk("ok"), chunk(finish="stop"), chunk(usage=(3, 1))),
+            headers={"content-type": "text/event-stream", **headers},
+        )
+
+    events = [e async for e in make(catalogue, handler).stream(ChatAlias.REASON, MSGS)]
+
+    final = events[-1]
+    assert isinstance(final, Finished)
+    assert final.call_id == expected
+
+
+async def test_the_call_id_is_reported_before_any_text_and_kept_when_the_stream_breaks(
+    catalogue: Catalogue,
+) -> None:
+    """#579: a stream cut after the headers still hands its call id to the caller."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        # One piece of text, then the stream ends without a finish event.
+        return httpx.Response(
+            200,
+            content=sse(chunk("ok")),
+            headers={"content-type": "text/event-stream", "x-litellm-call-id": "chatcmpl-7f3a9c"},
+        )
+
+    seen: list[str] = []
+    order: list[str] = []
+
+    def note(call_id: str) -> None:
+        seen.append(call_id)
+        order.append("id")
+
+    async def consume() -> None:
+        stream = make(catalogue, handler).stream(ChatAlias.REASON, MSGS, on_call_id=note)
+        async for event in stream:
+            if isinstance(event, TextDelta):
+                order.append("text")
+
+    with pytest.raises(CortexError):
+        await consume()
+
+    assert seen == ["chatcmpl-7f3a9c"]
+    assert order == ["id", "text"]
+
+
+@pytest.mark.parametrize(
+    ("status", "error"), [(429, ModelOverloaded), (502, CortexError), (503, ModelOverloaded)]
+)
+async def test_the_call_id_is_reported_even_when_the_proxy_refuses(
+    catalogue: Catalogue, status: int, error: type[Exception]
+) -> None:
+    """#579 review: a non-2xx proxy reply still carries an id LiteLLM's spend log knows."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            status, json={"error": "x"}, headers={"x-litellm-call-id": "chatcmpl-9e1d"}
+        )
+
+    seen: list[str] = []
+    with pytest.raises(error):
+        _ = [
+            e
+            async for e in make(catalogue, handler).stream(
+                ChatAlias.REASON, MSGS, on_call_id=seen.append
+            )
+        ]
+    assert seen == ["chatcmpl-9e1d"]
+
+
+async def test_no_call_id_header_means_no_callback(catalogue: Catalogue) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            content=sse(chunk("ok"), chunk(finish="stop"), chunk(usage=(3, 1))),
+            headers={"content-type": "text/event-stream"},
+        )
+
+    seen: list[str] = []
+    _ = [
+        e
+        async for e in make(catalogue, handler).stream(
+            ChatAlias.REASON, MSGS, on_call_id=seen.append
+        )
+    ]
+    assert seen == []

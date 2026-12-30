@@ -63,6 +63,7 @@ from utinix.conduit.internal.team_sync import (
 )
 from utinix.conduit.internal.token_bucket import Denied, Reservation, TokenBuckets
 from utinix.conduit.ports import (
+    AliasPricing,
     Caller,
     Clock,
     DepartmentKeys,
@@ -70,6 +71,7 @@ from utinix.conduit.ports import (
     GatewayPolicyPort,
     GatewayRequestRecord,
     GatewayRequestSink,
+    PricingLookup,
 )
 from utinix.cortex.errors import (
     BudgetExceeded,
@@ -183,8 +185,17 @@ class _Attempt:
     structured_text: list[str] | None = None  # kept only when an output schema must be checked
     first_token_ms: int | None = None
     finished: Finished | None = None
+    call_id: str | None = None  # LiteLLM's, kept as soon as Cortex has it, even if the stream fails
     outcome: GatewayOutcome = "error"
     retry_after_s: int | None = None
+
+    def note_call_id(self, call_id: str) -> None:
+        self.call_id = call_id
+
+    def usage_is_reported(self) -> bool:
+        """True when ``usage()`` is the model's own count, not an estimate."""
+        f = self.finished
+        return f is not None and f.usage.prompt_tokens > 0
 
     def usage(self) -> tuple[int, int]:
         """(prompt, completion) tokens to charge.
@@ -193,7 +204,7 @@ class _Attempt:
         server processed (no phantom reservation survives a disconnect); otherwise nothing.
         """
         f = self.finished
-        if f is not None and f.usage.prompt_tokens > 0:
+        if f is not None and self.usage_is_reported():
             return f.usage.prompt_tokens, f.usage.completion_tokens
         streamed = _tokens(self.streamed_ascii, self.streamed_other)
         processed = streamed > 0 or self.outcome in _PROCESSED
@@ -231,7 +242,7 @@ async def read_limits(policy: GatewayPolicyPort, department: str | None = None) 
 class Gateway:
     """Implements ``GatewayPort``: the single front door for chat generation."""
 
-    def __init__(  # noqa: PLR0913 - keyword-only collaborators
+    def __init__(  # noqa: PLR0913 - keyword-only ports, injected at start-up
         self,
         config: GatewayConfig,
         *,
@@ -240,10 +251,12 @@ class Gateway:
         sink: GatewayRequestSink,
         clock: Clock | None = None,
         keys: DepartmentKeys | None = None,
+        pricing: PricingLookup | None = None,
     ) -> None:
         """``keys``: the departments' LiteLLM keys (#578). ``None`` (no key file) sends every
         call with the proxy's default key, as before budgets existed."""
         self._config = config
+        self._pricing = pricing
         self._model = model
         self._keys = keys
         self._sink = sink
@@ -305,7 +318,12 @@ class Gateway:
                 attempt.structured_text = []
             attempt.dispatched = True
             upstream = self._model.stream(
-                alias_ok, messages, output=output, max_tokens=output_cap, tag=attempt.tag
+                alias_ok,
+                messages,
+                output=output,
+                max_tokens=output_cap,
+                tag=attempt.tag,
+                on_call_id=attempt.note_call_id,
             )
             # One deadline checked around each upstream step; a cancel scope must never be held
             # across ``yield``, or it would fire inside the caller's code.
@@ -543,6 +561,7 @@ class Gateway:
         """Build the request-log row and emit its log event and span. Synchronous."""
         prompt_tokens, completion_tokens = attempt.usage()
         finished = attempt.finished
+        pricing = self._price(attempt)
         record = GatewayRequestRecord(
             request_id=uuid.uuid4(),
             started_at=attempt.started_at,
@@ -558,6 +577,13 @@ class Gateway:
             first_token_ms=attempt.first_token_ms,
             outcome=attempt.outcome,
             message_id=attempt.message_id,
+            provider=None if pricing is None else pricing.provider,
+            # Only the model's own token count is priced: an estimate (a cut or abandoned
+            # stream) leaves the cost NULL, and #584 takes it from LiteLLM's spend log.
+            cost_inr=pricing.cost_inr(prompt_tokens, completion_tokens)
+            if pricing is not None and attempt.usage_is_reported()
+            else None,
+            litellm_call_id=attempt.call_id or (finished.call_id if finished is not None else None),
         )
         log_request(logger, record, retry_after_s=attempt.retry_after_s)
         record_span(
@@ -574,6 +600,17 @@ class Gateway:
             error=record.outcome in _FAULTS,
         )
         return record
+
+    def _price(self, attempt: _Attempt) -> AliasPricing | None:
+        """Provider and price for the alias, if it was sent to a model. A missing or failing
+        lookup only leaves the row's provider and cost empty: it never fails the answer."""
+        if self._pricing is None or attempt.alias is None or not attempt.dispatched:
+            return None
+        try:
+            return self._pricing(attempt.alias.value)
+        except Exception:  # noqa: BLE001 - a log row must not fail an answer the user has
+            logger.warning("conduit.pricing_failed", extra={"utinix.alias": attempt.alias.value})
+            return None
 
     def _elapsed_ms(self, attempt: _Attempt) -> int:
         return max(0, round((self._clock.monotonic() - attempt.started) * 1000))

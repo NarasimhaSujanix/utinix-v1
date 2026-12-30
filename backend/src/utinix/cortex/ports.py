@@ -7,7 +7,7 @@ no caller changes. Every port has a fake in ``fakes.py`` for unit tests.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Literal, Protocol, runtime_checkable
@@ -65,6 +65,9 @@ class Finished:
     finish_reason: str
     usage: Usage
     model: str
+    # LiteLLM's `x-litellm-call-id` reply header (ADR 0033): joins Conduit's request log to the
+    # proxy's spend log. None from vLLM directly, or when the header is absent or malformed.
+    call_id: str | None = None
 
 
 type ChatEvent = TextDelta | Finished
@@ -121,7 +124,7 @@ class CallTag:
 
 @runtime_checkable
 class ChatModelPort(Protocol):
-    def stream(
+    def stream(  # noqa: PLR0913 - ChatModelPort's keyword options
         self,
         alias: ChatAlias,
         messages: Sequence[Message],
@@ -129,8 +132,14 @@ class ChatModelPort(Protocol):
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
         tag: CallTag | None = None,
+        on_call_id: Callable[[str], None] | None = None,
     ) -> AsyncIterator[ChatEvent]:
-        """Yield visible text as it is generated, then exactly one ``Finished``."""
+        """Yield visible text as it is generated, then exactly one ``Finished``.
+
+        ``on_call_id`` is called once with the LiteLLM proxy's call id as soon as the reply
+        headers arrive (#579), before any text, so a caller keeps it even when the stream then
+        fails, times out or is abandoned. Never called by the direct engine; must not raise.
+        """
         ...
 
     async def complete(

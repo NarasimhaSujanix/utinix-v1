@@ -36,6 +36,7 @@ from utinix.api.wiring import (
 )
 from utinix.conduit.api import Gateway, department_keys_from_file
 from utinix.conduit.config import GatewayConfig, general_route
+from utinix.conduit.ports import AliasPricing, PricingLookup
 from utinix.cortex.catalogue import Catalogue, load_catalogue
 from utinix.cortex.client import VLLMCortex
 from utinix.keystone import (
@@ -336,6 +337,7 @@ def chat_services_from_env(env: Mapping[str, str]) -> ChatServices | None:
         policy=policy,
         sink=sink if sink is not None else _NoSink(),
         keys=keys,
+        pricing=pricing_from_catalogue(cat),
     )
     gateway_admin = GatewayAdmin(
         config=gateway_config,
@@ -519,3 +521,29 @@ def main() -> None:
     )
     # log_config=None keeps Pulse's logging; the access log would print query strings.
     uvicorn.run(app, host="127.0.0.1", port=8000, log_config=None, access_log=False)
+
+
+def pricing_from_catalogue(cat: Catalogue) -> PricingLookup:
+    """Conduit's provider and price per alias, from the Cortex catalogue (ADR 0033, #579).
+
+    An outside model is its provider (``anthropic``); any of our own servers is ``local``. The
+    price is the catalogue's rupees per million tokens, or None when it sets none.
+    """
+
+    def lookup(alias: str) -> AliasPricing | None:
+        spec = cat.aliases.get(alias)
+        if spec is None:
+            return None
+        external = cat.external.get(spec.server)
+        if external is not None:
+            provider, price = external.provider.value, external.price
+        else:
+            server = cat.servers.get(spec.server)
+            if server is None:
+                return None
+            provider, price = "local", server.price
+        if price is None:
+            return AliasPricing(provider=provider)
+        return AliasPricing(provider, price.input_per_mtok, price.output_per_mtok)
+
+    return lookup

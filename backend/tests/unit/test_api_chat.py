@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncGenerator, AsyncIterator, Collection, Mapping, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Collection, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -558,7 +558,7 @@ class _BlockingModel(FakeChatModel):
         self.entered = asyncio.Event()
         self.release = asyncio.Event()
 
-    async def stream(
+    async def stream(  # noqa: PLR0913 - ChatModelPort's keyword options
         self,
         alias: ChatAlias,
         messages: Sequence[Message],
@@ -566,11 +566,12 @@ class _BlockingModel(FakeChatModel):
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
         tag: CallTag | None = None,
+        on_call_id: Callable[[str], None] | None = None,
     ) -> AsyncIterator[ChatEvent]:
         self.entered.set()
         await self.release.wait()
         async for event in super().stream(
-            alias, messages, output=output, max_tokens=max_tokens, tag=tag
+            alias, messages, output=output, max_tokens=max_tokens, tag=tag, on_call_id=on_call_id
         ):
             yield event
 
@@ -1080,7 +1081,7 @@ def test_dev_identity_is_off_unless_asked_and_complete() -> None:
 class _CountingModel(FakeChatModel):
     """Reports fixed usage per call, so the totals in message.completed are predictable (#80)."""
 
-    async def stream(
+    async def stream(  # noqa: PLR0913 - ChatModelPort's keyword options
         self,
         alias: ChatAlias,
         messages: Sequence[Message],
@@ -1088,8 +1089,9 @@ class _CountingModel(FakeChatModel):
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
         tag: CallTag | None = None,
+        on_call_id: Callable[[str], None] | None = None,
     ) -> AsyncIterator[ChatEvent]:
-        del max_tokens, tag
+        del max_tokens, tag, on_call_id
         self.calls.append((alias, tuple(messages), output))
         text = self._next()
         yield TextDelta(text)

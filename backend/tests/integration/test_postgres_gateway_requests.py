@@ -87,6 +87,46 @@ async def test_the_chat_message_id_is_stored(
     assert rows == {with_id.request_id: message_id, without.request_id: None}
 
 
+async def test_provider_cost_and_call_id_are_stored(
+    api_engine: AsyncEngine, migrated_engine: Engine
+) -> None:
+    """ADR 0033 (#579): a call through LiteLLM keeps its call id; the direct engine has none."""
+    org = uuid.uuid4()
+    sink = vault.create_gateway_request_repository(api_engine, org)
+    proxied = record(provider="anthropic", cost_inr=0.0042, litellm_call_id="chatcmpl-7f3a9c")
+    direct = record(provider="local", cost_inr=None, litellm_call_id=None)
+    await sink.write(proxied)
+    await sink.write(direct)
+    with migrated_engine.connect() as c:
+        rows = c.execute(
+            text("SELECT request_id, provider, cost_inr, litellm_call_id "
+                 "FROM gateway.gateway_request WHERE org_id = :o ORDER BY provider"),
+            {"o": org},
+        ).all()  # fmt: skip
+    assert [(r.request_id, r.provider, r.litellm_call_id) for r in rows] == [
+        (proxied.request_id, "anthropic", "chatcmpl-7f3a9c"),
+        (direct.request_id, "local", None),
+    ]
+    assert float(rows[0].cost_inr) == 0.0042
+    assert rows[1].cost_inr is None
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"litellm_call_id": "bad id; drop"},
+        {"provider": "Anthropic Inc"},
+        {"cost_inr": -1.0},
+    ],
+)
+async def test_malformed_provider_cost_or_call_id_is_refused(
+    api_engine: AsyncEngine, bad: dict[str, object]
+) -> None:
+    repo = vault.create_gateway_request_repository(api_engine, uuid.uuid4())
+    with pytest.raises(DBAPIError, match="check"):
+        await repo.write(record(**bad))
+
+
 # ---- the admin reader (#622) -----------------------------------------------------------------
 
 

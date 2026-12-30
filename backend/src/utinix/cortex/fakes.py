@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import math
 import re
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -39,7 +39,7 @@ class FakeChatModel:
     def _next(self) -> str:
         return self.script.pop(0) if self.script else self.default
 
-    async def stream(
+    async def stream(  # noqa: PLR0913 - ChatModelPort's keyword options
         self,
         alias: ChatAlias,
         messages: Sequence[Message],
@@ -47,8 +47,9 @@ class FakeChatModel:
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
         tag: CallTag | None = None,
+        on_call_id: Callable[[str], None] | None = None,
     ) -> AsyncIterator[ChatEvent]:
-        del max_tokens
+        del max_tokens, on_call_id  # the fake is the direct engine: no proxy, no call id
         self.calls.append((alias, tuple(messages), output))
         self.tags.append(tag)
         text = self._next()

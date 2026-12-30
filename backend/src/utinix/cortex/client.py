@@ -16,7 +16,7 @@ import json
 import math
 import re
 import time
-from collections.abc import AsyncIterator, Generator, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Generator, Mapping, Sequence
 from typing import Any, Literal, cast
 
 import httpx
@@ -64,6 +64,9 @@ _EMBED_BATCH = 128
 _SPECIAL_TOKEN = re.compile(r"<\|[^|<>]{1,40}\|>")
 # Finish reasons that mean the model ended the answer itself (stop) or hit the token cap (length).
 _COMPLETE = frozenset({"stop", "length"})
+# LiteLLM names each call in a reply header (ADR 0033). Kept only if it is a plain opaque id.
+_CALL_ID_HEADER = "x-litellm-call-id"
+_CALL_ID = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 
 type _Json = dict[str, Any]
 
@@ -248,7 +251,7 @@ class VLLMCortex:
             }
         return body
 
-    async def stream(
+    async def stream(  # noqa: PLR0913 - ChatModelPort's keyword options
         self,
         alias: ChatAlias,
         messages: Sequence[Message],
@@ -256,6 +259,7 @@ class VLLMCortex:
         output: OutputSchema | None = None,
         max_tokens: int | None = None,
         tag: CallTag | None = None,
+        on_call_id: Callable[[str], None] | None = None,
     ) -> AsyncIterator[ChatEvent]:
         name, _server, cfg = self._resolve(alias.value, ServerKind.CHAT)
         url = f"{self._cat.base_url(name)}/v1/chat/completions"
@@ -272,10 +276,16 @@ class VLLMCortex:
         timeout = httpx.Timeout(connect=2.0, read=cfg.first_token_timeout_s, write=10.0, pool=5.0)
         state = _StreamState(name, cfg.first_token_timeout_s, cfg.total_timeout_s)
         outcome: Outcome = "error"
+        call_id: str | None = None
         try:
             async with self._http.stream(
                 "POST", url, json=body, headers=headers, timeout=timeout
             ) as response:
+                # Read before any status check: a refused or failed proxy reply (429, 502,
+                # a spent budget) is still in LiteLLM's spend log under this id (#579, #584).
+                call_id = _call_id(response.headers)
+                if call_id is not None and on_call_id is not None:
+                    on_call_id(call_id)  # before any text: a cut stream still keeps it
                 if response.status_code == 422 and proxy_tag is not None:
                     await response.aread()
                     budget = _budget_error(response, name, proxy_tag)
@@ -287,7 +297,7 @@ class VLLMCortex:
                         yield TextDelta(text)
             state.check_complete()
             outcome = "ok"
-            yield Finished(state.finish_reason, state.usage, state.model)
+            yield Finished(state.finish_reason, state.usage, state.model, call_id=call_id)
         except (GeneratorExit, asyncio.CancelledError):
             # The caller stopped reading or its task was cancelled (user closed the stream);
             # closing the HTTP stream aborts the vLLM job.
@@ -456,6 +466,12 @@ class VLLMCortex:
         if not isinstance(payload, dict):
             raise InvalidModelOutput(f"{name}: response is not a JSON object")
         return cast(_Json, payload)
+
+
+def _call_id(headers: Mapping[str, str]) -> str | None:
+    """LiteLLM's call id from the reply, or None: absent (vLLM directly) or not a plain id."""
+    value = headers.get(_CALL_ID_HEADER)
+    return value if value is not None and _CALL_ID.fullmatch(value) else None
 
 
 class _StreamState:

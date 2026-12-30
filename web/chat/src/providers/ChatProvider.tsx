@@ -22,6 +22,8 @@ import {
   type SendMessageHandle,
 } from "services/api/chats";
 import { uploadFile } from "services/api/uploads";
+import { attachFile, listChatFiles } from "services/api/chatFiles";
+import { sendAfterReading, type FileNotice } from "./readChatFiles";
 import type { SseEnvelope } from "services/sse/consume";
 import type { Message } from "components/blocks/types";
 import type { FileRef, MessageOutcome, SendMessageBody, Source, ToolCall } from "services/api/types";
@@ -56,6 +58,8 @@ interface ChatState {
   /** Citation ref number -> source id. */
   citationRefs: Record<number, string>;
   attachments: Attachment[];
+  /** What the thread says about the files of the last question (being read, or not readable). */
+  fileNotice: FileNotice | null;
   lastSeq: number;
   error: { code: string; retryAfterS?: number } | null;
 }
@@ -78,6 +82,7 @@ const initial: ChatState = {
   sources: {},
   citationRefs: {},
   attachments: [],
+  fileNotice: null,
   lastSeq: 0,
   error: null,
 };
@@ -124,6 +129,7 @@ type Action =
   | { type: "replaceAttachment"; tmpId: string; attachment: Attachment }
   | { type: "removeAttachment"; fileId: string }
   | { type: "clearAttachments" }
+  | { type: "setFileNotice"; notice: FileNotice | null }
   | { type: "setSeq"; seq: number };
 
 const mapMsg = (state: ChatState, id: string, fn: (m: Message) => Message): ChatState => ({
@@ -328,6 +334,8 @@ const reducer = (state: ChatState, a: Action): ChatState => {
       return { ...state, attachments: state.attachments.filter((f) => f.fileId !== a.fileId) };
     case "clearAttachments":
       return { ...state, attachments: [] };
+    case "setFileNotice":
+      return { ...state, fileNotice: a.notice };
     case "setSeq":
       return { ...state, lastSeq: a.seq };
   }
@@ -373,6 +381,7 @@ interface ChatCtx extends ChatState {
   loadChat: (id: string, chat?: unknown) => void;
   startNewChat: (prompt: string) => Promise<string | null>;
   dismissError: () => void;
+  dismissFileNotice: () => void;
   citationsById: Record<string, Source>;
 }
 
@@ -397,6 +406,8 @@ const ChatProvider = ({ children }: { children: ReactNode }): JSX.Element => {
   const tmpCounter = useRef(0);
   // The retry or edit the current stream answers; applied on its message.started (#377).
   const resendRef = useRef<Resend | null>(null);
+  // The question waiting for its files to be read; aborted by Stop or by opening another chat.
+  const waitRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     stateRef.current = state;
@@ -565,7 +576,30 @@ const ChatProvider = ({ children }: { children: ReactNode }): JSX.Element => {
       dispatch({ type: "addMessage", message: userMessage });
       dispatch({ type: "setDraft", text: "" });
       dispatch({ type: "clearAttachments" });
-      runStream(chatId, body);
+      dispatch({ type: "setFileNotice", notice: null });
+      waitRef.current?.abort();
+      const wait = new AbortController();
+      waitRef.current = wait;
+      const stillHere = (): boolean => !wait.signal.aborted && stateRef.current.chatId === chatId;
+      // The uploads are attached to the chat and read by Lens first, so the answer can quote
+      // them; the message itself carries only the question (ADR 0035).
+      void sendAfterReading(chatId, body, {
+        attach: attachFile,
+        list: listChatFiles,
+        sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+        now: () => Date.now(),
+        stillHere,
+        notice: (notice) => {
+          dispatch({ type: "setFileNotice", notice });
+        },
+        stream: (id, b) => {
+          if (waitRef.current === wait) waitRef.current = null;
+          runStream(id, b);
+        },
+        warn: (msg, e) => {
+          log.warn(msg, e);
+        },
+      });
     },
     [buildBody, runStream],
   );
@@ -587,6 +621,12 @@ const ChatProvider = ({ children }: { children: ReactNode }): JSX.Element => {
     const handle = handleRef.current;
     if (!id) {
       handle?.abort();
+      if (waitRef.current) {
+        // Still reading the files: the question is not sent.
+        waitRef.current.abort();
+        waitRef.current = null;
+        dispatch({ type: "setFileNotice", notice: null });
+      }
       return;
     }
     stoppedRef.current = id;
@@ -710,6 +750,7 @@ const ChatProvider = ({ children }: { children: ReactNode }): JSX.Element => {
     if (payload && Array.isArray(payload.messages)) {
       if (s.chatId === id && s.ready) return;
       handleRef.current?.abort();
+      waitRef.current?.abort();
       dispatch({
         type: "openChat",
         chatId: id,
@@ -722,6 +763,7 @@ const ChatProvider = ({ children }: { children: ReactNode }): JSX.Element => {
     }
     if (s.chatId !== id) {
       handleRef.current?.abort();
+      waitRef.current?.abort();
       dispatch({ type: "openChat", chatId: id, messages: [], citations: {}, ready: false });
     }
   }, []);
@@ -800,7 +842,8 @@ const ChatProvider = ({ children }: { children: ReactNode }): JSX.Element => {
       appendSSEEvent,
       approveAction,
       cancelAction,
-      isStreaming: state.streamingMessageId !== null,
+      // Waiting for the files counts as streaming: Stop cancels the question, Send waits.
+      isStreaming: state.streamingMessageId !== null || state.fileNotice?.busy === true,
       removeAttachment: (fileId) => {
         dispatch({ type: "removeAttachment", fileId });
       },
@@ -817,6 +860,9 @@ const ChatProvider = ({ children }: { children: ReactNode }): JSX.Element => {
       startNewChat,
       dismissError: () => {
         dispatch({ type: "clearError" });
+      },
+      dismissFileNotice: () => {
+        dispatch({ type: "setFileNotice", notice: null });
       },
       citationsById: state.sources,
     }),

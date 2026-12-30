@@ -135,6 +135,8 @@ const ConversationPage = (): JSX.Element => {
             error={chat.error}
             onRetry={retryLast}
             onDismissError={chat.dismissError}
+            fileNotice={chat.fileNotice}
+            onDismissFileNotice={chat.dismissFileNotice}
           />
         ) : (
           <Stack sx={{ alignItems: "center", justifyContent: "center", flex: 1 }}>

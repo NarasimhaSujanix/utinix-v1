@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { sourceParts } from "./sourceText";
+import { sourceParts } from "./sourceParts";
 
 describe("sourceParts", () => {
   it("draws a cited markdown table as a table with its header (Spark A, 24 Dec)", () => {

@@ -1,6 +1,6 @@
 import { Box, Typography } from "@mui/material";
 import Inline from "./Inline";
-import { sourceParts } from "./sourceText";
+import { sourceParts } from "./sourceParts";
 
 const cell = {
   p: "6px 10px",

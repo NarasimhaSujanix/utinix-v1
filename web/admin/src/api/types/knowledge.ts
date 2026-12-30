@@ -1,6 +1,6 @@
 // Generated from the utinix-admin mockup, then owned by hand. Names and numbers are illustrative.
 // Request and response shapes for the Knowledge endpoints (layer: vault).
-import type { ListResponse, Stat } from "./common";
+import type { Stat } from "./common";
 
 /** A row of the "Content gaps" table on Knowledge › Content gaps. */
 export interface GapsRow {
@@ -62,6 +62,8 @@ export interface SensitiveRow {
 
 // ---- Collections, end to end (prototype p7): the list, the new-collection wizard, and one
 // collection with its documents, sources, reading quality, syncs, access and settings.
+// CollectionRow, CollectionWizard and CollectionDetail are what the live /admin/v1/collections
+// routes answer (src/api/live/collections.ts); keep them in step with admin.yaml.
 
 export type SourceKind = "upload" | "sharepoint" | "gdrive" | "share" | "eoffice" | "web" | "dms" | "snow" | "other";
 
@@ -79,10 +81,6 @@ export interface CollectionRow {
   lastSync: string;
   /** True while the first read is still running. */
   reading: boolean;
-}
-
-export interface CollectionsView extends ListResponse<CollectionRow> {
-  stats: Stat[];
 }
 
 export interface SourceType {
@@ -129,32 +127,6 @@ export interface DriveConnect {
   method: "service-account" | "admin-consent";
   domain: string;
   adminEmail: string;
-}
-
-export interface NewSource {
-  kind: SourceKind;
-  path: string;
-  files: number;
-}
-
-/** Body of POST /admin/v1/collections. */
-export interface CollectionCreate {
-  name: string;
-  description: string;
-  department: string;
-  ownerId: string;
-  sources: NewSource[];
-  uploads: string[];
-  fileTypes: string[];
-  exclude: string;
-  access: "Mirror source" | "Groups" | "Named people";
-  groups: string[];
-  sensitivity: string;
-  pii: string;
-  ownerUploads: boolean;
-  profile: string;
-  effectiveFrom: string;
-  schedule: string;
 }
 
 export interface CollectionSource {
@@ -229,12 +201,6 @@ export interface CollectionDetail {
     kinds: { kind: string; documents: number; clean: number; tables: number }[];
     scripts: string[];
   };
-}
-
-/** Body of POST /admin/v1/collections/{collectionId}/documents. */
-export interface DocumentsUpload {
-  files: string[];
-  effective?: string;
 }
 
 /** Body of POST /admin/v1/collections/{collectionId}/sources. */

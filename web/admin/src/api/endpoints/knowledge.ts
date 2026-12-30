@@ -1,16 +1,11 @@
 // Generated from the utinix-admin mockup, then owned by hand. Names and numbers are illustrative.
 // Knowledge endpoints. Layer: vault (see each endpoint for exceptions).
+// The collection list, wizard, create and detail, and uploads, are live: see src/api/live/collections.ts.
 import { defineEndpoint } from "../endpoint";
 import type { ListResponse, ActionResult, ActionRequest } from "../types/common";
 import type {
-  CollectionCreate,
-  CollectionDetail,
-  CollectionRow,
   CollectionUpdate,
-  CollectionWizard,
-  CollectionsView,
   DocumentAction,
-  DocumentsUpload,
   DriveConnect,
   GapsRow,
   KnowledgeSourceConnect,
@@ -163,28 +158,6 @@ export const scanNow = defineEndpoint<ActionResult, ActionRequest>({
   usedBy: ["/knowledge/sensitive"],
 });
 
-export const listCollections = defineEndpoint<CollectionsView>({
-  id: "knowledge.listCollections",
-  method: "GET",
-  path: "/admin/v1/collections",
-  layer: "vault",
-  kind: "list",
-  summary: "Every collection, its owner, sources, refresh schedule and sync state.",
-  response: "CollectionsView",
-  usedBy: ["/knowledge/collections"],
-});
-
-export const getCollectionWizard = defineEndpoint<CollectionWizard>({
-  id: "knowledge.getCollectionWizard",
-  method: "GET",
-  path: "/admin/v1/collections/wizard",
-  layer: "vault",
-  kind: "get",
-  summary: "What the new-collection wizard offers: source types and their connectors, owners, groups and reading choices.",
-  response: "CollectionWizard",
-  usedBy: ["/knowledge/new"],
-});
-
 export const testCollectionSource = defineEndpoint<SourceTestResult, SourceTest>({
   id: "knowledge.testCollectionSource",
   method: "POST",
@@ -207,30 +180,6 @@ export const connectGoogleDrive = defineEndpoint<ActionResult, DriveConnect>({
   response: "ActionResult",
   request: "DriveConnect",
   usedBy: ["/knowledge/new"],
-});
-
-export const createCollection = defineEndpoint<CollectionRow, CollectionCreate>({
-  id: "knowledge.createCollection",
-  method: "POST",
-  path: "/admin/v1/collections",
-  layer: "vault",
-  kind: "action",
-  summary: "Create a collection with its sources, access and reading choices, and start the first read.",
-  response: "CollectionRow",
-  request: "CollectionCreate",
-  usedBy: ["/knowledge/new"],
-});
-
-export const getCollection = defineEndpoint<CollectionDetail, undefined, { collectionId: string }>({
-  id: "knowledge.getCollection",
-  method: "GET",
-  path: "/admin/v1/collections/{collectionId}",
-  layer: "vault",
-  kind: "get",
-  summary: "One collection: first-read progress, sources, documents, reading quality, syncs, access and settings.",
-  response: "CollectionDetail",
-  pathParams: ["collectionId"],
-  usedBy: ["/collection/:id"],
 });
 
 export const updateCollection = defineEndpoint<ActionResult, CollectionUpdate, { collectionId: string }>({
@@ -267,19 +216,6 @@ export const syncCollection = defineEndpoint<ActionResult, ActionRequest, { coll
   summary: "Sync every source of a collection now.",
   response: "ActionResult",
   request: "ActionRequest",
-  pathParams: ["collectionId"],
-  usedBy: ["/collection/:id"],
-});
-
-export const uploadDocuments = defineEndpoint<ActionResult, DocumentsUpload, { collectionId: string }>({
-  id: "knowledge.uploadDocuments",
-  method: "POST",
-  path: "/admin/v1/collections/{collectionId}/documents",
-  layer: "vault",
-  kind: "action",
-  summary: "Upload files; each is read, checked and indexed.",
-  response: "ActionResult",
-  request: "DocumentsUpload",
   pathParams: ["collectionId"],
   usedBy: ["/collection/:id"],
 });

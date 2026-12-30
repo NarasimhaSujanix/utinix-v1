@@ -38,3 +38,7 @@ const reasonLabel: Record<FailureReason, string> = {
 // The contract asks for this: a reason this build does not know is still shown, never blank.
 export const failureText = (f: IngestionFailure): string =>
   (reasonLabel as Record<string, string | undefined>)[f.reason] ?? "Could not be read";
+
+/** A failure code on its own (a collection document's `note`): its label, or the code when unknown. */
+export const reasonText = (code: string): string =>
+  (reasonLabel as Record<string, string | undefined>)[code] ?? code;

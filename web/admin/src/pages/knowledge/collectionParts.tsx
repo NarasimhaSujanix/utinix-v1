@@ -1,16 +1,14 @@
-// Pieces the Knowledge pages share: source-type looks, document status chips, and the upload
-// and Google Drive dialogs.
+// Pieces the Knowledge pages share: source-type looks, document status chips, and adding files to
+// a collection from the browser (POST /admin/v1/uploads, then POST /admin/v1/ingestions per file).
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
-import FormControlLabel from "@mui/material/FormControlLabel";
-import Radio from "@mui/material/Radio";
-import TextField from "@mui/material/TextField";
+import CircularProgress from "@mui/material/CircularProgress";
 import { useTheme } from "@mui/material/styles";
-import { useState } from "react";
-import * as api from "../../api/endpoints/knowledge";
-import { useApiSend } from "../../api/hooks";
+import { useQueryClient } from "@tanstack/react-query";
+import { useRef, useState } from "react";
+import { INTAKE_ACCEPT, addFileToCollection, collectionKeys, type DocumentStatus } from "../../api/live/collections";
 import type { SourceKind } from "../../api/types/knowledge";
-import { Callout, Icon, Modal, StatusChip, Text } from "../../components";
+import { Icon, StatusChip, Text } from "../../components";
 import { toneColors, type Tone } from "../../theme";
 
 export const SRC: Record<SourceKind, [string, Tone]> = {
@@ -23,66 +21,98 @@ export function SourceIcon({ kind, size = 36 }: { kind: SourceKind; size?: numbe
   return <Box sx={{ width: size, height: size, borderRadius: "10px", bgcolor: bg, color: fg, display: "grid", placeItems: "center", flex: "none" }}><Icon name={SRC[kind][0]} fontSize="small" /></Box>;
 }
 
-export const docStatus = (s: string) => <StatusChip label={s} tone={s === "Indexed" ? "ok" : s === "Needs review" || s === "Held" ? "warn" : s === "Failed" ? "err" : "mut"} />;
+export const DOC_STATUSES: readonly DocumentStatus[] = ["Live", "Processing", "Held", "Quarantined", "Failed"];
 
-export function FileTag({ t }: { t: string }) {
-  return <Box component="span" sx={{ fontSize: 10, fontWeight: 700, px: 0.6, py: 0.1, borderRadius: 1, bgcolor: t === "XLS" ? "success.main" : t === "DOC" ? "info.main" : "error.main", color: "#fff", flex: "none" }}>{t}</Box>;
-}
+const DOC_TONE: Record<DocumentStatus, Tone> = { Live: "ok", Processing: "pri", Held: "warn", Quarantined: "err", Failed: "err" };
 
-/** A dashed drop area that also opens the file picker. */
-export function DropFiles({ onFiles, note }: { onFiles: (names: string[]) => void; note: string }) {
+/** A status this build does not know still shows, in the neutral tone. */
+export const docStatusTone = (s: string): Tone => (DOC_TONE as Record<string, Tone | undefined>)[s] ?? "mut";
+
+export const docStatus = (s: string) => <StatusChip label={s} tone={docStatusTone(s)} />;
+
+/** Where a person deals with a document in this state, when the console has a page for it. */
+export const reviewPath = (s: string): string | null => (s === "Quarantined" ? "/knowledge/quarantine" : null);
+
+/** A button that opens the file picker; the input itself is hidden, so the button is the keyboard path. */
+export function FilePickButton({ label, onFiles, disabled = false, variant = "contained" }: { label: string; onFiles: (files: File[]) => void; disabled?: boolean; variant?: "contained" | "outlined" }) {
+  const input = useRef<HTMLInputElement>(null);
   return (
-    <Box component="label" sx={{ display: "flex", alignItems: "center", gap: 1.75, p: 2, border: "1.5px dashed", borderColor: "divider", borderRadius: 3.5, cursor: "pointer" }}>
-      <input type="file" multiple hidden onChange={(e) => { onFiles([...(e.target.files ?? [])].map((f) => f.name)); }} />
-      <Icon name="upload" />
-      <Box><b style={{ display: "block", fontSize: 13 }}>Choose files or drop them here</b><Text muted>{note}</Text></Box>
-    </Box>
+    <>
+      <input
+        ref={input}
+        type="file"
+        multiple
+        hidden
+        accept={INTAKE_ACCEPT}
+        aria-label={label}
+        onChange={(e) => {
+          const files = [...(e.target.files ?? [])];
+          e.target.value = "";
+          if (files.length) onFiles(files);
+        }}
+      />
+      <Button variant={variant} disabled={disabled} startIcon={<Icon name="upload" fontSize="small" />} onClick={() => { input.current?.click(); }}>{label}</Button>
+    </>
   );
 }
 
-export function UploadFiles({ collectionId, onClose }: { collectionId: string; onClose: () => void }) {
-  const [files, setFiles] = useState<string[]>([]);
-  const [effective, setEff] = useState("");
-  const send = useApiSend(api.uploadDocuments);
-  return (
-    <Modal
-      open
-      onClose={onClose}
-      title="Upload files"
-      footer={<>
-        <Button onClick={onClose}>Cancel</Button>
-        <Button onClick={() => { setFiles([...files, "Circular COM-2026-121.pdf", "Spot billing exception codes 2027.xlsx"]); }}>Use sample files</Button>
-        <Button variant="contained" disabled={!files.length} loading={send.pending} onClick={() => { send.send(effective ? { files, effective } : { files }, { params: { collectionId }, done: (r) => r.message, then: onClose }); }}>Upload</Button>
-      </>}
-    >
-      <DropFiles onFiles={(n) => { setFiles([...files, ...n]); }} note="Each file is read, checked and indexed. You’re the owner, so they go live without review." />
-      {files.map((n) => <Box key={n} sx={{ display: "flex", gap: 1, fontSize: 13 }}><Icon name="file" fontSize="small" />{n}</Box>)}
-      <TextField type="date" label="Effective from (optional)" value={effective} onChange={(e) => { setEff(e.target.value); }} slotProps={{ inputLabel: { shrink: true } }} />
-    </Modal>
-  );
+export interface FileUpload {
+  key: string;
+  name: string;
+  state: "waiting" | "uploading" | "queued" | "failed";
+  error?: string;
 }
 
-const SCOPES = [["drive.readonly", "read files and folders"], ["drive.metadata.readonly", "read sharing, to keep permissions"], ["admin.directory.group.readonly", "map Google groups to your users"]];
+/**
+ * Adds files to a collection one at a time and keeps each file's progress. `run` resolves true when
+ * every file was stored and queued; a file that fails keeps its error for the person to see.
+ */
+export function useCollectionUploads() {
+  const client = useQueryClient();
+  const [items, setItems] = useState<FileUpload[]>([]);
+  const set = (key: string, change: Partial<FileUpload>) => { setItems((all) => all.map((u) => (u.key === key ? { ...u, ...change } : u))); };
+  const run = async (collectionId: string, files: File[]): Promise<boolean> => {
+    const batch = files.map((f): FileUpload => ({ key: crypto.randomUUID(), name: f.name, state: "waiting" }));
+    setItems((all) => [...batch, ...all]);
+    let ok = true;
+    for (const [i, file] of files.entries()) {
+      const key = batch[i]?.key ?? "";
+      set(key, { state: "uploading" });
+      try {
+        await addFileToCollection(collectionId, file);
+        set(key, { state: "queued" });
+      } catch (e) {
+        ok = false;
+        set(key, { state: "failed", error: e instanceof Error ? e.message : "The file could not be added." });
+      }
+    }
+    await client.invalidateQueries({ queryKey: collectionKeys.all });
+    return ok;
+  };
+  const busy = items.some((u) => u.state === "waiting" || u.state === "uploading");
+  return { items, busy, run };
+}
 
-export function ConnectDrive({ onClose }: { onClose: () => void }) {
-  const [method, setMethod] = useState<"service-account" | "admin-consent">("service-account");
-  const [domain, setDomain] = useState("utility.example");
-  const [adminEmail, setEmail] = useState("drive-reader@utility.example");
-  const send = useApiSend(api.connectGoogleDrive);
+const STATE_TEXT: Record<FileUpload["state"], [string, Tone]> = {
+  waiting: ["Waiting", "mut"],
+  uploading: ["Uploading", "pri"],
+  queued: ["Added, being read", "ok"],
+  failed: ["Not added", "err"],
+};
+
+/** Each file's progress. Announced politely, so a screen reader hears files finish. */
+export function UploadList({ items }: { items: FileUpload[] }) {
+  if (!items.length) return null;
   return (
-    <Modal open wide onClose={onClose} title="Connect Google Drive" footer={<><Button onClick={onClose}>Cancel</Button><Button variant="contained" startIcon={<Icon name="check" fontSize="small" />} loading={send.pending} onClick={() => { send.send({ method, domain, adminEmail }, { done: (r) => r.message, then: onClose }); }}>Test and connect</Button></>}>
-      <Text muted>Done once by an admin. Utinix gets read-only access; files are copied into your data centre and nothing is written back.</Text>
-      <Text>1 · How Utinix signs in</Text>
-      {([["service-account", "Service account with domain-wide delegation", "Recommended. Your Workspace admin authorises a Utinix service account for read-only scopes."], ["admin-consent", "Admin consent (OAuth)", "A Workspace admin signs in once and approves read-only access."]] as const).map(([k, l, d]) => (
-        <FormControlLabel key={k} sx={{ alignItems: "flex-start", m: 0 }} control={<Radio size="small" checked={method === k} onChange={() => { setMethod(k); }} />} label={<Box><b style={{ fontSize: 13 }}>{l}</b><Box sx={{ fontSize: 12, color: "text.secondary" }}>{d}</Box></Box>} />
+    <Box component="ul" aria-live="polite" aria-label="Files being added" sx={{ listStyle: "none", m: 0, p: 0, display: "flex", flexDirection: "column", gap: 1 }}>
+      {items.map((u) => (
+        <Box component="li" key={u.key} sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap", fontSize: 13 }}>
+          {u.state === "uploading" ? <CircularProgress size={14} aria-hidden /> : <Icon name="file" fontSize="small" />}
+          <Box component="span" sx={{ flex: 1, minWidth: 160, overflowWrap: "anywhere" }}>{u.name}</Box>
+          <StatusChip label={STATE_TEXT[u.state][0]} tone={STATE_TEXT[u.state][1]} />
+          {u.error ? <Box sx={{ flexBasis: "100%" }}><Text muted>{u.error}</Text></Box> : null}
+        </Box>
       ))}
-      <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: "1fr 1fr" }}>
-        <TextField label="2 · Workspace domain" value={domain} onChange={(e) => { setDomain(e.target.value); }} />
-        <TextField label="Admin email to act as" value={adminEmail} onChange={(e) => { setEmail(e.target.value); }} />
-      </Box>
-      <Callout>3 · The service account key is uploaded in the secret vault by the admin, encrypted, and never shown again.</Callout>
-      <Text>4 · Scopes to authorise in Google Admin console</Text>
-      {SCOPES.map(([s, d]) => <Box key={s} sx={{ fontSize: 12 }}><code>https://www.googleapis.com/auth/{s}</code> <Box component="span" sx={{ color: "text.secondary" }}>{d}</Box></Box>)}
-    </Modal>
+    </Box>
   );
 }

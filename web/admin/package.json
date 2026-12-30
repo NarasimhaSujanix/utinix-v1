@@ -7,6 +7,7 @@
     "build": "vite build",
     "preview": "vite preview --port 5174",
     "typecheck": "tsc -p tsconfig.json && tsc -p scripts/tsconfig.json",
+    "test": "vitest run",
     "docs:api": "tsx scripts/gen-api-docs.ts"
   },
   "dependencies": {
@@ -23,6 +24,7 @@
   },
   "devDependencies": {
     "@types/node": "^24.19.5",
-    "tsx": "^4.23.16"
+    "tsx": "^4.23.16",
+    "vitest": "^5.1.2"
   }
 }

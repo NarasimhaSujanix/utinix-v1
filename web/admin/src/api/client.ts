@@ -43,13 +43,17 @@ export function buildPath(path: string, params: Record<string, string> = {}): st
   });
 }
 
-/** `idempotencyKey` lets a form retry one submission without creating a second job. */
+/**
+ * `idempotencyKey` lets a form retry one submission without creating a second job. A `FormData`
+ * body is sent as multipart/form-data (the browser writes the boundary); anything else as JSON.
+ */
 export async function apiFetch<T>(method: Method, path: string, options: { query?: QueryParams; body?: unknown; idempotencyKey?: string } = {}): Promise<T> {
   const url = new URL(path, window.location.origin);
   for (const [k, v] of Object.entries(options.query ?? {})) if (v !== undefined && v !== "") url.searchParams.set(k, String(v));
 
+  const form = options.body instanceof FormData ? options.body : undefined;
   const headers: Record<string, string> = { Accept: "application/json" };
-  if (options.body !== undefined) headers["Content-Type"] = "application/json";
+  if (options.body !== undefined && !form) headers["Content-Type"] = "application/json";
   if (method !== "GET") {
     headers["Idempotency-Key"] = options.idempotencyKey ?? crypto.randomUUID();
     // Double-submit CSRF: echo the readable __Host-utinix_csrf cookie (never stored elsewhere, I-3).
@@ -62,7 +66,7 @@ export async function apiFetch<T>(method: Method, path: string, options: { query
       method,
       headers,
       credentials: "same-origin",
-      ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+      ...(form ? { body: form } : options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
     }),
   );
   if (!res.ok) {

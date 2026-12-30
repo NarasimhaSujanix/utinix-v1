@@ -158,6 +158,27 @@ groups:
           summary: "Root disk under 10% free"
           runbook: "deploy/pulse/README.md#disk"
 
+      - alert: AuditBackupTooOld
+        # The copy runs every hour. Once written, the metric stays in node-exporter's folder, so a
+        # job that stops running makes it age. Before the first good copy, see the next alert.
+        expr: time() - utinix_audit_backup_last_success_timestamp_seconds > 3 * 3600
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "No audit log copy on the second machine for {{ $value | humanizeDuration }}"
+          runbook: "deploy/pulse/README.md#audit-backup"
+
+      - alert: AuditBackupNeverCopied
+        # `make pulse-audit-backup` writes the installed marker; a machine without it stays quiet.
+        expr: >-
+          time() - utinix_audit_backup_installed_timestamp_seconds > 3 * 3600
+          and on() absent(utinix_audit_backup_last_success_timestamp_seconds)
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "No audit log copy checked since the timer was installed {{ $value | humanizeDuration }} ago"
+          runbook: "deploy/pulse/README.md#audit-backup"
+
       - alert: TelemetryPipelineDown
         expr: up{job=~"pulse|node"} == 0 or absent(node_memory_MemAvailable_bytes)
         for: 5m

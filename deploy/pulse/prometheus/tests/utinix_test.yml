@@ -153,3 +153,30 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning}
             exp_annotations: {summary: "Chat files keep waiting: Lens gives every one back and reads none", runbook: "deploy/pulse/README.md#chat-files-not-read"}
+
+  - name: an audit copy older than three hours warns; an hourly one is quiet
+    interval: 1m
+    input_series:
+      - {series: 'utinix_audit_backup_last_success_timestamp_seconds', values: '0x60 3600x400'}
+      - {series: 'utinix_audit_backup_installed_timestamp_seconds', values: '0x400'}
+    alert_rule_test:
+      - {eval_time: 2h, alertname: AuditBackupTooOld, exp_alerts: []}
+      - eval_time: 5h
+        alertname: AuditBackupTooOld
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "No audit log copy on the second machine for 4h 0m 0s", runbook: "deploy/pulse/README.md#audit-backup"}
+      - {eval_time: 5h, alertname: AuditBackupNeverCopied, exp_alerts: []}
+
+  - name: a timer installed three hours ago that has never made a copy warns
+    interval: 1m
+    input_series:
+      - {series: 'utinix_audit_backup_installed_timestamp_seconds', values: '0x400'}
+    alert_rule_test:
+      - {eval_time: 2h, alertname: AuditBackupNeverCopied, exp_alerts: []}
+      - {eval_time: 4h, alertname: AuditBackupTooOld, exp_alerts: []}
+      - eval_time: 4h
+        alertname: AuditBackupNeverCopied
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "No audit log copy checked since the timer was installed 4h 0m 0s ago", runbook: "deploy/pulse/README.md#audit-backup"}

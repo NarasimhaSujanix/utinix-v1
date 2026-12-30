@@ -107,9 +107,12 @@ services:
       - --web.listen-address=127.0.0.1:19100
       - --path.rootfs=/host
       - --collector.timex
+      # Written by audit-backup.sh; the folder is made by `make pulse-up`.
+      - --collector.textfile.directory=/textfile
     mem_limit: 64m
     volumes:
       - /:/host:ro,rslave
+      - ${UTINIX_STATE_DIR:?set UTINIX_STATE_DIR}/textfile:/textfile:ro
 
 volumes:
   prometheus-data:

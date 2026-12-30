@@ -1,0 +1,11 @@
+[Unit]
+Description=Copy the Utinix audit database every hour
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=2min
+# A run missed while the machine was off is made at start-up.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

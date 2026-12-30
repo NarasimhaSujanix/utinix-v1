@@ -119,6 +119,13 @@ setting for machines that run chrony.
 `DiskFillingUp`. Loki keeps 180 days by design; Prometheus is capped at 8 GB. Look for
 model weights or Docker images to prune first.
 
+### audit-backup
+`AuditBackupTooOld`: no checked copy of the audit log on the second machine for 3 hours.
+`AuditBackupNeverCopied`: the timer was installed 3 hours ago and no copy has been checked yet.
+`systemctl --user status utinix-audit-backup`, then `deploy/pulse/audit-backup.sh run` by hand:
+it says what failed (the second machine, its login, the database container). Set-up is in
+[Audit backup](#audit-backup-set-up).
+
 ### pulse-down
 `TelemetryPipelineDown` / `TelemetryExportFailing`. `make pulse-status`; `docker compose -f
 deploy/pulse/compose.yaml logs <service>`. The app keeps working without Pulse; logs wait in
@@ -154,6 +161,42 @@ leaves the box. Alertmanager reads the password file itself, mounted read-only; 
 config holds only its path. The relay must use STARTTLS (set `UTINIX_SMTP_REQUIRE_TLS=false`
 only for a relay on this machine). Wrong settings stop `make pulse-up` with the reason.
 No email arriving: `docker logs utinix-pulse-alertmanager-1 | grep -i notify`.
+
+## Audit backup set-up
+
+`audit-backup.sh run` copies the whole `utinix_audit` database to a second machine every hour,
+encrypted, and checks the copy there. At most the last hour of audit rows can be lost with this
+machine. Copies must stay in India (I-11). It covers the audit database only.
+
+1. **Key holder, not on this machine:** make the key pair, and keep `audit-backup.key` in two
+   safe places. Without it no copy can be read; with it, anyone can read them all.
+   ```bash
+   openssl req -x509 -newkey rsa:3072 -days 3650 -subj /CN=utinix-audit-backup \
+     -keyout audit-backup.key -out audit-backup.crt
+   ```
+2. **Second machine:** a login and a folder for the copies, and a daily job there that removes
+   old ones (`find <folder> -mindepth 1 -maxdepth 1 -name 'utinix-audit-*' -mtime +35 -exec rm -r {} +`).
+   Each copy holds all the rows, so 35 days of copies is enough. This machine never deletes one.
+3. **This machine:** connect once with `ssh` so its host key is known, then, from the checkout
+   and with the same `UTINIX_STATE_DIR` as `make pulse-up` (if you changed it):
+   ```bash
+   cat > ~/.config/utinix/audit-backup.env <<'END'
+   UTINIX_AUDIT_BACKUP_TARGET=<user>@<second machine>:<absolute folder>
+   UTINIX_AUDIT_BACKUP_CERT=<absolute path of audit-backup.crt>
+   END
+   deploy/pulse/audit-backup.sh run
+   make pulse-audit-backup               # installs the unit for this checkout and starts the timer
+   sudo loginctl enable-linger "$USER"   # so it also runs while nobody is signed in
+   ```
+   The unit in `deploy/pulse/systemd/` is a template: `make pulse-audit-backup` writes it with
+   this checkout's path and the state folder node-exporter reads. Run it again after moving the
+   checkout. From then on `AuditBackupNeverCopied` warns if no copy is checked within 3 hours.
+
+**Restore drill** (every quarter, by someone who did not set it up): copy one folder back and run
+`audit-backup.sh restore utinix-audit-<time>.cms audit-backup.key audit_drill`. It restores into a
+new database, never over the live one, and checks every chain against the heads recorded at backup
+time. On another server, create the roles first (`alembic -c migrations/audit/alembic.ini upgrade
+head` on an empty database). Record the time it took, then `DROP DATABASE audit_drill`.
 
 ## CERT-In (I-11)
 

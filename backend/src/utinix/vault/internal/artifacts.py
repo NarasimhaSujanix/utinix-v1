@@ -231,7 +231,13 @@ class PostgresArtifactRepository:
             ]
 
     async def list_mine(
-        self, who: Requester, *, limit: int = 50, cursor: str | None = None
+        self,
+        who: Requester,
+        *,
+        limit: int = 50,
+        cursor: str | None = None,
+        artifact_type: str | None = None,
+        q: str | None = None,
     ) -> ArtifactPage:
         effective = max(_LIMIT_MIN, min(_LIMIT_MAX, limit))
         # The fake's cursor is the last item's id (UUIDv7, time-ordered), so ``id DESC`` gives
@@ -243,6 +249,16 @@ class PostgresArtifactRepository:
             if cursor is not None:
                 where.append("id < :c")
                 params["c"] = _decode_cursor(cursor)
+            if artifact_type is not None:
+                # Unknown values (not Document / Code) still go to the DB: the type column is
+                # constrained, so an unknown value simply matches nothing and returns [].
+                where.append("type = :t")
+                params["t"] = artifact_type
+            if q is not None and q != "":
+                # ``title`` is MaskedText at ingress (I-6), so the case-insensitive match runs
+                # on the masked form; no raw PII flows into the LIKE pattern.
+                where.append("title ILIKE :q")
+                params["q"] = f"%{q}%"
             where_sql = " AND ".join(where)
             result = await conn.execute(
                 sql(

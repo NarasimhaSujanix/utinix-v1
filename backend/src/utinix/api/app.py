@@ -18,6 +18,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from utinix import __version__
+from utinix.api.artifacts import router as artifacts_router
 from utinix.api.auth import router as auth_router
 from utinix.api.chat import router as chat_router
 from utinix.api.chats import router as chats_router
@@ -182,6 +183,7 @@ def create_app(  # noqa: PLR0913 - keyword-only; one injectable store per group 
     app.include_router(chat_router)
     app.include_router(chats_router)
     app.include_router(suggestions_router)
+    app.include_router(artifacts_router)
     app.include_router(uploads_router)
     app.include_router(
         build_ingestion_router(ingestion_deps or build_ingestion_deps(), jobs_for, held_review)

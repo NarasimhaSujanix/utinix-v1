@@ -1717,10 +1717,20 @@ class ArtifactRepository(Protocol):
         ...
 
     async def list_mine(
-        self, who: Requester, *, limit: int = 50, cursor: str | None = None
+        self,
+        who: Requester,
+        *,
+        limit: int = 50,
+        cursor: str | None = None,
+        artifact_type: str | None = None,
+        q: str | None = None,
     ) -> ArtifactPage:
         """The caller's artifacts, newest first. ``limit`` clamped to ``[1, 200]``;
-        ``cursor`` opaque. Covers the ``GET /api/v1/artifacts`` route's ``mine`` scope."""
+        ``cursor`` opaque. ``artifact_type`` filters by ``Document`` or ``Code`` (anything
+        else matches nothing — a client bug returns an empty page rather than a 400).
+        ``q`` is a case-insensitive substring match on the masked title (I-6: the title is
+        already masked at ingress, so no raw PII reaches the search). Covers the
+        ``GET /api/v1/artifacts`` route's ``mine`` scope."""
         ...
 
 

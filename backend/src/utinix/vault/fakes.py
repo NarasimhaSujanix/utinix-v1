@@ -1880,10 +1880,21 @@ class FakeArtifactRepository:
         ]
 
     async def list_mine(
-        self, who: Requester, *, limit: int = 50, cursor: str | None = None
+        self,
+        who: Requester,
+        *,
+        limit: int = 50,
+        cursor: str | None = None,
+        artifact_type: str | None = None,
+        q: str | None = None,
     ) -> ArtifactPage:
         clamped = max(1, min(limit, 200))
         mine = [r for r in self.artifacts.values() if r.owner == who]
+        if artifact_type is not None:
+            mine = [r for r in mine if r.meta.type == artifact_type]
+        if q is not None and q != "":
+            needle = q.casefold()
+            mine = [r for r in mine if needle in r.meta.title.value.casefold()]
         mine.sort(key=lambda r: (r.meta.updated_at, r.meta.id), reverse=True)
         if cursor is not None:
             try:

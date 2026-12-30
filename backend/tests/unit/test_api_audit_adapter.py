@@ -74,6 +74,29 @@ async def test_record_refused_encodes_refusal_type_as_code() -> None:
     assert repo.events[0].details["refusal_type"] == "not_found"
 
 
+async def test_record_failed_writes_chat_answer_failed_with_error_code() -> None:
+    """#561: a failure row is outcome=failure and carries the error_code only (I-1)."""
+    repo = FakeAuditRepository()
+    sink = VaultAuditSink(repo=repo, org_id=uuid4(), request_id=uuid4())
+    chat_id = uuid4()
+    message_id = uuid4()
+
+    await sink.record_failed(
+        chat_id=chat_id,
+        message_id=message_id,
+        actor_hmac=_ACTOR,
+        error_code="model_unavailable",
+    )
+
+    event = repo.events[0]
+    assert event.action == "chat.answer.failed"
+    assert event.object_type == "chat.message"
+    assert event.outcome == "failure"
+    assert event.actor_hmac == _ACTOR
+    assert event.object_id == str(message_id)
+    assert event.details == {"chat_id": str(chat_id), "error_code": "model_unavailable"}
+
+
 async def test_repo_failure_is_logged_not_raised(caplog: pytest.LogCaptureFixture) -> None:
     repo = FakeAuditRepository(broken=True)
     sink = VaultAuditSink(repo=repo, org_id=uuid4(), request_id=uuid4())

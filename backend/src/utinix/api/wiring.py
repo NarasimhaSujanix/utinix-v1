@@ -61,6 +61,7 @@ from utinix.shield import api as shield
 from utinix.shield.ports import RailUnavailable, SafetyLevel, SafetyResult
 from utinix.vault.ports import (
     AuditEvent,
+    AuditOutcome,
     AuditRepository,
     ChatRepository,
     MessageEventBuffer,
@@ -1111,6 +1112,25 @@ class VaultAuditSink:
             },
         )
 
+    async def record_failed(
+        self,
+        *,
+        chat_id: UUID,
+        message_id: UUID,
+        actor_hmac: str,
+        error_code: str,
+    ) -> None:
+        await self._record(
+            action="chat.answer.failed",
+            outcome="failure",
+            actor_hmac=actor_hmac,
+            object_id=str(message_id),
+            details={
+                "chat_id": str(chat_id),
+                "error_code": error_code,
+            },
+        )
+
     async def _record(
         self,
         *,
@@ -1118,13 +1138,14 @@ class VaultAuditSink:
         actor_hmac: str,
         object_id: str,
         details: Mapping[str, str | int | bool | None],
+        outcome: AuditOutcome = "success",
     ) -> None:
         try:
             event = AuditEvent(
                 org_id=self.org_id,
                 action=action,
                 object_type="chat.message",
-                outcome="success",
+                outcome=outcome,
                 actor_kind="user",
                 actor_hmac=actor_hmac,
                 object_id=object_id,

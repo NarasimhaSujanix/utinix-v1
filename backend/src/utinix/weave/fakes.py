@@ -209,6 +209,9 @@ class FakeAuditSink:
     answered: list[tuple[UUID, UUID, str, int, int]] = field(
         default_factory=list[tuple[UUID, UUID, str, int, int]]
     )
+    failed: list[tuple[UUID, UUID, str, str]] = field(
+        default_factory=list[tuple[UUID, UUID, str, str]]
+    )
     refused: list[tuple[UUID, UUID, str, RefusalType]] = field(
         default_factory=list[tuple[UUID, UUID, str, RefusalType]]
     )
@@ -236,6 +239,16 @@ class FakeAuditSink:
         refusal_type: RefusalType,
     ) -> None:
         self.refused.append((chat_id, message_id, actor_hmac, refusal_type))
+
+    async def record_failed(
+        self,
+        *,
+        chat_id: UUID,
+        message_id: UUID,
+        actor_hmac: str,
+        error_code: str,
+    ) -> None:
+        self.failed.append((chat_id, message_id, actor_hmac, error_code))
 
 
 class NoopAuditSink:
@@ -271,6 +284,16 @@ class NoopAuditSink:
         refusal_type: RefusalType,
     ) -> None:
         del chat_id, message_id, actor_hmac, refusal_type
+
+    async def record_failed(
+        self,
+        *,
+        chat_id: UUID,
+        message_id: UUID,
+        actor_hmac: str,
+        error_code: str,
+    ) -> None:
+        del chat_id, message_id, actor_hmac, error_code
 
 
 @dataclass(slots=True)

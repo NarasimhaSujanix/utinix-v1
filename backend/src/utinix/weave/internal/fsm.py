@@ -397,14 +397,22 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
         except Exception as exc:
             # A Weave PortFailure, or a Conduit error recognised by shape (ADR 0012):
             # one error event, then completed{refused}. Anything else is a bug: re-raise.
+            # #561: every path that ends without answered or refused writes one
+            # ``chat.answer.failed`` row so Pulse's trace lookup (#539) can tell a
+            # failure from a run still in flight.
             if isinstance(exc, PortFailure):
                 refusal: RefusalType | None = exc.refusal_type
+                error_code: str = exc.code
             elif isinstance(exc, GatewayFailure):
                 refusal = None  # the gateway was busy or down; the error code says which
+                error_code = exc.code
             else:
+                await _record_failed(request, ports, error_code="internal")
                 raise
             if refusal is not None:
                 await _record_refused(request, ports, refusal)
+            else:
+                await _record_failed(request, ports, error_code=error_code)
             yield emitter.error(code=exc.code, retry_after_s=exc.retry_after_s)
             yield emitter.message_completed(
                 outcome="refused", refusal_type=refusal, usage=ports.usage.totals
@@ -430,6 +438,22 @@ async def _record_refused(
         message_id=request.message_id,
         actor_hmac=request.actor_hmac,
         refusal_type=refusal_type,
+    )
+
+
+async def _record_failed(request: ChatAnswerRequest, ports: WeavePorts, *, error_code: str) -> None:
+    """Ship one ``failed`` audit row when a run ends without answered or refused.
+
+    Called from the error-handling branches that emit ``error`` + ``completed``
+    but have no typed refusal to pin the outcome on (#561; GatewayFailure, an
+    untyped PortFailure, or an unexpected exception). ``error_code`` is a
+    constant code string, never exception text (I-1).
+    """
+    await ports.audit.record_failed(
+        chat_id=request.chat_id,
+        message_id=request.message_id,
+        actor_hmac=request.actor_hmac,
+        error_code=error_code,
     )
 
 

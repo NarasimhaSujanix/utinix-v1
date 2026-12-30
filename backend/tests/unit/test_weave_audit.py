@@ -9,6 +9,9 @@ pin the exact kwargs each outcome produces so the composition root's
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator, Sequence
+from datetime import UTC, datetime
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -24,9 +27,16 @@ from tests.unit._asserts import (
     policy_classifier,
     tokens_for,
 )
-from utinix.weave.api import Lane, RefusalType
-from utinix.weave.fakes import FakeAuditSink, FakeGenerator, FakeRetriever
+from utinix.weave.api import EvidenceChunk, Lane, RefusalType, WeavePorts
+from utinix.weave.fakes import (
+    FakeAuditSink,
+    FakeClock,
+    FakeGenerator,
+    FakeQuoteVerifier,
+    FakeRetriever,
+)
 from utinix.weave.internal.fsm import run_chat_answer
+from utinix.weave.ports import PortFailure
 
 pytestmark = pytest.mark.asyncio
 
@@ -170,3 +180,148 @@ async def test_audit_two_verify_fails_record_single_refusal() -> None:
     assert len(audit.refused) == 1
     assert audit.refused[0][3] == RefusalType.NOT_FOUND
     assert audit.answered == []
+
+
+# #561: a run that ends without answered or refused writes one ``chat.answer.failed``
+# row so Pulse's trace lookup can tell a failure from a run still in flight.
+
+
+class _FailingGenerator:
+    """Model port that raises a ``GatewayFailure`` on the first streamed token."""
+
+    def __init__(self, *, code: str = "model_unavailable") -> None:
+        self._code = code
+
+    def stream(self, **_: Any) -> AsyncIterator[Any]:
+        code = self._code
+
+        async def _gen() -> AsyncIterator[Any]:
+            raise _FakeGatewayError(code=code)
+            yield  # pragma: no cover - makes _gen an async generator
+
+        return _gen()
+
+    async def parse(self, buffer: str) -> Any:
+        del buffer
+        raise _FakeGatewayError(code=self._code)
+
+
+class _FakeGatewayError(Exception):
+    """Lookalike for ``conduit.ports.GatewayFailure``; FSM recognises by shape."""
+
+    def __init__(self, *, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+        self.retry_after_s: int | None = None
+
+    def sse_error(self) -> dict[str, object]:
+        return {"code": self.code, "retry_after_s": self.retry_after_s}
+
+
+class _RaisingRetriever:
+    """Retriever that raises an untyped ``PortFailure`` (no refusal_type) so
+    the FSM hits the gateway-shaped branch: error event, no refusal row, and
+    (after #561) one ``failed`` row keyed by the failure code."""
+
+    async def retrieve(  # noqa: PLR0913 - mirrors the RetrievalPort signature
+        self,
+        *,
+        query: str,
+        lane: Lane,
+        user_hash: bytes,
+        groups: frozenset[str],
+        collections: frozenset[str],
+        as_of: str | None = None,
+        limit: int = 20,
+    ) -> Sequence[EvidenceChunk]:
+        del query, lane, as_of, user_hash, groups, collections, limit
+        raise PortFailure(code="retriever_unavailable", refusal_type=None, retry_after_s=2)
+
+
+async def test_audit_gateway_failure_records_failed_once() -> None:
+    """Conduit gateway down: no refused row, one ``failed`` row with the code."""
+    audit = FakeAuditSink()
+    chat_id = uuid4()
+    message_id = uuid4()
+    ports = WeavePorts(
+        classifier=policy_classifier(),
+        retriever=FakeRetriever(chunks=[good_chunk()]),
+        generator=_FailingGenerator(code="model_overloaded"),
+        verifier=FakeQuoteVerifier(),
+        clock=FakeClock(start=datetime(2026, 12, 29, 10, 0, tzinfo=UTC)),
+        audit=audit,
+    )
+    req = make_request(
+        lane_override=Lane.POLICY,
+        chat_id=chat_id,
+        message_id=message_id,
+        actor_hmac=_ACTOR,
+    )
+
+    _ = [e async for e in run_chat_answer(request=req, ports=ports)]
+
+    assert len(audit.started) == 1
+    assert audit.answered == []
+    assert audit.refused == []
+    assert audit.failed == [(chat_id, message_id, _ACTOR, "model_overloaded")]
+
+
+async def test_audit_untyped_port_failure_records_failed_not_refused() -> None:
+    """A ``PortFailure`` with ``refusal_type=None`` goes to ``failed``, not ``refused``."""
+    audit = FakeAuditSink()
+    chat_id = uuid4()
+    message_id = uuid4()
+    ports = WeavePorts(
+        classifier=policy_classifier(),
+        retriever=_RaisingRetriever(),
+        generator=FakeGenerator(),
+        verifier=FakeQuoteVerifier(),
+        clock=FakeClock(start=datetime(2026, 12, 29, 10, 0, tzinfo=UTC)),
+        audit=audit,
+    )
+    req = make_request(
+        lane_override=Lane.POLICY,
+        chat_id=chat_id,
+        message_id=message_id,
+        actor_hmac=_ACTOR,
+    )
+
+    _ = [e async for e in run_chat_answer(request=req, ports=ports)]
+
+    assert len(audit.started) == 1
+    assert audit.refused == []
+    assert audit.failed == [(chat_id, message_id, _ACTOR, "retriever_unavailable")]
+
+
+async def test_audit_unexpected_exception_records_failed_then_reraises() -> None:
+    """An unknown exception writes ``failed`` with code ``internal`` before re-raising."""
+    audit = FakeAuditSink()
+    chat_id = uuid4()
+    message_id = uuid4()
+
+    class _BuggyRetriever:
+        async def retrieve(self, **_: Any) -> Sequence[EvidenceChunk]:
+            raise RuntimeError("bug in retriever")
+
+    ports = WeavePorts(
+        classifier=policy_classifier(),
+        retriever=_BuggyRetriever(),
+        generator=FakeGenerator(),
+        verifier=FakeQuoteVerifier(),
+        clock=FakeClock(start=datetime(2026, 12, 29, 10, 0, tzinfo=UTC)),
+        audit=audit,
+    )
+    req = make_request(
+        lane_override=Lane.POLICY,
+        chat_id=chat_id,
+        message_id=message_id,
+        actor_hmac=_ACTOR,
+    )
+
+    with pytest.raises(RuntimeError):
+        _ = [e async for e in run_chat_answer(request=req, ports=ports)]
+
+    assert len(audit.started) == 1
+    assert audit.answered == []
+    assert audit.refused == []
+    assert audit.failed == [(chat_id, message_id, _ACTOR, "internal")]

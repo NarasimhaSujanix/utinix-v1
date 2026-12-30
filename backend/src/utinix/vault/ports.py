@@ -1128,6 +1128,132 @@ class HeldReview(Protocol):
         ...
 
 
+# Knowledge collections for the admin console (AD-KN-01/02/03): list, create and one in detail.
+
+COLLECTION_WRITERS: frozenset[str] = frozenset({"knowledge_owner", "platform_admin"})
+COLLECTION_READERS: frozenset[str] = COLLECTION_WRITERS | {"auditor"}
+COLLECTION_NAME_MAX: Final = 120
+COLLECTION_DESCRIPTION_MAX: Final = 500
+COLLECTION_GROUPS_MAX: Final = 64
+COLLECTION_DOCUMENTS_MAX: Final = 500  # rows in one collection's document list
+_GROUP_NAME = re.compile(r"^[^,]{1,120}$")  # identity.user_group's own CHECK
+# What a document row of a collection is. A published document is `live` (in force now),
+# `scheduled` (in force later) or `retired` (no version in force); an ingestion job not yet a
+# document is `processing`, `held` (ADR 0032), `quarantined` or `failed`.
+CollectionDocumentState = Literal[
+    "live", "scheduled", "retired", "processing", "held", "quarantined", "failed"
+]  # fmt: skip
+
+
+@dataclass(frozen=True, slots=True)
+class CollectionSummary:
+    """One collection as the list shows it. `owner_name` is "" when the owner is unknown."""
+
+    id: UUID
+    name: str
+    privacy_class: PrivacyClass
+    owner_user_id: UUID | None
+    owner_name: str
+    documents: int  # documents with a published (not draft) version
+    last_activity: datetime  # the newest ingestion job's creation, else the collection's
+    reading: bool  # an ingestion job is queued or running
+
+
+@dataclass(frozen=True, slots=True)
+class CollectionDocumentRow:
+    """One row of a collection's documents: a published document or a job not yet one."""
+
+    name: str  # the document's title, or the upload's masked display name; "" if neither
+    source_ext: str | None
+    version_no: int | None
+    state: CollectionDocumentState
+    effective_from: date | None  # India's calendar day
+    page_count: int | None
+    failure_code: str | None  # the job's reason code when held, quarantined or failed
+    at: datetime  # when the version or the job was made; the list is newest first
+
+
+@dataclass(frozen=True, slots=True)
+class CollectionDetailRow:
+    summary: CollectionSummary
+    description: str
+    audience: tuple[str, ...]  # `default_audience`: the groups every chunk is published to
+    documents: tuple[CollectionDocumentRow, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class NewCollection:
+    """A collection to create. The owner is the caller, never a field (I-2)."""
+
+    name: str
+    privacy_class: PrivacyClass
+    audience: tuple[str, ...]
+    description: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class GroupInfo:
+    name: str
+    members: int
+
+
+class CollectionNameTakenError(Exception):
+    """Another collection of the organisation has this name, compared case-insensitively."""
+
+
+class UnknownGroupsError(ValueError):
+    """Audience groups that are not the organisation's. Carries a count, never the names (I-1)."""
+
+    def __init__(self, missing: int) -> None:
+        super().__init__(f"{missing} audience group(s) are not this organisation's")
+        self.missing = missing
+
+
+def check_new_collection(new: NewCollection) -> None:
+    """Shared by the Postgres adapter and its fake, so both refuse the same input."""
+    if new.name != new.name.strip() or not 1 <= len(new.name) <= COLLECTION_NAME_MAX:
+        raise ValueError(f"name must be 1 to {COLLECTION_NAME_MAX} characters, trimmed")
+    if new.description is not None and len(new.description) > COLLECTION_DESCRIPTION_MAX:
+        raise ValueError(f"description must be at most {COLLECTION_DESCRIPTION_MAX} characters")
+    if not 1 <= len(new.audience) <= COLLECTION_GROUPS_MAX:
+        # An empty audience would make every ingestion into the collection fail.
+        raise ValueError(f"audience must name 1 to {COLLECTION_GROUPS_MAX} groups")
+    if len(set(new.audience)) != len(new.audience):
+        raise ValueError("audience must not repeat a group")
+    if not all(_GROUP_NAME.fullmatch(group) for group in new.audience):
+        raise ValueError("an audience group name is 1 to 120 characters without a comma")
+
+
+class CollectionAdmin(Protocol):
+    """Knowledge collections for the admin console (runs as `utinix_api`).
+
+    `caller` is the verified session's (I-2). Every call runs under its organisation and roles,
+    and row-level security decides (I-5): reading needs one of `COLLECTION_READERS`, and anyone
+    else sees nothing; creating needs one of `COLLECTION_WRITERS` and a user, and anyone else
+    gets `PermissionError`. Storage outages raise `ConnectionError`.
+    """
+
+    async def collections(self, caller: Caller) -> list[CollectionSummary]:
+        """The organisation's active collections, newest first."""
+        ...
+
+    async def collection(self, caller: Caller, collection_id: UUID) -> CollectionDetailRow | None:
+        """One collection with its documents (at most `COLLECTION_DOCUMENTS_MAX`, newest
+        first); None when there is none or the caller may not see it."""
+        ...
+
+    async def create(self, caller: Caller, new: NewCollection) -> CollectionSummary:
+        """Create an active collection owned by the caller, publishing to `new.audience`.
+        Raises `CollectionNameTakenError`, `UnknownGroupsError` (a group the organisation does
+        not have) or `PermissionError`. Leaves an `ops.outbox` audit row of ids and codes in
+        the same transaction, never the name."""
+        ...
+
+    async def groups(self, caller: Caller) -> list[GroupInfo]:
+        """The organisation's groups with their member counts, by name."""
+        ...
+
+
 # Chat-attached documents: per-chat, per-user docs for ADR 0023. Admin-curated collections
 # (through CollectionRef / IngestionQueue above) stay the source of shared policy content;
 # attachments here live only in the one chat and only for its owner (I-5).

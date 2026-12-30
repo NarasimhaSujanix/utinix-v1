@@ -19,6 +19,7 @@ from utinix.vault.internal.artifacts import PostgresArtifactRepository
 from utinix.vault.internal.attachments import PostgresAttachmentRepository
 from utinix.vault.internal.audit import PostgresAuditRepository
 from utinix.vault.internal.chunks import PostgresChunkRepository
+from utinix.vault.internal.collections import PostgresCollectionAdmin
 from utinix.vault.internal.connections import PostgresConnectionStore
 from utinix.vault.internal.conversations import (
     PostgresChatRepository,
@@ -46,6 +47,7 @@ from utinix.vault.ports import (
     AuditRepository,
     ChatRepository,
     ChunkRepository,
+    CollectionAdmin,
     ConnectionStore,
     GatewayRequestReader,
     GatewayRequestRepository,
@@ -114,6 +116,12 @@ def create_held_review(engine: AsyncEngine) -> HeldReview:
     """Held ingestions for the people who decide them (ADR 0032). The engine's user must be
     in `utinix_api`; each call takes the verified caller, and the database checks the roles."""
     return PostgresHeldReview(engine)
+
+
+def create_collection_admin(engine: AsyncEngine) -> CollectionAdmin:
+    """Knowledge collections for the admin console (AD-KN-01/02/03). The engine's user must be
+    in `utinix_api`; each call takes the verified caller, and row-level security decides."""
+    return PostgresCollectionAdmin(engine)
 
 
 def create_gateway_request_repository(

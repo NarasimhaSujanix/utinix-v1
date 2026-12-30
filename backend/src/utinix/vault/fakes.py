@@ -20,6 +20,9 @@ from uuid import UUID
 
 from utinix.contracts.text import MaskedText
 from utinix.vault.ports import (
+    COLLECTION_DOCUMENTS_MAX,
+    COLLECTION_READERS,
+    COLLECTION_WRITERS,
     CONNECTOR_SLUG,
     DECIDERS,
     HELD_READERS,
@@ -42,7 +45,11 @@ from utinix.vault.ports import (
     ChatSummary,
     ClaimLostError,
     CleanBucket,
+    CollectionDetailRow,
+    CollectionDocumentRow,
+    CollectionNameTakenError,
     CollectionRef,
+    CollectionSummary,
     ConnectionInfo,
     ConnectionTokens,
     ConnectorKind,
@@ -51,6 +58,7 @@ from utinix.vault.ports import (
     GatewayRequestGroupBy,
     GatewayRequestQuery,
     GatewayRequestRow,
+    GroupInfo,
     HeldFinding,
     IdempotencyKeyReusedError,
     IngestionJobRow,
@@ -61,6 +69,7 @@ from utinix.vault.ports import (
     NewArtifact,
     NewAttachment,
     NewChunk,
+    NewCollection,
     NewIngestionJob,
     OAuthTokens,
     ObjectOwner,
@@ -84,6 +93,7 @@ from utinix.vault.ports import (
     StoredMessage,
     ToolCall,
     ToolPolicy,
+    UnknownGroupsError,
     VersionChangedError,
     WorkflowStep,
     WorkflowStepType,
@@ -91,6 +101,7 @@ from utinix.vault.ports import (
     check_held_findings,
     check_new_artifact,
     check_new_attachment,
+    check_new_collection,
     check_new_job,
     check_step,
     require_aware,
@@ -1257,6 +1268,115 @@ class FakeHeldReview:
         self.queue.decide(job_id, "rejected")
         self._record("audit.ingestion_rejected", caller, job)
         return "rejected"
+
+
+@dataclass
+class _FakeCollection:
+    summary: CollectionSummary
+    description: str
+    audience: tuple[str, ...]
+    created_at: datetime
+    active: bool = True
+    documents: list[CollectionDocumentRow] = field(default_factory=lambda: [])
+
+
+@dataclass
+class FakeCollectionAdmin:
+    """`CollectionAdmin` for one organisation, with the policies' rules: readers and writers by
+    role (anyone else sees nothing, or is refused), names unique in any case, audience groups
+    only from the organisation's, and an outbox row of ids and codes for every create."""
+
+    org_id: UUID
+    groups_by_name: dict[str, int] = field(default_factory=lambda: {})  # name -> members
+    users: dict[UUID, str] = field(default_factory=lambda: {})  # id -> display name
+    rows: dict[UUID, _FakeCollection] = field(default_factory=lambda: {})
+    outbox: list[tuple[str, dict[str, object]]] = field(default_factory=lambda: [])
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC)
+
+    def _reads(self, caller: Caller) -> bool:
+        return caller.org_id == self.org_id and bool(caller.roles & COLLECTION_READERS)
+
+    def add_document(self, collection_id: UUID, row: CollectionDocumentRow) -> None:
+        """What a published document or an ingestion job puts in the collection (tests)."""
+        found = self.rows[collection_id]
+        found.documents.append(row)
+        rows = found.documents
+        published = sum(1 for r in rows if r.state in {"live", "scheduled", "retired"})
+        # Every row came from an ingestion job, made about when the row was.
+        latest = max([found.summary.last_activity, *(r.at for r in rows)])
+        found.summary = replace(
+            found.summary,
+            documents=published,
+            reading=any(r.state == "processing" for r in rows),
+            last_activity=latest,
+        )
+
+    async def collections(self, caller: Caller) -> list[CollectionSummary]:
+        if not self._reads(caller):
+            return []
+        found = sorted(
+            (row for row in self.rows.values() if row.active),
+            key=lambda row: row.created_at,
+            reverse=True,
+        )
+        return [row.summary for row in found]
+
+    async def collection(self, caller: Caller, collection_id: UUID) -> CollectionDetailRow | None:
+        found = self.rows.get(collection_id)
+        if found is None or not self._reads(caller):
+            return None
+        documents = sorted(found.documents, key=lambda r: r.at, reverse=True)
+        return CollectionDetailRow(
+            summary=found.summary,
+            description=found.description,
+            audience=found.audience,
+            documents=tuple(documents[:COLLECTION_DOCUMENTS_MAX]),
+        )
+
+    async def create(self, caller: Caller, new: NewCollection) -> CollectionSummary:
+        check_new_collection(new)
+        if caller.user_id is None:
+            raise PermissionError("a collection is created by a person")
+        if caller.org_id == self.org_id and bool(caller.roles & COLLECTION_READERS):
+            taken = {row.summary.name.lower() for row in self.rows.values()}
+            if new.name.lower() in taken:
+                raise CollectionNameTakenError("the name is taken")
+        missing = sum(1 for group in new.audience if group not in self.groups_by_name)
+        if caller.org_id != self.org_id:
+            missing = len(new.audience)  # another organisation's groups are not visible
+        if missing:
+            raise UnknownGroupsError(missing)
+        if caller.org_id != self.org_id or not caller.roles & COLLECTION_WRITERS:
+            raise PermissionError("creating a collection needs a writer's role")
+        now = self.clock()
+        summary = CollectionSummary(
+            id=uuid.uuid4(),
+            name=new.name,
+            privacy_class=new.privacy_class,
+            owner_user_id=caller.user_id,
+            owner_name=self.users.get(caller.user_id, ""),
+            documents=0,
+            last_activity=now,
+            reading=False,
+        )
+        self.rows[summary.id] = _FakeCollection(summary, new.description or "", new.audience, now)
+        self.outbox.append(
+            (
+                "audit.collection_created",
+                {
+                    "collection_id": str(summary.id),
+                    "privacy_class": new.privacy_class,
+                    "group_count": len(new.audience),
+                    "actor_id": str(caller.user_id),
+                },
+            )
+        )
+        return summary
+
+    async def groups(self, caller: Caller) -> list[GroupInfo]:
+        if caller.org_id != self.org_id:
+            return []
+        return [GroupInfo(name, members) for name, members in sorted(self.groups_by_name.items())]
 
 
 @dataclass

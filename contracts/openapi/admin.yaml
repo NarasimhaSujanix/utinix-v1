@@ -462,6 +462,196 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+  /admin/v1/collections:
+    get:
+      operationId: listCollections
+      summary: Every active knowledge collection, with its document count and state (AD-KN-01)
+      description: |
+        Newest first. `docs` counts documents with a published version; `reading` is true
+        while an ingestion job for the collection is queued or running; `lastSync` is when the
+        newest ingestion job was made, else when the collection was. Each collection has one
+        source in this phase, uploads. Needs the knowledge owner, platform admin or auditor
+        role; row-level security checks the role again (invariant I-5).
+      responses:
+        "200":
+          description: The collections
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CollectionsView"
+        "401":
+          description: Nobody is signed in
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: The caller lacks the role
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: Collections cannot be read now (`collections_unavailable`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+    post:
+      operationId: createCollection
+      summary: Create a knowledge collection (AD-KN-02)
+      description: |
+        The owner is the signed-in user; no request names one (invariant I-2). The groups
+        become the audience of everything published into the collection, so at least one is
+        required, and each must be one of the organisation's groups. Fields of the wizard this
+        phase does not use (department, ownerId, sources, uploads, fileTypes, exclude, access,
+        pii, ownerUploads, profile, effectiveFrom, schedule) are accepted and ignored. Upload
+        documents afterwards with `uploadKnowledgeFile` then `createIngestion`. Needs the
+        knowledge owner or platform admin role and the CSRF token. The audit row carries the
+        new id, never the name.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: |
+            Accepted, not required: creating the same name twice is refused (409), so a retry
+            cannot make a second collection.
+          schema:
+            type: string
+            minLength: 8
+            maxLength: 255
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CollectionCreate"
+      responses:
+        "201":
+          description: The collection was created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CollectionRow"
+        "400":
+          description: |
+            The body is not valid. `code` says which rule: `invalid_body` (not a JSON object),
+            `invalid_collection` (a field is missing or of the wrong type, or too many groups),
+            `invalid_name`, `invalid_description`, `groups_required` or `unknown_groups` (a
+            group that is not the organisation's). The detail names fields, never values.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          description: Nobody is signed in
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: The caller lacks the role, or the CSRF token is missing or wrong
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: |
+            Another collection of the organisation has this name, compared case-insensitively
+            (`collection_name_taken`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: Collections cannot be changed now (`collections_unavailable`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /admin/v1/collections/wizard:
+    get:
+      operationId: getCollectionWizard
+      summary: What the new-collection wizard offers (AD-KN-02)
+      description: |
+        The organisation's groups with their member counts, the file types the Knowledge
+        intake admits, and the choices this phase supports (uploads only, manual refresh).
+        Needs the knowledge owner, platform admin or auditor role.
+      responses:
+        "200":
+          description: The wizard's choices
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CollectionWizard"
+        "401":
+          description: Nobody is signed in
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: The caller lacks the role
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: Collections cannot be read now (`collections_unavailable`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /admin/v1/collections/{collectionId}:
+    get:
+      operationId: getCollection
+      summary: One collection with its documents and ingestions in flight (AD-KN-03)
+      description: |
+        Its settings, its audience groups and up to 500 document rows, newest first: each
+        published document at its version in force (`Live`, `Scheduled` or `Retired`), and
+        each ingestion job that is not a document yet (`Processing`, `Quarantined`,
+        `Failed`) or is waiting for an owner's decision (`Held`, ADR 0032). A failed, held or
+        quarantined row's `note` is its reason code. Reading quality, syncs and assistants
+        are empty in this phase. Needs the knowledge owner, platform admin or auditor role.
+      parameters:
+        - name: collectionId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The collection
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CollectionDetail"
+        "401":
+          description: Nobody is signed in
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: The caller lacks the role
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: |
+            No such collection, or not one the caller may see: the same answer either way
+            (`collection_not_found`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: Collections cannot be read now (`collections_unavailable`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
   /admin/v1/gateway/routing:
     get:
       operationId: getGatewayRouting
@@ -1478,5 +1668,354 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/GatewayKeyRow'
+    Stat:
+      type: object
+      additionalProperties: false
+      required: [label, value, tone]
+      properties:
+        label: { type: string }
+        value: { type: string }
+        tone:
+          type: string
+          enum: [ok, warn, err, pri, sec, mut]
+    CollectionSourceRef:
+      type: object
+      additionalProperties: false
+      required: [kind, name]
+      properties:
+        kind:
+          type: string
+          enum: [upload]
+        name: { type: string }
+    CollectionRow:
+      type: object
+      additionalProperties: false
+      required:
+        [id, name, department, ownerId, owner, docs, sensitivity, source, moreSources, refresh,
+         lastSync, reading]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        department:
+          type: string
+          description: Empty in this phase.
+        ownerId:
+          type: string
+          description: The owner's user id; empty when the collection has none.
+        owner:
+          type: string
+          description: The owner's display name; empty when unknown.
+        docs:
+          type: integer
+          minimum: 0
+          description: Documents with a published version.
+        sensitivity:
+          type: string
+          description: Public, Internal or Restricted (also Personal or Consumer data).
+        source:
+          $ref: "#/components/schemas/CollectionSourceRef"
+        moreSources: { type: integer, minimum: 0 }
+        refresh: { type: string }
+        lastSync:
+          type: string
+          format: date-time
+          description: When the newest ingestion job was made, else when the collection was.
+        reading:
+          type: boolean
+          description: An ingestion job for the collection is queued or running.
+    CollectionsView:
+      type: object
+      additionalProperties: false
+      required: [items, total, stats]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/CollectionRow"
+        total: { type: integer, minimum: 0 }
+        stats:
+          type: array
+          items:
+            $ref: "#/components/schemas/Stat"
+    CollectionCreate:
+      type: object
+      description: |
+        The wizard's body. Only these fields are read; any other field is accepted and
+        ignored. Nothing in it names an owner (invariant I-2).
+      additionalProperties: true
+      required: [name, groups, sensitivity]
+      properties:
+        name:
+          type: string
+          description: 1 to 120 characters after trimming; unique in the organisation in any case.
+        description:
+          type: [string, 'null']
+          description: At most 500 characters after trimming.
+        groups:
+          type: array
+          minItems: 1
+          maxItems: 64
+          description: Names of the organisation's groups who may read what is published.
+          items: { type: string }
+        sensitivity:
+          type: string
+          enum: [Public, Internal, Restricted]
+    SourceType:
+      type: object
+      additionalProperties: false
+      required: [kind, label, description, connector]
+      properties:
+        kind:
+          type: string
+          enum: [upload]
+        label: { type: string }
+        description: { type: string }
+        connector: { type: string }
+    WizardGroup:
+      type: object
+      additionalProperties: false
+      required: [name, members]
+      properties:
+        name: { type: string }
+        members: { type: integer, minimum: 0 }
+    WizardOwner:
+      type: object
+      additionalProperties: false
+      required: [id, name, department]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        department: { type: string }
+    CollectionWizard:
+      type: object
+      additionalProperties: false
+      required:
+        [sourceTypes, departments, owners, groups, fileTypes, sensitivities, piiRules, profiles,
+         effectiveFrom, schedules, sharepointSites, sharepointLibraries, driveFolders,
+         eofficeCategories, sampleFiles]
+      properties:
+        sourceTypes:
+          type: array
+          items:
+            $ref: "#/components/schemas/SourceType"
+        departments:
+          type: array
+          items: { type: string }
+        owners:
+          type: array
+          description: Empty in this phase; the creator owns the collection.
+          items:
+            $ref: "#/components/schemas/WizardOwner"
+        groups:
+          type: array
+          items:
+            $ref: "#/components/schemas/WizardGroup"
+        fileTypes:
+          type: array
+          description: What the Knowledge intake gate admits, e.g. PDF, Word, Excel.
+          items: { type: string }
+        sensitivities:
+          type: array
+          items: { type: string }
+        piiRules:
+          type: array
+          items: { type: string }
+        profiles:
+          type: array
+          items: { type: string }
+        effectiveFrom:
+          type: array
+          items: { type: string }
+        schedules:
+          type: array
+          items: { type: string }
+        sharepointSites:
+          type: array
+          items: { type: string }
+        sharepointLibraries:
+          type: array
+          items: { type: string }
+        driveFolders:
+          type: array
+          items: { type: string }
+        eofficeCategories:
+          type: array
+          items: { type: string }
+        sampleFiles:
+          type: array
+          items: { type: string }
+    CollectionSource:
+      type: object
+      additionalProperties: false
+      required:
+        [index, kind, label, path, schedule, last, status, files, permissions, signsInAs,
+         credentials, changeDetection]
+      properties:
+        index: { type: integer, minimum: 0 }
+        kind:
+          type: string
+          enum: [upload]
+        label: { type: string }
+        path: { type: string }
+        schedule: { type: string }
+        last: { type: string }
+        status: { type: string }
+        files: { type: integer, minimum: 0 }
+        permissions: { type: string }
+        signsInAs: { type: string }
+        credentials: { type: string }
+        changeDetection: { type: string }
+    CollectionDoc:
+      type: object
+      additionalProperties: false
+      required:
+        [index, name, type, path, version, status, effective, pages, quality, tables, note,
+         addedBy]
+      properties:
+        index: { type: integer, minimum: 0 }
+        name:
+          type: string
+          description: The document's title, or the upload's masked name while it has none.
+        type:
+          type: string
+          description: The file extension in capitals, or "—" when unknown.
+        path: { type: string }
+        version:
+          type: string
+          description: v1, v2 ...; "—" for a job with no version yet.
+        status:
+          type: string
+          enum: [Live, Scheduled, Retired, Processing, Held, Quarantined, Failed]
+        effective:
+          type: string
+          description: First day in force (YYYY-MM-DD, India), or empty.
+        pages: { type: integer, minimum: 0 }
+        quality: { type: integer, minimum: 0 }
+        tables: { type: integer, minimum: 0 }
+        note:
+          type: string
+          description: The reason code of a held, quarantined or failed row; else empty.
+        addedBy: { type: string }
+    QualityBar:
+      type: object
+      additionalProperties: false
+      required: [label, value, pct]
+      properties:
+        label: { type: string }
+        value: { type: string }
+        pct: { type: number }
+    LowPage:
+      type: object
+      additionalProperties: false
+      required: [index, document, pages, problem, fix]
+      properties:
+        index: { type: integer }
+        document: { type: string }
+        pages: { type: string }
+        problem: { type: string }
+        fix: { type: string }
+    KindQuality:
+      type: object
+      additionalProperties: false
+      required: [kind, documents, clean, tables]
+      properties:
+        kind: { type: string }
+        documents: { type: integer }
+        clean: { type: integer }
+        tables: { type: integer }
+    CollectionQuality:
+      type: object
+      additionalProperties: false
+      required: [stats, bars, low, kinds, scripts]
+      properties:
+        stats:
+          type: array
+          items:
+            $ref: "#/components/schemas/Stat"
+        bars:
+          type: array
+          items:
+            $ref: "#/components/schemas/QualityBar"
+        low:
+          type: array
+          items:
+            $ref: "#/components/schemas/LowPage"
+        kinds:
+          type: array
+          items:
+            $ref: "#/components/schemas/KindQuality"
+        scripts:
+          type: array
+          items: { type: string }
+    CollectionSync:
+      type: object
+      additionalProperties: false
+      required: [when, source, added, changed, removed, failed, took]
+      properties:
+        when: { type: string }
+        source: { type: string }
+        added: { type: integer }
+        changed: { type: integer }
+        removed: { type: integer }
+        failed: { type: integer }
+        took: { type: string }
+    UsedBy:
+      type: object
+      additionalProperties: false
+      required: [id, name]
+      properties:
+        id: { type: string }
+        name: { type: string }
+    CollectionDetail:
+      type: object
+      additionalProperties: false
+      required:
+        [id, name, department, ownerId, owner, description, sensitivity, access, groups, pii,
+         ownerUploads, profile, versions, refresh, stats, firstRead, sources, documents, syncs,
+         usedBy, quality]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        department: { type: string }
+        ownerId: { type: string }
+        owner: { type: string }
+        description: { type: string }
+        sensitivity: { type: string }
+        access: { type: string }
+        groups:
+          type: array
+          description: The audience every chunk published into the collection gets.
+          items: { type: string }
+        pii: { type: string }
+        ownerUploads: { type: boolean }
+        profile: { type: string }
+        versions: { type: string }
+        refresh: { type: string }
+        stats:
+          type: array
+          items:
+            $ref: "#/components/schemas/Stat"
+        firstRead:
+          type: 'null'
+          description: First-read progress is not tracked in this phase.
+        sources:
+          type: array
+          items:
+            $ref: "#/components/schemas/CollectionSource"
+        documents:
+          type: array
+          maxItems: 500
+          items:
+            $ref: "#/components/schemas/CollectionDoc"
+        syncs:
+          type: array
+          items:
+            $ref: "#/components/schemas/CollectionSync"
+        usedBy:
+          type: array
+          items:
+            $ref: "#/components/schemas/UsedBy"
+        quality:
+          $ref: "#/components/schemas/CollectionQuality"
 security:
   - session: []

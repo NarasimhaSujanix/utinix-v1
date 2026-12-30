@@ -52,7 +52,7 @@ from utinix.relay.oidc import HttpOidcClient
 from utinix.shield import api as shield
 from utinix.shield.ports import DecisionRecord, RailMode
 from utinix.vault import api as vault
-from utinix.vault.ports import AuditRepository, HeldReview, ObjectStore
+from utinix.vault.ports import AuditRepository, CollectionAdmin, HeldReview, ObjectStore
 from utinix_server.gateway_engine import (
     KEYS_FILE_ENV,
     apply_gateway_engine,
@@ -402,6 +402,16 @@ def held_review_from_env(env: Mapping[str, str]) -> HeldReview | None:
     return vault.create_held_review(vault.create_engine(database_url))
 
 
+def collection_admin_from_env(env: Mapping[str, str]) -> CollectionAdmin | None:
+    """Vault's knowledge collections, for the admin collection routes (AD-KN-01/02/03), or
+    None with no database. Every call takes the verified caller, and row-level security checks
+    the organisation and the roles again, so one store serves every request."""
+    database_url = env.get("UTINIX_DATABASE_URL")
+    if not database_url:
+        return None
+    return vault.create_collection_admin(vault.create_engine(database_url))
+
+
 def knowledge_stores_from_env(
     env: Mapping[str, str],
 ) -> Callable[[Principal], ObjectStore] | None:
@@ -445,6 +455,7 @@ def main() -> None:
         jobs_for=jobs_for,
         stores_for=knowledge_stores_from_env(os.environ),
         held_review=held_review_from_env(os.environ),
+        collections=collection_admin_from_env(os.environ),
         gateway_admin=None if services is None else services.gateway_admin,
     )
     # log_config=None keeps Pulse's logging; the access log would print query strings.

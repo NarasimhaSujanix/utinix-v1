@@ -183,7 +183,7 @@ async def test_the_api_login_cannot_read_sessions_directly(api_engine: AsyncEngi
             await conn.execute(text("SELECT id_hash FROM identity.session"))
 
 
-# Migration 0031: groups by full directory path (#83, I-5).
+# Migrations 0031 and 0032: groups by full directory path, and the directory sync (#83, I-5).
 
 
 def add_group(engine: Engine, org: uuid.UUID, name: str, path: str) -> None:
@@ -218,3 +218,108 @@ async def test_two_groups_with_the_same_last_segment_stay_two_groups(
 
     await store.sign_in(sign_in(org, "KP00201", {"/south/billing"}, "moved"))
     assert await groups_of(store, "moved") == {"south-billing"}
+
+
+async def test_a_name_that_looks_like_a_path_gives_nothing_away(
+    api_engine: AsyncEngine, migrated_engine: Engine, org: uuid.UUID
+) -> None:
+    add_group(migrated_engine, org, "/north/billing", "/other")  # the name is not the path
+    add_group(migrated_engine, org, "payroll", "finance")  # the external id is not a path
+    store = create_session_store(api_engine)
+    await store.sign_in(sign_in(org, "KP00204", {"/north/billing", "finance"}, "p1"))
+    assert await groups_of(store, "p1") == frozenset()
+
+
+async def test_sync_replaces_directory_groups_of_an_open_session(
+    api_engine: AsyncEngine, migrated_engine: Engine, org: uuid.UUID
+) -> None:
+    add_group(migrated_engine, org, "north-billing", "/north/billing")
+    add_group(migrated_engine, org, "legal", "/legal")
+    store = create_session_store(api_engine)
+    user = await store.sign_in(sign_in(org, "KP00205", {"/north/billing"}, "g1"))
+    await store.sign_in(sign_in(org, "KP00206", {"/north/billing"}, "g2"))
+    with migrated_engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO identity.group_member (org_id, group_id, user_id, source) "
+                "SELECT org_id, id, :u, 'local' FROM identity.user_group "
+                "WHERE org_id = :o AND name = 'pilot'"
+            ),
+            {"o": org, "u": user},
+        )
+
+    # A bare name and a local group's name are not paths, so the sync ignores them.
+    await store.sync_groups(org, "KP00205", frozenset({"/legal", "/nowhere", "north-billing"}))
+    assert await groups_of(store, "g1") == {"legal", "pilot"}
+    assert await groups_of(store, "g2") == {"north-billing"}  # nobody else changes
+
+    await store.sync_groups(org, "KP00205", frozenset())
+    assert await groups_of(store, "g1") == {"pilot"}
+    await store.sync_groups(org, "KP99999", frozenset({"/legal"}))  # unknown: ignored
+
+
+async def test_live_subjects_leaves_out_ended_sessions_and_other_organisations(
+    api_engine: AsyncEngine, migrated_engine: Engine, org: uuid.UUID
+) -> None:
+    with migrated_engine.begin() as conn:
+        other = conn.execute(
+            text("INSERT INTO identity.org (name, slug) VALUES ('Other', :s) RETURNING id"),
+            {"s": f"org-{uuid.uuid4().hex[:8]}"},
+        ).scalar_one()
+    store = create_session_store(api_engine)
+    for subject, token in (("KP00301", "l1"), ("KP00301", "l2"), ("KP00302", "l3")):
+        await store.sign_in(sign_in(org, subject, set(), token))
+    await store.sign_in(sign_in(org, "KP00303", set(), "l4"))
+    await store.sign_in(sign_in(other, "KP00304", set(), "l5"))
+    with migrated_engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE identity.session SET last_seen_at = now() - interval '31 minutes' "
+                "WHERE id_hash = :h"
+            ),
+            {"h": h("l3")},
+        )
+        conn.execute(
+            text(
+                "UPDATE identity.session SET expires_at = now() - interval '1 second', "
+                "created_at = now() - interval '9 hours' WHERE id_hash = :h"
+            ),
+            {"h": h("l4")},
+        )
+    assert await store.live_subjects(org) == {"KP00301"}
+    assert await store.live_subjects(other) == {"KP00304"}
+
+
+async def test_ending_a_users_sessions_signs_them_out_and_lets_them_back_in(
+    api_engine: AsyncEngine, migrated_engine: Engine, org: uuid.UUID
+) -> None:
+    with migrated_engine.begin() as conn:
+        other = conn.execute(
+            text("INSERT INTO identity.org (name, slug) VALUES ('Other', :s) RETURNING id"),
+            {"s": f"org-{uuid.uuid4().hex[:8]}"},
+        ).scalar_one()
+    store = create_session_store(api_engine)
+    for o, subject, token in (
+        (org, "KP00401", "e1"),
+        (org, "KP00401", "e2"),
+        (org, "KP00402", "e3"),
+        (other, "KP00401", "e4"),
+    ):
+        await store.sign_in(sign_in(o, subject, set(), token))
+    assert await store.end_user_sessions(org, "KP00401") == 2
+    assert await store.end_user_sessions(org, "KP00401") == 0
+    assert await store.resolve(h("e1")) is None
+    assert await store.resolve(h("e2")) is None
+    assert await store.resolve(h("e3")) is not None
+    assert await store.resolve(h("e4")) is not None  # same subject, another organisation
+    assert await store.sign_in(sign_in(org, "KP00401", set(), "e5")) is not None
+
+
+async def test_the_membership_helper_is_not_for_the_api(
+    api_engine: AsyncEngine, org: uuid.UUID
+) -> None:
+    async with api_engine.connect() as conn:
+        with pytest.raises(DBAPIError, match="permission denied"):
+            await conn.execute(
+                text("SELECT identity.replace_idp_groups(:o, :o, '{}'::uuid[])"), {"o": org}
+            )

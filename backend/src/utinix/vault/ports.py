@@ -1818,8 +1818,8 @@ class SessionRecord:
 
 
 class SessionStore(Protocol):
-    """Sessions in `identity.session`, only through the functions of migrations 0014 and 0031
-    (`utinix_api`)."""
+    """Sessions in `identity.session`, only through the functions of migrations 0014, 0031 and 0032
+    (`utinix_api`). The last three are what Keystone's directory sync job needs (#83)."""
 
     async def sign_in(self, sign_in: SignIn) -> UUID | None:
         """Sync the user and their directory groups, open a session. None: user not active.
@@ -1833,6 +1833,19 @@ class SessionStore(Protocol):
         ...
 
     async def end(self, session_hash: bytes) -> bool: ...
+
+    async def live_subjects(self, org_id: UUID) -> frozenset[str]:
+        """Subjects with at least one session that has not expired or gone idle."""
+        ...
+
+    async def sync_groups(self, org_id: UUID, subject: str, groups: frozenset[str]) -> None:
+        """Make the user's directory groups exactly `groups`, by full path. Unknown paths and
+        bare names map to nothing; an unknown user is ignored; local groups stay."""
+        ...
+
+    async def end_user_sessions(self, org_id: UUID, subject: str) -> int:
+        """End every session of this user, and say how many. Their status is not changed."""
+        ...
 
 
 # Connector connections and their OAuth tokens (migrations 0016 and 0017, issue #178).

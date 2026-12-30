@@ -1943,7 +1943,7 @@ class FakeKnowledgeIntake:
 
 @dataclass
 class FakeSessionStore:
-    """`SessionStore` in memory, with the rules of migrations 0014 and 0031: directory groups
+    """`SessionStore` in memory, with the rules of migrations 0014, 0031 and 0032: directory groups
     replace the user's idp groups, unknown groups map to nothing, inactive users get no session,
     and a session ends at its expiry or after its idle timeout.
 
@@ -1964,6 +1964,9 @@ class FakeSessionStore:
         known = {f"/{name}": name for name in self.known_groups - nested} | self.paths
         return frozenset(known[g] for g in groups if g in known)
 
+    def _live(self, sign_in: SignIn, last_seen: datetime) -> bool:
+        return self.now < sign_in.expires_at and self.now < last_seen + sign_in.idle_timeout
+
     async def sign_in(self, sign_in: SignIn) -> UUID | None:
         if sign_in.subject in self.inactive:
             return None
@@ -1978,11 +1981,7 @@ class FakeSessionStore:
         if found is None:
             return None
         sign_in, user, last_seen = found
-        if (
-            sign_in.subject in self.inactive
-            or self.now >= sign_in.expires_at
-            or self.now >= last_seen + sign_in.idle_timeout
-        ):
+        if sign_in.subject in self.inactive or not self._live(sign_in, last_seen):
             return None
         self.sessions[session_hash] = (sign_in, user, self.now)
         return SessionRecord(
@@ -1999,6 +1998,28 @@ class FakeSessionStore:
 
     async def end(self, session_hash: bytes) -> bool:
         return self.sessions.pop(session_hash, None) is not None
+
+    async def live_subjects(self, org_id: UUID) -> frozenset[str]:
+        return frozenset(
+            s.subject
+            for s, _, seen in self.sessions.values()
+            if s.org_id == org_id and self._live(s, seen)
+        )
+
+    async def sync_groups(self, org_id: UUID, subject: str, groups: frozenset[str]) -> None:
+        for s, user, _ in self.sessions.values():
+            if s.org_id == org_id and s.subject == subject:
+                self.members[user] = self._by_path(groups)
+
+    async def end_user_sessions(self, org_id: UUID, subject: str) -> int:
+        ended = [
+            h
+            for h, (s, _, _) in self.sessions.items()
+            if (s.org_id, s.subject) == (org_id, subject)
+        ]
+        for h in ended:
+            del self.sessions[h]
+        return len(ended)
 
 
 ADMINS = frozenset({"platform_admin", "security_admin"})

@@ -1,7 +1,8 @@
-"""Postgres `SessionStore`: Keystone's sessions through the functions of 0014 and 0031.
+"""Postgres `SessionStore`: Keystone's sessions through the functions of 0014, 0031 and 0032.
 
 The API login has no grant on `identity.session`; it can only call `identity.sign_in`,
-`identity.resolve_session` and `identity.end_session`, which set their own organisation context.
+`identity.resolve_session`, `identity.end_session` and the directory sync's three functions,
+which set their own organisation context.
 
 Owner: Vault (Indra), for Keystone (Rajesh).
 """
@@ -72,3 +73,22 @@ class PostgresSessionStore:
         async with self._engine.begin() as conn:
             ended = await conn.execute(sql("SELECT identity.end_session(:h)"), {"h": session_hash})
             return bool(ended.scalar_one())
+
+    async def live_subjects(self, org_id: uuid.UUID) -> frozenset[str]:
+        async with self._engine.begin() as conn:
+            rows = await conn.execute(sql("SELECT identity.live_subjects(:o)"), {"o": org_id})
+            return frozenset(str(s) for s in rows.scalars())
+
+    async def sync_groups(self, org_id: uuid.UUID, subject: str, groups: frozenset[str]) -> None:
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                sql("SELECT identity.sync_groups(:o, :sub, :groups)"),
+                {"o": org_id, "sub": subject, "groups": sorted(groups)},
+            )
+
+    async def end_user_sessions(self, org_id: uuid.UUID, subject: str) -> int:
+        async with self._engine.begin() as conn:
+            ended = await conn.execute(
+                sql("SELECT identity.end_user_sessions(:o, :sub)"), {"o": org_id, "sub": subject}
+            )
+            return int(ended.scalar_one())

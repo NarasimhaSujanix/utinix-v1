@@ -55,6 +55,17 @@ export interface SendMessageHandle {
   wait: Promise<void>;
 }
 
+/**
+ * The request body for `postChatMessage`: the question and the model picked in the menu.
+ * chat.yaml NewMessage has `additionalProperties: false` and rejects the fields Weave cannot
+ * honour yet, so nothing else is sent. Without `modelId` the server always answers with its own
+ * model, even when the user picked Claude (ADR 0030).
+ */
+export const messageBody = (body: SendMessageBody): { content: string; modelId?: string } => ({
+  content: body.text,
+  ...(body.modelId !== "" && { modelId: body.modelId }),
+});
+
 export const sendMessage = (
   chatId: string,
   body: SendMessageBody,
@@ -72,8 +83,7 @@ export const sendMessage = (
     `${apiBase}/chats/${chatId}/messages`,
     {
       method: "POST",
-      // chat.yaml NewMessage is { content } only (additionalProperties: false).
-      body: JSON.stringify({ content: body.text }),
+      body: JSON.stringify(messageBody(body)),
       headers,
     },
     onEvent,

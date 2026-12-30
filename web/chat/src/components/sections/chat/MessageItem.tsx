@@ -1,11 +1,14 @@
 import { Icon } from "@iconify/react";
 import { Box, Button, IconButton, Stack, Tooltip, Typography } from "@mui/material";
 import { useState } from "react";
+import useSWR from "swr";
 import BlockRenderer from "components/blocks/BlockRenderer";
 import { PLAIN_REF, renderWithCites } from "components/blocks/renderWithCites";
 import type { Message } from "components/blocks/types";
 import { useChat } from "providers/ChatProvider";
+import type { Model } from "services/api/types";
 import FollowupsRow from "./FollowupsRow";
+import { modelName, offeredModels } from "./modelChoice";
 import MessageSteps from "./MessageSteps";
 import { refusalCopy } from "./refusalCopy";
 import UtinixMark from "./UtinixMark";
@@ -63,6 +66,7 @@ const ANSWER_BLOCKS = new Set(["paragraph", "list", "table", "heading", "callout
 
 const MessageItem = ({ message, citationsById, isLast = false }: Props): JSX.Element => {
   const { retryMessage, openFeedbackModal, editMessage, isStreaming, citationsById: sources, openSource } = useChat();
+  const { data: serverModels } = useSWR<Model[]>("/models");
   const [editing, setEditing] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
@@ -332,8 +336,8 @@ const MessageItem = ({ message, citationsById, isLast = false }: Props): JSX.Ele
               </IconButton>
             </Tooltip>
             {message.modelId ? (
-              <Typography variant="caption" sx={{ ml: 1, textTransform: "capitalize", fontSize: 12, color: "var(--color-text3)" }}>
-                {message.modelId}
+              <Typography variant="caption" sx={{ ml: 1, fontSize: 12, color: "var(--color-text3)" }}>
+                {modelName(offeredModels(serverModels), message.modelId)}
               </Typography>
             ) : null}
           </Stack>

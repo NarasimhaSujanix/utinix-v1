@@ -27,3 +27,7 @@ export const modelCaption = (m: Model): string =>
   m.external
     ? "Sent outside your network to the provider"
     : `${m.desc ?? "On our servers"} · ${(m.contextLen / 1000).toFixed(0)}k ctx`;
+
+/** The name shown under an answer: the model's name when the menu has it, else its id. */
+export const modelName = (offered: Model[], id: string): string =>
+  offered.find((m) => m.id === id)?.name ?? (id === ownModel.id ? ownModel.name : id);

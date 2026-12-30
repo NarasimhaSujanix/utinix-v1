@@ -840,8 +840,10 @@ async def test_claim_lost_during_store_writes_no_audit() -> None:
 def _cut_better(monkeypatch: pytest.MonkeyPatch) -> None:
     """A pipeline upgrade that changes the passages of a document and not its text."""
 
-    def chunks(document: MaskedDocument, *, join_pages: bool) -> tuple[Chunk, ...]:
-        cut = chunk_document(document, join_pages=join_pages)
+    def chunks(
+        document: MaskedDocument, *, join_pages: bool, unread: frozenset[int]
+    ) -> tuple[Chunk, ...]:
+        cut = chunk_document(document, join_pages=join_pages, unread=unread)
         return tuple(replace(chunk, breadcrumb=("Tariff",)) for chunk in cut)
 
     monkeypatch.setattr(pipeline, "chunk_document", chunks)

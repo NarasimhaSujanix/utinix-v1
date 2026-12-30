@@ -608,8 +608,10 @@ async def test_a_held_document_an_owner_accepted_is_not_held_again(
     page = as_masked(meta=held.write.meta, blocks=paged(1).blocks, redaction_count=0)
     better = chunk_document(page)
 
-    def recut_document(document: MaskedDocument, *, join_pages: bool) -> tuple[Chunk, ...]:
-        del document, join_pages
+    def recut_document(
+        document: MaskedDocument, *, join_pages: bool, unread: frozenset[int]
+    ) -> tuple[Chunk, ...]:
+        del document, join_pages, unread
         return better
 
     monkeypatch.setattr(pipeline, "chunk_document", recut_document)

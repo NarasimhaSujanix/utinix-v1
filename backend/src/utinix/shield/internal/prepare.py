@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from urllib.parse import unquote
 
+from utinix.shield.internal import languages
 from utinix.shield.internal.tier0 import HIDDEN_MARK
 from utinix.shield.ports import InputRequest, LanguageGuess
 
@@ -40,14 +41,7 @@ _SCRIPTS = (
     (0x0600, 0x06FF, "Arab"), (0x1C50, 0x1C7F, "Olck"), (0xABC0, 0xABFF, "Mtei"),
     (0x0041, 0x024F, "Latn"), (0x0370, 0x03FF, "Grek"), (0x0400, 0x052F, "Cyrl"),
 )  # fmt: skip
-_SCRIPT_LANGUAGE = {
-    "Deva": "hi", "Beng": "bn", "Guru": "pa", "Gujr": "gu", "Orya": "or", "Taml": "ta",
-    "Telu": "te", "Knda": "kn", "Mlym": "ml", "Arab": "ur", "Olck": "sat", "Mtei": "mni",
-}  # fmt: skip
 _SHARE = 0.2  # share of letters for a second script to count
-_HINGLISH = frozenset(
-    {"hai", "hain", "nahi", "kya", "mera", "meri", "mujhe", "kyun", "karo", "kaise", "batao", "aur"}
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,12 +86,8 @@ def guess_language(prepared: Prepared) -> LanguageGuess:
     """Script-based fallback when no language identifier (IndicLID) is wired in."""
     if prepared.script is None:
         return LanguageGuess("und", 0.0, "script")
-    if prepared.script != "Latn":
-        return LanguageGuess(_SCRIPT_LANGUAGE.get(prepared.script, "und"), 0.6, "script")
-    words = set(prepared.scan_text.lower().split())
-    if len(words & _HINGLISH) >= 2:
-        return LanguageGuess("hi-Latn", 0.5, "script")
-    return LanguageGuess("en", 0.5, "script")
+    code = languages.guess(prepared.script, prepared.scan_text)
+    return LanguageGuess(code, 0.5 if prepared.script == "Latn" else 0.6, "script")
 
 
 def _decode_payloads(text: str) -> list[str]:
@@ -124,5 +114,5 @@ def _script_profile(text: str) -> tuple[str | None, bool]:
     total = sum(counts.values())
     ranked = counts.most_common()
     mixed = len(ranked) > 1 and ranked[1][1] >= _SHARE * total
-    indic = [(s, n) for s, n in ranked if s in _SCRIPT_LANGUAGE and n >= _SHARE * total]
+    indic = [(s, n) for s, n in ranked if s in languages.SCRIPT_DEFAULT and n >= _SHARE * total]
     return (indic[0][0] if indic else ranked[0][0]), mixed  # an Indian script wins in mixed chat

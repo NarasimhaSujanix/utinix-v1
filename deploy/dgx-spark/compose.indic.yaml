@@ -1,0 +1,29 @@
+# A second OCR reader for the scripts the first reads badly: Telugu, Kannada, Gujarati, Punjabi, Tamil,
+# Odia, Manipuri and Santali print. Add `-f compose.indic.yaml` after compose.yaml, once
+# `fetch-models.sh --with-indic` has run. It is asked only about text the first reader is unsure of,
+# so English pages take no longer. What it gains: docs/lens/ocr-accuracy-handwriting-languages.md.
+services:
+  indic:
+    extends: {file: compose.yaml, service: vlm}
+    command:
+      - --model=/model
+      - --served-model-name=indic-ocr-0.9b
+      - --trust-request-mm-kwargs  # and not --trust-remote-code: as for `vlm`
+      - --max-model-len=16384
+      - --max-num-batched-tokens=16384
+      - --max-num-seqs=16
+      - --no-enable-prefix-caching
+      - --mm-processor-cache-gb=0
+      - --kv-cache-memory-bytes=${UTINIX_INDIC_KV_BYTES:-1073741824}
+      - --gpu-memory-utilization=${UTINIX_INDIC_GPU_FRACTION:-0.05}
+      # Requests are never logged: one holds a page picture. Do not add --enable-log-requests.
+      - --disable-uvicorn-access-log
+      - --port=8118
+    volumes:
+      - ${UTINIX_OCR_MODELS:?set UTINIX_OCR_MODELS to the weights folder}/indic-ocr-0.9b:/model:ro
+
+  ocr:
+    environment:
+      OCR_INDIC_URL: http://indic:8118/v1
+    depends_on:
+      indic: {condition: service_healthy}

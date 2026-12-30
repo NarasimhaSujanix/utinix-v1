@@ -516,3 +516,164 @@ def test_a_server_that_gives_no_probabilities_reports_nothing() -> None:
     certainty = service.Certainty()
     _asked(certainty, SimpleNamespace(choices=[SimpleNamespace(logprobs=None)]))
     assert certainty.take() is None
+
+
+# ------------------------------------------------------------------------ the second reader
+
+HINDI = "बिजली का बिल हर महीने की दस तारीख तक जमा करना होगा"
+GUJARATI = "વીજળીનું બિલ દર મહિનાની દસમી તારીખ સુધીમાં ભરવાનું રહેશે"
+ODIA = "ବିଦ୍ୟୁତ ବିଲ ପ୍ରତି ମାସ ଦଶ ତାରିଖ ସୁଦ୍ଧା ଦେବାକୁ ହେବ"
+ENGLISH = "The bill is due on the tenth of every month"
+SURE, DOUBTFUL, LOST = -0.05, -0.4, -1.1
+"""Mean token log-probabilities: read well, read with doubt, and made up from handwriting."""
+
+
+def _said(text: str, sure: float = SURE, *, tokens: int = 60, finish: str = "stop") -> Any:
+    content = [SimpleNamespace(token=SECRET, logprob=sure)] * tokens
+    return SimpleNamespace(
+        choices=[
+            SimpleNamespace(
+                message=SimpleNamespace(content=text),
+                logprobs=SimpleNamespace(content=content),
+                finish_reason=finish,
+            )
+        ]
+    )
+
+
+def _two(first: Any, second: Any, prompt: str = "OCR:") -> tuple[Any, list[dict[str, Any]], Any]:
+    """The answer of both readers together, what the second was sent, and the helper itself."""
+    sent: list[dict[str, Any]] = []
+
+    async def create(client: object, **options: Any) -> Any:
+        if client != "second":
+            return first
+        sent.append(options)
+        if isinstance(second, Exception):
+            raise second
+        return second
+
+    helper = service.SecondReader("second", "indic")
+    picture = {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,AAAA"}}
+    messages = [{"role": "user", "content": [picture, {"type": "text", "text": prompt}]}]
+    ask = helper.helping(create)
+    answer = asyncio.run(ask("first", model="vlm", messages=messages, temperature=0))
+    return answer, sent, helper
+
+
+def test_a_script_the_first_reader_takes_for_another_is_read_by_the_second() -> None:
+    second = _said(GUJARATI)
+    answer, sent, helper = _two(_said(HINDI, DOUBTFUL), second)
+    assert answer is second
+    assert (sent[0]["model"], sent[0]["temperature"]) == ("indic", 0)  # the same request, else
+    assert sent[0]["messages"][0]["content"][0]["type"] == "image_url"
+    assert helper.take() == {"asked": 1, "taken": 1}
+    assert helper.take() == {"asked": 0, "taken": 0}
+
+
+@pytest.mark.parametrize("text", [ENGLISH, HINDI])
+def test_a_page_the_first_reader_is_sure_of_is_never_sent_twice(text: str) -> None:
+    first = _said(text)
+    answer, sent, _ = _two(first, _said(GUJARATI))
+    assert answer is first
+    assert sent == []
+
+
+def test_a_script_the_first_reader_is_weak_in_is_asked_about_however_sure_it_is() -> None:
+    second = _said(ODIA)
+    assert _two(_said(ODIA), second)[0] is second
+    # In Gujarati both see the script, and the first reads it better when it sees it.
+    first = _said(GUJARATI)
+    answer, sent, _ = _two(first, _said(GUJARATI))
+    assert (answer is first, len(sent)) == (True, 1)
+
+
+@pytest.mark.parametrize("prompt", ["Table Recognition:", "Formula Recognition:"])
+def test_tables_and_formulas_stay_with_the_first_reader(prompt: str) -> None:
+    first = _said(HINDI, DOUBTFUL)
+    answer, sent, _ = _two(first, _said(GUJARATI), prompt)
+    assert (answer is first, sent) == (True, [])
+
+
+@pytest.mark.parametrize("tokens", [20, 60])
+def test_handwriting_the_second_reader_makes_up_a_script_for_is_not_taken(tokens: int) -> None:
+    """It was not trained on handwriting: Hindi words come back as Gujarati ones."""
+    first = _said(HINDI, DOUBTFUL, tokens=tokens)
+    assert _two(first, _said(GUJARATI, LOST))[0] is first
+
+
+def test_a_short_piece_needs_a_surer_second_reading_than_a_paragraph() -> None:
+    second = _said(GUJARATI, -0.5)
+    short, long = _said(HINDI, DOUBTFUL, tokens=20), _said(HINDI, DOUBTFUL, tokens=60)
+    assert _two(short, second)[0] is short
+    assert _two(long, second)[0] is second
+
+
+def test_a_reading_that_ran_on_gives_way_to_one_that_did_not() -> None:
+    stuck, whole = _said(ENGLISH, finish="length"), _said(ENGLISH)
+    assert _two(stuck, whole)[0] is whole
+    assert _two(_said("lorem " * 100), whole)[0] is whole
+    assert _two(stuck, _said(GUJARATI, finish="length"))[0] is not stuck  # the right script
+    doubted = _said(HINDI, DOUBTFUL)
+    assert _two(doubted, _said(GUJARATI, finish="length"))[0] is doubted
+    assert _two(stuck, _said("- - -"))[0] is stuck  # nothing was read
+
+
+def test_another_common_script_is_no_reason_to_change_reader() -> None:
+    first = _said(HINDI, DOUBTFUL)
+    assert _two(first, _said(ENGLISH))[0] is first
+
+
+class _Refused(Exception):
+    status_code = 400
+
+
+class _Down(Exception):
+    """A connection error: it has no status."""
+
+
+def test_a_region_the_second_reader_refuses_keeps_its_first_reading() -> None:
+    first = _said(HINDI, DOUBTFUL)
+    answer, _, helper = _two(first, _Refused(SECRET))
+    assert answer is first
+    assert helper.take() == {"asked": 1, "taken": 0}
+
+
+def test_a_second_reader_that_is_down_is_an_outage_not_a_worse_reading() -> None:
+    """The page is tried again later. Kept, it would be stored wrong with nothing to show it."""
+    with pytest.raises(_Down):
+        _two(_said(HINDI, DOUBTFUL), _Down())
+
+
+def test_an_answer_with_no_probabilities_is_left_alone() -> None:
+    first = _said(HINDI, tokens=0)
+    assert _two(first, _said(GUJARATI))[0] is first
+    doubted = _said(HINDI, DOUBTFUL)
+    assert _two(doubted, _said(GUJARATI, tokens=0))[0] is doubted
+
+
+def test_the_doubts_counted_are_those_of_the_reading_that_was_kept() -> None:
+    certainty, helper = service.Certainty(), service.SecondReader("second", "indic")
+
+    async def create(client: object, **options: Any) -> Any:
+        assert options["logprobs"] is True
+        return _said(GUJARATI, tokens=40) if client == "second" else _said(HINDI, -0.9)
+
+    content = [{"type": "text", "text": "OCR:"}]
+    ask = certainty.counted(helper.helping(create))
+    asyncio.run(ask("first", model="vlm", messages=[{"role": "user", "content": content}]))
+    assert certainty.take() == {"tokens": 40, "unsure": 0}
+
+
+def test_health_of_the_vision_reader_is_that_of_every_server_it_uses(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked: list[str] = []
+    monkeypatch.setattr(service, "_ask_health", asked.append)
+    monkeypatch.setenv("OCR_VLM_URL", "http://vlm:8118/v1")
+    monkeypatch.delenv("OCR_INDIC_URL", raising=False)
+    service.check_vlm(None)
+    assert asked == ["http://vlm:8118/v1"]
+    monkeypatch.setenv("OCR_INDIC_URL", "http://indic:8000/v1")
+    service.check_vlm(None)
+    assert asked[1:] == ["http://vlm:8118/v1", "http://indic:8000/v1"]

@@ -1818,10 +1818,14 @@ class SessionRecord:
 
 
 class SessionStore(Protocol):
-    """Sessions in `identity.session`, only through migration 0014's functions (`utinix_api`)."""
+    """Sessions in `identity.session`, only through the functions of migrations 0014 and 0031
+    (`utinix_api`)."""
 
     async def sign_in(self, sign_in: SignIn) -> UUID | None:
-        """Sync the user and their directory groups, open a session. None: user not active."""
+        """Sync the user and their directory groups, open a session. None: user not active.
+
+        A group starting with `/` is a full path and matches `external_id`; a bare one matches
+        the group's name, until Keystone sends paths. Unknown groups map to nothing."""
         ...
 
     async def resolve(self, session_hash: bytes) -> SessionRecord | None:

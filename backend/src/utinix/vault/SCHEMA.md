@@ -64,7 +64,7 @@ roles; nobody grants to themselves. Context-only roles (never assigned): `direct
 | `org` | `name`, `slug`, `release_gate_pct`, `second_approver_threshold` | plan 03 §4.6; no API write: settings change only by applying an approved ChangeRequest (I-9) |
 | `department` | `code`, `name` | |
 | `app_user` | `idp_subject`, `display_name` PER, `email` PER, `department_id`, `status` | unique `(org_id, idp_subject)`; never keyed by email |
-| `user_group` | `name`, `source` (`idp`/`local`), `external_id` | AD-US-28: IdP group claim → group |
+| `user_group` | `name`, `source` (`idp`/`local`), `external_id` | AD-US-28: IdP group claim → group; `external_id` is the full path (`/north/billing`) and is what a claim matches (0031, #83) |
 | `group_member` | `group_id`, `user_id`, `source` | |
 | `role_assignment` | `user_id`, `role`, `granted_by`, `expires_at` | role from the seeded list |
 | `access_template` | P1 (AD-US JML) | |

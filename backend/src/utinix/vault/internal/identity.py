@@ -1,4 +1,4 @@
-"""Postgres `SessionStore`: Keystone's sessions through migration 0014's functions.
+"""Postgres `SessionStore`: Keystone's sessions through the functions of 0014 and 0031.
 
 The API login has no grant on `identity.session`; it can only call `identity.sign_in`,
 `identity.resolve_session` and `identity.end_session`, which set their own organisation context.

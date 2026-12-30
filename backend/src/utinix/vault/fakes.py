@@ -1943,21 +1943,33 @@ class FakeKnowledgeIntake:
 
 @dataclass
 class FakeSessionStore:
-    """`SessionStore` in memory, with migration 0014's rules: directory groups replace the
-    user's idp groups, unknown groups map to nothing, inactive users get no session, and a
-    session ends at its expiry or after its idle timeout."""
+    """`SessionStore` in memory, with the rules of migrations 0014 and 0031: directory groups
+    replace the user's idp groups, unknown groups map to nothing, inactive users get no session,
+    and a session ends at its expiry or after its idle timeout.
+
+    `paths` maps a group's full directory path to its name, for groups such as `/north/billing`
+    (`north-billing`). A known group without an entry is at the top level: `hr` is `/hr`."""
 
     known_groups: frozenset[str]
+    paths: dict[str, str] = field(default_factory=lambda: {})  # full path -> group name
     roles: dict[str, frozenset[str]] = field(default_factory=lambda: {})  # subject -> roles
     inactive: set[str] = field(default_factory=set[str])  # subjects
     users: dict[str, UUID] = field(default_factory=lambda: {})
     sessions: dict[bytes, tuple[SignIn, UUID, datetime]] = field(default_factory=lambda: {})
+    members: dict[UUID, frozenset[str]] = field(default_factory=lambda: {})  # user -> names
     now: datetime = field(default_factory=lambda: datetime.now(UTC))
+
+    def _by_path(self, groups: frozenset[str]) -> frozenset[str]:
+        nested = set(self.paths.values())
+        known = {f"/{name}": name for name in self.known_groups - nested} | self.paths
+        return frozenset(known[g] for g in groups if g in known)
 
     async def sign_in(self, sign_in: SignIn) -> UUID | None:
         if sign_in.subject in self.inactive:
             return None
         user = self.users.setdefault(sign_in.subject, uuid.uuid4())
+        names = self.known_groups | set(self.paths.values())
+        self.members[user] = self._by_path(sign_in.groups) | (sign_in.groups & names)
         self.sessions[sign_in.session_hash] = (sign_in, user, self.now)
         return user
 
@@ -1979,7 +1991,7 @@ class FakeSessionStore:
             subject=sign_in.subject,
             display_name=sign_in.display_name,
             department=None,
-            groups=sign_in.groups & self.known_groups,
+            groups=self.members[user],
             roles=self.roles.get(sign_in.subject, frozenset()),
             csrf_hash=sign_in.csrf_hash,
             expires_at=sign_in.expires_at,

@@ -165,8 +165,11 @@ def _write_access(conn: psycopg.Connection, world: World, plan: IdentityPlan) ->
     with conn.cursor() as cur:
         cur.executemany(
             "INSERT INTO identity.user_group (id, org_id, name, source, external_id) "
-            "VALUES (%s, %s, %s, 'idp', %s) ON CONFLICT (org_id, name) DO NOTHING",
-            [(uid("identity.user_group", g), ORG_ID, g, g) for g in plan.groups],
+            "VALUES (%s, %s, %s, 'idp', %s) ON CONFLICT (org_id, name) DO UPDATE "
+            "SET external_id = EXCLUDED.external_id WHERE user_group.source = 'idp' "
+            "AND user_group.external_id IS DISTINCT FROM EXCLUDED.external_id",
+            # Keycloak reports a top-level group as "/hr"; sign-in matches that path (#83).
+            [(uid("identity.user_group", g), ORG_ID, g, f"/{g}") for g in plan.groups],
         )
     group_ids = _ids(conn, "SELECT name, id FROM identity.user_group WHERE org_id = %s")
     user_ids = _ids(

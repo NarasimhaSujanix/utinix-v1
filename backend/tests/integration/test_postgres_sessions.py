@@ -16,7 +16,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from utinix.vault.api import create_session_store
-from utinix.vault.ports import SignIn
+from utinix.vault.ports import SessionStore, SignIn
 
 pytestmark = pytest.mark.integration
 
@@ -181,3 +181,40 @@ async def test_the_api_login_cannot_read_sessions_directly(api_engine: AsyncEngi
     async with api_engine.connect() as conn:
         with pytest.raises(DBAPIError, match="permission denied"):
             await conn.execute(text("SELECT id_hash FROM identity.session"))
+
+
+# Migration 0031: groups by full directory path (#83, I-5).
+
+
+def add_group(engine: Engine, org: uuid.UUID, name: str, path: str) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO identity.user_group (org_id, name, source, external_id) "
+                "VALUES (:o, :n, 'idp', :p)"
+            ),
+            {"o": org, "n": name, "p": path},
+        )
+
+
+async def groups_of(store: SessionStore, token: str) -> frozenset[str]:
+    found = await store.resolve(h(token))
+    assert found is not None
+    return found.groups
+
+
+async def test_two_groups_with_the_same_last_segment_stay_two_groups(
+    api_engine: AsyncEngine, migrated_engine: Engine, org: uuid.UUID
+) -> None:
+    add_group(migrated_engine, org, "north-billing", "/north/billing")
+    add_group(migrated_engine, org, "south-billing", "/south/billing")
+    store = create_session_store(api_engine)
+    await store.sign_in(sign_in(org, "KP00201", {"/north/billing"}, "north"))
+    await store.sign_in(sign_in(org, "KP00202", {"/south/billing"}, "south"))
+    await store.sign_in(sign_in(org, "KP00203", {"billing", "/billing", "/west/billing"}, "west"))
+    assert await groups_of(store, "north") == {"north-billing"}
+    assert await groups_of(store, "south") == {"south-billing"}
+    assert await groups_of(store, "west") == frozenset()
+
+    await store.sign_in(sign_in(org, "KP00201", {"/south/billing"}, "moved"))
+    assert await groups_of(store, "moved") == {"south-billing"}

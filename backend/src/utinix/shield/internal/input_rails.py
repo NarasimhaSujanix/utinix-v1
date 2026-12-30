@@ -88,12 +88,22 @@ class InjectionRail:
         return RailResult(self.name, self.version, Outcome.PASS, "clean", score)
 
 
+# What indic-abusive-allInOne-MuRIL was trained on (ADR 0020, #362): Bengali, Hindi, Marathi, Urdu
+# and English, and Hindi, Kannada, Malayalam, Tamil and Urdu typed in Latin letters. In any other
+# language its score means nothing, so the rail records "language_not_covered" instead of a guess.
+# "en-Latn" is English as IndicLID labels it ("eng_Latn"), so English is scored either way.
+ABUSE_LANGUAGES = frozenset(
+    {"en", "en-Latn", "bn", "hi", "mr", "ur", "hi-Latn", "kn-Latn", "ml-Latn", "ta-Latn", "ur-Latn"}
+)
+
+
 @dataclass(frozen=True, slots=True)
 class ScoreRail:
     """A single-score rail, e.g. abuse (Indic abusive MuRIL, 10 Indian languages and English).
 
     A message on a sensitive-but-benign utility topic only flags unless the score is very high.
-    ``languages`` limits the rail to messages in those languages.
+    ``languages`` limits the rail to messages in those languages, matched on the whole code, so
+    "ta-Latn" (Tamil in Latin letters) can be covered while "ta" (Tamil script) is not.
     """
 
     scorer: TextScorer
@@ -106,8 +116,7 @@ class ScoreRail:
     fail_closed: bool = False
 
     async def check(self, request: PreparedInput) -> RailResult:
-        base = request.language.code.split("-")[0]
-        if self.languages is not None and base not in self.languages:
+        if self.languages is not None and request.language.code not in self.languages:
             return RailResult(self.name, self.version, Outcome.PASS, "language_not_covered")
         scan = request.prepared.scan_text
         score = await max_score(self.scorer, windows(scan))

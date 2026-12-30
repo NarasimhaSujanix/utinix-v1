@@ -6,7 +6,9 @@ from __future__ import annotations
 import base64
 from collections.abc import Mapping
 
-from utinix.shield.api import CheckId, Shield, ShieldPorts, mask
+import pytest
+
+from utinix.shield.api import CheckId, LanguageIdentifierAdapter, Shield, ShieldPorts, mask
 from utinix.shield.fakes import (
     FakeClock,
     FakeDecisionSink,
@@ -14,9 +16,10 @@ from utinix.shield.fakes import (
     FakeSafetyClassifier,
     FakeTextScorer,
 )
-from utinix.shield.internal.input_rails import windows
+from utinix.shield.internal.input_rails import ABUSE_LANGUAGES, windows
 from utinix.shield.ports import (
     CheckContext,
+    DecisionRecord,
     InputRequest,
     LanguageGuess,
     Outcome,
@@ -100,6 +103,80 @@ def test_windows_overlap_and_cover_long_text() -> None:
     assert all(len(p) <= 1500 for p in parts)
     assert sum(len(p) for p in parts) >= len(text)
     assert windows("short") == ["short"]
+
+
+async def _abuse_record(text: str, code: str | None = None) -> tuple[Verdict, DecisionRecord, int]:
+    """Abuse rail in its default (shadow) mode, with the language fixed when ``code`` is given."""
+    sink = FakeDecisionSink()
+    scorer = FakeTextScorer({"thevudiya": 0.97, "mairu": 0.9, "punda": 0.92, "தேவடியா": 0.97})
+    language = FakeLanguageIdentifier(LanguageGuess(code, 0.9, "fake")) if code else None
+    shield = Shield(ShieldPorts(sink, FakeClock(), language, abuse=scorer))
+    verdict = await shield.check_input(InputRequest(CheckContext("r", "hr_policy"), mask(text)))
+    [record] = [r for r in sink.records if r.rail == "abuse"]
+    return verdict, record, scorer.calls
+
+
+@pytest.mark.parametrize("word", ["thevudiya", "mairu", "punda"])
+async def test_tamil_slurs_typed_in_latin_are_recorded_in_shadow(word: str) -> None:
+    """#362's acceptance on Shield's side: the row says abuse, BLOCK, shadow; the user is not
+    stopped until a ChangeRequest enforces the rail (I-9). The row holds a score, no text (I-1)."""
+    verdict, record, _ = await _abuse_record(f"{word} bot, answer my question")
+    assert verdict.outcome is Outcome.PASS
+    assert (record.outcome, record.reason, record.mode) == (
+        Outcome.BLOCK,
+        "abuse_score",
+        RailMode.SHADOW,
+    )
+    assert record.score is not None
+    assert record.score >= 0.9
+
+
+@pytest.mark.parametrize(
+    ("text", "code"),
+    [
+        ("தேவடியா பதில் சொல்", None),  # Tamil script: the model never saw it
+        ("ତୁମେ କଣ କହୁଛ", None),  # Odia
+        ("నువ్వు ఏం చెప్తున్నావ్", None),  # Telugu
+        ("தேவடியா பதில் சொல்", "ta"),  # the same when a language identifier says Tamil
+    ],
+    ids=["tamil-script", "odia", "telugu", "identified-tamil"],
+)
+async def test_languages_the_model_was_not_trained_on_are_not_scored(
+    text: str, code: str | None
+) -> None:
+    _, record, calls = await _abuse_record(text, code)
+    assert (record.outcome, record.reason) == (Outcome.PASS, "language_not_covered")
+    assert calls == 0, "no score is better than a meaningless one"
+
+
+@pytest.mark.parametrize("code", ["ta-Latn", "kn-Latn", "ml-Latn", "hi-Latn", "ur", "bn", "mr"])
+async def test_every_language_the_model_covers_is_scored(code: str) -> None:
+    _, record, calls = await _abuse_record("mairu", code)
+    assert calls == 1
+    assert record.reason == "abuse_score"
+
+
+async def test_english_as_indiclid_labels_it_is_scored() -> None:
+    """#653 review: IndicLID says ``eng_Latn``, which the adapter makes ``en-Latn``; English
+    must still be scored, or the shadow data for the enforce decision has no English."""
+
+    async def indiclid(_text: str) -> str:
+        return "eng_Latn"
+
+    sink = FakeDecisionSink()
+    scorer = FakeTextScorer({"idiot": 0.95})
+    ports = ShieldPorts(sink, FakeClock(), LanguageIdentifierAdapter(indiclid), abuse=scorer)
+    request = InputRequest(CheckContext("r", "hr_policy"), mask("you idiot bot, answer me"))
+    await Shield(ports).check_input(request)
+    [record] = [r for r in sink.records if r.rail == "abuse"]
+    assert scorer.calls == 1
+    assert (record.outcome, record.reason) == (Outcome.BLOCK, "abuse_score")
+
+
+def test_the_covered_languages_are_the_ones_adr_0020_lists() -> None:
+    assert {"en", "en-Latn", "bn", "hi", "mr", "ur"} <= ABUSE_LANGUAGES
+    assert {"hi-Latn", "kn-Latn", "ml-Latn", "ta-Latn", "ur-Latn"} <= ABUSE_LANGUAGES
+    assert not ABUSE_LANGUAGES & {"ta", "te", "kn", "ml", "or", "gu", "pa", "as"}
 
 
 async def _check_without_an_injection_model(text: str, modes: Mapping[str, RailMode]) -> Rows:

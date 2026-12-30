@@ -5,7 +5,7 @@ import Box from "@mui/material/Box";
 import { useState } from "react";
 import * as api from "../../api/endpoints/gateway";
 import { useApiQuery } from "../../api/hooks";
-import { isLive, mocksOn } from "../../config/capabilities";
+import { isLive, gatewayMock } from "../../config/capabilities";
 import { ActionButton, CodeBlock, FilterField, KeyValues, Loadable, NavButton, PageHeader, RowTable, Section, SidePanel, StatusChip, Text } from "../../components";
 
 function RequestPanel({ id, onClose }: { id: string; onClose: () => void }) {
@@ -36,7 +36,7 @@ export default function GatewayRequestsPage() {
   return (
     <Section>
       <PageHeader title="Request log" subtitle="Every call through the gateway: tokens, latency, status and cost." actions={<ActionButton ep={api.exportGatewayRequests} label="Export" icon="dl" />} />
-      <FilterField value={q} onChange={setQ} placeholder={mocksOn ? "Search request ID, app, department or model" : "Search the latest 200 calls in the last 24 h: request ID, department or model"} />
+      <FilterField value={q} onChange={setQ} placeholder={gatewayMock ? "Search request ID, app, department or model" : "Search the latest 200 calls in the last 24 h: request ID, department or model"} />
       <Loadable query={list}>
         {(d) => (
           <RowTable

@@ -2,13 +2,13 @@
 import { useMutation, useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import { useNotify } from "../components/notify";
 import type { QueryParams } from "./client";
-import { mocksOn } from "../config/capabilities";
+import { gatewayMock } from "../config/capabilities";
 import { callEndpoint, type Endpoint } from "./endpoint";
 import { liveReads } from "./live/gateway";
 
 /** GET through an adapter where the page's shape differs from the backend's route (src/api/live). */
 function read<R, P extends Record<string, string>>(ep: Endpoint<R, undefined, P>, params?: P, query?: QueryParams): Promise<R> {
-  const live = mocksOn ? undefined : liveReads[ep.id];
+  const live = gatewayMock ? undefined : liveReads[ep.id];
   if (live) return live({ params: params ?? {}, query: query ?? {} }) as Promise<R>;
   return callEndpoint(ep, { ...(params ? { params } : {}), ...(query ? { query } : {}) });
 }

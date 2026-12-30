@@ -87,5 +87,7 @@ function handler(ep: EndpointMeta): HttpHandler {
 
 // Paths without parameters first, so /admin/v1/agents/overview/summary wins over /admin/v1/agents/{agentId}/...
 export const handlers = [...endpoints]
+  // With VITE_GATEWAY_LIVE=1 the gateway pages read the real API, so no handler answers for them.
+  .filter((ep) => !(__GATEWAY_LIVE__ && ep.id.startsWith("gateway.")))
   .sort((a, b) => Number(a.path.includes("{")) - Number(b.path.includes("{")))
   .map(handler);

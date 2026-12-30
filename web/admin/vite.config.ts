@@ -12,7 +12,9 @@ export default defineConfig(({ command, mode }) => {
   const target = env.VITE_API_TARGET ?? "http://127.0.0.1:4010";
   return {
     // The flag is worked out once, here, and read by main.tsx and config/capabilities.ts (#54).
-    define: { __API_MOCKS__: JSON.stringify(mocks) },
+    // VITE_GATEWAY_LIVE=1 keeps the demo data everywhere else but reads the AI gateway pages from
+    // the real API (src/api/live/gateway.ts), for a demo next to a running backend.
+    define: { __API_MOCKS__: JSON.stringify(mocks), __GATEWAY_LIVE__: JSON.stringify(mocks && env.VITE_GATEWAY_LIVE === "1") },
     // The msw plugin serves (and, for mock builds, emits) the Mock Service Worker script.
     plugins: [react(), ...(mocks ? [msw({ mode: "worker-only" })] : [])],
     server: {

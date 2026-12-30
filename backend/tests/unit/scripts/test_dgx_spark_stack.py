@@ -94,3 +94,11 @@ def test_the_model_servers_are_the_ones_in_the_catalogue(name: str) -> None:
     assert f"--revision={catalogue['revision']}" in command
     script = (_FOLDER / "fetch-models.sh").read_text(encoding="utf-8")
     assert f"{catalogue['model']}@{catalogue['revision']}" in script
+
+
+def test_the_weights_are_fetched_with_uvs_own_python() -> None:
+    # On the Spark uvx took the machine's miniconda Python 3.14 and stopped on a missing `venv`.
+    script = (_FOLDER / "fetch-models.sh").read_text(encoding="utf-8")
+    calls = [line for line in script.splitlines() if "uvx " in line and not line.startswith("#")]
+    assert calls
+    assert all("--managed-python --python 3.13 " in line for line in calls)

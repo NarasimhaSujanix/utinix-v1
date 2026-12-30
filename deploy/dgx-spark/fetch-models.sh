@@ -9,7 +9,7 @@
 set -euo pipefail
 : "${UTINIX_OCR_MODELS:?set UTINIX_OCR_MODELS to the weights folder}"
 pins="$(cd "$(dirname "${BASH_SOURCE[0]}")/../lens" && pwd)"
-hf() { uvx --from 'huggingface_hub==2.8.0' hf download "$@" >/dev/null; }
+hf() { uvx --managed-python --python 3.13 --from 'huggingface_hub==2.8.0' hf download "$@" >/dev/null; }
 
 fetch() { # repository, revision: its folder is the repository's name
   echo "$1"

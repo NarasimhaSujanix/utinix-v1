@@ -62,17 +62,17 @@ async def test_model_failure_becomes_rail_unavailable() -> None:
             raise ModelOverloaded("busy")
 
     with pytest.raises(RailUnavailable):
-        await CortexSafetyClassifier(_Boom()).classify("x", role="prompt")  # type: ignore[arg-type]
+        await CortexSafetyClassifier(_Boom()).classify("x", role="prompt")  # type: ignore[arg-type] - a duck-typed failing model
 
 
 def test_build_shield_is_none_without_a_guard_alias() -> None:
     catalogue = SimpleNamespace(aliases={"reason": object(), "swift": object()})
-    assert server_main._build_shield(FakeChatModel(), catalogue) is None  # type: ignore[arg-type]
+    assert server_main._build_shield(FakeChatModel(), catalogue) is None  # type: ignore[arg-type] - fake model and catalogue
 
 
 def test_build_shield_wires_an_enforcing_harm_rail_when_guard_is_served() -> None:
     catalogue = SimpleNamespace(aliases={"guard": object()})
-    shield_engine = server_main._build_shield(FakeChatModel(), catalogue)  # type: ignore[arg-type]
+    shield_engine = server_main._build_shield(FakeChatModel(), catalogue)  # type: ignore[arg-type] - fake model and catalogue
     assert shield_engine is not None
     input_rail_names = [rail.name for rail in shield_engine.input_rails()]
     assert "harm" in input_rail_names  # the safety classifier is wired

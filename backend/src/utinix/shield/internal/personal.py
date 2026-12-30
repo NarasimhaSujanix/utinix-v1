@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping
+from typing import NamedTuple
 
 from utinix.shield.internal.public_names import is_public_occasion, normalise_name
 from utinix.shield.ports import IdentifierKind
@@ -72,43 +73,75 @@ _NAME_INTRO = re.compile(
     r"(?i:\b(?:i am|i'm|this is)\s+)"
     rf"(?P<name>{_INTRO_WORD}(?:[ ]+{_INTRO_WORD}){{0,2}})(?![A-Za-z'])"
 )
-_ADDRESS_CUES: Mapping[str, tuple[str, ...]] = {
-    "en": ("my address(?: is)?", r"(?<!mail )address\s*(?:is|[:\-])"),
-    "hi": ("मेरा पता", r"पता\s*[:\-]", "mera pata", "mera address"),
-    "bn": ("আমার ঠিকানা", r"ঠিকানা\s*[:\-]?", "amar thikana", r"thikana\s*[:\-]"),
-    "ta": (
-        "எனது முகவரி",
-        r"முகவரி\s*[:\-]?",
-        "en mukavari",
-        "en mugavari",
-        r"mukavari\s*[:\-]?",
+
+
+class _AddressCues(NamedTuple):
+    """How one language introduces an address.
+
+    ``lead``: a possessive such as "my address" or "আমার ঠিকানা"; whatever follows is masked.
+    ``bare``: the word alone. It is masked after a colon or dash, as a form label is, and with
+    no separator only when an address follows: the rest of the sentence has a digit (``\\d``
+    covers Indian digits) or a comma and is not a question ("?" or "؟"). So
+    "ঠিকানা ১২ লেক রোড, কলকাতা" and "আমার বাড়ির ঠিকানা ১২ লেক রোড" are masked and
+    "ঠিকানা কীভাবে বদলাব?" (#718) is kept.
+    """
+
+    lead: tuple[str, ...]
+    bare: tuple[str, ...]
+
+
+_ADDRESS_CUES: Mapping[str, _AddressCues] = {
+    "en": _AddressCues(
+        ("my address(?: is)?", r"(?<!mail )address\s+is"), (r"(?<!mail )(?<!ip )(?<!mac )address",)
     ),
-    "te": ("నా చిరునామా", r"చిరునామా\s*[:\-]?", "na chirunama", r"chirunama\s*[:\-]?"),
-    "kn": ("ನನ್ನ ವಿಳಾಸ", r"ವಿಳಾಸ\s*[:\-]?", "nanna vilasa", r"vilasa\s*[:\-]?"),
-    "ml": ("എന്റെ വിലാസം", r"വിലാസം\s*[:\-]?", "ente vilasam", r"vilasam\s*[:\-]?"),
-    "pa": ("ਮੇਰਾ ਪਤਾ", r"ਪਤਾ\s*[:\-]?", "mera pata", r"pata\s*[:\-]"),
-    "gu": ("મારું સરનામું", r"સરનામું\s*[:\-]?", "maru sarname", r"sarname\s*[:\-]?"),
-    "or": ("ମୋ ଠିକଣା", r"ଠିକଣା\s*[:\-]?", "mo thikana", r"thikana\s*[:\-]"),
-    "as": ("মোৰ ঠিকনা", r"ঠিকনা\s*[:\-]?", "mor thikana", r"thikana\s*[:\-]"),
-    "mr": ("माझा पत्ता", r"पत्ता\s*[:\-]?", "maja patta", r"patta\s*[:\-]?"),
-    "ne": ("मेरो ठेगाना", r"ठेगाना\s*[:\-]?", "mero thegana", r"thegana\s*[:\-]?"),
-    "sa": ("मम आवासः", r"आवास\s*[:\-]?", "mama avasah", r"avasa\s*[:\-]?"),
-    "sd": ("منهنجو پتو", r"پتو\s*[:\-]?", "manhjo pata", r"pata\s*[:\-]"),
-    "ur": ("میرا پتہ", r"پتہ\s*[:\-]?", "mera pata", r"pata\s*[:\-]"),
-    "brx": ("मेरा पता", r"पता\s*[:\-]", "mera pata"),
-    "doi": ("मेरा पता", r"पता\s*[:\-]", "mera pata"),
-    "ks": ("میر پتہ", r"پتہ\s*[:\-]?", "mera pata"),
-    "kok": ("मांय पत्तो", r"पत्तो\s*[:\-]?", "maiy patto", r"patto\s*[:\-]?"),
-    "mai": ("हमार पता", r"पता\s*[:\-]", "hamar pata"),
-    "mni": ("অইথিবা ঠিকানা", r"ঠিকানা\s*[:\-]?", "eithiba thikana", r"thikana\s*[:\-]"),
-    "sat": ("ᱤᱧᱟᱜ ᱴᱷᱤᱠᱟᱱᱟ", r"ᱴᱷᱤᱠᱟᱱᱟ\s*[:\-]?", "ijag thikana", r"thikana\s*[:\-]"),
+    "hi": _AddressCues(("मेरा पता", "mera pata", "mera address"), ("पता",)),
+    "bn": _AddressCues(("আমার ঠিকানা", "amar thikana"), ("ঠিকানা", "thikana")),
+    "ta": _AddressCues(("எனது முகவரி", "en mukavari", "en mugavari"), ("முகவரி", "mukavari")),
+    "te": _AddressCues(("నా చిరునామా", "na chirunama"), ("చిరునామా", "chirunama")),
+    "kn": _AddressCues(("ನನ್ನ ವಿಳಾಸ", "nanna vilasa"), ("ವಿಳಾಸ", "vilasa")),
+    "ml": _AddressCues(("എന്റെ വിലാസം", "ente vilasam"), ("വിലാസം", "vilasam")),
+    "pa": _AddressCues(("ਮੇਰਾ ਪਤਾ", "mera pata"), ("ਪਤਾ", "pata")),
+    "gu": _AddressCues(("મારું સરનામું", "maru sarname"), ("સરનામું", "sarname")),
+    "or": _AddressCues(("ମୋ ଠିକଣା", "mo thikana"), ("ଠିକଣା", "thikana")),
+    "as": _AddressCues(("মোৰ ঠিকনা", "mor thikana"), ("ঠিকনা", "thikana")),
+    "mr": _AddressCues(("माझा पत्ता", "maja patta"), ("पत्ता", "patta")),
+    "ne": _AddressCues(("मेरो ठेगाना", "mero thegana"), ("ठेगाना", "thegana")),
+    "sa": _AddressCues(("मम आवासः", "mama avasah"), ("आवास", "avasa")),
+    "sd": _AddressCues(("منهنجو پتو", "manhjo pata"), ("پتو", "pata")),
+    "ur": _AddressCues(("میرا پتہ", "mera pata"), ("پتہ", "pata")),
+    "brx": _AddressCues(("मेरा पता", "mera pata"), ("पता",)),
+    "doi": _AddressCues(("मेरा पता", "mera pata"), ("पता",)),
+    "ks": _AddressCues(("میر پتہ", "mera pata"), ("پتہ",)),
+    "kok": _AddressCues(("मांय पत्तो", "maiy patto"), ("पत्तो", "patto")),
+    "mai": _AddressCues(("हमार पता", "hamar pata"), ("पता",)),
+    "mni": _AddressCues(("অইথিবা ঠিকানা", "eithiba thikana"), ("ঠিকানা", "thikana")),
+    "sat": _AddressCues(("ᱤᱧᱟᱜ ᱴᱷᱤᱠᱟᱱᱟ", "ijag thikana"), ("ᱴᱷᱤᱠᱟᱱᱟ", "thikana")),
 }
-_ADDRESS_CUE = re.compile(
-    r"(?i:\b(?:" + "|".join(cue for cues in _ADDRESS_CUES.values() for cue in cues) + r")\s*)"
-    r"(?!\[)(?P<address>[^\n।]{4,150}?)"
+_LEADS = "|".join(cue for cues in _ADDRESS_CUES.values() for cue in cues.lead)
+_BARE = "|".join(dict.fromkeys(cue for cues in _ADDRESS_CUES.values() for cue in cues.bare))
+# A colon, hyphen, en or em dash, or full-width colon after the bare word.
+_ADDRESS_SEP = r"\s*[:\-\u2013\u2014\uff1a]"
+_ADDRESS_END = (
     r"(?=\n|।|$|\.\s+[A-Z]|\s+(?i:and my|aur mera|phone|mobile|bank|account|a/c|acct|"
-    r"consumer|customer)\b)"
+    r"consumer|customer)\b"
 )
+_ADDRESS_CUE = re.compile(
+    rf"(?i:\b(?:{_LEADS}|(?:{_BARE}){_ADDRESS_SEP})\s*)"
+    r"(?!\[)(?P<address>[^\n।]{4,150}?)" + _ADDRESS_END + ")"
+)
+# "पता", "ਪਤਾ", "پتہ", "pata" also mean "know" ("पता नहीं, 2 दिन से बिजली नहीं"), and "address" is
+# also a verb ("address the 2 complaints"): these words after a bare cue mean it is not an address.
+_NOT_AN_ADDRESS = (
+    "नहीं|नही|ना|चला|चल|चलेगा|है|था|थी|लगा|लगेगा|करो|करें|करना|कर|हो|ਨਹੀਂ|ਨਹੀ|ਲੱਗਾ|ਲੱਗਿਆ|ਹੈ|ਕਰੋ|"
+    "نہیں|نہ|چلا|ہے|تھا|لگا|کرو|ناهي|نه|آهي|"
+    "nahi|nahin|nai|na|chala|chal|chalega|hai|tha|thi|laga|lagega|karo|karna|kar|ho|"
+    "the|my|your|our|his|her|their|its|it|this|that|these|those|them|all|an?|any|each|every"
+)
+_ADDRESS_BARE = re.compile(
+    rf"(?i:\b(?:{_BARE})\s+(?!(?:{_NOT_AN_ADDRESS})(?=[\s,.!?।]|$)))"
+    r"(?!\[)(?P<address>[^\n।?\uff1f\u061f\[]{4,150}?)" + _ADDRESS_END + r"|\s*\[)"
+)
+_ADDRESS_LIKE = re.compile(r"[\d,\u060c\uff0c]")  # a digit, or a Latin, Arabic or full-width comma
 _ADDRESS_FIELD = re.compile(
     r"(?i:\b(?:vill(?:age)?|p\.?\s?o|p\.?\s?s|dist(?:rict)?|pin\s?(?:code)?|"
     r"गाँव|ग्राम|ডাকঘর|জেলা|ஊர்|கிராமம்|மாவட்டம்|గ్రామం|జిల్లా|ಗ್ರಾಮ|ಜಿಲ್ಲೆ|"
@@ -203,6 +236,12 @@ def mask_names_and_addresses(
         text = pattern.sub(self_name, text)
     text = _NAME_TITLED.sub(titled_name, text)
     text = _ADDRESS_CUE.sub(address, text)
+
+    def bare_address(m: re.Match[str]) -> str:
+        # The bare word with no separator: only an address-like rest is masked (#718, #719).
+        return address(m) if _ADDRESS_LIKE.search(m["address"]) else m[0]
+
+    text = _ADDRESS_BARE.sub(bare_address, text)
     text = _ADDRESS_FIELD.sub(address, text)
     text = _POST_OFFICE.sub(address, text)
     text = _PIN.sub(address, text)

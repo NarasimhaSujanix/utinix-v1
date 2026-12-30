@@ -65,6 +65,8 @@ from utinix.vault.ports import (
     ConnectorKind,
     DepartmentInfo,
     DirectoryMatch,
+    FeedbackReview,
+    FeedbackTotals,
     FileAccess,
     FileEntry,
     FileExistsInFolderError,
@@ -123,6 +125,9 @@ from utinix.vault.ports import (
     UnknownGroupsError,
     Upload,
     UploadedFile,
+    UsageGroup,
+    UsageGroupBy,
+    UsageTotals,
     UserSpaceUsage,
     VersionChangedError,
     WorkflowStep,
@@ -2830,6 +2835,78 @@ class FakeArtifactRepository:
         page = mine[:clamped]
         next_cursor = str(page[-1].meta.id) if len(mine) > clamped else None
         return ArtifactPage(items=tuple(r.meta for r in page), cursor=next_cursor)
+
+
+# The roles with view-dashboards, as migration 0035's functions check them.
+_USAGE_READERS: Final = frozenset(
+    {
+        "platform_admin",
+        "security_admin",
+        "assistant_owner",
+        "knowledge_owner",
+        "budget_owner",
+        "auditor",
+    }
+)
+
+
+@dataclass
+class FakeMonitoringStore:
+    """`MonitoringStore` over rows the test gives it, with migration 0035's role checks. The
+    window is not applied: `windows` records what was asked. `owners` maps a rated message to
+    its assistant's owner. Set `broken = True` for an outage."""
+
+    totals: UsageTotals = field(default_factory=UsageTotals)
+    groups: dict[UsageGroupBy, list[UsageGroup]] = field(default_factory=lambda: {})
+    ratings: FeedbackTotals = field(default_factory=FeedbackTotals)
+    reviews: list[FeedbackReview] = field(default_factory=lambda: [])
+    owners: dict[UUID, UUID] = field(default_factory=lambda: {})
+    windows: list[tuple[datetime, datetime]] = field(default_factory=lambda: [])
+    broken: bool = False
+
+    def _up(self) -> None:
+        if self.broken:
+            raise ConnectionError("monitoring store down")
+
+    def _may_review(self, caller: Caller, message_id: UUID) -> bool:
+        return "platform_admin" in caller.roles or (
+            "assistant_owner" in caller.roles
+            and caller.user_id is not None
+            and self.owners.get(message_id) == caller.user_id
+        )
+
+    async def usage(self, caller: Caller, since: datetime, until: datetime) -> UsageTotals:
+        self._up()
+        require_aware(since)
+        require_aware(until)
+        self.windows.append((since, until))
+        return self.totals if caller.roles & _USAGE_READERS else UsageTotals()
+
+    async def usage_by(
+        self, caller: Caller, since: datetime, until: datetime, by: UsageGroupBy
+    ) -> list[UsageGroup]:
+        self._up()
+        self.windows.append((since, until))
+        return list(self.groups.get(by, [])) if caller.roles & _USAGE_READERS else []
+
+    async def feedback(
+        self, caller: Caller, since: datetime, limit: int = 100
+    ) -> tuple[FeedbackTotals, list[FeedbackReview]]:
+        self._up()
+        require_aware(since)
+        seen = [r for r in self.reviews if self._may_review(caller, r.message_id)]
+        totals = replace(self.ratings, open=sum(r.closed_at is None for r in seen))
+        return (totals if seen or "platform_admin" in caller.roles else FeedbackTotals()), seen[
+            :limit
+        ]
+
+    async def close_feedback(self, caller: Caller, message_id: UUID) -> bool:
+        self._up()
+        for i, r in enumerate(self.reviews):
+            if r.message_id == message_id and self._may_review(caller, message_id):
+                self.reviews[i] = replace(r, closed_at=r.closed_at or datetime.now(UTC))
+                return True
+        return False
 
 
 @dataclass

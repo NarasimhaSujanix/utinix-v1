@@ -1518,6 +1518,85 @@ class KnowledgeReader(Protocol):
     ) -> list[PublishedDocument] | None:
         """The collection's documents with a version in force now, newest first (at most
         `KNOWLEDGE_DOCUMENTS_MAX`); None when the caller may not read the collection."""
+
+
+UsageGroupBy = Literal["day", "department", "assistant"]
+
+
+@dataclass(frozen=True, slots=True)
+class UsageTotals:
+    """Counts for one window. `weekly_people` are active staff who asked in its last 7 days."""
+
+    questions: int = 0
+    people: int = 0
+    weekly_people: int = 0
+    staff: int = 0
+    up: int = 0
+    down: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class UsageGroup:
+    """Counts for one day (`key` YYYY-MM-DD, India time), department or assistant. `key` is None
+    for people with no department and for chats with no assistant, and `other` for the departments
+    too small to show on their own."""
+
+    key: str | None
+    name: str | None
+    questions: int
+    people: int
+    up: int
+    down: int
+
+
+@dataclass(frozen=True, slots=True)
+class FeedbackTotals:
+    up: int = 0
+    down: int = 0
+    open: int = 0
+    median_close_seconds: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class FeedbackReview:
+    """A thumbs-down to review. `comment` was masked when it was given (I-6)."""
+
+    message_id: UUID
+    assistant: str | None
+    reason: str | None
+    comment: str | None
+    person: str | None
+    created_at: datetime
+    closed_at: datetime | None
+
+
+class MonitoringStore(Protocol):
+    """Usage totals and feedback review for Monitoring & audit (runs as `utinix_api`).
+
+    Every call runs under the caller's organisation and roles, and the database checks them
+    (I-5). Totals are for the roles that view dashboards; anyone else gets zeros and no groups.
+    Feedback is for platform admins, and for an assistant's owner about that assistant; anyone
+    else sees none. Storage outages raise `ConnectionError`.
+    """
+
+    async def usage(self, caller: Caller, since: datetime, until: datetime) -> UsageTotals: ...
+
+    async def usage_by(
+        self, caller: Caller, since: datetime, until: datetime, by: UsageGroupBy
+    ) -> list[UsageGroup]:
+        """Days in order; departments and assistants by most questions first. Departments where
+        fewer than 5 people asked are added up as one row, or left out if that is under 5 too."""
+        ...
+
+    async def feedback(
+        self, caller: Caller, since: datetime, limit: int = 100
+    ) -> tuple[FeedbackTotals, list[FeedbackReview]]:
+        """Ratings since `since`; every open review first, then those closed since then."""
+        ...
+
+    async def close_feedback(self, caller: Caller, message_id: UUID) -> bool:
+        """Close the review of the rating on this message. False when there is none the caller
+        may close; closing twice is fine. A new rating by the person opens it again."""
         ...
 
 

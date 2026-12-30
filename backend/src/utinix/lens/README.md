@@ -53,8 +53,9 @@ characters, and the gate cannot tell. `ROUTE_SCRIPTS` still lists it as read, be
 decides whether an *empty* reading can be trusted to mean a blank page. All numbers are from one
 Windows PC (RTX 5080); not yet run on the Spark (#557).
 ³ Not in the reader's language list. A deployment configured for one of these scripts refuses
-a page that OCR returns nothing for (`ladder.SCRIPT_NOT_READ`, `low_quality`, with the page
-number): the page may hold the unreadable script, so it is never indexed as an empty page. The
+a page that OCR returns nothing for (`ladder.SCRIPT_NOT_READ`), or, when only a few pages are like
+that, leaves them out and marks them in the Read Quality report: the page may hold the unreadable
+script, so it is never indexed as an empty page. The
 remaining risk is a non-Latin page the line reader writes as Latin gibberish, which the script
 check cannot catch (Latin is always accepted); the vision model is the reader for every Indic
 script for that reason.

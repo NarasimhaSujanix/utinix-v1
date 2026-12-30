@@ -45,7 +45,7 @@ parser child has a memory cap (3 GiB) and a deadline, both typed refusals.
 | `internal/docir.py` + `contracts/docir/docir.schema.json` | The intermediate format, a strict codec, conversion to and from the pipeline's model. Contract test holds schema and code together. | M1.1 |
 | `internal/ocr.py` | PaddleOCR-VL reply to DocIR (reading order, page boxes, tables as grids with spans expanded); line OCR reply to DocIR (reading order, paragraphs). Replies are untrusted and validated by hand. | M5.2, M5.3 |
 | `internal/ocr_quality.py` | Per-page gate: empty, garbled, confidence, script sanity, runaway repetition, table shape; a page score. | M5.1 |
-| `internal/ladder.py` | Per-page routing, one escalation, blank pages, refusal with the failed pages listed. | M5.1, M5.4 |
+| `internal/ladder.py` | Per-page routing, one escalation, blank pages. A few unreadable pages are left out and named (Knowledge); more refuse the file with the pages listed. | M5.1, M5.4 |
 | `internal/crosscheck.py` | Digit cross-check of vision-model tables against line OCR. Findings hold counts and a box, never a digit. | M5.5 |
 | `internal/extractors/pdf_render.py` | PDF page to greyscale PNG through PDFium, with pixel and side caps. A page that cannot fit them at 72 dpi is refused (`pdf_page_too_large`). | M5 |
 | `internal/chunks.py` (`join_pages`) | A clause is kept whole across a page break, cited to the page it starts on. | M6.2 |
@@ -205,7 +205,14 @@ OCR has limits of its own:
    contract change: `breaking` label and ADR. No job can be `held` until Vault has a held store.
 3. A digit mismatch in Knowledge is held for an owner where Vault has a held store
    (`IngestionDeps.held_store`), and fails closed as `low_quality` / `digit_mismatch` where it
-   has none. Chat never holds: nobody owns a chat file. Any other unreadable page still refuses.
+   has none. Chat never holds: nobody owns a chat file.
+   A page no reader could read does not cost a Knowledge file its other pages: up to one page in
+   five (`max_unread_share`, 200 pages at most) is left out and marked `not_read` or
+   `script_not_read` in the Read Quality report, which is saved before the passages are. The file
+   is still refused where there is no report store, when more pages than that failed, when no
+   other page holds text, when an owner asked for a second reading (the old passages stay), and
+   always in Chat. No passage runs over a missing page. One limit: text right after the gap keeps
+   the clause number from before it until the next numbered line, so its breadcrumb can be wrong.
 4. Knowledge has no file-size or page limit for now; Chat is 25 MiB and 50 pages.
 5. A type outside the allowlist is now `type_not_allowed` at the gate (was `unsupported_type`
    after routing), and a name that disagrees with the bytes is `type_mismatch`.

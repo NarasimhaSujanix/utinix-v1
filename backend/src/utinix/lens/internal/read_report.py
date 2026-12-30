@@ -39,6 +39,7 @@ _FAILED_PAGE: Final = {
     "digit_mismatch": Problem.TABLE_NUMBERS,
     SCRIPT_NOT_READ: Problem.SCRIPT_NOT_READ,
 }
+_MISSING: Final = frozenset({Problem.NOT_READ, Problem.SCRIPT_NOT_READ})
 
 
 def _kind(document: ParsedDocument) -> ReadKind:
@@ -87,8 +88,10 @@ class ReadNotes:
 
     def pages_read(self, document: ParsedDocument, result: LadderResult) -> None:
         """`document` as it was before OCR: a page that needed OCR and got none is not read."""
-        unread = sorted(set(ocr_reasons(document)) - set(result.routes))
-        self._concerns += [Concern(page, Problem.NOT_READ) for page in unread]
+        unread = dict.fromkeys(set(ocr_reasons(document)) - set(result.routes), "") | result.unread
+        self._concerns += [
+            Concern(page, _FAILED_PAGE.get(code, Problem.NOT_READ)) for page, code in unread.items()
+        ]
         self._concerns += [Concern(page, Problem.UNSURE) for page in result.unsure]
         self._checked = len(result.checks)
         self._checked_pages = {check.page for check in result.checks}
@@ -125,8 +128,11 @@ class ReadNotes:
                 concerns = [Concern(None, problem)]
         if self._pictures_lost:
             concerns.append(Concern(None, Problem.PICTURE_NOT_READ))
-        concerns = sorted(set(concerns), key=lambda c: (c.page or 0, c.problem))
-        in_doubt = len({c.page for c in concerns if c.page is not None}) + self._pictures_lost
+        found = set(concerns)
+        in_doubt = len({c.page for c in found if c.page is not None}) + self._pictures_lost
+        # A page that is missing is named before one that is only in doubt, if not all fit.
+        first = sorted(found, key=lambda c: (c.problem not in _MISSING, c.page or 0, c.problem))
+        concerns = sorted(first[:MAX_CONCERNS], key=lambda c: (c.page or 0, c.problem))
         return ReadReport(
             kind=self._kind,
             pages=self._pages,
@@ -135,5 +141,5 @@ class ReadNotes:
             tables=self._tables,
             tables_clean=max(0, self._tables - len(self._doubtful)),
             scripts=self._scripts,
-            concerns=tuple(concerns[:MAX_CONCERNS]),
+            concerns=tuple(concerns),
         )

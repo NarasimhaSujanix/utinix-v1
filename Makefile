@@ -192,6 +192,18 @@ dev-api: ## Run the API on :8000 with Pulse (metrics on 127.0.0.1:19464, traces 
 mock-api: ## Prism mock of the chat contract on :4010 for web work before endpoints land
 	npx --yes @stoplight/prism-cli mock contracts/openapi/chat.yaml --port 4010
 
+# ------------------------------------------------------------------ eval (Proof)
+# recall@20 of the golden retrieval cases, through the real ingest + search + rerank path on a
+# throwaway Postgres. Needs Docker and the two Forge models of deploy/cortex/catalogue.yaml
+# (start them with `make forge-up`). Not a CI gate: ADR 0038 records it as a before/after on
+# every retrieval change. Baseline: docs/lens/retrieval-recall.md. Pass extra args with
+# ARGS="--out ../narasimha/recall --documents ../fixtures/pdf".
+.PHONY: eval-retrieval
+eval-retrieval: ## recall@20 of the golden cases; needs Docker and `make forge-up`; ARGS=...
+	UTINIX_CORTEX_URL_EMBED=http://127.0.0.1:18001 \
+	UTINIX_CORTEX_URL_RERANK=http://127.0.0.1:18002 \
+	  $(UV) run python scripts/retrieval_recall.py $(ARGS)
+
 # ------------------------------------------------------------------ added by owners as layers land
 # contracts   (Weave)        regenerate TS client and Pydantic models; fail on drift
 # eval        (Shield+Proof) Proof gate on recorded responses

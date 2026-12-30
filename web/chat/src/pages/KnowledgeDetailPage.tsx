@@ -23,6 +23,8 @@ import { paths } from "routes/paths";
 import {
   addDocs,
   addSampleDocs,
+  formatDay,
+  knowledgeEdits,
   patchDoc,
   removeDoc,
   requestAccess,
@@ -40,7 +42,7 @@ const toPreview = (d: KnowledgeDocItem): PreviewFile => ({
   type: d.type ?? "PDF",
   size: `${String(d.pages ?? 0)} pages`,
   addedBy: d.by?.name ?? "",
-  addedAt: d.effectiveAt ?? "",
+  addedAt: formatDay(d.effectiveAt),
 });
 
 const KnowledgeDetailPage = (): JSX.Element => {
@@ -66,6 +68,10 @@ const KnowledgeDetailPage = (): JSX.Element => {
   if (segment === "" || !isTab(segment)) return <Navigate to={paths.knowledgeDetail(id)} replace />;
   const tab: KnowledgeTab = segment;
   if (tab === "review" && k !== undefined && k.role !== "owner" && k.role !== "none") {
+    return <Navigate to={paths.knowledgeDetail(id)} replace />;
+  }
+  // Tabs with no server behind them (review, reading quality) are hidden, and their URLs lead back.
+  if ((tab === "review" || tab === "quality") && !knowledgeEdits) {
     return <Navigate to={paths.knowledgeDetail(id)} replace />;
   }
 
@@ -95,7 +101,8 @@ const KnowledgeDetailPage = (): JSX.Element => {
   }
 
   const docs = k?.docs ?? [];
-  const canEdit = k?.role === "owner" || k?.role === "editor";
+  // Adding, replacing and removing documents exist only in the mock API (knowledgeEdits).
+  const canEdit = knowledgeEdits && (k?.role === "owner" || k?.role === "editor");
   const ownerName = k?.owner?.name ?? "the owner";
 
   const upload = (files: File[], replaces?: string): void => {
@@ -116,7 +123,9 @@ const KnowledgeDetailPage = (): JSX.Element => {
           <Typography sx={{ color: "text.secondary" }}>
             Only named people in {k.dept} can open it. {ownerName} is the owner.
           </Typography>
-          <Button variant="contained" onClick={() => { setAccessOpen(true); }}>Ask for access</Button>
+          {knowledgeEdits && (
+            <Button variant="contained" onClick={() => { setAccessOpen(true); }}>Ask for access</Button>
+          )}
         </Stack>
       );
     }
@@ -130,7 +139,7 @@ const KnowledgeDetailPage = (): JSX.Element => {
             mySuggestions={k.mySuggestions}
             onPickFiles={(files) => { upload(files); }}
             onUseSamples={() => void run(() => addSampleDocs(id), "3 sample files uploading")}
-            onSuggest={() => { setSuggestOpen(true); }}
+            onSuggest={knowledgeEdits ? () => { setSuggestOpen(true); } : undefined}
             onPreview={(d) => { setPreview(toPreview(d)); }}
             onReplace={(d) => { setReplaceTarget(d); replaceInput.current?.click(); }}
             onSupersede={(d) => void run(() => patchDoc(id, d.id, { status: "superseded" }), "Marked as superseded - answers use newer documents")}

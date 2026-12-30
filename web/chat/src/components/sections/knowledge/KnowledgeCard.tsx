@@ -57,7 +57,13 @@ const KnowledgeCard = ({ k }: { k: KnowledgeItem }): JSX.Element => (
     </Stack>
     <Typography sx={{ fontWeight: 600, fontSize: 15.5 }}>{k.name}</Typography>
     <Typography variant="caption" sx={{ color: "text.secondary" }}>
-      {k.dept} - {(k.count ?? 0).toLocaleString("en-IN")} documents - owner {k.owner?.name ?? ""}
+      {[
+        k.dept,
+        `${(k.count ?? 0).toLocaleString("en-IN")} documents`,
+        k.owner !== undefined ? `owner ${k.owner.name}` : undefined,
+      ]
+        .filter((part) => part !== undefined && part !== "")
+        .join(" - ")}
     </Typography>
     <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexWrap: "wrap", alignItems: "center", color: "text.secondary", fontSize: 12 }}>
       {k.sources.map((s, i) => (

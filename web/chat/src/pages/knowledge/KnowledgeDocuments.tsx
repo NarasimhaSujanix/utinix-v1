@@ -18,7 +18,7 @@ import StatusChip from "components/common/StatusChip";
 import IngestionStageChip, {
   type IngestionStage,
 } from "components/sections/assistants/IngestionStageChip";
-import type { KnowledgeDocItem } from "services/api/knowledge";
+import { formatDay, type KnowledgeDocItem } from "services/api/knowledge";
 
 export interface KnowledgeDocumentsProps {
   docs: KnowledgeDocItem[];
@@ -27,7 +27,8 @@ export interface KnowledgeDocumentsProps {
   mySuggestions: string[];
   onPickFiles: (files: File[]) => void;
   onUseSamples: () => void;
-  onSuggest: () => void;
+  /** Absent where suggesting has no server yet: the suggestion box is then hidden. */
+  onSuggest?: (() => void) | undefined;
   onPreview: (doc: KnowledgeDocItem) => void;
   onReplace: (doc: KnowledgeDocItem) => void;
   onSupersede: (doc: KnowledgeDocItem) => void;
@@ -125,7 +126,7 @@ const KnowledgeDocuments = ({
           </Box>
           <Button size="small" type="button" onClick={(e) => { e.preventDefault(); onUseSamples(); }}>Use sample files</Button>
         </Paper>
-      ) : (
+      ) : onSuggest !== undefined && (
         <Paper elevation={0} sx={{ p: 2, borderRadius: 3, bgcolor: "var(--color-bg2)" }}>
           <Stack direction="row" spacing={2} sx={{ alignItems: "center" }}>
             <Icon icon="material-symbols:info-outline-rounded" width={20} />
@@ -168,7 +169,7 @@ const KnowledgeDocuments = ({
                 <TableCell>
                   <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
                     <Box sx={{ width: 30, height: 30, borderRadius: 1, display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 9.5, fontWeight: 700, flexShrink: 0, bgcolor: d.type === "XLS" ? "var(--color-ok-l)" : d.type === "DOC" ? "var(--color-secondary-l)" : "var(--color-primary-l)", color: d.type === "XLS" ? "var(--color-ok-t)" : d.type === "DOC" ? "var(--color-secondary-t)" : "var(--color-primary-t)" }}>
-                      {d.type ?? "PDF"}
+                      {d.type ?? <Icon icon="material-symbols:description-outline-rounded" width={16} aria-hidden />}
                     </Box>
                     <Box sx={{ minWidth: 0 }}>
                       <Typography variant="body2">{d.name}</Typography>
@@ -186,7 +187,7 @@ const KnowledgeDocuments = ({
                     </Stack>
                   )}
                 </TableCell>
-                <TableCell>{d.effectiveAt}</TableCell>
+                <TableCell>{formatDay(d.effectiveAt)}</TableCell>
                 <TableCell><QualityBar q={d.quality} /></TableCell>
                 <TableCell><StatusCell d={d} canEdit={canEdit} onMask={() => { onMask(d); }} /></TableCell>
                 {canEdit && (

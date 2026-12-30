@@ -53,7 +53,14 @@ from utinix.relay.oidc import HttpOidcClient
 from utinix.shield import api as shield
 from utinix.shield.ports import DecisionRecord, RailMode
 from utinix.vault import api as vault
-from utinix.vault.ports import AuditRepository, CollectionAdmin, FileSpace, HeldReview, ObjectStore
+from utinix.vault.ports import (
+    AuditRepository,
+    CollectionAdmin,
+    FileSpace,
+    HeldReview,
+    KnowledgeReader,
+    ObjectStore,
+)
 from utinix_server.flows import announce, file_flow
 from utinix_server.gateway_engine import (
     KEYS_FILE_ENV,
@@ -420,6 +427,16 @@ def collection_admin_from_env(env: Mapping[str, str]) -> CollectionAdmin | None:
     return vault.create_collection_admin(vault.create_engine(database_url))
 
 
+def knowledge_reader_from_env(env: Mapping[str, str]) -> KnowledgeReader | None:
+    """The knowledge collections an employee may read, for the chat app's Knowledge section,
+    or None with no database. Every call takes the verified caller, and row-level security
+    shows only collections whose audience overlaps the caller's groups (I-5)."""
+    database_url = env.get("UTINIX_DATABASE_URL")
+    if not database_url:
+        return None
+    return vault.create_knowledge_reader(vault.create_engine(database_url))
+
+
 def knowledge_stores_from_env(
     env: Mapping[str, str],
 ) -> Callable[[Principal], ObjectStore] | None:
@@ -486,6 +503,7 @@ def main() -> None:
         stores_for=knowledge_stores_from_env(os.environ),
         held_review=held_review_from_env(os.environ),
         collections=collection_admin_from_env(os.environ),
+        knowledge=knowledge_reader_from_env(os.environ),
         files=files_from_env(os.environ),
         gateway_admin=None if services is None else services.gateway_admin,
     )

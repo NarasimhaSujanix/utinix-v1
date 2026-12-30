@@ -1,3 +1,4 @@
+import { mockEnabled, realChat } from "config";
 import { axiosInstance } from "services/axios/client";
 import type {
   KnowledgeCollection,
@@ -7,6 +8,22 @@ import type {
 } from "services/api/types";
 
 export type KnowledgeRole = "owner" | "editor" | "reader" | "none";
+
+// The server serves three reads (contracts/openapi/chat.yaml, tag `knowledge`): the collections
+// you may read, one collection with its published documents, and those documents. Creating
+// collections, adding, suggesting and reviewing documents, asking for access, reading quality
+// and giving a collection to an assistant exist only in the mock API. Wherever the real backend
+// answers (VITE_REAL_CHAT, or no mock at all), the screens hide them (DNR-06): nothing is shown
+// that would only fail.
+export const knowledgeEdits: boolean = mockEnabled && !realChat;
+
+/** A day from the server's ISO time, in India's calendar; the mock's ready-made text as is. */
+export const formatDay = (value: string | undefined): string => {
+  if (value === undefined || !/^\d{4}-\d{2}-\d{2}T/.test(value)) return value ?? "";
+  const at = new Date(value);
+  if (Number.isNaN(at.getTime())) return value;
+  return at.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
+};
 
 export interface KnowledgeSource {
   icon: string;

@@ -84,6 +84,12 @@ Built in 0001–0002: `collection`, `document`, `document_version`, `clause`, `c
 | `ingestion_job` | `status`, `attempts`, `run_after`, `locked_by`, `locked_at`, `error_code` | AD-KN-13 first-read pipeline; claim with `FOR UPDATE SKIP LOCKED`, heartbeat, backoff, stale-lock reaper (Verity V0005) |
 | `ingestion_job` + `findings jsonb`, `decision`, `decided_by`, `decided_at`; `status` also `held`, `rejected` (0022) | a held document (ADR 0032): `findings` is 1 to 500 doubtful tables as page, box and counts, numbers and one boolean only (`valid_held_findings()` refuses any string, so no document text fits, I-1); the decision columns are filled by accept or reject, from the session's user (I-2) |
 
+Readers by audience (0033). Besides the admin and auditor roles (0006), `utinix_api` reads an
+active `collection` whose `default_audience` overlaps the session's groups, that collection's
+`document` rows and their `effective` `document_version` rows, never drafts, chunks or clauses.
+It backs the chat app's Knowledge section (`KnowledgeReader`); the groups come only from the
+verified session (I-2), and no groups means no rows (I-5).
+
 Held documents (0022, ADR 0032). Lens holds a document whose table numbers two OCR readers did
 not agree on instead of refusing it:
 

@@ -1261,6 +1261,63 @@ class CollectionAdmin(Protocol):
         ...
 
 
+# Knowledge collections an employee may read, for the chat app's Knowledge section. Visibility
+# is the audience, as for retrieval (I-5): a collection whose `default_audience` overlaps the
+# groups of the caller's session. Roles give no extra reach here.
+
+KNOWLEDGE_DOCUMENTS_MAX: Final = 500  # rows in one collection's published-document list
+
+
+@dataclass(frozen=True, slots=True)
+class ReadableCollection:
+    """An active collection the caller may read. `owner_name` is "" when the owner is unknown."""
+
+    id: UUID
+    name: str
+    privacy_class: PrivacyClass
+    owner_user_id: UUID | None
+    owner_name: str
+    documents: int  # documents with a version in force now
+    updated_at: datetime  # the newest such version's creation, else the collection's
+
+
+@dataclass(frozen=True, slots=True)
+class PublishedDocument:
+    """A document of a readable collection, by its version in force now."""
+
+    id: UUID
+    title: str
+    version_no: int
+    effective_from: datetime
+    page_count: int | None
+    published_at: datetime  # when that version was made; the list is newest first
+
+
+class KnowledgeReader(Protocol):
+    """Readable knowledge collections and their published documents (runs as `utinix_api`).
+
+    `caller` is the verified session's (I-2), and its `groups` decide: every call runs under the
+    caller's organisation and groups, and row-level security shows a collection only when its
+    audience overlaps them (I-5). A caller with no groups sees nothing (fail closed). A draft
+    or superseded version is never shown. Storage outages raise `ConnectionError`.
+    """
+
+    async def collections(self, caller: Caller) -> list[ReadableCollection]:
+        """The readable active collections, by name."""
+        ...
+
+    async def collection(self, caller: Caller, collection_id: UUID) -> ReadableCollection | None:
+        """One readable collection; None when there is none or the caller may not read it."""
+        ...
+
+    async def documents(
+        self, caller: Caller, collection_id: UUID
+    ) -> list[PublishedDocument] | None:
+        """The collection's documents with a version in force now, newest first (at most
+        `KNOWLEDGE_DOCUMENTS_MAX`); None when the caller may not read the collection."""
+        ...
+
+
 # Chat-attached documents: per-chat, per-user docs for ADR 0023. Admin-curated collections
 # (through CollectionRef / IngestionQueue above) stay the source of shared policy content;
 # attachments here live only in the one chat and only for its owner (I-5).

@@ -22,6 +22,9 @@ const isFiles = (h: { method: string; path: string }): boolean =>
 const isChatFiles = (h: { method: string; path: string }): boolean =>
   typeof h.path === "string" && /\/chats\/:\w+\/attachments$/.test(h.path);
 
+const isKnowledgeRead = (h: { method: string; path: string }): boolean =>
+  h.method === "GET" && typeof h.path === "string" && /\/v1\/knowledge(\/:\w+(\/docs)?)?$/.test(h.path);
+
 afterEach(() => { vi.unstubAllEnvs(); });
 
 describe("mock handlers and VITE_REAL_CHAT", () => {
@@ -47,8 +50,13 @@ describe("mock handlers and VITE_REAL_CHAT", () => {
     // Attaching a file to a chat and listing its files go to the server that stores the chat.
     expect(on.some(isChatFiles)).toBe(false);
     expect(off.filter(isChatFiles).length).toBe(2);
+    // The knowledge reads (list, one collection, its documents) go to the server; the rest of
+    // Knowledge stays mocked but is hidden there (knowledgeEdits).
+    expect(on.some(isKnowledgeRead)).toBe(false);
+    expect(off.filter(isKnowledgeRead).length).toBe(3);
+    expect(on.some((h) => h.method === "POST" && /\/knowledge\/:\w+\/docs$/.test(h.path))).toBe(true);
     const dropped = off.filter(
-      (h) => isMessagePost(h) || isStoredChat(h) || isUpload(h) || isFiles(h) || isChatFiles(h),
+      (h) => isMessagePost(h) || isStoredChat(h) || isUpload(h) || isFiles(h) || isChatFiles(h) || isKnowledgeRead(h),
     ).length;
     expect(on.length).toBe(off.length - dropped);
     expect(on.some((h) => h.method === "PATCH" && /\/chats\/:\w+$/.test(h.path))).toBe(true);

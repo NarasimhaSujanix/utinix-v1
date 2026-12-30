@@ -38,6 +38,7 @@ from utinix.vault.internal.ingestion import (
     PostgresIngestionQueue,
     PostgresKnowledgeIntake,
 )
+from utinix.vault.internal.knowledge import PostgresKnowledgeReader
 from utinix.vault.internal.objects import LocalObjectStore, S3ObjectStore, ensure_buckets, s3_client
 from utinix.vault.internal.retrieval import PostgresRetrieval
 from utinix.vault.internal.scanning import ClamdScanner, scan_pending
@@ -59,6 +60,7 @@ from utinix.vault.ports import (
     HeldVersions,
     IngestionQueue,
     KnowledgeIntake,
+    KnowledgeReader,
     ManagedObjectStore,
     MessageEventBuffer,
     MessageRepository,
@@ -126,6 +128,13 @@ def create_collection_admin(engine: AsyncEngine) -> CollectionAdmin:
     """Knowledge collections for the admin console (AD-KN-01/02/03). The engine's user must be
     in `utinix_api`; each call takes the verified caller, and row-level security decides."""
     return PostgresCollectionAdmin(engine)
+
+
+def create_knowledge_reader(engine: AsyncEngine) -> KnowledgeReader:
+    """The knowledge collections an employee may read in chat, by audience. The engine's user
+    must be in `utinix_api`; each call takes the verified caller, and row-level security shows
+    only collections whose audience overlaps the caller's groups (I-5)."""
+    return PostgresKnowledgeReader(engine)
 
 
 def create_gateway_request_repository(

@@ -1036,17 +1036,30 @@ paths:
       responses: { "200": { description: ok } }
 
   # ----- knowledge collections ---------------------------------------
+  # The three reads below are served (Vault, row-level security): a collection is visible when
+  # its audience groups overlap the groups of the caller's session (I-2, I-5), and only documents
+  # with a version in force now are listed. The other knowledge operations are not built yet;
+  # the chat app hides what calls them.
   /api/v1/knowledge:
     get:
       tags: [knowledge]
       operationId: listKnowledge
-      responses: { "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/KnowledgeCollection' } } } } } }
+      summary: The knowledge collections the caller may read, by name
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/KnowledgePage' } } } }
+        "401": { description: "`unauthenticated`", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "503": { description: "`knowledge_unavailable`: no database, or it cannot be read now", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /api/v1/knowledge/{id}:
     parameters: [{ $ref: '#/components/parameters/IdPath' }]
     get:
       tags: [knowledge]
       operationId: getKnowledge
-      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/KnowledgeCollection' } } } } }
+      summary: One readable collection, with its published documents in `docs`
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/KnowledgeCollection' } } } }
+        "401": { description: "`unauthenticated`", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "404": { $ref: '#/components/responses/NotFound' }
+        "503": { description: "`knowledge_unavailable`", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /api/v1/knowledge/{id}/search:
     parameters: [{ $ref: '#/components/parameters/IdPath' }]
     get:
@@ -1056,6 +1069,15 @@ paths:
       responses: { "200": { description: ok, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/KnowledgeSearchHit' } } } } } }
   /api/v1/knowledge/{id}/docs:
     parameters: [{ $ref: '#/components/parameters/IdPath' }]
+    get:
+      tags: [knowledge]
+      operationId: listKnowledgeDocs
+      summary: A readable collection's published documents, newest first
+      responses:
+        "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/KnowledgeDocPage' } } } }
+        "401": { description: "`unauthenticated`", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "404": { $ref: '#/components/responses/NotFound' }
+        "503": { description: "`knowledge_unavailable`", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
     post:
       tags: [knowledge]
       operationId: addKnowledgeDoc
@@ -2292,9 +2314,34 @@ components:
         mcpUrl: { type: string }
         auth: { type: string, enum: [sso, none] }
         audience: { type: string }
+    KnowledgePage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/KnowledgeCollection' } }
+        nextCursor: { type: string }
+    KnowledgeDocPage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/KnowledgeDoc' } }
+        nextCursor: { type: string }
+    KnowledgeSource:
+      type: object
+      required: [icon, name, path, schedule]
+      properties:
+        icon: { type: string }
+        name: { type: string }
+        path: { type: string }
+        schedule: { type: string }
     KnowledgeCollection:
       type: object
-      required: [id, name]
+      description: >
+        `role` is the caller's: `owner` for the collection's owner, else `reader`. Fields the
+        server has no data for yet are empty (`sources`, `usedBy`, `editors`, `quality`,
+        `review`, `mySuggestions`) or zero (`reviewCount`), never made up. `docs` comes with
+        the single-collection read only.
+      required: [id, name, role, sources, usedBy, reviewCount, mySuggestions]
       properties:
         id: { type: string }
         name: { type: string }
@@ -2304,6 +2351,12 @@ components:
         sensitivity: { type: string, enum: [internal, restricted] }
         noAccess: { type: boolean }
         count: { type: integer }
+        updatedAt: { type: string, format: date-time, description: The newest published version's time, else the collection's creation }
+        role: { type: string, enum: [owner, editor, reader, none] }
+        sources: { type: array, items: { $ref: '#/components/schemas/KnowledgeSource' } }
+        usedBy: { type: array, items: { type: string } }
+        reviewCount: { type: integer }
+        mySuggestions: { type: array, items: { type: string } }
         quality: { type: array, items: { type: number } }
         docs: { type: array, items: { $ref: '#/components/schemas/KnowledgeDoc' } }
         review: { type: array, items: { $ref: '#/components/schemas/KnowledgeDoc' } }
@@ -2316,6 +2369,7 @@ components:
         type: { type: string }
         by: { $ref: '#/components/schemas/UserRef' }
         effectiveAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time, description: When the version in force was published }
         status: { type: string, enum: [live, superseded, review, held, rejected, processing] }
         quality: { type: number }
         pages: { type: integer }

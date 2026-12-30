@@ -28,6 +28,7 @@ from utinix.vault.ports import (
     DECIDERS,
     DEFAULT_QUOTA_BYTES,
     HELD_READERS,
+    KNOWLEDGE_DOCUMENTS_MAX,
     LINK_SECONDS_MAX,
     MIME,
     REPLAY_WINDOW,
@@ -90,7 +91,9 @@ from utinix.vault.ports import (
     PendingObject,
     PersonalToolPolicy,
     PrivacyClass,
+    PublishedDocument,
     QuotaExceededError,
+    ReadableCollection,
     ReadState,
     Requester,
     RetrievalScope,
@@ -1561,6 +1564,63 @@ class FakeCollectionAdmin:
         if caller.org_id != self.org_id:
             return []
         return [GroupInfo(name, members) for name, members in sorted(self.groups_by_name.items())]
+
+
+@dataclass
+class _FakeShelf:
+    collection: ReadableCollection
+    audience: frozenset[str]
+    active: bool = True
+    documents: list[PublishedDocument] = field(default_factory=lambda: [])
+
+
+@dataclass
+class FakeKnowledgeReader:
+    """`KnowledgeReader` for one organisation, with the policies' rules: a collection is
+    readable when it is active and its audience overlaps the caller's groups; roles give no
+    extra reach, and a caller without groups sees nothing. Only published documents are added
+    (`add_document`), as only versions in force reach the real list."""
+
+    org_id: UUID
+    rows: dict[UUID, _FakeShelf] = field(default_factory=lambda: {})
+
+    def add_collection(
+        self, collection: ReadableCollection, audience: frozenset[str], *, active: bool = True
+    ) -> None:
+        self.rows[collection.id] = _FakeShelf(collection, audience, active)
+
+    def add_document(self, collection_id: UUID, document: PublishedDocument) -> None:
+        shelf = self.rows[collection_id]
+        shelf.documents.append(document)
+        shelf.collection = replace(
+            shelf.collection,
+            documents=len(shelf.documents),
+            updated_at=max(shelf.collection.updated_at, document.published_at),
+        )
+
+    def _readable(self, caller: Caller, collection_id: UUID) -> _FakeShelf | None:
+        shelf = self.rows.get(collection_id)
+        if shelf is None or caller.org_id != self.org_id or not shelf.active:
+            return None
+        return shelf if shelf.audience & caller.groups else None
+
+    async def collections(self, caller: Caller) -> list[ReadableCollection]:
+        found = [self._readable(caller, key) for key in self.rows]
+        shelves = [shelf.collection for shelf in found if shelf is not None]
+        return sorted(shelves, key=lambda row: (row.name.lower(), row.id))
+
+    async def collection(self, caller: Caller, collection_id: UUID) -> ReadableCollection | None:
+        shelf = self._readable(caller, collection_id)
+        return None if shelf is None else shelf.collection
+
+    async def documents(
+        self, caller: Caller, collection_id: UUID
+    ) -> list[PublishedDocument] | None:
+        shelf = self._readable(caller, collection_id)
+        if shelf is None:
+            return None
+        newest = sorted(shelf.documents, key=lambda d: (d.published_at, d.id), reverse=True)
+        return newest[:KNOWLEDGE_DOCUMENTS_MAX]
 
 
 @dataclass

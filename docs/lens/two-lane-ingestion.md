@@ -152,6 +152,11 @@ credentials. When it cannot tell what a reader would see, it refuses. These limi
   not get plain content through.
 - **Honest files it refuses.** A title such as `(HTML/JavaScript basics)` reads as JavaScript. A
   PDF with an attachment is refused even when the attachment is harmless (PDF/A-3, some RFCs).
+  The one exception is the small page note the Adobe Scan app embeds (`internal/pdf_notes.py`),
+  let through after its dictionary and its content are checked.
+- **Attachments it does not see.** An embedded file is found by its `/Type /EmbeddedFile` or the
+  `/EmbeddedFiles` name tree. The type is optional in PDF, so an attachment that hangs on a page
+  and leaves it out is not refused. Lens never opens attachments.
 - **Cost.** A PDF full of object keywords takes about 1 to 1.5 s per 8 MiB, and a small file can
   inflate up to 256 MiB before it is stopped (about 3 s). Knowledge has no size cap to bound this.
 

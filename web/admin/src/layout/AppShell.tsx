@@ -1,7 +1,9 @@
+import Alert from "@mui/material/Alert";
 import Autocomplete from "@mui/material/Autocomplete";
 import Avatar from "@mui/material/Avatar";
 import Badge from "@mui/material/Badge";
 import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
 import Chip from "@mui/material/Chip";
 import Drawer from "@mui/material/Drawer";
 import IconButton from "@mui/material/IconButton";
@@ -12,6 +14,7 @@ import ListItemIcon from "@mui/material/ListItemIcon";
 import ListItemText from "@mui/material/ListItemText";
 import ListSubheader from "@mui/material/ListSubheader";
 import MenuItem from "@mui/material/MenuItem";
+import Popover from "@mui/material/Popover";
 import TextField from "@mui/material/TextField";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
@@ -28,11 +31,11 @@ import { BrandLogo } from "../components/BrandLogo";
 import { Icon } from "../components/Icon";
 import { isLive, mocksOn } from "../config/capabilities";
 import { detailSection, navSections as allSections, type NavSection } from "../config/navigation";
+import { useSession } from "../session/SessionProvider";
 import { swatches } from "../theme";
 import { useColorMode } from "./colorMode";
 
-// Signed-in person, shown on mocks only. Replaced by the session endpoint once Keystone serves it.
-const me = { name: "Arjun Kumar", short: "AK", role: "Platform admin", color: ["#4FBAB1", "#17403E"] as const };
+const AVATAR = ["#4FBAB1", "#17403E"] as const;
 
 const RAIL = 72;
 const railButton = { borderRadius: "12px", width: 44, height: 44 } as const;
@@ -181,6 +184,46 @@ function SectionPanel({ section, page, onNavigate }: { section: NavSection; page
   );
 }
 
+/** The signed-in person from /api/v1/me (the demo identity on mocks), with Sign out. */
+function UserMenu() {
+  const { session, signOut, signingOut, signOutError } = useSession();
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  if (session.state !== "admin" && session.state !== "demo") return null;
+  const { person } = session;
+  return (
+    <>
+      <Tooltip title={`${person.name} · ${person.role}`}>
+        <IconButton
+          aria-label={`Account: ${person.name}, ${person.role}`}
+          aria-haspopup="dialog"
+          aria-expanded={anchor ? "true" : "false"}
+          onClick={(e) => { setAnchor(e.currentTarget); }}
+          sx={{ p: 0 }}
+        >
+          <Avatar sx={{ width: 40, height: 40, fontSize: 13, fontWeight: 700, bgcolor: AVATAR[0], color: AVATAR[1] }}>{person.short}</Avatar>
+        </IconButton>
+      </Tooltip>
+      <Popover
+        open={anchor !== null}
+        anchorEl={anchor}
+        onClose={() => { setAnchor(null); }}
+        anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+        transformOrigin={{ vertical: "top", horizontal: "right" }}
+        slotProps={{ paper: { role: "dialog", "aria-label": "Account", sx: { p: 2, mt: 1, width: 280 } } }}
+      >
+        <Typography component="h2" sx={{ fontWeight: 600 }}>{person.name}</Typography>
+        <Typography variant="body2" color="text.secondary">{session.state === "demo" ? `${person.role} · demo identity, mock data` : person.role}</Typography>
+        {session.state === "admin" ? (
+          <Button variant="outlined" fullWidth onClick={signOut} disabled={signingOut} sx={{ mt: 2 }}>{signingOut ? "Signing out…" : "Sign out"}</Button>
+        ) : null}
+        <Box role="status" aria-live="polite">
+          {signOutError ? <Alert severity="error" sx={{ mt: 1.5 }}>Could not sign out: {signOutError}</Alert> : null}
+        </Box>
+      </Popover>
+    </>
+  );
+}
+
 export function AppShell({ children }: { children: ReactNode }) {
   const theme = useTheme();
   const mobile = useMediaQuery(theme.breakpoints.down("md"));
@@ -286,7 +329,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               />
             )}
           />
-          {/* Environment, sovereign mode, alerts and the signed-in person are mock values until
+          {/* Environment, sovereign mode and alerts are mock values until
               Keystone and Pulse serve them, so they are hidden on the real API (#54). */}
           {mocksOn ? <>
           <TextField select size="small" value={env} onChange={(e) => { setEnv(e.target.value); }} sx={{ display: { xs: "none", sm: "block" }, "& .MuiOutlinedInput-root": { borderRadius: "16px", height: 32, bgcolor: c.okL, color: c.okT, fontSize: 13, fontWeight: 600 }, "& .MuiOutlinedInput-notchedOutline": { border: 0 } }} slotProps={{ htmlInput: { "aria-label": "Environment" } }}>
@@ -301,10 +344,8 @@ export function AppShell({ children }: { children: ReactNode }) {
           <IconButton aria-label="Open alerts" component={RouterLink} to="/monitoring/alerts" sx={circle}>
             <Badge color="primary" variant="dot"><Icon name="bell" sx={{ fontSize: 16 }} /></Badge>
           </IconButton>
-          <Tooltip title={`${me.name} · ${me.role}`}>
-            <Avatar sx={{ width: 40, height: 40, fontSize: 13, fontWeight: 700, bgcolor: me.color[0], color: me.color[1] }}>{me.short}</Avatar>
-          </Tooltip>
           </> : null}
+          <UserMenu />
         </Box>
         <Box component="main" id="content" tabIndex={-1} sx={{ flex: 1, px: { xs: 2.25, md: 5 }, pt: { xs: 3, md: 4 }, pb: 7, maxWidth: 1280, width: "100%", mx: "auto", outline: "none" }}>
           {children}

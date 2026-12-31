@@ -157,6 +157,13 @@ async def _audit(
         _log.exception("auth.audit.failed", extra={"utinix.audit.action": action})
 
 
+async def _refused(request: Request, keystone: Keystone, code: str) -> None:
+    """Log a refused sign-in; audit it only if this browser started one here (#432)."""
+    _log.warning("auth.sign_in.refused", extra={"error.type": code})
+    if keystone.began_here(request.cookies.get(LOGIN_COOKIE)):
+        await _audit(request, "auth.sign_in.refused", "denied", None, {"code": code})
+
+
 def _not_configured() -> JSONResponse:
     return problem_response(
         status_code=503,
@@ -242,6 +249,10 @@ async def complete_sign_in(
         return _not_configured()
     if error is not None:
         # The provider's own error text is not echoed: it can carry the user's input.
+        refusal = keystone.provider_refusal(
+            state=state, login_cookie=request.cookies.get(LOGIN_COOKIE)
+        )
+        await _refused(request, keystone, refusal)
         return problem_response(
             status_code=400,
             title="Sign-in was not completed",
@@ -255,8 +266,7 @@ async def complete_sign_in(
         # Signing in again replaces this browser's earlier session instead of leaving it open.
         await keystone.end_session(request.cookies.get(SESSION_COOKIE))
     except SignInError as failure:
-        _log.warning("auth.sign_in.refused", extra={"error.type": failure.code})
-        await _audit(request, "auth.sign_in.refused", "denied", None, {"code": failure.code})
+        await _refused(request, keystone, failure.code)
         if failure.code == "stronger_sign_in_required":
             return problem_response(
                 status_code=401,
@@ -313,12 +323,14 @@ async def sign_out(request: Request) -> Response:
         if isinstance(verified, JSONResponse):
             return verified
         who = verified
-    if who is None:
-        # Expired or unknown: nothing to protect, so just clear the cookies (#82).
-        _log.info("auth.sign_out.no_session")
     logout_url = await keystone.sign_out(token, host=_origin_host(request))
-    _log.info("auth.sign_out")
-    await _audit(request, "auth.sign_out", "success", who, {"app": who.app if who else None})
+    if who is None:
+        # Expired or unknown: nothing to protect, so just clear the cookies (#82). Nobody
+        # signed out, so there is no audit row either (#432).
+        _log.info("auth.sign_out.no_session")
+    else:
+        _log.info("auth.sign_out")
+        await _audit(request, "auth.sign_out", "success", who, {"app": who.app})
     response = JSONResponse({"logout_url": logout_url} if logout_url else {})
     for name, httponly in ((SESSION_COOKIE, True), (CSRF_COOKIE, False)):
         response.delete_cookie(name, path="/", secure=True, httponly=httponly, samesite="strict")

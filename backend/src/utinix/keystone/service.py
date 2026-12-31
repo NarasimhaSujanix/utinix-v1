@@ -134,15 +134,48 @@ class Keystone:
         endpoint = await self._oidc.authorization_endpoint()
         return SignInStart(f"{endpoint}?{query}", login.seal(self.config.state_key))
 
-    async def complete_sign_in(
-        self, *, code: str | None, state: str | None, login_cookie: str | None
-    ) -> NewSession:
-        """Raises `SignInError` with a stable code; nothing from the provider is echoed."""
+    def began_here(self, login_cookie: str | None) -> bool:
+        """Whether this browser holds an unexpired login cookie this API signed.
+
+        Only then is a refused callback a sign-in worth auditing: anyone can call the callback
+        without one (#432). An expired cookie does not count, so `login_expired` is logged but
+        never audited: an old cookie could be sent again for ever.
+        """
+        if not login_cookie:
+            return False
+        try:
+            LoginState.open(login_cookie, self.config.state_key, now=self._clock())
+        except SignInError:
+            return False
+        return True
+
+    def provider_refusal(self, *, state: str | None, login_cookie: str | None) -> str:
+        """The code to record for a callback with `error=`.
+
+        `provider_refused` only when `state` shows that the provider answered this browser's own
+        sign-in (RFC 6749 4.1.2.1 makes it send `state` back). Anyone could have made any other
+        such link, so the code then says what was wrong with it.
+        """
+        try:
+            self._own_sign_in(state, login_cookie)
+        except SignInError as failure:
+            return failure.code
+        return "provider_refused"
+
+    def _own_sign_in(self, state: str | None, login_cookie: str | None) -> LoginState:
+        """The sign-in this browser started, if the callback's `state` answers it."""
         if not login_cookie:
             raise SignInError("login_state_missing")
         login = LoginState.open(login_cookie, self.config.state_key, now=self._clock())
         if not state or not same(state, login.state):
             raise SignInError("state_mismatch")
+        return login
+
+    async def complete_sign_in(
+        self, *, code: str | None, state: str | None, login_cookie: str | None
+    ) -> NewSession:
+        """Raises `SignInError` with a stable code; nothing from the provider is echoed."""
+        login = self._own_sign_in(state, login_cookie)
         if not code:
             raise SignInError("code_missing")
         if not self.config.allows_redirect(login.redirect_uri):

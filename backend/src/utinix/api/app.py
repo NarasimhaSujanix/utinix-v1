@@ -35,6 +35,7 @@ from utinix.api.knowledge_suggestions import READ_SECONDS as SUGGESTION_READ_SEC
 from utinix.api.knowledge_suggestions import build_router as build_suggestions_router
 from utinix.api.knowledge_uploads import KnowledgeFiles, StoresFor, build_upload_router
 from utinix.api.monitoring import router as monitoring_router
+from utinix.api.monitoring_alerts import build_router as build_monitoring_alerts_router
 from utinix.api.monitoring_usage import build_router as build_monitoring_usage_router
 from utinix.api.problems import problem_response
 from utinix.api.suggestions import router as suggestions_router
@@ -43,6 +44,7 @@ from utinix.api.wiring import ChatServices, build_ingestion_deps
 from utinix.keystone import Keystone
 from utinix.lens.api import IngestionDeps
 from utinix.pulse import TelemetryMiddleware
+from utinix.pulse.alerts import AlertCentre
 from utinix.vault.ports import (
     CollectionAdmin,
     HeldReview,
@@ -164,6 +166,7 @@ def create_app(  # noqa: PLR0913 - keyword-only; one injectable store per group 
     collections: CollectionAdmin | None = None,
     knowledge: KnowledgeReader | None = None,
     monitoring: MonitoringStore | None = None,
+    alerts: AlertCentre | None = None,
     knowledge_suggestions: KnowledgeSuggestions | None = None,
 ) -> FastAPI:
     """Build the API.
@@ -185,6 +188,8 @@ def create_app(  # noqa: PLR0913 - keyword-only; one injectable store per group 
     /api/v1/knowledge reads; omitted, they answer 503. `knowledge_suggestions` is Vault's store
     of the files people send in for them (ADR 0042); omitted, sending and deciding answer 503.
     `monitoring` is Vault's usage totals and feedback reviews, for Monitoring & audit (AD-MO-01);
+    omitted, those routes answer 503.
+    `alerts` reads this machine's Alertmanager and Prometheus, for Monitoring & audit > Alerts;
     omitted, those routes answer 503.
     """
     app = FastAPI(
@@ -226,6 +231,7 @@ def create_app(  # noqa: PLR0913 - keyword-only; one injectable store per group 
     app.include_router(build_gateway_admin_router(gateway_admin))
     app.include_router(build_collections_router(collections))
     app.include_router(build_monitoring_usage_router(monitoring))
+    app.include_router(build_monitoring_alerts_router(alerts))
     app.include_router(build_knowledge_router(knowledge, knowledge_suggestions))
     sent_in = KnowledgeFiles(stores_for, SUGGESTION_READ_SECONDS)
     app.include_router(

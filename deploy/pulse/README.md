@@ -155,6 +155,13 @@ Settings (all from the environment; secrets in files, never in the repo):
 ### Watchdog
 Always firing by design. If it is missing from Alertmanager, alerting itself is broken.
 
+### alerts-page
+The admin portal's **Monitoring & audit > Alerts** shows the same alerts when the API runs with
+`UTINIX_ALERTS=1`. *Acknowledge* is an Alertmanager silence for that one alert, for four hours; if
+it still fires then, it is open again. Who did it is in the audit log (`alert.acknowledged`). To
+undo one early: Alertmanager > Silences > Expire. Rules are changed here, in
+`prometheus/rules/utinix.yml`, by pull request.
+
 ### alert-email
 Every alert except Watchdog is emailed through the utility's SMTP relay, firing and resolved,
 grouped by alert name. Emails carry the alert name, severity, summary, a runbook link and the

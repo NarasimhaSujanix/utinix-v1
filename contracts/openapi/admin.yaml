@@ -1469,6 +1469,54 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+  /admin/v1/monitoring/alerts:
+    get:
+      operationId: listAlerts
+      summary: What is wrong on the servers now, and the rules that watch for it (AD-MO)
+      description: |
+        Read live from this machine's Alertmanager and Prometheus. Alerts are about servers, never
+        about a person or a question, so every organisation on the machine sees the same ones.
+        If the always-on test alert is missing, the first row says so with status `Not reporting`.
+        `watch` and `channels` are empty: rules are reviewed files and are not added here.
+      responses:
+        "200":
+          description: Current alerts and loaded rules
+          content: { application/json: { schema: { $ref: "#/components/schemas/AlertsView" } } }
+        "401":
+          description: Nobody is signed in
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        "403":
+          description: The caller lacks the view-dashboards permission, or is not signed in to the console
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        "503":
+          description: The alert servers are not set up or do not answer (`alerts_unavailable`)
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+  /admin/v1/monitoring/alerts/{alertId}/actions/acknowledge:
+    post:
+      operationId: acknowledgeAlert
+      summary: Stop the reminders of one alert for four hours (AD-MO)
+      description: |
+        The alert stays on the page as Acknowledged. If it still fires after four hours it is Open
+        again. Written to the audit log; if that fails, the alert is not acknowledged.
+        Acknowledging twice is fine.
+      parameters:
+        - { name: alertId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The alert is acknowledged
+          content: { application/json: { schema: { $ref: "#/components/schemas/AlertAcknowledged" } } }
+        "401":
+          description: Nobody is signed in
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        "403":
+          description: The caller lacks the manage-platform permission, or is not signed in to the console
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        "404":
+          description: The alert is not firing any more (`alert_not_found`)
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        "503":
+          description: The alert servers or the audit log do not answer (`alerts_unavailable`)
+          content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
 components:
   securitySchemes:
     session:
@@ -3021,5 +3069,38 @@ components:
         ok: { type: boolean }
         message: { type: string }
         id: { type: string, format: uuid }
+    AlertRow:
+      type: object
+      required: [id, level, title, note, time, status]
+      properties:
+        id: { type: string }
+        level: { type: string, enum: [crit, warn, info] }
+        title: { type: string }
+        note: { type: string }
+        time: { type: string }
+        status: { type: string, enum: [Open, Acknowledged, Not reporting] }
+    AlertRule:
+      type: object
+      required: [id, rule, threshold, notify]
+      properties:
+        id: { type: string }
+        rule: { type: string }
+        threshold: { type: string }
+        notify: { type: string }
+    AlertsView:
+      type: object
+      required: [alerts, rules, watch, channels]
+      properties:
+        alerts: { type: array, items: { $ref: "#/components/schemas/AlertRow" } }
+        rules: { type: array, items: { $ref: "#/components/schemas/AlertRule" } }
+        watch: { type: array, items: { type: string } }
+        channels: { type: array, items: { type: string } }
+    AlertAcknowledged:
+      type: object
+      required: [ok, message, id]
+      properties:
+        ok: { type: boolean }
+        message: { type: string }
+        id: { type: string }
 security:
   - session: []

@@ -21,7 +21,8 @@ ZIP files are not recommended                   every archive is `archive_not_su
 Macros, hidden scripts                          VBA projects, XLM macro sheets, ActiveX, remote
                                                 templates
 PDF JavaScript, launch actions, embedded files  refused (`macros_present`) with a named detail;
-                                                XFA forms too
+                                                XFA forms too. The page notes of the Adobe Scan
+                                                app are the one embedded file let through
 Images: resource limits                         pixel cap read from the header, nothing decoded
 ==============================================  ==============================================
 
@@ -88,6 +89,7 @@ from utinix.lens.internal.detect import (
 )
 from utinix.lens.internal.failures import FailureReason, IngestionError
 from utinix.lens.internal.filename import CheckedName, check_filename
+from utinix.lens.internal.pdf_notes import FOREIGN_ENTRY, entry_targets, only_scan_notes
 
 _MIB: Final = 1024 * 1024
 
@@ -314,25 +316,33 @@ _PDF_FLATE_FILTER: Final = re.compile(
     rb"|\[[\x00\t\n\x0c\r ]{0,64}/(?:FlateDecode|Fl)[\x00\t\n\x0c\r ]{0,64}\])"
     rb"(?![^\x00\t\n\x0c\r ()<>\[\]{}/%])"
 )
+_EMBEDDED: Final = b"EmbeddedFile"
 # Checked in this order; the first found names the refusal.
 _PDF_ACTIVE_NAMES: Final[tuple[tuple[bytes, str], ...]] = (
     (b"JavaScript", "pdf_javascript"),
     (b"JS", "pdf_javascript"),
     (b"XFA", "pdf_xfa"),
     (b"Launch", "pdf_launch_action"),
-    (b"EmbeddedFile", "pdf_embedded_file"),
+    (_EMBEDDED, "pdf_embedded_file"),
     (b"EmbeddedFiles", "pdf_embedded_file"),
     (b"RichMedia", "pdf_rich_media"),
     (b"Rendition", "pdf_rich_media"),
 )
-_PDF_NAMES: Final = tuple(name for name, _ in _PDF_ACTIVE_NAMES)
+# The entry of an embedded file that is not the Adobe Scan app's page note (`pdf_notes`). It
+# refuses nothing alone: it only takes away the exception made for a PDF whose every embedded
+# file is such a note. `/RF` lists more files beside the entry's own; the app writes none.
+_PDF_FOREIGN_ENTRY: Final = b"EF"
+_PDF_RELATED_FILES: Final = b"RF"
+_PDF_FOREIGN: Final = (_PDF_FOREIGN_ENTRY, _PDF_RELATED_FILES)
+_PDF_NAMES: Final = (*(name for name, _ in _PDF_ACTIVE_NAMES), *_PDF_FOREIGN)
 # `/JS` is three bytes. In 50 MiB of compressed image data three given bytes followed by a
 # delimiter turn up by chance about once in five files, so it is looked for only where objects
 # are written: outside stream data, and inside decoded object streams. The other names cannot
 # occur by chance and are looked for everywhere, which also covers a file built to hide its
 # objects behind a fake `stream` keyword: every JavaScript action carries `/S /JavaScript`
-# beside its `/JS`.
-_PDF_NARROW_NAMES: Final = (b"JS",)
+# beside its `/JS`. `/EF` and `/RF` are as short but have no such companion, so before the
+# exception is made they are looked for everywhere, with the value a real one has.
+_PDF_NARROW_NAMES: Final = (b"JS", *_PDF_FOREIGN)
 _PDF_WIDE_NAMES: Final = tuple(name for name in _PDF_NAMES if name not in _PDF_NARROW_NAMES)
 
 
@@ -394,6 +404,8 @@ _PDF_VALUE_AFTER: Final = {
     b"JS": rb"(?=" + _after_gap(rb"[(<]|" + _PDF_REFERENCE) + rb")",
     b"XFA": rb"(?=" + _after_gap(rb"\[|" + _PDF_REFERENCE) + rb")",
     b"JavaScript": rb"(?!\))",
+    _PDF_FOREIGN_ENTRY: FOREIGN_ENTRY,
+    _PDF_RELATED_FILES: rb"(?=" + _after_gap(rb"<<|" + _PDF_REFERENCE) + rb")",
 }
 _PDF_ACTIVE_SOURCE: Final = {
     name: _name_source(name) + _PDF_VALUE_AFTER.get(name, b"") for name in _PDF_NAMES
@@ -401,6 +413,10 @@ _PDF_ACTIVE_SOURCE: Final = {
 _PDF_ACTIVE: Final = {
     name: re.compile(b"/" + source) for name, source in _PDF_ACTIVE_SOURCE.items()
 }
+_PDF_ANY_FOREIGN: Final = re.compile(
+    b"/" + _name_source(_PDF_FOREIGN_ENTRY) + _PDF_VALUE_AFTER[_PDF_RELATED_FILES] + FOREIGN_ENTRY
+    + b"|/" + _PDF_ACTIVE_SOURCE[_PDF_RELATED_FILES]
+)  # fmt: skip
 # Any of them, in one pass: nearly every file has none, and is done after this search.
 _PDF_ANY_ACTIVE: Final = _any_name(_PDF_ACTIVE_SOURCE)
 # Object streams are inflated a piece at a time, and each piece is searched with this much of
@@ -877,8 +893,11 @@ def _starts_another_stream(rest: bytes) -> bool:
         return False
 
 
-def _scan_inflated(data: memoryview, budget: int, found: set[bytes]) -> tuple[int, bool]:
-    """Inflate one Flate stream a piece at a time, adding the active names in it to `found`.
+def _scan_inflated(
+    data: memoryview, budget: int, found: set[bytes], targets: set[int]
+) -> tuple[int, bool]:
+    """Inflate one Flate stream a piece at a time, adding the active names in it to `found` and
+    what the Adobe Scan app's entries in it point at to `targets`.
 
     Returns how much was inflated, and whether `data` is one whole zlib stream that ends
     inside it and within `budget`. A stream that stops short has content nobody here read: a
@@ -904,6 +923,7 @@ def _scan_inflated(data: memoryview, budget: int, found: set[bytes]) -> tuple[in
                 window += piece
                 if len(window) > _PDF_PIECE:
                     found |= _active_names(window, _PDF_NAMES, len(window) - _PDF_OVERLAP)
+                    targets |= entry_targets(window)
                     window = window[-_PDF_OVERLAP:]
                 if not pending and len(piece) < room:
                     break
@@ -913,6 +933,7 @@ def _scan_inflated(data: memoryview, budget: int, found: set[bytes]) -> tuple[in
     except zlib.error:
         return total + (_PDF_PIECE if total else 0), False
     found |= _active_names(window, _PDF_NAMES)
+    targets |= entry_targets(window)
     return total, inflater.eof and not _starts_another_stream(rest)
 
 
@@ -955,6 +976,8 @@ class _ObjectStreams:
     def __init__(self, payload: bytes, found: set[bytes], *, encrypted: bool = False) -> None:
         self._payload = payload
         self._found = found
+        self.targets: set[int] = set()
+        """The objects the Adobe Scan app's entries in the streams point at (`pdf_notes`)."""
         self._encrypted = encrypted
         self._typed = _name_positions(payload, _PDF_OBJECT_STREAM)
         self._claimed = 0  # how many of `_typed` were in an object that was read
@@ -1085,7 +1108,7 @@ class _ObjectStreams:
             return False
         end = payload.find(b"endstream", data)
         packed = memoryview(payload)[data : len(payload) if end < 0 else end]
-        size, whole = _scan_inflated(packed, self._budget, self._found)
+        size, whole = _scan_inflated(packed, self._budget, self._found, self.targets)
         self._budget -= size
         return whole
 
@@ -1151,8 +1174,22 @@ def _check_pdf(payload: bytes, policy: IntakePolicy) -> None:
     # through cannot refuse the ones it cannot read: that would turn away every owner-password
     # PDF it means to admit. Active content in real ciphertext gets past this gate under such
     # a profile. `/Encrypt` proves nothing by itself, so whatever does inflate is searched.
-    if not _ObjectStreams(payload, found, encrypted=encrypted).readable():
+    packed: set[bytes] = set()
+    streams = _ObjectStreams(payload, packed, encrypted=encrypted)
+    if not streams.readable():
         raise IngestionError(FailureReason.TYPE_NOT_ALLOWED, "pdf_unscannable")
+    # An embedded file is a stream, so its own name is never inside an object stream: there it
+    # is something else, and no exception is made. Nor for ciphertext, which proves nothing.
+    noted = not encrypted and _EMBEDDED not in packed and _EMBEDDED in found
+    found |= packed
+    foreign = found & {b"EmbeddedFiles", *_PDF_FOREIGN}
+    if (
+        noted
+        and not foreign
+        and _PDF_ANY_FOREIGN.search(payload) is None
+        and only_scan_notes(payload, _PDF_ACTIVE[_EMBEDDED], streams.targets)
+    ):
+        found.discard(_EMBEDDED)
     for name, detail in _PDF_ACTIVE_NAMES:
         if name in found:
             raise IngestionError(FailureReason.MACROS_PRESENT, detail)

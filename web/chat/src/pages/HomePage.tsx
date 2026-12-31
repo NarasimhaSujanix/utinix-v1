@@ -7,6 +7,7 @@ import SourceDrawer from "components/sections/chat/SourceDrawer";
 import FeedbackModal from "components/sections/chat/FeedbackModal";
 import { useAuth } from "providers/AuthProvider";
 import { useChat } from "providers/ChatProvider";
+import { realChat } from "config";
 import { paths } from "routes/paths";
 import type { Banner, Suggestions } from "services/api/types";
 
@@ -43,6 +44,10 @@ const HomePage = (): JSX.Element => {
   const { data: suggestions } = useSWR<Suggestions>(
     activeWorkspaceId ? `/workspaces/${activeWorkspaceId}/suggestions` : null,
   );
+  // With the real chat on, starter questions come from Weave (#542), chosen by the person's own
+  // departments; recent projects and artifacts still come from the workspace call.
+  const { data: mine } = useSWR<{ starters: Array<{ id: string; text: string }> }>(realChat ? "/suggestions" : null);
+  const starters: Array<{ text: string; label?: string; icon?: string }> = realChat ? (mine?.starters ?? []) : (suggestions?.starters ?? []);
   const { data: banners } = useSWR<Banner[]>(
     activeWorkspaceId ? `/workspaces/${activeWorkspaceId}/banners` : null,
   );
@@ -69,9 +74,9 @@ const HomePage = (): JSX.Element => {
 
         <Composer placeholder="How can I help you today?" onSend={(t) => void handleSend(t)} />
 
-        {suggestions?.starters.length ? (
+        {starters.length ? (
           <Stack direction="row" spacing={1.25} sx={{ flexWrap: "wrap" }} useFlexGap>
-            {suggestions.starters.slice(0, 5).map((s) => (
+            {starters.slice(0, 5).map((s) => (
               <Chip
                 key={s.text}
                 clickable

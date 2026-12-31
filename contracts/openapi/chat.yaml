@@ -137,8 +137,9 @@ paths:
       summary: >
         Starter questions and the caller's scope line, chosen by their verified groups (#542).
         Nothing is read from the request body, a query, or the model (I-2). The home page and
-        a `not_found` refusal both read the same `scope_line`. The `starters` list is empty
-        until #133 lands the Proof case behind each entry.
+        a `not_found` refusal both read the same `scope_line`. `starters` holds only questions
+        for the caller's own departments, written from the documents those departments can read;
+        a Proof case behind each one comes with the golden set (#133).
       responses:
         "200": { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Suggestions' } } } }
         "401": { description: No valid session, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }

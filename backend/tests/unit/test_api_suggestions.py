@@ -86,15 +86,62 @@ async def test_suggestions_unauthenticated_returns_401() -> None:
     assert response.status_code == 401
 
 
-async def test_suggestions_returns_scope_line_and_empty_starters_by_default() -> None:
+async def test_suggestions_returns_scope_line_and_hr_starters_for_hr() -> None:
     response = await _get(groups=frozenset({"hr"}))
     assert response.status_code == 200
     body: dict[str, Any] = response.json()
     # No cache: one user's response must not replay to another.
     assert response.headers.get("cache-control") == "no-store"
-    # The curated list is empty until #133 lands Proof cases for each starter.
-    assert body["starters"] == []
+    ids = [s["id"] for s in body["starters"]]
+    assert len(ids) == 5
+    assert all(i.startswith("hr-") for i in ids)
     assert body["scope_line"] == "Your access covers HR documents."
+
+
+def _tagged(id_: str) -> frozenset[str]:
+    return next(s.groups for s in suggestions_module._STARTERS if s.id == id_)  # pyright: ignore[reportPrivateUsage] - the curated list under test
+
+
+@pytest.mark.parametrize(
+    "group",
+    [
+        "hr",
+        "commercial",
+        "billing",
+        "finance",
+        "procurement",
+        "it",
+        "safety",
+        "field-staff",
+        "meter-reading",
+        "vigilance",
+        "customer-care",
+        "regulatory",
+        "legal",
+        "management",
+        "approvers",
+    ],
+)
+async def test_every_department_gets_only_its_own_starters(group: str) -> None:
+    body = (await _get(groups=frozenset({"all-staff", group}))).json()
+    ids = [s["id"] for s in body["starters"]]
+    assert ids, f"{group} has no starters"
+    assert all(group in _tagged(i) for i in ids)
+
+
+async def test_no_starter_is_for_everyone() -> None:
+    # Everyone is in all-staff, so a starter tagged with it would show on every department's page.
+    body = (await _get(groups=frozenset({"all-staff"}))).json()
+    assert body["starters"] == []
+    assert all("all-staff" not in s.groups for s in suggestions_module._STARTERS)  # pyright: ignore[reportPrivateUsage] - the curated list under test
+
+
+async def test_two_departments_take_turns() -> None:
+    body = (await _get(groups=frozenset({"all-staff", "hr", "commercial"}))).json()
+    ids = [s["id"] for s in body["starters"]]
+    assert any(i.startswith("hr-") for i in ids)
+    assert any(i.startswith("com-") for i in ids)
+    assert len(ids) == len(set(ids)) == 5
 
 
 async def test_suggestions_filter_hides_starters_for_other_groups(

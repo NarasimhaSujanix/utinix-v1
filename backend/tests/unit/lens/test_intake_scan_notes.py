@@ -299,3 +299,170 @@ def test_hostile_notes_are_scanned_in_linear_time(unit: bytes) -> None:
     with contextlib.suppress(IngestionError):
         admit(payload, "a.pdf", POLICY)
     assert time.perf_counter() - started < 5
+
+
+# ------------------------------------------------- `/EF` and `/RF` where no object is written
+#
+# Before the exception is made the whole file is searched for `/EF` and `/RF` with a value,
+# picture data included, and there the four bytes `/EF%` turn up by chance: one real scan in
+# 198 was refused for it. A comment is white space to a reader, so it is read to its end and
+# the value looked for after it. Whatever cannot be read that far still counts, and so does a
+# form feed in the comment before a value: a PostScript scanner ends the comment there.
+NOISE = bytes(range(0x80, 0xC0))  # stands in for compressed data: no line end, no delimiter
+COMMENT_REACH = 4096
+COMMENTS_READ = 8
+FILE = b"<</F 13 0 R>>"
+
+
+def _picture(data: bytes) -> bytes:
+    """A JPEG image whose data is `data`: the bytes of a file where no reader looks for objects."""
+    return (
+        b"\n9 0 obj\n<</Type/XObject/Subtype/Image/Width 1/Height 1/ColorSpace/DeviceRGB"
+        b"/BitsPerComponent 8/Filter/DCTDecode/Length %d>>\nstream\n%s\nendstream\nendobj\n"
+        % (len(data), data)
+    )
+
+
+def _scan(data: bytes) -> bytes:
+    """A scan from the app, its notes in order, with `data` inside the picture of a page."""
+    return _pdf(SPEC + _note() + _picture(NOISE + data + NOISE))
+
+
+# A stream the file ends in, so that what is written last is the last of the file.
+OPEN = _pdf(SPEC + _note()) + b"\n9 0 obj\n<</Filter/DCTDecode>>\nstream\n" + NOISE
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        _scan(b"/EF%" + NOISE + b"\n"),
+        _scan(b"/RF%" + NOISE + b"\r"),
+        _scan(b"/EF \x00%" + NOISE + b"\r\n\t"),
+        _scan(b"/#45F%" + NOISE + b"\n"),
+        _scan(b"/EF%" + NOISE + b"\n%" + NOISE + b"\r\n %\n"),
+        _scan(b"/EF%" + NOISE + b"/E/R/#/EFa/Root\n"),
+        _scan(b"/EF 7%" + NOISE + b"\n"),
+        _scan(b"/RF 7 0%" + NOISE + b"\n"),
+        _scan(b"/EF%" + b"c" * COMMENT_REACH + b"\n"),
+        _scan(b"/EF" + b"%c\n" * COMMENTS_READ),
+        _scan(b"/EF%" + NOISE + b"\x0c" + NOISE + b"\n"),
+        _scan(b"/EF%a\x0c \t%b\x0c\r"),
+        OPEN + b"/EF%" + NOISE + b"\n" + NOISE,
+    ],
+    ids=[
+        "ef",
+        "rf",
+        "white-space-first",
+        "escaped",
+        "three-comments",
+        "slashes-in-the-comment",
+        "after-a-number",
+        "after-two-numbers",
+        "longest-comment-read",
+        "most-comments-read",
+        "form-feed-then-no-value",
+        "form-feed-then-a-comment",
+        "last-in-the-file",
+    ],
+)
+def test_picture_data_that_reads_as_an_entry_by_chance_is_admitted(payload: bytes) -> None:
+    assert admit(payload, "scan.pdf", POLICY).media_type == PDF_MEDIA_TYPE
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        b"/EF%c\n" + FILE,
+        b"/EF %c\r 13 0 R",
+        b"/EF%c\r" + FILE,
+        b"/EF%c\r\n" + FILE,
+        b"/EF%a\n%b\r\n\t%\n %c\r" + FILE,
+        b"/EF%" + NOISE + b"\n13 0 R",
+        b"/EF 13%c\n0%c\nR",
+        b"/EF%c\n13%c\n%d\r0 R",
+        b"/RF%c\n<</F[(invoice.exe) 13 0 R]>>",
+        b"/RF %c\r 13 0 R",
+        b"/#45F%c\n" + FILE,
+        b"/E#46%c\n13 0 R",
+        b"/R#46%c\n" + FILE,
+        b"/#52#46 %c\r\n13 0 R",
+        b"/EF%" + b"c" * (COMMENT_REACH + 1) + b"\n",
+        b"/RF%" + b"c" * (COMMENT_REACH + 1) + b"\n",
+        b"/EF" + b"%c\n" * (COMMENTS_READ + 1),
+        b"/EF 13" + b"%c\n" * (COMMENTS_READ + 1),
+        b"/EF%c\n" + b" " * 65,
+        b"/EF%c /RF c\n",
+        b"/RF%c /#45F c\n",
+        b"/EF%c\x0c" + FILE + b"\n",
+        b"/EF%c\x0c \x0c13 0 R\n",
+        b"/EF 13%c\x0c0 R\n",
+        b"/RF 13 0%c\x0cR\n",
+        b"/EF%a\x0c%b\x0c" + FILE + b"\n",
+        b"/EF%c\x0c" + b" " * 65 + b"\n",
+    ],
+    ids=[
+        "ef-dictionary",
+        "ef-reference-after-cr",
+        "ef-cr-only",
+        "ef-crlf",
+        "ef-several-comments",
+        "ef-noise-then-reference",
+        "ef-comments-in-the-reference",
+        "ef-comments-after-the-number",
+        "rf-dictionary",
+        "rf-reference-after-cr",
+        "ef-escaped-e",
+        "ef-escaped-f",
+        "rf-escaped-f",
+        "rf-escaped-whole",
+        "ef-comment-too-long",
+        "rf-comment-too-long",
+        "ef-too-many-comments",
+        "ef-too-many-comments-in-the-reference",
+        "ef-white-space-too-long",
+        "ef-comment-holds-a-name",
+        "rf-comment-holds-a-name",
+        "ef-form-feed-then-dictionary",
+        "ef-form-feed-then-reference",
+        "ef-form-feed-in-the-reference",
+        "rf-form-feed-before-the-r",
+        "ef-two-form-feeds",
+        "ef-form-feed-then-white-space-too-long",
+    ],
+)
+def test_an_entry_with_a_comment_before_its_value_is_still_refused(entry: bytes) -> None:
+    # In picture data, where only the search of the whole file sees it.
+    assert _refusal(_scan(entry)) == EMBEDDED
+    # And written as an object that a `stream` keyword in a comment hides from this gate.
+    hidden = b"\n12 0 obj\n<</Type/Filespec/F(invoice.exe)" + entry + b">>\nendobj\n"
+    assert _refusal(_pdf(SPEC + _note() + b"%stream\n" + hidden + _plain(13))) == EMBEDDED
+
+
+@pytest.mark.parametrize("name", [b"/EF", b"/RF", b"/#45F", b"/EF 13 0"])
+def test_a_comment_that_the_file_ends_in_still_counts(name: bytes) -> None:
+    assert _refusal(OPEN + name + b"%" + NOISE) == EMBEDDED
+    assert _refusal(OPEN + name + b"%") == EMBEDDED
+
+
+@pytest.mark.parametrize(
+    "unit",
+    [
+        b"/EF%" * 1000 + b"\n" + NOISE,
+        b"/RF%" * 1000 + b"\n" + NOISE,
+        # 24 s with a bound on the comment alone: each name read through all those after it.
+        (b"%" + b"/EF%" * 1000 + b"\n") * COMMENTS_READ + NOISE,
+        b"/EF%" + b"c" * (COMMENT_REACH - 8) + b"\n" + NOISE,
+        b"/EF" + (b"%" + b"c" * (COMMENT_REACH - 8) + b"\n") * COMMENTS_READ + NOISE,
+        b"/EF%" + b"/E/R/#/EG" * 400 + b"\n" + NOISE,
+        b"/EF 1%\n2%\n" + NOISE,
+        b"/EF%\n",
+        b"/EF%" + b"\x0c" * (COMMENT_REACH - 8) + b"\n" + NOISE,
+        b"/EF%" + (b"\x0c" + b" " * 63 + b"%") * 60 + b"\n" + NOISE,
+    ],
+)
+def test_hostile_comments_in_picture_data_are_scanned_in_linear_time(unit: bytes) -> None:
+    payload = _pdf(SPEC + _note() + _picture(unit * ((4 << 20) // len(unit))))
+    started = time.perf_counter()
+    with contextlib.suppress(IngestionError):
+        admit(payload, "a.pdf", POLICY)
+    assert time.perf_counter() - started < 5

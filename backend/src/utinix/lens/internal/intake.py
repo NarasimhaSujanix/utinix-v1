@@ -65,7 +65,7 @@ import struct
 import zipfile
 import zlib
 from bisect import bisect_left
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from io import BytesIO
 from typing import Final
@@ -341,7 +341,8 @@ _PDF_NAMES: Final = (*(name for name, _ in _PDF_ACTIVE_NAMES), *_PDF_FOREIGN)
 # occur by chance and are looked for everywhere, which also covers a file built to hide its
 # objects behind a fake `stream` keyword: every JavaScript action carries `/S /JavaScript`
 # beside its `/JS`. `/EF` and `/RF` are as short but have no such companion, so before the
-# exception is made they are looked for everywhere, with the value a real one has.
+# exception is made they are looked for everywhere, with the value a real one has. A comment
+# between the name and the value is read to its end there (`_PDF_COMMENTS`).
 _PDF_NARROW_NAMES: Final = (b"JS", *_PDF_FOREIGN)
 _PDF_WIDE_NAMES: Final = tuple(name for name in _PDF_NAMES if name not in _PDF_NARROW_NAMES)
 
@@ -398,8 +399,15 @@ _PDF_UNREADABLE: Final = _any_name({key: _name_source(key) for key in _PDF_UNREA
 # gigabyte of `/JS/`. The value is looked for about 260 bytes deep (`_after_gap`, and the
 # digits of a reference); a number with more digits than are read counts as a value too.
 _PDF_NUMBER: Final = rb"\d{1,32}+"
-_PDF_GENERATION: Final = _PDF_NUMBER + rb"(?:\d|" + _after_gap(rb"R") + rb")"
-_PDF_REFERENCE: Final = _PDF_NUMBER + rb"(?:\d|" + _after_gap(_PDF_GENERATION) + rb")"
+
+
+def _reference(after: Callable[[bytes], bytes]) -> bytes:
+    """Regex source for a reference, `9 0 R`, with each gap in it read the way `after` does."""
+    generation = _PDF_NUMBER + rb"(?:\d|" + after(rb"R") + rb")"
+    return _PDF_NUMBER + rb"(?:\d|" + after(generation) + rb")"
+
+
+_PDF_REFERENCE: Final = _reference(_after_gap)
 _PDF_VALUE_AFTER: Final = {
     b"JS": rb"(?=" + _after_gap(rb"[(<]|" + _PDF_REFERENCE) + rb")",
     b"XFA": rb"(?=" + _after_gap(rb"\[|" + _PDF_REFERENCE) + rb")",
@@ -413,9 +421,42 @@ _PDF_ACTIVE_SOURCE: Final = {
 _PDF_ACTIVE: Final = {
     name: re.compile(b"/" + source) for name, source in _PDF_ACTIVE_SOURCE.items()
 }
+# The search of the whole file for `/EF` and `/RF` reads picture data too, and in compressed
+# data the four bytes `/EF%` turn up by chance: one real scan in 198 was refused for them. A
+# comment is white space to a reader and ends with its line, at CR or LF (ISO 32000-1, 7.2.3),
+# so this one search reads each comment to its end and looks for the value after it. Whatever
+# is not read that far still counts as the value being there: a comment longer than
+# `_PDF_COMMENT_REACH`, more comments than `_PDF_COMMENTS_READ`, a comment the data ends in,
+# and two more.
+#
+# A comment that holds `/EF` or `/RF` again. That keeps the search linear: no name is ever
+# inside the bytes read for another. With the bounds alone, 4 MiB of `/EF%` took 24 s.
+#
+# A form feed in a comment, when `<`, a digit, `R` or more white space than is followed comes
+# after it. A reader built on a PostScript scanner ends a comment at a form feed too (PLRM
+# 3.2.2), and to that reader those bytes may be the value.
+#
+# The other searches keep `_after_gap` as it is: they read object text, where the chance does
+# not arise, and the pieces of an object stream overlap by less than a comment may run.
+_PDF_COMMENT_REACH: Final = 4096  # random bytes go this far with no line end once in 1e14 times
+_PDF_COMMENTS_READ: Final = 8
+_PDF_COMMENTS: Final = (
+    rb"(?:" + _PDF_WHITE + rb"{0,64}+%(?:[^\n\x0c\r/]"
+    rb"|\x0c[\x00\t\x0c ]{0,64}+(?![\x00\t\x0c <\dR])"
+    rb"|/(?!" + b"|".join(_name_source(name) for name in _PDF_FOREIGN) + rb")"
+    rb"){0,%d}+[\n\r]){0,%d}+" % (_PDF_COMMENT_REACH, _PDF_COMMENTS_READ)
+)
+
+
+def _after_comments(value: bytes) -> bytes:
+    """Regex source for `_after_gap`, with the comments before `value` read to their end."""
+    return _PDF_COMMENTS + _after_gap(value)
+
+
+_PDF_FOREIGN_VALUE: Final = rb"(?=" + _after_comments(rb"<<|" + _reference(_after_comments)) + rb")"
 _PDF_ANY_FOREIGN: Final = re.compile(
-    b"/" + _name_source(_PDF_FOREIGN_ENTRY) + _PDF_VALUE_AFTER[_PDF_RELATED_FILES] + FOREIGN_ENTRY
-    + b"|/" + _PDF_ACTIVE_SOURCE[_PDF_RELATED_FILES]
+    b"/" + _name_source(_PDF_FOREIGN_ENTRY) + _PDF_FOREIGN_VALUE + FOREIGN_ENTRY
+    + b"|/" + _name_source(_PDF_RELATED_FILES) + _PDF_FOREIGN_VALUE
 )  # fmt: skip
 # Any of them, in one pass: nearly every file has none, and is done after this search.
 _PDF_ANY_ACTIVE: Final = _any_name(_PDF_ACTIVE_SOURCE)

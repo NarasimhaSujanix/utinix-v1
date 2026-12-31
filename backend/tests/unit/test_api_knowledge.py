@@ -113,6 +113,7 @@ async def test_a_member_of_an_audience_group_sees_the_collection_with_neutral_ex
         "sources": [],
         "usedBy": [],
         "reviewCount": 0,
+        "canReview": False,
         "mySuggestions": [],
         "quality": [],
     }

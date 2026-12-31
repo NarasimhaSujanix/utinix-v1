@@ -15,7 +15,9 @@ from jsonschema import Draft202012Validator
 from pydantic import BaseModel
 
 from utinix.api import knowledge as k
+from utinix.api import knowledge_suggestions as ks
 from utinix.api.app import create_app
+from utinix.api.knowledge_uploads import KnowledgeFiles
 from utinix.keystone import Principal
 from utinix.vault.fakes import FakeKnowledgeReader
 from utinix.vault.ports import PublishedDocument, ReadableCollection
@@ -48,6 +50,7 @@ def _errors(schema_name: str, body: object) -> list[str]:
         ("KnowledgeCollection", k.KnowledgeCollection),
         ("KnowledgePage", k.KnowledgePage),
         ("KnowledgeDocPage", k.KnowledgeDocPage),
+        ("KnowledgeReviewed", ks.KnowledgeReviewed),
     ],
 )
 def test_every_hand_written_model_fits_the_contract_schema(
@@ -70,6 +73,34 @@ def test_the_router_serves_exactly_the_contract_reads() -> None:
         for method in r.methods or ()
     }
     assert routes == declared
+
+
+def test_the_suggestions_router_serves_exactly_the_contract_operations() -> None:
+    paths = _spec()["paths"]
+    declared = {
+        (path, method.upper(), paths[path][method]["operationId"])
+        for path, method in (
+            (ks.SUGGEST_PATH, "post"),
+            (ks.REVIEW_PATH, "post"),
+            (ks.CONTENT_PATH, "get"),
+        )
+    }
+    routes = {
+        (r.path, method, r.operation_id)
+        for r in ks.build_router(None, None, KnowledgeFiles(None)).routes
+        if isinstance(r, APIRoute)
+        for method in r.methods or ()
+    }
+    assert routes == declared
+
+
+def test_a_decision_is_the_one_the_contract_declares() -> None:
+    operation = _spec()["paths"][ks.REVIEW_PATH]["post"]
+    declared = operation["requestBody"]["content"]["application/json"]["schema"]
+    model = ks.KnowledgeDecision.model_json_schema()
+    assert set(model["properties"]) == set(declared["properties"])
+    assert model["required"] == declared["required"]
+    assert model["properties"]["decision"]["enum"] == declared["properties"]["decision"]["enum"]
 
 
 def test_every_read_declares_its_refusals() -> None:

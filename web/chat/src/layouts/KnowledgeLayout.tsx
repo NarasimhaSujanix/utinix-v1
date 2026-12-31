@@ -14,9 +14,9 @@ export type KnowledgeTab = "documents" | "review" | "quality" | "about";
 
 export const knowledgeTabs: readonly KnowledgeTab[] = ["documents", "review", "quality", "about"];
 
-/** Review and reading quality have no server yet; where the real backend answers they are hidden. */
-export const tabShown = (t: KnowledgeTab, role: KnowledgeItem["role"] | undefined): boolean => {
-  if (t === "review") return knowledgeEdits && role === "owner";
+/** Review is for those who may decide. Reading quality has no server yet: hidden on the real backend. */
+export const tabShown = (t: KnowledgeTab, canReview: boolean): boolean => {
+  if (t === "review") return canReview;
   if (t === "quality") return knowledgeEdits;
   return true;
 };
@@ -42,8 +42,9 @@ const KnowledgeLayout = ({
   onAddToAssistant,
   children,
 }: KnowledgeLayoutProps): JSX.Element => {
-  const canEdit = c?.role === "owner" || c?.role === "editor";
-  const tabs = knowledgeTabs.filter((t) => tabShown(t, c?.role));
+  // Everyone sends a file for review on the real backend, owners too: another owner approves it.
+  const canEdit = knowledgeEdits && (c?.role === "owner" || c?.role === "editor");
+  const tabs = knowledgeTabs.filter((t) => tabShown(t, c?.canReview === true));
   const label = (t: KnowledgeTab): JSX.Element => {
     if (t === "documents") return <>Documents <StatusChip tone="neutral" label={String(docCount)} /></>;
     if (t === "review") return <>Review {(c?.reviewCount ?? 0) > 0 && <StatusChip tone="warn" label={String(c?.reviewCount ?? 0)} />}</>;
@@ -82,11 +83,13 @@ const KnowledgeLayout = ({
             )}
           </Box>
         </Stack>
-        {knowledgeEdits && c !== undefined && c.role !== "none" && (
+        {c !== undefined && c.role !== "none" && (
           <Stack direction="row" spacing={1}>
-            <Button variant="outlined" color="inherit" onClick={onAddToAssistant} startIcon={<Icon icon="material-symbols:auto-awesome-outline-rounded" width={18} />}>
-              Add to my assistant
-            </Button>
+            {knowledgeEdits && (
+              <Button variant="outlined" color="inherit" onClick={onAddToAssistant} startIcon={<Icon icon="material-symbols:auto-awesome-outline-rounded" width={18} />}>
+                Add to my assistant
+              </Button>
+            )}
             {canEdit ? (
               <Button variant="contained" onClick={onAddDocuments} startIcon={<Icon icon="material-symbols:upload-rounded" width={18} />}>
                 Add documents

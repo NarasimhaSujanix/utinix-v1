@@ -32,7 +32,7 @@ const SuggestDocDialog = ({ open, onClose, onSuggest }: SuggestDocDialogProps): 
       <DialogContent>
         <Stack spacing={2} sx={{ mt: 1 }}>
           <Typography variant="body2" sx={{ color: "text.secondary" }}>
-            The collection owner reviews suggestions before they go live.
+            An owner reviews the file first. Nobody else can find it before that.
           </Typography>
           <Button variant="outlined" component="label" sx={{ alignSelf: "flex-start" }}>
             {file === null ? "Choose file" : file.name}
@@ -46,6 +46,7 @@ const SuggestDocDialog = ({ open, onClose, onSuggest }: SuggestDocDialogProps): 
             label="Why does it belong here?"
             value={reason}
             onChange={(e) => { setReason(e.target.value); }}
+            slotProps={{ htmlInput: { maxLength: 500 } }}
             multiline
             minRows={3}
           />

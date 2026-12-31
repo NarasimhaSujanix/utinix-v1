@@ -31,7 +31,9 @@ from utinix.api.gateway_admin import build_router as build_gateway_admin_router
 from utinix.api.ingestion import JobsFor
 from utinix.api.ingestion import build_router as build_ingestion_router
 from utinix.api.knowledge import build_router as build_knowledge_router
-from utinix.api.knowledge_uploads import StoresFor, build_upload_router
+from utinix.api.knowledge_suggestions import READ_SECONDS as SUGGESTION_READ_SECONDS
+from utinix.api.knowledge_suggestions import build_router as build_suggestions_router
+from utinix.api.knowledge_uploads import KnowledgeFiles, StoresFor, build_upload_router
 from utinix.api.monitoring import router as monitoring_router
 from utinix.api.monitoring_usage import build_router as build_monitoring_usage_router
 from utinix.api.problems import problem_response
@@ -41,7 +43,13 @@ from utinix.api.wiring import ChatServices, build_ingestion_deps
 from utinix.keystone import Keystone
 from utinix.lens.api import IngestionDeps
 from utinix.pulse import TelemetryMiddleware
-from utinix.vault.ports import CollectionAdmin, HeldReview, KnowledgeReader, MonitoringStore
+from utinix.vault.ports import (
+    CollectionAdmin,
+    HeldReview,
+    KnowledgeReader,
+    KnowledgeSuggestions,
+    MonitoringStore,
+)
 
 health = APIRouter()
 
@@ -156,6 +164,7 @@ def create_app(  # noqa: PLR0913 - keyword-only; one injectable store per group 
     collections: CollectionAdmin | None = None,
     knowledge: KnowledgeReader | None = None,
     monitoring: MonitoringStore | None = None,
+    knowledge_suggestions: KnowledgeSuggestions | None = None,
 ) -> FastAPI:
     """Build the API.
 
@@ -173,7 +182,8 @@ def create_app(  # noqa: PLR0913 - keyword-only; one injectable store per group 
     `collections` is Vault's store of knowledge collections, for the admin collection routes
     (AD-KN-01/02/03); omitted, they answer 503.
     `knowledge` is Vault's reader of the collections an employee may read, for the chat app's
-    /api/v1/knowledge reads; omitted, they answer 503.
+    /api/v1/knowledge reads; omitted, they answer 503. `knowledge_suggestions` is Vault's store
+    of the files people send in for them (ADR 0042); omitted, sending and deciding answer 503.
     `monitoring` is Vault's usage totals and feedback reviews, for Monitoring & audit (AD-MO-01);
     omitted, those routes answer 503.
     """
@@ -211,12 +221,16 @@ def create_app(  # noqa: PLR0913 - keyword-only; one injectable store per group 
             ingestion_deps or build_ingestion_deps(), jobs_for, held_review, collections
         )
     )
-    app.include_router(build_upload_router(stores_for))
+    app.include_router(build_upload_router(KnowledgeFiles(stores_for)))
     app.include_router(files_router)
     app.include_router(build_gateway_admin_router(gateway_admin))
     app.include_router(build_collections_router(collections))
-    app.include_router(build_knowledge_router(knowledge))
     app.include_router(build_monitoring_usage_router(monitoring))
+    app.include_router(build_knowledge_router(knowledge, knowledge_suggestions))
+    sent_in = KnowledgeFiles(stores_for, SUGGESTION_READ_SECONDS)
+    app.include_router(
+        build_suggestions_router(knowledge, knowledge_suggestions, sent_in, collections)
+    )
     app.state.chat = chat  # None: the chat endpoint answers 503
     app.state.keystone = keystone
     app.state.files = files

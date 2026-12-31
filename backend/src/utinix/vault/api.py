@@ -53,6 +53,7 @@ from utinix.vault.internal.retrieval import PostgresRetrieval
 from utinix.vault.internal.scanning import ClamdScanner, scan_pending
 from utinix.vault.internal.shield_decisions import PostgresShieldDecisionRepository
 from utinix.vault.internal.siem_feed import PostgresAuditFeed
+from utinix.vault.internal.suggestions import PostgresKnowledgeSuggestions
 from utinix.vault.internal.tool_policy import PostgresToolPolicyStore
 from utinix.vault.internal.weave_events import PostgresMessageEventBuffer, PostgresWorkflowStepLog
 from utinix.vault.ports import (
@@ -75,6 +76,7 @@ from utinix.vault.ports import (
     IngestionQueue,
     KnowledgeIntake,
     KnowledgeReader,
+    KnowledgeSuggestions,
     ManagedObjectStore,
     MessageEventBuffer,
     MessageRepository,
@@ -174,6 +176,13 @@ def create_reading_review(engine: AsyncEngine) -> ReadingReview:
     """Read Quality for the people who answer it. The engine's user must be in `utinix_api`;
     each call takes the verified caller, and the database checks the roles."""
     return PostgresReadingReview(engine)
+
+
+def create_knowledge_suggestions(engine: AsyncEngine) -> KnowledgeSuggestions:
+    """Files employees send in for a collection, and a knowledge owner's answer (ADR 0042). The
+    engine's user must be in `utinix_api`; each call takes the verified caller, and the database
+    decides who may send, see and approve (I-5, I-8)."""
+    return PostgresKnowledgeSuggestions(engine)
 
 
 def create_gateway_request_repository(

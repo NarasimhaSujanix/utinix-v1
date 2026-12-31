@@ -432,12 +432,12 @@ const TasksPanel = (): JSX.Element => {
   );
 };
 
-type KnowledgeListItem = { id: string; name: string; role: string; reviewCount: number; noAccess?: boolean };
+type KnowledgeListItem = { id: string; name: string; role: string; reviewCount: number; canReview: boolean; noAccess?: boolean };
 const KnowledgePanel = (): JSX.Element => {
   const { data } = useSWR<{ items: KnowledgeListItem[] }>("/knowledge");
   const items = data?.items ?? [];
   const mine = items.filter((k) => k.role === "owner" || k.role === "editor");
-  const review = items.filter((k) => k.role === "owner").reduce((n, k) => n + k.reviewCount, 0);
+  const review = items.filter((k) => k.canReview).reduce((n, k) => n + k.reviewCount, 0);
   return (
     <SimplePanel
       def={{
@@ -454,7 +454,7 @@ const KnowledgePanel = (): JSX.Element => {
             items: mine.map((k, i) => ({ to: `/knowledge/${k.id}/documents`, label: k.name, dot: PROJECT_DOT[i % PROJECT_DOT.length] ?? "var(--color-primary-t)", match: startsWithPath(`/knowledge/${k.id}`) })),
           },
         ],
-        hint: { icon: "material-symbols:info-outline-rounded", text: "Collections are set up by IT. Owners and editors add documents here; anyone can suggest one." },
+        hint: { icon: "material-symbols:info-outline-rounded", text: "Collections are set up by IT. Anyone who can read one can suggest a document for it; an owner decides." },
       }}
     />
   );

@@ -74,7 +74,7 @@ const KnowledgeCard = ({ k }: { k: KnowledgeItem }): JSX.Element => (
         </Stack>
       ))}
     </Stack>
-    {k.role === "owner" && k.reviewCount > 0 && (
+    {k.canReview && k.reviewCount > 0 && (
       <Box sx={{ alignSelf: "flex-start" }}>
         <StatusChip tone="warn" label={`${String(k.reviewCount)} waiting for review`} />
       </Box>

@@ -1865,6 +1865,106 @@ class ReadingReview(Protocol):
         ...
 
 
+# Files sent in for a knowledge collection (ADR 0042): anyone who can open the collection may
+# send one, and a knowledge owner who is not the sender decides. Until then it is no document.
+
+SUGGESTIONS_WAITING_MAX: Final = 20  # files one person may have waiting at once
+SUGGESTIONS_SHOWN_MAX: Final = 500
+SUGGESTION_REASON_MAX: Final = 500  # characters
+SUGGESTION_REJECTED_SHOWN = timedelta(days=30)  # how long the sender is told of a refusal
+
+SuggestionOutcome = Literal[
+    "approved", "rejected", "not_found", "already_decided", "self_approval", "blocked"
+]  # fmt: skip
+
+
+class TooManySuggestionsError(ValueError):
+    """The caller already has `SUGGESTIONS_WAITING_MAX` files waiting for an owner."""
+
+
+class BlockedFileError(ValueError):
+    """The virus scanner blocked these bytes."""
+
+
+@dataclass(frozen=True, slots=True)
+class NewSuggestion:
+    """`object_id` is a file this server has just stored for the caller, never one a request
+    named. `doc_family_id`, `source_ext` and `max_attempts` go into the ingestion job as they are
+    when it is approved."""
+
+    collection_id: UUID
+    object_id: UUID
+    doc_family_id: str
+    source_ext: str | None
+    file_name: MaskedText
+    reason: MaskedText | None
+    max_attempts: int
+
+
+@dataclass(frozen=True, slots=True)
+class Suggestion:
+    id: UUID
+    collection_id: UUID
+    object_id: UUID
+    file_name: str
+    source_ext: str | None
+    reason: str | None
+    sent_by: UUID
+    sent_by_name: str  # "" when unknown
+    sent_at: datetime
+    status: Literal["waiting", "rejected"]
+    mine: bool  # the caller sent it, so the caller cannot decide it
+    # The same name is in force, being read or waiting too: the last one approved is the one
+    # people find.
+    replaces: bool
+
+
+class KnowledgeSuggestions(Protocol):
+    """Files waiting for a knowledge owner (runs as `utinix_api`).
+
+    `caller` is the verified session's (I-2). A collection counts only when its audience shares
+    a group with the caller; one they cannot open looks like none (I-5). Every write leaves an
+    audit row in `ops.outbox` in the same transaction (ids and codes only).
+    """
+
+    async def suggest(self, caller: Caller, new: NewSuggestion) -> UUID | None:
+        """The waiting suggestion's id; the same file sent again gives the same id. None when
+        the caller cannot open the collection or the file is unknown. Raises
+        `TooManySuggestionsError` or `BlockedFileError`."""
+        ...
+
+    async def waiting(self, caller: Caller) -> int:
+        """How many files the caller has waiting in active collections, to refuse one more
+        before it is stored."""
+        ...
+
+    async def visible(self, caller: Caller, collection_id: UUID | None = None) -> list[Suggestion]:
+        """What waits, oldest first: the caller's own, and everyone's for a knowledge owner. The
+        caller's own refused in the last `SUGGESTION_REJECTED_SHOWN` are listed too."""
+        ...
+
+    async def one(
+        self, caller: Caller, collection_id: UUID, suggestion_id: UUID
+    ) -> Suggestion | None:
+        """One that `visible` would show, however many there are."""
+        ...
+
+    async def decide(
+        self,
+        caller: Caller,
+        collection_id: UUID,
+        suggestion_id: UUID,
+        *,
+        approve: bool,
+        effective_from: date | None = None,
+    ) -> SuggestionOutcome:
+        """Approving queues the file for Lens in the same transaction, in force from
+        `effective_from` when the collection sets one. `PermissionError` for anyone but a
+        knowledge owner; `self_approval` for the sender; `blocked` for a file the virus scanner
+        stopped, which can only be refused. A refusal changes nothing."""
+        ...
+
+
 # Chat-attached documents: per-chat, per-user docs for ADR 0023. Admin-curated collections
 # (through CollectionRef / IngestionQueue above) stay the source of shared policy content;
 # attachments here live only in the one chat and only for its owner (I-5).

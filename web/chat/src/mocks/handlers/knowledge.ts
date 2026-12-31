@@ -115,53 +115,51 @@ export const knowledgeHandlers = [
     k.docs = k.docs.filter((x) => x.id !== params.docId);
     return new HttpResponse(null, { status: 204 });
   }),
-  http.post(api("/knowledge/:id/suggestions"), async ({ params, request }) => {
+  http.post(api("/knowledge/:id/docs\\:suggest"), async ({ params, request }) => {
     const k = guard(params.id);
     if (isErr(k)) return k;
-    const body = (await request.json()) as { name: string; reason: string };
+    const form = await request.formData();
+    const file = form.get("file");
+    if (!(file instanceof File)) return HttpResponse.json({ code: "invalid_form" }, { status: 400 });
+    const given = form.get("reason");
+    const reason = typeof given === "string" ? given : "";
     const me = userById(ME_ID);
     const d: MockKnowledgeDoc = {
       id: `kr_${Date.now().toString(36)}`,
-      name: body.name === "" ? "Suggested document.pdf" : body.name,
+      name: file.name,
       type: "PDF",
       ...(me && { by: me }),
       effectiveAt: "Today",
       status: "review",
       quality: 98,
       pages: 4,
-      note: `Suggested by ${me?.name ?? "you"}${body.reason.trim() === "" ? "" : ` - ${body.reason.trim()}`}`,
-      reason: body.reason,
+      note: `Suggested by ${me?.name ?? "you"}${reason === "" ? "" : ` - ${reason}`}`,
+      reason,
     };
     k.review.unshift(d);
     k.mySuggestions = [...k.mySuggestions, d.name];
-    return HttpResponse.json(stripInternal(d), { status: 201 });
+    return HttpResponse.json(stripInternal(d), { status: 202 });
   }),
-  http.get(api("/knowledge/:id/review"), ({ params }) => {
+  http.get(api("/knowledge/:id/review/:docId/content"), ({ params }) => {
     const k = guard(params.id);
     if (isErr(k)) return k;
-    return HttpResponse.json({ items: k.review.map(stripInternal) });
+    const d = k.review.find((x) => x.id === params.docId);
+    return d === undefined ? notFound() : HttpResponse.text(`Sample file: ${d.name}`);
   }),
-  http.post(api("/knowledge/:id/review/:docId/approve"), ({ params }) => {
+  http.post(api("/knowledge/:id/review/:docId"), async ({ params, request }) => {
     const k = guard(params.id);
     if (isErr(k)) return k;
+    const { decision } = (await request.json()) as { decision: "approve" | "reject" };
     const i = k.review.findIndex((d) => d.id === params.docId);
     const d = k.review[i];
-    if (i < 0 || !d) return notFound();
+    if (d === undefined) return notFound();
     k.review.splice(i, 1);
+    if (decision === "reject") return HttpResponse.json({ outcome: "rejected" });
     d.status = "live";
     d.note = "Approved by you";
     k.docs.unshift(d);
     k.count += 1;
-    return HttpResponse.json({ ok: true, status: "live" });
-  }),
-  http.post(api("/knowledge/:id/review/:docId/reject"), async ({ params, request }) => {
-    const k = guard(params.id);
-    if (isErr(k)) return k;
-    const i = k.review.findIndex((d) => d.id === params.docId);
-    if (i < 0) return notFound();
-    k.review.splice(i, 1);
-    const reason = (await request.json()) as { comment?: string };
-    return HttpResponse.json({ ok: true, status: "rejected", reason });
+    return HttpResponse.json({ outcome: "approved" });
   }),
   http.post(api("/knowledge/:id/access-requests"), () =>
     HttpResponse.json({ ok: true }, { status: 202 }),

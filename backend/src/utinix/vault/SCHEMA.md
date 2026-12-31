@@ -37,6 +37,7 @@ Helpers: `ops.current_org()`, `ops.current_user_id()`, `ops.current_groups()`,
 | `utinix_retrieval_owner` | no | owns `retrieval.search_chunks()`; reads `knowledge.chunk` |
 | `utinix_storage_guard` | no | owns `storage.bytes_releasable()`; reads key and hold columns of every org's `stored_object` |
 | `utinix_held_reviewer` | no | owns `knowledge.accept_held_ingestion()` and `reject_held_ingestion()`; within the caller's org it may change only the status, period and approval columns of a draft version, its clauses and chunks, the decision columns of the job, and add an outbox row (0021, ADR 0032) |
+| `utinix_suggestion_desk` | no | owns `knowledge.suggest_document()`, `decide_suggestion()` and `waiting_suggestions()` (only `utinix_api` may run them); within the caller's org it may add a suggestion, change its decision columns, insert the approved file's `ingestion_job` and add an outbox row (0037, ADR 0042) |
 | `utinix_monitor_guard` | no | owns the Monitoring functions `conversation.usage_totals()`, `usage_by()`, `feedback_totals()`, `feedback_reviews()` and `close_feedback()` (only `utinix_api` may run them; each checks the caller's role and org itself); in every org it reads only `id`, `org_id`, `chat_id`, `user_id`, `role`, `created_at` of `message` (never `text`), `id`, `org_id`, `assistant_id` of `chat`, all of `feedback`, `id`, `org_id`, `display_name`, `department_id`, `status` of `app_user`, `id`, `org_id`, `name` of `department`, and `id`, `org_id`, `name`, `owner_user_id` of `assistant`; may update only `feedback.closed_at`, `closed_by` (0035, AD-MO-01) |
 | `utinix_audit_writer` | API, worker | `INSERT` only on `utinix_audit.audit.*` |
 | `utinix_auditor` | console audit pages | `SELECT` only on `utinix_audit` |
@@ -91,6 +92,18 @@ active `collection` whose `default_audience` overlaps the session's groups, that
 `document` rows and their `effective` `document_version` rows, never drafts, chunks or clauses.
 It backs the chat app's Knowledge section (`KnowledgeReader`); the groups come only from the
 verified session (I-2), and no groups means no rows (I-5).
+
+Files sent in for a collection (0037, ADR 0042). `suggestion` holds a file someone sent for a
+collection they can read: its masked name and reason, who sent it, and the decision. Only two
+functions write it, both owned by `utinix_suggestion_desk` (no login):
+
+- `suggest_document()`: the collection must be readable to the session's groups; at most 20
+  waiting for each person. The same file sent twice is one row.
+- `decide_suggestion()`: a `knowledge_owner` who can read the collection and is not the sender.
+  Approving inserts the `ingestion_job` in the same transaction; until then there is none, so
+  Lens never sees the file.
+
+`utinix_api` reads its own rows and, as a knowledge owner, every waiting one it may decide on.
 
 Held documents (0022, ADR 0032). Lens holds a document whose table numbers two OCR readers did
 not agree on instead of refusing it:

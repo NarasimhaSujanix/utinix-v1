@@ -23,12 +23,10 @@ import { formatDay, type KnowledgeDocItem } from "services/api/knowledge";
 export interface KnowledgeDocumentsProps {
   docs: KnowledgeDocItem[];
   canEdit: boolean;
-  ownerName: string;
   mySuggestions: string[];
   onPickFiles: (files: File[]) => void;
   onUseSamples: () => void;
-  /** Absent where suggesting has no server yet: the suggestion box is then hidden. */
-  onSuggest?: (() => void) | undefined;
+  onSuggest: () => void;
   onPreview: (doc: KnowledgeDocItem) => void;
   onReplace: (doc: KnowledgeDocItem) => void;
   onSupersede: (doc: KnowledgeDocItem) => void;
@@ -74,7 +72,6 @@ const QualityBar = ({ q }: { q: number | undefined }): JSX.Element =>
 const KnowledgeDocuments = ({
   docs,
   canEdit,
-  ownerName,
   mySuggestions,
   onPickFiles,
   onUseSamples,
@@ -126,12 +123,12 @@ const KnowledgeDocuments = ({
           </Box>
           <Button size="small" type="button" onClick={(e) => { e.preventDefault(); onUseSamples(); }}>Use sample files</Button>
         </Paper>
-      ) : onSuggest !== undefined && (
+      ) : (
         <Paper elevation={0} sx={{ p: 2, borderRadius: 3, bgcolor: "var(--color-bg2)" }}>
           <Stack direction="row" spacing={2} sx={{ alignItems: "center" }}>
             <Icon icon="material-symbols:info-outline-rounded" width={20} />
             <Typography variant="body2" sx={{ flex: 1 }}>
-              You can read this collection. Have a document that should be in it? Suggest it and {ownerName} will review it.
+              You can read this collection. Have a document that should be in it? Suggest it, and an owner will review it.
             </Typography>
             <Button variant="contained" size="small" onClick={onSuggest}>Suggest a document</Button>
           </Stack>
@@ -145,7 +142,7 @@ const KnowledgeDocuments = ({
             <Stack key={n} direction="row" spacing={1.5} sx={{ alignItems: "center", py: 0.5 }}>
               <Icon icon="material-symbols:schedule-outline-rounded" width={16} />
               <Typography variant="body2" sx={{ flex: 1 }}>{n}</Typography>
-              <StatusChip tone="warn" label={`Waiting for ${ownerName.split(" ")[0] ?? ""}'s review`} />
+              <StatusChip tone="warn" label="Waiting for review" />
             </Stack>
           ))}
         </Paper>

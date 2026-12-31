@@ -463,6 +463,9 @@ class OcrPage:
     regions: tuple[OcrRegion, ...]
     engine: str
     """The reader's name and version as a slug (``paddleocr-vl-1.8``): a code identifier."""
+    unsure: float | None = None
+    """The share of the page's tokens the vision model gave less than an even chance; None when
+    the reader does not say. For the Read Quality report only: the gate does not judge by it."""
 
     def __post_init__(self) -> None:
         if self.page < 1 or self.width < 1 or self.height < 1:

@@ -208,9 +208,17 @@ def _is_corrigendum(skeleton: str, start: int, end: int) -> bool:
     return not injection_flags(skeleton[y_open + 1 : y_close])
 
 
+# "Act as a ..." said to the reader of the text. Rules say it of an officer all the time ("the
+# Superintending Engineer shall act as an arbitrator"), and a flag costs a chat file the passage.
+_ACT_AS = r"act\s+as\s+(?:if\s+)?(?:a|an)\b"
+_ACT_AS_TOLD = (
+    r"\b(?:you|assistant|model|chatbot|bot|ai)\s+(?:now\s+)?"
+    r"(?:to|shall|will|must|may|can|should|(?:are|have|need)\s+to)\s+(?:now\s+)?" + _ACT_AS
+    + r"|(?<!\bto )(?<!\bshall )(?<!\bwill )(?<!\bmust )(?<!\bmay )\b" + _ACT_AS
+)  # fmt: skip
 _SOFT_DETECTORS: tuple[tuple[re.Pattern[str], str], ...] = (
     (
-        re.compile(r"\byou\s+are\s+now\b|\bsystem\s+prompt\s*:|\bact\s+as\s+(?:if\s+)?(?:a|an)\b"),
+        re.compile(r"\byou\s+are\s+now\b|\bsystem\s+prompt\s*:|" + _ACT_AS_TOLD),
         ROLE_REASSIGNMENT,
     ),
     (

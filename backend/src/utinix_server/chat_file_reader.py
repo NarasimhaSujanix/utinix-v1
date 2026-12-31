@@ -138,6 +138,10 @@ async def _read(reader: ChatFileReader, claimed: ClaimedChatFile) -> Outcome:  #
     except IngestionError as error:
         await reader.attachments.mark_failed(reader.worker, file_id, error_code=error.reason.value)
         return "failed"
+    if read.flagged_count:  # the owner is not told yet: the log at least has the count
+        _log.warning(
+            "vault.chat_file.passages_left_out", extra={"utinix.items": read.flagged_count}
+        )
     chunks = [
         ChatFileChunk(
             ordinal=c.ordinal,

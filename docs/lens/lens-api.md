@@ -272,7 +272,8 @@ GET /api/v1/knowledge                     200
     "editors": [], "sources": [], "usedBy": [], "reviewCount": 0, "mySuggestions": [], "quality": [] } ] }
 
 GET /api/v1/knowledge/{id}                200   the same object, with docs and review
-"docs": [ { "id": "…", "name": "Leave rules", "status": "live", "pages": 4,
+"quality": [85, 50],
+"docs": [ { "id": "…", "name": "Leave rules", "status": "live", "pages": 4, "quality": 75, "toCheck": 1,
             "effectiveAt": "2026-04-01T00:00:00Z", "updatedAt": "2026-12-30T06:10:00Z" } ], "review": []
 ```
 
@@ -281,8 +282,15 @@ GET /api/v1/knowledge/{id}                200   the same object, with docs and r
 - Only files in force today are listed, newest first, at most 500. `count` is all of them. `name` is the
   document's title, not the file's name.
 - `role` is `owner` for the collection's named owner, else `reader`.
-- `editors`, `sources`, `usedBy` and `quality` are always empty for now: there is no Read Quality in the
-  Employee app. Hide them. `owner` and `pages` can be absent.
+- `editors`, `sources` and `usedBy` are always empty for now. Hide them. `owner` and `pages` can be absent.
+- A file's `quality` is its Read Quality in percent, for everyone who may read it. It is absent when the
+  version in force has no reading (a file added before Read Quality): show nothing, not 0. `toCheck` is
+  how many places the reader was not sure of that no owner has accepted yet; it is absent when there are
+  none, and goes away when an owner accepts the reading in the Admin app. The pages and what was wrong
+  with them are not sent here.
+- A collection's `quality` adds up the files in `docs`: first the share read cleanly, then the share of
+  their tables. With no table there is one number, with no reading none. It is empty in the list of
+  collections, which reads no files.
 - A collection the person may not read answers 404 `not_found`, exactly like one that does not exist. Do
   not tell the two apart on screen. 503 is `knowledge_unavailable`.
 

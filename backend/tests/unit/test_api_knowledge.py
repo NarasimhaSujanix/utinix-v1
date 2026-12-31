@@ -22,6 +22,7 @@ from utinix.vault.ports import (
     KNOWLEDGE_DOCUMENTS_MAX,
     Caller,
     PublishedDocument,
+    PublishedReading,
     ReadableCollection,
 )
 from utinix_server import main as server_main
@@ -57,7 +58,11 @@ def _collection(
 
 
 def _document(
-    title: str = TITLE, *, at: datetime = T0, pages: int | None = 12
+    title: str = TITLE,
+    *,
+    at: datetime = T0,
+    pages: int | None = 12,
+    reading: PublishedReading | None = None,
 ) -> PublishedDocument:
     return PublishedDocument(
         id=uuid.uuid4(),
@@ -66,7 +71,20 @@ def _document(
         effective_from=at - timedelta(days=1),
         page_count=pages,
         published_at=at,
+        reading=reading,
     )
+
+
+async def _detail(*documents: PublishedDocument) -> dict[str, Any]:
+    """One collection holding `documents`, as a member of its audience reads it."""
+    tariff = _collection()
+    store = _store((tariff, frozenset({"billing"})))
+    for document in documents:
+        store.add_document(tariff.id, document)
+    response = await _get(_app(_who("billing"), store), f"{LIST}/{tariff.id}")
+    assert response.status_code == 200, response.text
+    body: dict[str, Any] = response.json()
+    return body
 
 
 def _store(*collections: tuple[ReadableCollection, frozenset[str]]) -> FakeKnowledgeReader:
@@ -237,6 +255,61 @@ async def test_one_collection_carries_its_published_documents_newest_first() -> 
             "updatedAt": "2026-12-01T09:30:00Z",
         },
     ]
+
+
+# --------------------------------------------------------------------------- Read Quality
+
+
+async def test_a_document_says_how_much_of_it_was_read_cleanly_rounded_down() -> None:
+    body = await _detail(_document(reading=PublishedReading(7, 6, 0, 0, to_check=0)))
+    [doc] = body["docs"]
+    assert doc["quality"] == 85  # 6 of 7 is 85.7: never rounded up to a better reading
+    assert "toCheck" not in doc
+
+
+async def test_a_document_says_how_many_places_nobody_has_accepted_yet() -> None:
+    body = await _detail(_document(reading=PublishedReading(4, 2, 2, 1, to_check=3)))
+    [doc] = body["docs"]
+    assert (doc["quality"], doc["toCheck"]) == (50, 3)
+
+
+async def test_a_document_without_a_reading_says_nothing_about_quality() -> None:
+    body = await _detail(_document())
+    [doc] = body["docs"]
+    assert "quality" not in doc
+    assert "toCheck" not in doc
+    assert body["quality"] == []
+
+
+async def test_a_collection_adds_up_the_readings_of_its_documents() -> None:
+    body = await _detail(
+        _document("A", reading=PublishedReading(10, 10, 3, 3, to_check=0)),
+        _document("B", reading=PublishedReading(30, 15, 1, 0, to_check=2)),
+        _document("C"),  # no reading: counts for nothing
+    )
+    assert body["quality"] == [62, 75]  # 25 of 40 parts, 3 of 4 tables
+
+
+async def test_a_collection_without_tables_gives_no_table_share() -> None:
+    body = await _detail(_document(reading=PublishedReading(8, 8, 0, 0, to_check=0)))
+    assert body["quality"] == [100]
+
+
+async def test_the_document_list_carries_the_same_quality() -> None:
+    tariff = _collection()
+    store = _store((tariff, frozenset({"billing"})))
+    store.add_document(tariff.id, _document(reading=PublishedReading(4, 3, 0, 0, to_check=1)))
+    response = await _get(_app(_who("billing"), store), f"{LIST}/{tariff.id}/docs")
+    [doc] = response.json()["items"]
+    assert (doc["quality"], doc["toCheck"]) == (75, 1)
+
+
+async def test_the_list_of_collections_gives_no_quality() -> None:
+    tariff = _collection()
+    store = _store((tariff, frozenset({"billing"})))
+    store.add_document(tariff.id, _document(reading=PublishedReading(4, 4, 0, 0, to_check=0)))
+    [item] = (await _get(_app(_who("billing"), store), LIST)).json()["items"]
+    assert item["quality"] == []
 
 
 async def test_an_empty_collection_answers_an_empty_list() -> None:

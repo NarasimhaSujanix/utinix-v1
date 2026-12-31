@@ -2376,8 +2376,9 @@ components:
       type: object
       description: >
         `role` is the caller's: `owner` for the collection's owner, else `reader`. Fields the
-        server has no data for yet are empty (`sources`, `usedBy`, `editors`, `quality`), never
-        made up. `docs` and `review` come with the single-collection read only. `review` and
+        server has no data for yet are empty (`sources`, `usedBy`, `editors`), never made up.
+        `quality` is Read Quality added up over `docs`, so it is empty in the list of
+        collections. `docs` and `review` come with the single-collection read only. `review` and
         `reviewCount` are the files a knowledge owner has to decide on: never their own.
         `mySuggestions` names the caller's own that wait; one refused in the last 30 days is in
         `docs` as `rejected`, for its sender only.
@@ -2398,7 +2399,14 @@ components:
         reviewCount: { type: integer }
         canReview: { type: boolean, description: The caller is a knowledge owner and may decide on files sent in }
         mySuggestions: { type: array, items: { type: string } }
-        quality: { type: array, items: { type: number } }
+        quality:
+          type: array
+          maxItems: 2
+          items: { type: number, minimum: 0, maximum: 100 }
+          description: >
+            In percent, rounded down. First, how much of the documents was read with nothing in
+            doubt. Second, how many of their tables were: left out when they have no table.
+            Empty when no document has a reading.
         docs: { type: array, items: { $ref: '#/components/schemas/KnowledgeDoc' } }
         review: { type: array, items: { $ref: '#/components/schemas/KnowledgeDoc' } }
     KnowledgeDoc:
@@ -2412,7 +2420,8 @@ components:
         effectiveAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time, description: When the version in force was published }
         status: { type: string, enum: [live, superseded, review, held, rejected, processing] }
-        quality: { type: number }
+        quality: { type: number, minimum: 0, maximum: 100, description: 'Read Quality: how much of the version in force was read with nothing in doubt, in percent, rounded down. Absent when there is no reading of it' }
+        toCheck: { type: integer, minimum: 1, description: 'Places in the file the reader was not sure of, which no knowledge owner has accepted yet. Absent when there are none' }
         pages: { type: integer }
         stage: { type: string }
         reason: { type: string }

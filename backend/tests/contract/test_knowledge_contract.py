@@ -20,7 +20,7 @@ from utinix.api.app import create_app
 from utinix.api.knowledge_uploads import KnowledgeFiles
 from utinix.keystone import Principal
 from utinix.vault.fakes import FakeKnowledgeReader
-from utinix.vault.ports import PublishedDocument, ReadableCollection
+from utinix.vault.ports import PublishedDocument, PublishedReading, ReadableCollection
 
 REPO = Path(__file__).resolve().parents[3]
 CHAT = REPO / "contracts" / "openapi" / "chat.yaml"
@@ -140,6 +140,7 @@ async def test_every_answer_validates_against_its_schema() -> None:
             effective_from=NOW,
             page_count=None,
             published_at=NOW,
+            reading=PublishedReading(parts=7, clean=6, tables=2, tables_clean=1, to_check=3),
         ),
     )
     transport = httpx.ASGITransport(app=_app(store))
@@ -152,6 +153,12 @@ async def test_every_answer_validates_against_its_schema() -> None:
         for schema_name, response in answers.items():
             assert response.status_code == 200, response.text
             assert _errors(schema_name, response.json()) == [], schema_name
+        read = answers["KnowledgeCollection"].json()
+        assert (read["quality"], read["docs"][0]["quality"], read["docs"][0]["toCheck"]) == (
+            [85, 50],
+            85,
+            3,
+        )
         missing = await client.get(f"{LIST}/{uuid.uuid4()}")
         assert missing.status_code == 404
         assert _errors("Problem", missing.json()) == []

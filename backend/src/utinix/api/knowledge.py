@@ -13,6 +13,10 @@ answers. Vault enforces it in SQL with row-level security (I-5); nothing here fi
 give no extra reach: an admin reads in the admin console. Only documents with a version in
 force now are listed. Fields there is no data for yet are empty or zero, never made up.
 
+Each document says how well it was read (Read Quality, docs/lens/read-quality.md): `quality`
+and `toCheck`, from counts Vault gives to anyone who may read the document. Which pages, and
+what was wrong with them, is for the owners in the admin console.
+
 Files sent in for a collection (`knowledge_suggestions`) are listed here too: the sender's own,
 and every waiting one for a knowledge owner. Vault decides which in SQL.
 
@@ -92,6 +96,8 @@ class KnowledgeDoc(BaseModel):
     effectiveAt: datetime | None = None
     updatedAt: datetime | None = None
     pages: int | None = None
+    quality: int | None = None  # percent read with nothing in doubt; None without a reading
+    toCheck: int | None = None  # places no owner has accepted yet; None when there are none
     reason: str | None = None  # why its sender thinks it belongs here
     replaces: bool | None = None  # a file waiting for review: one of its name is in force
 
@@ -127,7 +133,13 @@ class KnowledgeDocPage(BaseModel):
 # ---- mapping --------------------------------------------------------------------------------
 
 
+def _percent(clean: int, of: int) -> int:
+    """Rounded down, as in the admin console: 100 means nothing was in doubt."""
+    return 100 * clean // of
+
+
 def _doc(row: PublishedDocument) -> KnowledgeDoc:
+    read = row.reading
     return KnowledgeDoc(
         id=str(row.id),
         name=row.title,
@@ -135,7 +147,22 @@ def _doc(row: PublishedDocument) -> KnowledgeDoc:
         effectiveAt=row.effective_from,
         updatedAt=row.published_at,
         pages=row.page_count,
+        quality=_percent(read.clean, read.parts) if read and read.parts else None,
+        toCheck=(read.to_check or None) if read else None,
     )
+
+
+def _quality(docs: list[PublishedDocument]) -> list[float]:
+    """`[parts read cleanly, tables read cleanly]` in percent over the documents that have a
+    reading: no table share without a table, and nothing at all without a reading."""
+    read = [d.reading for d in docs if d.reading is not None]
+    parts, tables = sum(r.parts for r in read), sum(r.tables for r in read)
+    if not parts:
+        return []
+    shares = [_percent(sum(r.clean for r in read), parts)]
+    if tables:
+        shares.append(_percent(sum(r.tables_clean for r in read), tables))
+    return [float(share) for share in shares]
 
 
 def suggested(row: Suggestion) -> KnowledgeDoc:
@@ -180,7 +207,7 @@ def _collection(
         reviewCount=len(review),
         canReview=bool(caller.roles & DECIDERS),
         mySuggestions=[s.file_name for s in here if s.mine and s.status == "waiting"],
-        quality=[],
+        quality=[] if docs is None else _quality(docs),
         # The single-collection read carries its documents; the list does not.
         docs=None if docs is None else [*map(suggested, refused), *map(_doc, docs)],
         review=None if docs is None else [suggested(s) for s in review],

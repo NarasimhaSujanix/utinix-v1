@@ -862,7 +862,10 @@ export interface KnowledgeDoc {
   /** When the version in force was published (ISO). */
   updatedAt?: string;
   status: "live" | "superseded" | "review" | "held" | "rejected" | "processing";
+  /** Read Quality: percent of the version in force read with nothing in doubt. */
   quality?: number;
+  /** Places the reader was not sure of that no knowledge owner has accepted yet. */
+  toCheck?: number;
   pages?: number;
   stage?: string;
   reason?: string;

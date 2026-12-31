@@ -53,12 +53,12 @@ const StatusCell = ({ d, canEdit, onMask }: { d: KnowledgeDocItem; canEdit: bool
   if (d.status === "review") return <StatusChip tone="warn" label="Waiting for review" />;
   if (d.status === "rejected") return <StatusChip tone="rejected" label="Not added" />;
   if (d.status === "superseded") return <StatusChip tone="superseded" label="Superseded" />;
-  if ((d.quality ?? 100) < 95 && d.reason !== undefined) return <StatusChip tone="warn" label="Live - some pages unclear" />;
+  if ((d.toCheck ?? 0) > 0 || ((d.quality ?? 100) < 95 && d.reason !== undefined)) return <StatusChip tone="warn" label="Live - some pages unclear" />;
   return <StatusChip tone="live" label="Live" />;
 };
 
 const QualityBar = ({ q }: { q: number | undefined }): JSX.Element =>
-  q === undefined || q === 0 ? (
+  q === undefined ? (
     <Typography variant="caption" sx={{ color: "var(--color-text3)" }}>-</Typography>
   ) : (
     <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
@@ -185,7 +185,8 @@ const KnowledgeDocuments = ({
                   )}
                 </TableCell>
                 <TableCell>{formatDay(d.effectiveAt)}</TableCell>
-                <TableCell><QualityBar q={d.quality} /></TableCell>
+                {/* A file still being read has no score yet: the mock sends 0 for it. */}
+                <TableCell><QualityBar q={d.status === "processing" ? undefined : d.quality} /></TableCell>
                 <TableCell><StatusCell d={d} canEdit={canEdit} onMask={() => { onMask(d); }} /></TableCell>
                 {canEdit && (
                   <TableCell align="right">

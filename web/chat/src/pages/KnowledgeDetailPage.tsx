@@ -72,11 +72,6 @@ const KnowledgeDetailPage = (): JSX.Element => {
   if (tab === "review" && k !== undefined && !k.canReview && k.role !== "none") {
     return <Navigate to={paths.knowledgeDetail(id)} replace />;
   }
-  // Reading quality has no server behind it yet: the tab is hidden, and its URL leads back.
-  if (tab === "quality" && !knowledgeEdits) {
-    return <Navigate to={paths.knowledgeDetail(id)} replace />;
-  }
-
   const refresh = async (): Promise<void> => {
     await mutate((key) => typeof key === "string" && key.startsWith("/knowledge"));
   };
@@ -160,9 +155,10 @@ const KnowledgeDetailPage = (): JSX.Element => {
       case "quality":
         return (
           <KnowledgeQuality
-            pagesCleanPct={k.quality?.[0] ?? 0}
-            tablesPct={k.quality?.[1] ?? 0}
+            pagesCleanPct={k.quality?.[0]}
+            tablesPct={k.quality?.[1]}
             docs={docs}
+            total={k.count}
             canEdit={canEdit}
             onReplace={(d) => { setReplaceTarget(d); replaceInput.current?.click(); }}
           />

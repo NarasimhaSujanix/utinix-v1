@@ -11,10 +11,10 @@ export type KnowledgeRole = "owner" | "editor" | "reader" | "none";
 
 // The server serves (contracts/openapi/chat.yaml, tag `knowledge`) the collections you may read,
 // one collection with its published documents, and sending a file in for a knowledge owner to
-// decide on (ADR 0042). Creating collections, adding documents straight away, asking for access,
-// reading quality and giving a collection to an assistant exist only in the mock API. Wherever the real backend
-// answers (VITE_REAL_CHAT, or no mock at all), the screens hide them (DNR-06): nothing is shown
-// that would only fail.
+// decide on (ADR 0042), each document with how well it was read (`quality`, `toCheck`). Creating
+// collections, adding documents straight away, asking for access and giving a collection to an
+// assistant exist only in the mock API. Wherever the real backend answers (VITE_REAL_CHAT, or no
+// mock at all), the screens hide them (DNR-06): nothing is shown that would only fail.
 export const knowledgeEdits: boolean = mockEnabled && !realChat;
 
 /** A day from the server's ISO time, in India's calendar; the mock's ready-made text as is. */

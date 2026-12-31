@@ -14,12 +14,8 @@ export type KnowledgeTab = "documents" | "review" | "quality" | "about";
 
 export const knowledgeTabs: readonly KnowledgeTab[] = ["documents", "review", "quality", "about"];
 
-/** Review is for those who may decide. Reading quality has no server yet: hidden on the real backend. */
-export const tabShown = (t: KnowledgeTab, canReview: boolean): boolean => {
-  if (t === "review") return canReview;
-  if (t === "quality") return knowledgeEdits;
-  return true;
-};
+/** Review is for those who may decide. Everyone who can open the collection sees the rest. */
+export const tabShown = (t: KnowledgeTab, canReview: boolean): boolean => t !== "review" || canReview;
 
 export interface KnowledgeLayoutProps {
   id: string;

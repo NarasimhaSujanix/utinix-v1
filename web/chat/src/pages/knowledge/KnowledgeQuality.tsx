@@ -9,12 +9,16 @@ import TableCell from "@mui/material/TableCell";
 import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
 import Typography from "@mui/material/Typography";
-import type { KnowledgeDocItem } from "services/api/knowledge";
+import { knowledgeEdits, type KnowledgeDocItem } from "services/api/knowledge";
 
 export interface KnowledgeQualityProps {
-  pagesCleanPct: number;
-  tablesPct: number;
+  /** Undefined when no document has a reading. */
+  pagesCleanPct: number | undefined;
+  /** Undefined when the documents have no table. */
+  tablesPct: number | undefined;
   docs: KnowledgeDocItem[];
+  /** Documents in the collection; more than `docs` when the list was cut short. */
+  total?: number | undefined;
   canEdit: boolean;
   onReplace: (doc: KnowledgeDocItem) => void;
 }
@@ -33,17 +37,32 @@ const Kpi = ({ tone, icon, value, label }: { tone: "ok" | "secondary" | "warn"; 
   </Paper>
 );
 
-const KnowledgeQuality = ({ pagesCleanPct, tablesPct, docs, canEdit, onReplace }: KnowledgeQualityProps): JSX.Element => {
-  const low = docs.filter((d) => d.status !== "processing" && ((d.quality ?? 100) < 95 || (d.status === "live" && d.reason !== undefined && d.reason.startsWith("p"))));
+const share = (pct: number | undefined): string => (pct === undefined ? "-" : `${String(pct)}%`);
+
+const places = (n: number): string => (n === 1 ? "1 place was hard to read" : `${String(n)} places were hard to read`);
+
+/** The server counts the places no owner has accepted yet. The mock API has no such count: there
+ *  a low score, or a note about pages, says a document needs a look. */
+const needsALook = (d: KnowledgeDocItem): boolean =>
+  (d.toCheck ?? 0) > 0 ||
+  (knowledgeEdits && ((d.quality ?? 100) < 95 || (d.status === "live" && d.reason !== undefined && d.reason.startsWith("p"))));
+
+const KnowledgeQuality = ({ pagesCleanPct, tablesPct, docs, total, canEdit, onReplace }: KnowledgeQualityProps): JSX.Element => {
+  const low = docs.filter((d) => d.status !== "processing" && needsALook(d));
+  const live = docs.filter((d) => d.status === "live").length;
+  // Nothing was measured: a count of zero would read as "all fine".
+  const unknown = pagesCleanPct === undefined;
   return (
     <Stack spacing={3}>
       <Typography sx={{ color: "text.secondary" }}>
-        Lens reads every document as it&apos;s added. This shows how cleanly it could read them, so you can replace poor scans.
+        Lens reads every document as it&apos;s added. This shows how cleanly it could read them{canEdit ? ", so you can replace poor scans." : "."}
+        {unknown && " No reading is known for these documents yet."}
+        {total !== undefined && total > live && ` These figures cover the newest ${String(live)} of ${String(total)} documents.`}
       </Typography>
       <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: { xs: "1fr", md: "repeat(3, 1fr)" } }}>
-        <Kpi tone="ok" icon="material-symbols:check-rounded" value={`${String(pagesCleanPct)}%`} label="Pages read cleanly" />
-        <Kpi tone="secondary" icon="material-symbols:check-rounded" value={`${String(tablesPct)}%`} label="Tables recovered" />
-        <Kpi tone={low.length > 0 ? "warn" : "ok"} icon={low.length > 0 ? "material-symbols:error-outline-rounded" : "material-symbols:check-rounded"} value={String(low.length)} label="Documents to look at" />
+        <Kpi tone="ok" icon="material-symbols:check-rounded" value={share(pagesCleanPct)} label="Pages read cleanly" />
+        <Kpi tone="secondary" icon="material-symbols:check-rounded" value={share(tablesPct)} label="Tables recovered" />
+        <Kpi tone={low.length > 0 ? "warn" : unknown ? "secondary" : "ok"} icon={low.length > 0 ? "material-symbols:error-outline-rounded" : "material-symbols:check-rounded"} value={unknown && low.length === 0 ? "-" : String(low.length)} label="Documents to look at" />
       </Box>
       {low.length > 0 && (
         <Paper elevation={0} sx={{ borderRadius: 3, border: "1px solid var(--color-line)", overflow: "hidden", bgcolor: "var(--color-surface)" }}>
@@ -52,21 +71,21 @@ const KnowledgeQuality = ({ pagesCleanPct, tablesPct, docs, canEdit, onReplace }
               <TableRow>
                 <TableCell sx={{ width: "40%" }}>Document</TableCell>
                 <TableCell>Problem</TableCell>
-                <TableCell align="right"><span style={{ position: "absolute", left: -9999 }}>Actions</span></TableCell>
+                {canEdit && <TableCell align="right"><span style={{ position: "absolute", left: -9999 }}>Actions</span></TableCell>}
               </TableRow>
             </TableHead>
             <TableBody>
               {low.map((d) => (
                 <TableRow key={d.id}>
                   <TableCell>{d.name}</TableCell>
-                  <TableCell>{d.reason ?? "Some pages hard to read"}</TableCell>
-                  <TableCell align="right">
-                    {canEdit && (
+                  <TableCell>{d.reason ?? (d.toCheck === undefined ? "Some pages hard to read" : places(d.toCheck))}</TableCell>
+                  {canEdit && (
+                    <TableCell align="right">
                       <Button size="small" onClick={() => { onReplace(d); }} startIcon={<Icon icon="material-symbols:upload-rounded" width={16} />}>
                         Upload a better scan
                       </Button>
-                    )}
-                  </TableCell>
+                    </TableCell>
+                  )}
                 </TableRow>
               ))}
             </TableBody>

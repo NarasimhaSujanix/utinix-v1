@@ -56,7 +56,7 @@ async def test_a_platform_admin_reads_the_provider_and_sign_in_policy() -> None:
     assert body["provider"]["subject_claim"] == "employee_id"
     assert body["sign_in"]["apps"] == [
         {"app": "console", "idle_minutes": 30, "min_level": "mfa"},
-        {"app": "workspace", "idle_minutes": 480, "min_level": "mfa"},
+        {"app": "workspace", "idle_minutes": 480, "min_level": "pwd"},
     ]
     assert body["sign_in"]["role_levels"] == {"platform_admin": "phr", "security_admin": "phr"}
     assert body["editable"] is False

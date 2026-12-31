@@ -241,9 +241,9 @@ def _apps(env: Mapping[str, str]) -> dict[str, AppPolicy]:
 
     ``UTINIX_WORKSPACE_IDLE_MINUTES`` (480), ``UTINIX_CONSOLE_IDLE_MINUTES`` (30), and
     ``UTINIX_WORKSPACE_MIN_LEVEL`` / ``UTINIX_CONSOLE_MIN_LEVEL`` (``pwd``, ``mfa`` or ``phr``;
-    ``mfa``). The console refuses ``pwd``.
+    ``pwd`` for the workspace, ``mfa`` for the console). The console refuses ``pwd``.
     """
-    defaults = {WORKSPACE: ("480", "mfa"), CONSOLE: ("30", "mfa")}
+    defaults = {WORKSPACE: ("480", "pwd"), CONSOLE: ("30", "mfa")}
     return {
         app: AppPolicy(
             idle_timeout=timedelta(

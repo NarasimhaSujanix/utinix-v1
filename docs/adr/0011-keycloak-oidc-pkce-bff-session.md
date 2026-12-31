@@ -80,7 +80,7 @@ Keycloak brokers sign-in; the API is a backend-for-frontend.
 
     | App | Idle sign-out | Weakest sign-in |
     |---|---|---|
-    | `workspace` (the chat) | 8 h | `mfa` |
+    | `workspace` (the chat) | 8 h | `pwd` |
     | `console` (the admin console) | 30 min | `mfa`; `pwd` is refused at start-up |
 
     Both end at the absolute 8 h. This departs from plan 03's single 30-minute idle timeout:
@@ -89,6 +89,11 @@ Keycloak brokers sign-in; the API is a backend-for-frontend.
     `identity.sign_in`, so there is no migration. The session id ends in `~<app>~<level>`; Vault
     keeps the hash of the whole id, so neither part can be changed without losing the session.
     Settings: `UTINIX_{WORKSPACE,CONSOLE}_IDLE_MINUTES` and `_MIN_LEVEL`.
+
+    The chat's weakest sign-in is `pwd`: staff sign in to the chat with their password alone,
+    and only the admin console asks for an authenticator code (lead's decision, 2026-12-31; it
+    was `mfa`). Chat answers stay limited by the person's groups in the retrieval SQL (I-5), and
+    the chat has no write or admin actions. `UTINIX_WORKSPACE_MIN_LEVEL=mfa` brings the code back.
 13. **Roles and permissions (AD-US-17).** The six roles of migration 0004 allow the admin
     console prototype's seven permissions (`utinix.keystone.access.ROLE_PERMISSIONS`; members
     hold no role, and platform admins do not read the audit log). `platform_admin` and
@@ -140,8 +145,8 @@ Keycloak brokers sign-in; the API is a backend-for-frontend.
   proxy; the API reaches it there over TLS on the same host, trusting the proxy's local CA.
 - Dev Keycloak (`cli/utinix keystone up`) is a disposable container: `up` rebuilds the realm,
   client, sign-in levels flow (decision 10) and test users every time. The dev API runs with
-  `UTINIX_WORKSPACE_MIN_LEVEL=pwd` and `UTINIX_ADMIN_MIN_LEVEL=pwd`, so the CLI's password
-  sign-in keeps working; production keeps the defaults (`mfa`, `phr`).
+  `UTINIX_ADMIN_MIN_LEVEL=pwd`, so the CLI's password sign-in also holds admin roles;
+  production keeps the default (`phr`). The chat needs only a password everywhere (decision 12).
 - The admin console signs in with `app=console`, shows pages by `flags.permissions` and offers
   `level=phr` when `flags.withheld_roles` is not empty. The chat signs in with `app=workspace`
   (the default).

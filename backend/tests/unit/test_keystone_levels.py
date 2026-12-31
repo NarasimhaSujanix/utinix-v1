@@ -40,12 +40,24 @@ async def finish(
     return await http.get("/auth/callback", params={"code": code, "state": state})
 
 
-async def test_the_workspace_asks_for_a_second_factor_by_default() -> None:
+async def test_the_workspace_asks_for_a_password_and_the_console_for_a_second_factor() -> None:
     _, _, keystone = setup()
     async with client(keystone) as http:
-        begun = await start(http)
-    assert asked(begun)["acr_values"] == ["mfa"]
-    assert "max_age" not in asked(begun)
+        chat = await start(http)
+        console = await start(http, app="console")
+    assert asked(chat)["acr_values"] == ["pwd"]
+    assert asked(console)["acr_values"] == ["mfa"]
+    assert "max_age" not in asked(chat)
+
+
+async def test_the_workspace_takes_a_password_only_sign_in() -> None:
+    provider, store, keystone = setup()
+    async with client(keystone) as http:
+        done = await finish(http, provider, "hr-staff", "pwd")
+        me = await http.get("/api/v1/me")
+    assert done.status_code == 200
+    assert store.sessions
+    assert me.json()["flags"]["level"] == "pwd"
 
 
 async def test_a_security_key_step_up_asks_for_a_fresh_proof() -> None:
@@ -76,7 +88,7 @@ async def test_an_unknown_app_or_level_is_a_400(params: dict[str, str]) -> None:
 async def test_a_sign_in_weaker_than_asked_gets_no_session(acr: object) -> None:
     provider, store, keystone = setup()
     async with client(keystone) as http:
-        done = await finish(http, provider, "hr-staff", acr)
+        done = await finish(http, provider, "hr-staff", acr, app="console")
     assert done.status_code == 401
     assert done.json()["code"] == "stronger_sign_in_required"
     assert not store.sessions
@@ -155,6 +167,22 @@ def test_the_console_refuses_a_password_only_minimum() -> None:
         KeystoneConfig(ISSUER, "c", "https://t/cb", ORG, state_key=b"s" * 32, apps=weak)
 
 
+def test_the_chat_needs_a_password_and_the_console_a_second_factor_by_default() -> None:
+    config = keystone_config_from_env(
+        {
+            "UTINIX_OIDC_ISSUER": ISSUER,
+            "UTINIX_OIDC_CLIENT_ID": "c",
+            "UTINIX_OIDC_REDIRECT_URI": "https://t/cb",
+            "UTINIX_ORG_ID": str(ORG),
+        }
+    )
+    assert config is not None
+    assert config.apps[WORKSPACE] == AppPolicy(timedelta(hours=8), Level.PASSWORD)
+    assert config.apps[CONSOLE] == AppPolicy(timedelta(minutes=30), Level.MFA)
+    assert default_apps()[WORKSPACE].min_level is Level.PASSWORD
+    assert default_apps()[CONSOLE].min_level is Level.MFA
+
+
 def test_each_apps_idle_and_minimum_come_from_the_environment() -> None:
     base = {
         "UTINIX_OIDC_ISSUER": ISSUER,
@@ -163,10 +191,10 @@ def test_each_apps_idle_and_minimum_come_from_the_environment() -> None:
         "UTINIX_ORG_ID": str(ORG),
     }
     config = keystone_config_from_env(
-        {**base, "UTINIX_WORKSPACE_MIN_LEVEL": "pwd", "UTINIX_CONSOLE_IDLE_MINUTES": "15"}
+        {**base, "UTINIX_WORKSPACE_MIN_LEVEL": "mfa", "UTINIX_CONSOLE_IDLE_MINUTES": "15"}
     )
     assert config is not None
-    assert config.apps[WORKSPACE] == AppPolicy(timedelta(hours=8), Level.PASSWORD)
+    assert config.apps[WORKSPACE] == AppPolicy(timedelta(hours=8), Level.MFA)
     assert config.apps[CONSOLE] == AppPolicy(timedelta(minutes=15), Level.MFA)
     with pytest.raises(ValueError, match="second factor"):
         keystone_config_from_env({**base, "UTINIX_CONSOLE_MIN_LEVEL": "pwd"})

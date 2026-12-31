@@ -32,7 +32,7 @@ def test_the_defaults_are_the_strict_ones() -> None:
     assert config.org_id == ORG
     assert config.session_ttl == timedelta(hours=8)
     assert config.apps == {
-        WORKSPACE: AppPolicy(timedelta(hours=8), Level.MFA),
+        WORKSPACE: AppPolicy(timedelta(hours=8), Level.PASSWORD),
         CONSOLE: AppPolicy(timedelta(minutes=30), Level.MFA),
     }
     assert config.role_levels == dict.fromkeys(ADMIN_ROLES, Level.PHISHING_RESISTANT)

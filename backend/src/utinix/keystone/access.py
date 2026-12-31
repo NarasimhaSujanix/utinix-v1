@@ -70,7 +70,8 @@ class AppPolicy:
 
 def default_apps() -> dict[str, AppPolicy]:
     return {
-        WORKSPACE: AppPolicy(timedelta(hours=8), Level.MFA),
+        # The chat needs a password only; the console, a second factor (ADR 0011 decision 12).
+        WORKSPACE: AppPolicy(timedelta(hours=8), Level.PASSWORD),
         CONSOLE: AppPolicy(timedelta(minutes=30), Level.MFA),
     }
 

@@ -50,6 +50,7 @@ parsers = [
 utinix-api = "utinix_server.main:main"
 utinix-lens-worker = "utinix_server.lens_worker:main"
 utinix-scan-worker = "utinix_server.scan_worker:main"
+utinix-audit-relay = "utinix_server.audit_relay:main"
 utinix-siem-shipper = "utinix_server.siem_shipper:main"
 utinix-litellm-sync = "utinix_server.litellm_sync:main"
 

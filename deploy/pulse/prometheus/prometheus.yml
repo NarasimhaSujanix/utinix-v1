@@ -20,6 +20,8 @@ scrape_configs:
     static_configs: [{targets: ["127.0.0.1:19467"]}]
   - job_name: utinix-scan-worker              # ClamAV verdicts; down means uploads stay in quarantine
     static_configs: [{targets: ["127.0.0.1:19468"]}]
+  - job_name: utinix-audit-relay              # admin decisions into the audit trail (I-11)
+    static_configs: [{targets: ["127.0.0.1:19469"]}]
   - job_name: forge                           # vLLM /metrics, local ports (prod port + 10000)
     static_configs:
       - {targets: ["127.0.0.1:18000"], labels: {server: reason}}

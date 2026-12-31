@@ -57,6 +57,7 @@ def test_prometheus_reads_every_utinix_process_on_its_own_port() -> None:
     assert jobs["utinix-api"] == ["127.0.0.1:19464"]
     assert jobs["utinix-lens-worker"] == ["127.0.0.1:19467"]
     assert jobs["utinix-scan-worker"] == ["127.0.0.1:19468"]
+    assert jobs["utinix-audit-relay"] == ["127.0.0.1:19469"]
     targets = [target for job in jobs.values() for target in job]
     assert len(targets) == len(set(targets)), "two scrape targets share a port"
 

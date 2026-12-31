@@ -159,6 +159,25 @@ tests:
           - exp_labels: {severity: warning, job: utinix-siem-shipper, instance: s}
             exp_annotations: {summary: "The SIEM shipper is not running; audit rows are queuing in Postgres", runbook: "deploy/pulse/README.md#siem"}
 
+  - name: admin decisions waiting for the audit trail, and the relay down
+    interval: 1m
+    input_series:
+      - {series: 'utinix_audit_outbox_oldest_seconds{job="utinix-audit-relay",instance="s"}', values: '0+60x30'}
+      - {series: 'up{job="utinix-audit-relay",instance="s"}', values: '1 0x30'}
+    alert_rule_test:
+      - {eval_time: 18m, alertname: AuditDecisionsWaiting, exp_alerts: []}
+      - eval_time: 22m
+        alertname: AuditDecisionsWaiting
+        exp_alerts:
+          - exp_labels: {severity: warning, job: utinix-audit-relay, instance: s}
+            exp_annotations: {summary: "Admin decisions have waited over 15 minutes for the audit trail", runbook: "deploy/pulse/README.md#audit-relay"}
+      - {eval_time: 3m, alertname: AuditRelayDown, exp_alerts: []}
+      - eval_time: 7m
+        alertname: AuditRelayDown
+        exp_alerts:
+          - exp_labels: {severity: warning, job: utinix-audit-relay, instance: s}
+            exp_annotations: {summary: "The audit relay is not running; admin decisions are not in the audit trail", runbook: "deploy/pulse/README.md#audit-relay"}
+
   - name: search slow for 15 minutes warns
     interval: 1m
     input_series:

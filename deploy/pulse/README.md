@@ -37,6 +37,7 @@ trace in Tempo; from the trace, "Logs for this span" opens its log lines in Loki
 | 14317 / 14318 | OTel Collector OTLP gRPC / HTTP |
 | 19464 / 19465 | `/metrics` of the API / of `forge-smoke` |
 | 19467 / 19468 | `/metrics` of the Lens worker / of the scan worker |
+| 19466 / 19469 | `/metrics` of the SIEM shipper / of the audit relay |
 | 19100 | node-exporter |
 
 ## How a signal flows
@@ -151,6 +152,22 @@ Settings (all from the environment; secrets in files, never in the repo):
 `UTINIX_SIEM_PORT` (6514), `UTINIX_SIEM_CA_FILE`, optional `UTINIX_SIEM_SERVER_NAME`,
 `UTINIX_SIEM_CERT_FILE` + `UTINIX_SIEM_KEY_FILE`, `UTINIX_SIEM_HOSTNAME`, and
 `UTINIX_METRICS_PORT=19466` so Prometheus can scrape it. There is no plaintext mode.
+
+### audit-relay
+`AuditDecisionsWaiting` / `AuditRelayDown`. An admin decision (a held document accepted, a
+collection created, feedback closed, a policy change applied) first writes its audit row to
+`ops.outbox`. `utinix-audit-relay` copies those rows into `utinix_audit`, from where the SIEM
+shipper sends them on. Nothing is lost while it is down; the rows wait.
+
+1. Is it running? `up{job="utinix-audit-relay"}`; `audit.relay.unavailable` in its logs means one
+   of the two databases is down.
+2. A row it cannot record is tried again, at most an hour apart, and never dropped. As the
+   migrator: `SELECT id, topic, attempts, last_error_code FROM ops.outbox WHERE sent_at IS NULL`.
+
+A crash can record one decision twice; both rows carry the same `outbox_id`. Settings:
+`UTINIX_WORKER_DATABASE_URL`, `UTINIX_AUDIT_DATABASE_URL` (a login in `utinix_audit_writer`),
+`UTINIX_HMAC_KEY_FILE` (the API's own key file, so a person has one hash everywhere) and
+`UTINIX_METRICS_PORT=19469`.
 
 ### Watchdog
 Always firing by design. If it is missing from Alertmanager, alerting itself is broken.

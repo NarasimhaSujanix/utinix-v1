@@ -8,7 +8,7 @@ from __future__ import annotations
 import base64
 import binascii
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Final, Literal, cast
 
@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from utinix.vault.internal.artifacts import PostgresArtifactRepository
 from utinix.vault.internal.attachments import PostgresAttachmentRepository
 from utinix.vault.internal.audit import PostgresAuditRepository
+from utinix.vault.internal.audit_outbox import PostgresAuditOutbox
 from utinix.vault.internal.audit_reader import (
     PostgresAuditReader,
     PostgresStaffDirectory,
@@ -61,6 +62,7 @@ from utinix.vault.ports import (
     ArtifactRepository,
     AttachmentRepository,
     AuditFeed,
+    AuditOutbox,
     AuditReader,
     AuditRepository,
     ChatFileStore,
@@ -230,6 +232,12 @@ def create_audit_repository(audit_engine: AsyncEngine) -> AuditRepository:
     login from the application engine.
     """
     return PostgresAuditRepository(audit_engine)
+
+
+def create_audit_outbox(engine: AsyncEngine, actor_hmac: Callable[[str], str]) -> AuditOutbox:
+    """Admin decisions waiting to reach the audit trail. The `utinix_worker` engine; `actor_hmac`
+    is the keyed hash the API puts in its own audit rows."""
+    return PostgresAuditOutbox(engine, actor_hmac)
 
 
 def create_audit_feed(audit_engine: AsyncEngine) -> AuditFeed:

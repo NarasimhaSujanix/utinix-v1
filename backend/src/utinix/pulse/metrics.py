@@ -149,6 +149,20 @@ class Metrics:
         self.citations = Counter(
             "utinix_citation_checks", "Quote verification results", ["result"], registry=r
         )
+        self.audit_outbox_rows = Counter(
+            "utinix_audit_outbox_rows",
+            "Admin decisions taken from the outbox: recorded in the audit trail, or refused",
+            ["result"],
+            registry=r,
+        )
+        self.audit_outbox_waiting = Gauge(
+            "utinix_audit_outbox_waiting", "Admin decisions not in the audit trail yet", registry=r
+        )
+        self.audit_outbox_oldest = Gauge(
+            "utinix_audit_outbox_oldest_seconds",
+            "Age of the oldest admin decision not in the audit trail yet",
+            registry=r,
+        )
         self.siem_rows_sent = Counter(
             "utinix_siem_rows_sent", "Audit rows sent to the SIEM", registry=r
         )
@@ -371,6 +385,13 @@ class Metrics:
 
     def citation_check(self, result: str) -> None:
         self.citations.labels(label(result, CITATION_RESULTS)).inc()
+
+    def audit_outbox_row(self, *, recorded: bool) -> None:
+        self.audit_outbox_rows.labels("recorded" if recorded else "refused").inc()
+
+    def audit_outbox_state(self, waiting: int, oldest_seconds: float) -> None:
+        self.audit_outbox_waiting.set(waiting)
+        self.audit_outbox_oldest.set(oldest_seconds)
 
     def siem_sent(self, rows: int, *, at: float) -> None:
         self.siem_rows_sent.inc(rows)

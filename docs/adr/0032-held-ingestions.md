@@ -107,8 +107,8 @@ than two working days on median (owners need a notification or a second decider 
 - A draft waits for ever: there is no expiry and no notification. Uploading the same file again
   while one is held creates a second draft. Uploading a corrected file publishes at once and
   leaves the held one to be rejected.
-- The audit row is in the outbox; the relay that copies outbox rows to `utinix_audit` is not
-  built yet (as for change requests).
+- The audit row is in the outbox until `utinix-audit-relay` copies it to `utinix_audit` (as for
+  change requests).
 - Downgrading 0022 turns held and rejected jobs back into quarantined refusals and removes their
   drafts.
 

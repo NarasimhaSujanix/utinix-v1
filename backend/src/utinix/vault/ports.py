@@ -558,6 +558,28 @@ class AuditRepository(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
+class OutboxState:
+    """Decisions not yet in the audit trail: how many, how many failed at least once, and the
+    age of the oldest."""
+
+    waiting: int
+    failing: int
+    oldest_seconds: float
+
+
+class AuditOutbox(Protocol):
+    """`audit.*` rows of `ops.outbox` on their way to `utinix_audit` (ADR 0013, I-11)."""
+
+    async def deliver_one(self, audit: AuditRepository) -> bool | None:
+        """Record the oldest due row. True when it is in the trail, False when it was refused
+        and will be tried again later, None when nothing is due. An outage of either database
+        raises `ConnectionError` and leaves the row as it was."""
+        ...
+
+    async def state(self) -> OutboxState: ...
+
+
+@dataclass(frozen=True, slots=True)
 class AuditRecord:
     """A stored audit event with its place in the org's chain, as the SIEM shipper reads it."""
 

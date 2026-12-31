@@ -216,6 +216,23 @@ groups:
           summary: "The SIEM shipper is not running; audit rows are queuing in Postgres"
           runbook: "deploy/pulse/README.md#siem"
 
+      - alert: AuditDecisionsWaiting
+        # Admin decisions wait in ops.outbox, so nothing is lost, but they are in neither the
+        # audit trail nor the SIEM.
+        expr: utinix_audit_outbox_oldest_seconds > 900
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Admin decisions have waited over 15 minutes for the audit trail"
+          runbook: "deploy/pulse/README.md#audit-relay"
+      - alert: AuditRelayDown
+        expr: up{job="utinix-audit-relay"} == 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "The audit relay is not running; admin decisions are not in the audit trail"
+          runbook: "deploy/pulse/README.md#audit-relay"
+
       - alert: Watchdog
         expr: vector(1)
         labels: {severity: none}

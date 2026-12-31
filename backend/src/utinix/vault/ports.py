@@ -1863,6 +1863,7 @@ class KnowledgeSuggestions(Protocol):
         `effective_from` when the collection sets one. `PermissionError` for anyone but a
         knowledge owner; `self_approval` for the sender; `blocked` for a file the virus scanner
         stopped, which can only be refused. A refusal changes nothing."""
+        ...
 
 
 # Read Quality: how well each file was read (migration 0036, docs/lens/read-quality.md).

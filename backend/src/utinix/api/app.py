@@ -227,7 +227,6 @@ def create_app(  # noqa: PLR0913 - keyword-only; one injectable store per group 
     )
     app.include_router(build_upload_router(KnowledgeFiles(stores_for)))
     app.include_router(build_read_quality_router(readings))
-    app.include_router(build_upload_router(stores_for))
     app.include_router(files_router)
     app.include_router(build_gateway_admin_router(gateway_admin))
     app.include_router(build_collections_router(collections))

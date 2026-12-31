@@ -78,6 +78,8 @@ class PictureResult:
     document: ParsedDocument
     read: int = 0
     """Pictures whose text was added."""
+    unsure: int = 0
+    """Of those, the ones the reader was guessing at."""
     without_text: int = 0
     """Pictures read that hold no text: nothing to add."""
     unread: int = 0
@@ -122,7 +124,7 @@ async def read_pictures(
     stop_at = None if settings.picture_seconds is None else _now() + settings.picture_seconds
     text: dict[int, tuple[Block, ...]] = {}
     engines: dict[str, None] = {}
-    sent = without_text = unread = 0
+    sent = without_text = unread = unsure = 0
     for batch in _batches(chosen, deps.concurrency):
         if stop_at is not None and _now() > stop_at:
             break
@@ -145,6 +147,7 @@ async def read_pictures(
             else:
                 text[outcome.page] = blocks
                 engines[outcome.engine] = None
+                unsure += outcome.unsure
     not_sent = len(wanted) - sent
     _count("picture_read", len(text))
     _count("picture_without_text", without_text)
@@ -153,6 +156,7 @@ async def read_pictures(
     return PictureResult(
         document=_place(document, text),
         read=len(text),
+        unsure=unsure,
         without_text=without_text,
         unread=unread,
         skipped=skipped,

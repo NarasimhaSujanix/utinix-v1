@@ -136,6 +136,7 @@ from utinix.lens.internal.profiles import (
     default_settings,
 )
 from utinix.lens.internal.quality import check_text_layer, check_token_floor, ocr_reasons
+from utinix.lens.internal.read_report import ReadNotes
 from utinix.lens.internal.registry import ExtractorRegistry
 from utinix.lens.ports import (
     MAX_ATTEMPTS,
@@ -158,6 +159,7 @@ from utinix.lens.ports import (
     NamedExtractor,
     ObjectNotReady,
     ObjectStorePort,
+    ReadReportPort,
     StageObserver,
     StoredChunk,
     StoredMatch,
@@ -234,6 +236,8 @@ class IngestionDeps:
     """The settings of each lane. A deployment that needs other limits passes its own."""
     observer: StageObserver | None = None
     """Dev tooling only (see `StageObserver`); None in the worker, so production pays nothing."""
+    reports: ReadReportPort | None = None
+    """Where the Read Quality of each file is kept, refused files included. None keeps none."""
     held_store: HeldStorePort | None = None
     """Where a document with a digit mismatch is kept for an owner to decide. None (Vault has no
     held store yet) keeps the behaviour from before: such a document is refused."""
@@ -603,6 +607,7 @@ async def _read_document(  # noqa: PLR0913 - what one file is read with, all but
     filename: str | None,
     declared_media_type: str | None,
     extend: Callable[[float], None] = _no_extension,
+    notes: ReadNotes,
 ) -> tuple[ParsedDocument, tuple[TableCheck, ...]]:
     """Gate, route, extract, OCR and the text-layer check: bytes in, a readable document out.
 
@@ -636,6 +641,7 @@ async def _read_document(  # noqa: PLR0913 - what one file is read with, all but
         with _dependency("extract", errors=(ExtractorUnavailable,)):
             document, parser = await _extract(candidates, payload, _seed_meta(report.media_type))
     lap.mark("extract", (document, parser))
+    notes.opened(document)
     check_page_limit(document.meta.page_count or len(document.pages) or None, settings.intake)
 
     engines: tuple[str, ...] = ()
@@ -647,6 +653,7 @@ async def _read_document(  # noqa: PLR0913 - what one file is read with, all but
             read = await read_pages(
                 document, payload, settings, deps.ocr, image_size=report.image_size
             )
+        notes.pages_read(document, read)
         if read.routes:
             document, engines, held = read.document, read.engines, read.held
             lap.mark("ocr", read)
@@ -655,7 +662,7 @@ async def _read_document(  # noqa: PLR0913 - what one file is read with, all but
         check_text_layer(document)
     if document.pictures:
         document, engines = await _with_pictures(
-            deps, payload, settings, document, engines, extend=extend
+            deps, payload, settings, document, engines, extend=extend, notes=notes
         )
         lap.mark("pictures", document)
     document = replace(
@@ -676,6 +683,7 @@ async def _with_pictures(  # noqa: PLR0913 - one read step's inputs; see `_read_
     engines: tuple[str, ...],
     *,
     extend: Callable[[float], None],
+    notes: ReadNotes,
 ) -> tuple[ParsedDocument, tuple[str, ...]]:
     """The pictures inside a slide deck or a Word file, read by OCR and put in place.
 
@@ -687,6 +695,7 @@ async def _with_pictures(  # noqa: PLR0913 - one read step's inputs; see `_read_
         extend(settings.ocr_seconds_per_page * len(readable_pictures(document)))
     with _dependency("ocr", errors=(*_TRANSIENT_ERRORS, ExtractorUnavailable)):
         pictures = await read_pictures(document, payload, settings, deps.ocr)
+    notes.pictures_read(pictures)
     if pictures.document.is_empty() and pictures.lost:
         if pictures.needs_ocr:
             raise IngestionError(FailureReason.EXTRACTION_FAILED, "needs_ocr")
@@ -736,7 +745,7 @@ async def _masked_chunks(
 
 
 async def _pipeline(
-    deps: IngestionDeps, job: IngestionJob, extend: Callable[[float], None]
+    deps: IngestionDeps, job: IngestionJob, extend: Callable[[float], None], notes: ReadNotes
 ) -> _Outcome:
     """Run the stages. Raises `IngestionError` or `_DependencyDown` on any failure."""
     with _dependency("object_fetch", errors=_FETCH_ERRORS):
@@ -754,9 +763,11 @@ async def _pipeline(
         filename=job.filename,
         declared_media_type=job.declared_media_type,
         extend=extend,
+        notes=notes,
     )
     findings = _findings(held)
     document = _normalized(document, lap)
+    notes.finished(document)
 
     found_from, found_to = effective_dates(document)
     document = replace(
@@ -847,12 +858,33 @@ _AUDIT_EVENTS: Final = {
 }
 
 
-async def _finish(deps: IngestionDeps, job: IngestionJob, outcome: _Outcome) -> IngestionJob:
+async def _save_report(
+    deps: IngestionDeps, job: IngestionJob, outcome: _Outcome, notes: ReadNotes
+) -> None:
+    """Keep the Read Quality of a file that has its final outcome; a job that will run again has
+    read nothing for good. The document is published by now, so a report that cannot be stored
+    is counted and logged, and the file shows no quality until it is read again."""
+    if deps.reports is None or outcome.state is JobState.FAILED:
+        return
+    report = notes.report(outcome.failure)
+    if report is None:
+        return
+    try:
+        await deps.reports.save(job.job_id, report)
+    except _TRANSIENT_ERRORS as error:
+        METRICS.lens_quality_finding("read_report_lost", 1)
+        _log.warning("lens.read_report.lost", extra={"error.type": type(error).__name__})
+
+
+async def _finish(
+    deps: IngestionDeps, job: IngestionJob, outcome: _Outcome, notes: ReadNotes
+) -> IngestionJob:
     """Persist the outcome and audit it. The single exit for every path through ingestion."""
     finished = replace(
         job, state=outcome.state, chunk_count=outcome.chunk_count, failure=outcome.failure
     )
     await deps.jobs.update(finished)
+    await _save_report(deps, job, outcome, notes)
     event = _AUDIT_EVENTS.get(outcome.state, "document_rejected")
     with _dependency("audit"):
         await deps.audit.record(
@@ -877,12 +909,13 @@ def _extend(deadline: asyncio.Timeout, seconds: float) -> None:
 
 async def ingest_object(deps: IngestionDeps, job: IngestionJob) -> IngestionJob:
     """Run one job to completion. Never raises for a bad document; returns a typed outcome."""
+    notes = ReadNotes()
     try:
         settings = deps.profiles(job.profile)
         deadline = asyncio.timeout(min(deps.job_deadline_seconds, settings.deadline_seconds))
         try:
             async with deadline:
-                outcome = await _pipeline(deps, job, partial(_extend, deadline))
+                outcome = await _pipeline(deps, job, partial(_extend, deadline), notes)
         except TimeoutError as error:
             if not deadline.expired():
                 raise
@@ -938,7 +971,7 @@ async def ingest_object(deps: IngestionDeps, job: IngestionJob) -> IngestionJob:
                 retryable=False,
             ),
         )
-    return await _finish(deps, job, outcome)
+    return await _finish(deps, job, outcome, notes)
 
 
 async def read_attachment(
@@ -970,6 +1003,7 @@ async def read_attachment(
                 lap,
                 filename=filename,
                 declared_media_type=declared_media_type,
+                notes=ReadNotes(),  # a chat keeps no report
             )
             if held:
                 # A chat has no owner to hold a file for. Settings that hold here are a

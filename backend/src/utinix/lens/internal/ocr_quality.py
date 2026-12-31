@@ -37,10 +37,15 @@ from typing import Final
 
 from utinix.lens.internal.docir import RUNNING_KINDS, DocBlock, DocKind
 from utinix.lens.internal.model import PageRoute
+from utinix.lens.ports import OcrPage
 
 MIN_CONFIDENCE: Final = 0.80
 SURE_LINE: Final = 0.90
 MAX_UNSURE_SHARE: Final = 0.10
+MAX_UNSURE_TOKENS: Final = 0.01
+"""Above this share of tokens given less than an even chance, the vision model was guessing. On
+192 marked pages it caught 51 of the 57 with more than 10 % of characters wrong, and none of the
+46 printed ones, whose worst was 0.004 (docs/lens/read-quality.md)."""
 MAX_GARBLED_SHARE: Final = 0.05
 MAX_FOREIGN_SHARE: Final = 0.30
 MIN_LETTERS_FOR_SCRIPT: Final = 40
@@ -327,6 +332,13 @@ def has_unsure_lines(scores: Iterable[float | None]) -> bool:
     every page with handwriting, Hindi or formulas at least an eighth were."""
     known = [score for score in scores if score is not None]
     return sum(score < SURE_LINE for score in known) > MAX_UNSURE_SHARE * len(known)
+
+
+def is_unsure(page: OcrPage) -> bool:
+    """Whether the reader was guessing at part of the page, by whichever measure it gives."""
+    if page.unsure is not None and page.unsure > MAX_UNSURE_TOKENS:
+        return True
+    return has_unsure_lines(region.confidence for region in page.regions)
 
 
 def judge_page(blocks: Sequence[DocBlock], *, language_hints: Sequence[str] = ()) -> OcrVerdict:

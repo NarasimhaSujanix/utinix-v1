@@ -37,6 +37,7 @@ QUALITY_FINDINGS = frozenset(
         "ocr_page_empty",
         "digit_mismatch_held",
         "second_opinion_missed",
+        "read_report_lost",
         "picture_read",
         "picture_without_text",
         "picture_unread",

@@ -89,7 +89,7 @@ class PostgresChunkRepository:
                 await _complete(conn, complete, document_id, version.id)
         return version.id
 
-    async def replace_chunks(
+    async def replace_chunks(  # noqa: PLR0913 - keyword-only options after the chunks
         self,
         org_id: uuid.UUID,
         version_id: uuid.UUID,
@@ -97,15 +97,21 @@ class PostgresChunkRepository:
         *,
         sha256: str,
         complete: JobCompletion,
+        reread: bool = False,
     ) -> None:
         async with _begin(self._engine) as conn:
             await conn.execute(
                 text("SELECT set_config('app.org_id', :o, true)"), {"o": str(org_id)}
             )
-            version = await _lock_version(conn, org_id, version_id, sha256)
+            version = await _lock_version(conn, org_id, version_id, None if reread else sha256)
             _validate(chunks, version.start, version.end, sha256)
             for table in ("chunk", "clause"):  # first: one effective clause per key and period
                 await conn.execute(text(_SUPERSEDE.format(table=table)), {"v": version_id})
+            if reread:
+                await conn.execute(
+                    text("UPDATE knowledge.document_version SET sha256 = :s WHERE id = :v"),
+                    {"s": sha256, "v": version_id},
+                )
             following = await conn.execute(
                 text(
                     "SELECT coalesce(max(ordinal), -1) + 1 FROM knowledge.chunk "
@@ -213,9 +219,10 @@ async def _lock_and_find_current(
 
 
 async def _lock_version(
-    conn: AsyncConnection, org_id: uuid.UUID, version_id: uuid.UUID, sha256: str
+    conn: AsyncConnection, org_id: uuid.UUID, version_id: uuid.UUID, sha256: str | None
 ) -> _Version:
-    """Lock the version's document as a publish does; the version, if it still holds this text."""
+    """Lock the version's document as a publish does; the version, if it is still in force and
+    still holds this text (any text when `sha256` is None)."""
     await conn.execute(
         text(
             "SELECT 1 FROM knowledge.document WHERE id = (SELECT document_id "
@@ -230,7 +237,8 @@ async def _lock_version(
             text(
                 "SELECT document_id, lower(valid) AS starts, upper(valid) AS ends "
                 "FROM knowledge.document_version WHERE id = :v AND status = 'effective' "
-                "AND sha256 = :s AND (upper_inf(valid) OR upper(valid) > clock_timestamp())"
+                "AND (CAST(:s AS text) IS NULL OR sha256 = :s) "
+                "AND (upper_inf(valid) OR upper(valid) > clock_timestamp())"
             ),
             {"v": version_id, "s": sha256},
         )

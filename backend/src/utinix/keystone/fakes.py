@@ -83,3 +83,16 @@ class FakeOidcProvider:
                 **self.users[user],
             }
         )
+
+
+@dataclass
+class FakeDirectory:
+    """A `Directory` in memory: each enabled person's group paths, and whose lookup fails."""
+
+    people: dict[str, frozenset[str]] = field(default_factory=lambda: {})
+    errors: dict[str, Exception] = field(default_factory=lambda: {})
+
+    async def groups_of(self, subject: str) -> frozenset[str] | None:
+        if subject in self.errors:
+            raise self.errors[subject]
+        return self.people.get(subject)

@@ -22,11 +22,13 @@ budget:
   max_fraction_sum: 0.65   # sum of every vLLM fraction on the box, ours and others'
   tenants:                 # memory on the box that is not Forge's but shares the budget
     platform:      {gib: 10, owner: "Bedrock: OS, k3s, Postgres, Keycloak, API, worker"}
-    staging:       {gib: 6,  owner: "Bedrock: staging namespace quota"}
     observability: {gib: 4,  owner: "Pulse: Prometheus, Loki, Tempo, Grafana, OTel"}
-    ci_runner:     {gib: 8,  owner: "Bedrock: runner slice MemoryMax"}
     litellm:       {gib: 1.5, owner: "Conduit: LiteLLM proxy (ADR 0027), mem_limit in deploy/litellm"}
     litellm-db:    {gib: 0.5, owner: "Conduit: LiteLLM's own Postgres (ADR 0033), mem_limit in deploy/litellm"}
+    # Measured on Spark A, 30 Dec 2026, 41 scans (#557): vlm 6.6 + 5.3 GPU, ocr 2.1; rounded up, plus 2.
+    lens_ocr:      {gib: 17, gpu_fraction: 0.08, owner: "Lens: OCR model server and OCR service"}
+    # ci_runner (8) and staging (6) made room for lens_ocr: CI runs on GitHub-hosted runners, and
+    # staging waits for Spark B (ADR 0003). Budget them again before either runs on this machine.
     # The Shield guard reservation is now the real `guard` server below (Qwen3Guard-Gen-0.6B).
     # Injection (Prompt Guard 2) and abuse (MuRIL) re-budget here when they are served.
 

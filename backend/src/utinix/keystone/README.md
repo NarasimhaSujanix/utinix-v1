@@ -7,7 +7,7 @@ Keystone returns. Keycloak brokers the utility's AD/LDAP (run via its Operator o
 ADR 0003); the browser never sees a token: the API is a backend-for-frontend with an HttpOnly
 session cookie.
 
-## Status (P0, 2026-12-17)
+## Status (P0, 2026-12-28)
 
 Built: sign-in with OIDC code + PKCE through Keycloak, server-side sessions (migration 0014),
 `authenticate()` for every route, CSRF on mutations, role checks on the ingestion routes, test
@@ -30,9 +30,19 @@ sign-out, and the role-permission table with admin roles withheld below a securi
 Test users (dev): `hr-staff`, `commercial-staff`, `hr-commercial` (both), `platform-admin`,
 `knowledge-owner`. Passwords are random, in `~/.local/state/utinix-dev`.
 
-Still to do: JWKS signature check when the token endpoint is off-host; the web apps' 401 and
-CSRF handling, `app=console` and the step-up in the admin console; Directory & SSO settings
-API (AD-US-28); sign-in audit events; Playwright storage check (I-3).
+Also built: read-only Directory & SSO settings (AD-US-28), sign-in and sign-out audit events
+(SH-13, I-11), and the Origin check on mutations.
+
+Still to do, and what each waits for:
+
+| Item | Waits for |
+|---|---|
+| Full group paths, then the directory sync job (#83, ADR 0011 decisions 8-9) | Vault: the `sign_in` migration and `identity.sync_user` |
+| Discovered endpoints must match the issuer; JWKS signature check (#81) | Relay's agreement; for JWKS, also a lead's (new dependency) |
+| Per-address rate limit on `/auth/*` (threat model O3) | A decision with Bedrock: in the API or at the proxy |
+| Console sign-in with `app=console`, sign-out and the security-key step-up (#570) | Converse admin |
+| Browser storage check (I-3) for the admin console and a real sign-in (threat model O6) | Converse admin; the chat app's is done (#498) |
+| A physical security key, and sign-in on Postgres, tested on the Spark | Access to Spark A |
 
 ## Where you work
 

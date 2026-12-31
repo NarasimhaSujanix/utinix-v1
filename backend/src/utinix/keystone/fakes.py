@@ -34,6 +34,7 @@ class FakeOidcProvider:
     users: dict[str, dict[str, object]] = field(default_factory=lambda: {})
     next_user: str = ""
     _codes: dict[str, tuple[str, str, str, str]] = field(default_factory=lambda: {})
+    _issued: int = 0  # codes are numbered from it, so a used one is never given out again
     exchanged: list[str] = field(default_factory=lambda: [])
 
     async def authorization_endpoint(self) -> str:
@@ -48,7 +49,8 @@ class FakeOidcProvider:
         query = {k: v[0] for k, v in parse_qs(urlparse(url).query).items()}
         if query.get("code_challenge_method") != "S256":
             raise ValueError("PKCE S256 is required")
-        code = f"code-{len(self._codes)}"
+        code = f"code-{self._issued}"
+        self._issued += 1
         self._codes[code] = (
             self.next_user,
             query["code_challenge"],
@@ -60,7 +62,10 @@ class FakeOidcProvider:
     async def exchange_code(self, *, code: str, verifier: str, redirect_uri: str) -> str:
         from utinix.keystone.internal.oidc import pkce_challenge  # noqa: PLC0415
 
-        user, challenge, nonce, sent_to = self._codes.pop(code)
+        issued = self._codes.pop(code, None)
+        if issued is None:  # never issued, or already used (RFC 6749 4.1.2)
+            raise PermissionError("unknown or used code")
+        user, challenge, nonce, sent_to = issued
         if pkce_challenge(verifier) != challenge:
             raise PermissionError("PKCE verifier does not match")
         if redirect_uri != sent_to:  # as a provider does (RFC 6749 4.1.3)

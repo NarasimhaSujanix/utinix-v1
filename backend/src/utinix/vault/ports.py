@@ -1693,8 +1693,24 @@ class ReadableCollection:
 
 
 @dataclass(frozen=True, slots=True)
+class PublishedReading:
+    """How well a version in force was read (Read Quality), for anyone who may read it.
+
+    Counts only: never a page number, a problem code or who accepted it; those stay with the
+    owners (`ReadingReview`). `to_check` is how many concerns no owner has accepted yet, and 0
+    once one has."""
+
+    parts: int
+    clean: int
+    tables: int
+    tables_clean: int
+    to_check: int
+
+
+@dataclass(frozen=True, slots=True)
 class PublishedDocument:
-    """A document of a readable collection, by its version in force now."""
+    """A document of a readable collection, by its version in force now. `reading` is of the
+    newest finished job of that version that left one (as the owners see it), else None."""
 
     id: UUID
     title: str
@@ -1702,6 +1718,7 @@ class PublishedDocument:
     effective_from: datetime
     page_count: int | None
     published_at: datetime  # when that version was made; the list is newest first
+    reading: PublishedReading | None = None
 
 
 class KnowledgeReader(Protocol):

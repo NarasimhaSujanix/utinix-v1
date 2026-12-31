@@ -138,6 +138,9 @@ allows NULL findings for exactly that pair. Accept and reject are unchanged. It 
 page numbers and problem codes, never text. Owners, admins and auditors read it. `accept_reading()`
 and `reread_document()` are owned by `utinix_held_reviewer` and add an `ops.outbox` row;
 `ingestion_job.replaces_version` marks a re-read, which replaces the passages of that version.
+`published_readings(collection)` (migration 0039), also owned by `utinix_held_reviewer`, gives the
+counts of each version in force to anyone in the collection's audience, for the chat app: no page
+numbers, no codes, and no grant on `read_report` for readers.
 
 ### `retrieval` (P0): functions only
 

@@ -7,6 +7,9 @@ groups, that collection's documents, and their effective versions. The context c
 roles, so an admin's roles give no extra reach here; the queries also state the audience test,
 so a later policy cannot widen this list by accident. No groups, no rows (fail closed).
 
+How well each document was read comes from `knowledge.published_readings()` (migration 0039),
+which applies the same audience test itself and answers counts only.
+
 Collection names and document titles are user text: nothing here logs them (I-1).
 
 Owner: Vault (Indra).
@@ -30,6 +33,7 @@ from utinix.vault.ports import (
     Caller,
     PrivacyClass,
     PublishedDocument,
+    PublishedReading,
     ReadableCollection,
 )
 
@@ -57,15 +61,19 @@ _COLLECTIONS: Final = sql(
 )
 
 _DOCUMENTS: Final = sql(
-    "SELECT id, title, version_no, effective_from, page_count, published_at FROM ("
-    " SELECT DISTINCT ON (d.id) d.id, d.title, v.version_no, "
-    "  lower(v.valid) AS effective_from, v.page_count, v.created_at AS published_at "
-    " FROM knowledge.document d "
-    " JOIN knowledge.document_version v ON v.document_id = d.id "
-    "  AND v.status = 'effective' AND v.valid @> now() "
-    " WHERE d.collection_id = :c "
-    " ORDER BY d.id, v.version_no DESC"
-    ") published ORDER BY published_at DESC, id DESC LIMIT :n"
+    "SELECT p.id, p.title, p.version_no, p.effective_from, p.page_count, p.published_at, "
+    "r.parts, r.clean, r.tables, r.tables_clean, r.to_check FROM ("
+    " SELECT id, title, version_no, effective_from, page_count, published_at FROM ("
+    "  SELECT DISTINCT ON (d.id) d.id, d.title, v.version_no, "
+    "   lower(v.valid) AS effective_from, v.page_count, v.created_at AS published_at "
+    "  FROM knowledge.document d "
+    "  JOIN knowledge.document_version v ON v.document_id = d.id "
+    "   AND v.status = 'effective' AND v.valid @> now() "
+    "  WHERE d.collection_id = :c "
+    "  ORDER BY d.id, v.version_no DESC"
+    " ) published ORDER BY published_at DESC, id DESC LIMIT :n"
+    ") p LEFT JOIN knowledge.published_readings(:c) r ON r.document_id = p.id "
+    "ORDER BY p.published_at DESC, p.id DESC"
 )
 
 
@@ -96,6 +104,18 @@ def _collection(m: RowMapping) -> ReadableCollection:
     )
 
 
+def _reading(m: RowMapping) -> PublishedReading | None:
+    if m["parts"] is None:  # no reading of the version in force
+        return None
+    return PublishedReading(
+        parts=int(cast("int", m["parts"])),
+        clean=int(cast("int", m["clean"])),
+        tables=int(cast("int", m["tables"])),
+        tables_clean=int(cast("int", m["tables_clean"])),
+        to_check=int(cast("int", m["to_check"])),
+    )
+
+
 def _document(m: RowMapping) -> PublishedDocument:
     return PublishedDocument(
         id=cast("uuid.UUID", m["id"]),
@@ -104,6 +124,7 @@ def _document(m: RowMapping) -> PublishedDocument:
         effective_from=cast("datetime", m["effective_from"]),
         page_count=cast("int | None", m["page_count"]),
         published_at=cast("datetime", m["published_at"]),
+        reading=_reading(m),
     )
 
 

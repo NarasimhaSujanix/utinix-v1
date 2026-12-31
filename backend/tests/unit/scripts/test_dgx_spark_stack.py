@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import importlib.util
 import re
+import sys
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import ModuleType
 from typing import Any, cast
@@ -82,6 +84,41 @@ def test_the_api_the_workers_and_the_first_collection_share_one_organisation(
     services = _services("compose.yaml")
     for name in ("setup", "api", "lens-worker", "scan-worker"):
         assert services[name]["environment"]["UTINIX_ORG_ID"] == "${UTINIX_ORG_ID:-}"
+
+
+@pytest.fixture
+def check(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[], ModuleType]]:
+    """check.py as `python check.py` loads it: stack.py is found in the folder they share."""
+    monkeypatch.setattr(sys, "path", [str(_FOLDER), *sys.path])
+
+    def load() -> ModuleType:
+        spec = importlib.util.spec_from_file_location("dgx_spark_check", _FOLDER / "check.py")
+        assert spec is not None
+        assert spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    yield load
+    sys.modules.pop("stack", None)
+
+
+def test_the_check_uploads_to_the_collection_of_the_organisation_in_use(
+    monkeypatch: pytest.MonkeyPatch, check: Callable[[], ModuleType]
+) -> None:
+    org = "11111111-1111-4111-8111-111111111111"
+    monkeypatch.setenv("UTINIX_ORG_ID", org)
+    assert check().COLLECTION == stack.collection(org) != stack.COLLECTION_ID
+
+
+@pytest.mark.parametrize("org", [None, ""])  # compose passes an unset one on as an empty one
+def test_the_check_uploads_to_the_development_collection_when_no_organisation_is_set(
+    monkeypatch: pytest.MonkeyPatch, check: Callable[[], ModuleType], org: str | None
+) -> None:
+    monkeypatch.delenv("UTINIX_ORG_ID", raising=False)
+    if org is not None:
+        monkeypatch.setenv("UTINIX_ORG_ID", org)
+    assert check().COLLECTION == "2ecef1b8-7b84-51f8-85ac-3ea68b3d72e5"
 
 
 @pytest.mark.parametrize("name", ["api", "lens-worker"])

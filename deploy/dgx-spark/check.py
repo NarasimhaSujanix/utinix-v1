@@ -5,7 +5,8 @@
 
 The same steps as the Admin app's Knowledge upload: store the file, wait for the virus scan, read
 it (OCR for a scan or handwriting), index it, then ask in Chat. Standard library only. Works with
-the development user only, before sign-in is configured.
+the development user only, before sign-in is configured. Set `UTINIX_ORG_ID` as the stack has it:
+the file goes to that organisation's first collection.
 """
 
 from __future__ import annotations
@@ -21,9 +22,11 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+import stack  # stack.py, next to this file
+
 ADMIN = f"http://127.0.0.1:{os.environ.get('UTINIX_ADMIN_PORT', '18101')}"
 CHAT = f"http://127.0.0.1:{os.environ.get('UTINIX_CHAT_PORT', '18100')}"
-COLLECTION = str(uuid.uuid5(uuid.uuid5(uuid.NAMESPACE_URL, "https://utinix.ai/dev"), "collection"))
+COLLECTION = stack.collection(stack.organisation(os.environ))  # the one `stack.py setup` made
 WAIT_SECONDS = 1800  # a long scan at a few seconds a page
 
 

@@ -287,10 +287,11 @@ class FakeChunkRepository:
         ends = current[2]
         return current[0] if ends is None or ends > self.clock() else None
 
-    def version_with_content(self, document_id: UUID, sha256: str) -> UUID | None:
-        """The earliest published version of this text whose period is not over."""
+    def version_with_content(self, document_id: UUID, sha256: str | None) -> UUID | None:
+        """The earliest published version of this text (None: any) whose period is not over."""
         for version in self._written.get(document_id, []):
-            if self.version_sha256.get(version) == sha256 and self._period(version) is not None:
+            same = sha256 is None or self.version_sha256.get(version) == sha256
+            if same and self._period(version) is not None:
                 return version
         return None
 
@@ -2216,7 +2217,7 @@ class FakeKnowledgeIntake:
         return document_id
 
     async def version_with_content(
-        self, collection_id: UUID, family: str, sha256: str
+        self, collection_id: UUID, family: str, sha256: str | None
     ) -> UUID | None:
         document_id = self.families.get((collection_id, family))
         if document_id is None:

@@ -245,6 +245,34 @@ def _first_body_page(items: list[_Placed]) -> int | None:
     return next(body, items[-1].block.page)
 
 
+def _sides(placed: list[_Placed], unread: frozenset[int]) -> list[list[_Placed]]:
+    """`placed` cut wherever a page in `unread` lies between two blocks. Text after the cut loses
+    the part and clause names it only carries over from before it: the next ones may start on the
+    missing page, and a citation must not name the wrong one (I-4)."""
+    sides: list[list[_Placed]] = [[]]
+    before: int | None = None
+    last: tuple[str, ...] = ()  # the path of the block before
+    stale: tuple[str, ...] = ()  # the names carried over
+    for item in placed:
+        path, page = item.block.path, item.block.page
+        if page is not None:
+            if before is not None and any(before < missing < page for missing in unread):
+                stale = last
+                sides.append([])
+            before = page
+        last = path
+        if item.block.kind is BlockKind.HEADING and path == stale[: len(path)]:
+            stale = path[:-1]  # the heading itself says this name again
+        shared = 0
+        while shared < min(len(path), len(stale)) and path[shared] == stale[shared]:
+            shared += 1
+        stale = stale[:shared]  # a name that changed was said after the cut, and all below it
+        sides[-1].append(
+            replace(item, block=replace(item.block, path=path[shared:])) if shared else item
+        )
+    return sides
+
+
 def _regions(
     placed: list[_Placed], target_chars: int, overlap_chars: int, *, join_pages: bool = False
 ) -> list[_Region]:
@@ -386,11 +414,15 @@ def chunk_document(
     target_chars: int = DEFAULT_TARGET_CHARS,
     overlap_chars: int = DEFAULT_OVERLAP_CHARS,
     join_pages: bool = False,
+    unread: frozenset[int] = frozenset(),
 ) -> tuple[Chunk, ...]:
     """Chunk an already-masked document, preserving structure and exact provenance.
 
     `join_pages` keeps a clause together across a page break (the Knowledge profile); without
     it every chunk sits on one page (the Chat profile, and the behaviour before profiles).
+
+    `unread` is the pages whose text is missing. No chunk runs from one side of such a page to
+    the other: joined, the two would read as one sentence.
     """
     if target_chars < 1:
         msg = f"target_chars must be at least 1, got {target_chars}"
@@ -403,7 +435,11 @@ def chunk_document(
     # at the call site, not a hang in a worker.
     text = document.text()
     placed = _place(document)
-    regions = _regions(placed, target_chars, overlap_chars, join_pages=join_pages)
+    regions = [
+        region
+        for side in _sides(placed, unread)
+        for region in _regions(side, target_chars, overlap_chars, join_pages=join_pages)
+    ]
     ends = [item.end for item in placed]
     chunks = [
         Chunk(

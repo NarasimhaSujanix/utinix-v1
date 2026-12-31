@@ -710,6 +710,14 @@ class VaultChunkStore(_FamilyWriter):
         return StoredMatch.OUTDATED if found == target else StoredMatch.NEW
 
     @_stops_worker
+    async def is_published(self, *, collection_id: str, doc_family_id: str) -> bool:
+        collection = await self._intake.collection(collection_id)
+        if collection is None:
+            raise UnknownCollection(collection_id)
+        found = await self._intake.version_with_content(collection.id, doc_family_id, None)
+        return found is not None
+
+    @_stops_worker
     async def refresh(  # noqa: PLR0913 - one document's write, every argument a keyword
         self,
         *,
@@ -1022,6 +1030,9 @@ class _NotInTheApi:
         raise self._refuse()
 
     async def compare(self, **document: object) -> StoredMatch:
+        raise self._refuse()
+
+    async def is_published(self, *, collection_id: str, doc_family_id: str) -> bool:
         raise self._refuse()
 
     async def refresh(self, **document: object) -> None:

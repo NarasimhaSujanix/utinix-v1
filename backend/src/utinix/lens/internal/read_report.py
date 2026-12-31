@@ -94,7 +94,11 @@ class ReadNotes:
         reasons = ocr_reasons(document)
         self._concerns += [
             Concern(page, Problem.UNSURE if reasons[page] == BROKEN_HINDI else Problem.NOT_READ)
-            for page in sorted(set(reasons) - set(result.routes))
+            for page in sorted(set(reasons) - set(result.routes) - set(result.unread))
+        ]
+        self._concerns += [
+            Concern(page, _FAILED_PAGE.get(code, Problem.NOT_READ))
+            for page, code in result.unread.items()
         ]
         self._concerns += [Concern(page, Problem.UNSURE) for page in result.unsure]
         self._checked = len(result.checks)
@@ -139,9 +143,12 @@ class ReadNotes:
             concerns.append(Concern(None, Problem.PICTURE_NOT_READ))
         if self._pictures_unsure:
             concerns.append(Concern(None, Problem.UNSURE))
-        concerns = sorted(set(concerns), key=lambda c: (c.page or 0, c.problem))
-        in_doubt = len({c.page for c in concerns if c.page is not None})
+        found = set(concerns)
+        in_doubt = len({c.page for c in found if c.page is not None})
         in_doubt += self._pictures_lost + self._pictures_unsure
+        # A page that is missing is named before one that is only in doubt, if not all fit.
+        first = sorted(found, key=lambda c: (c.problem not in _MISSING, c.page or 0, c.problem))
+        concerns = sorted(first[:MAX_CONCERNS], key=lambda c: (c.page or 0, c.problem))
         return ReadReport(
             kind=self._kind,
             pages=self._pages,
@@ -150,5 +157,5 @@ class ReadNotes:
             tables=self._tables,
             tables_clean=max(0, self._tables - len(self._doubtful)),
             scripts=self._scripts,
-            concerns=tuple(concerns[:MAX_CONCERNS]),
+            concerns=tuple(concerns),
         )

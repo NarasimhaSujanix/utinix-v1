@@ -391,7 +391,7 @@ class PostgresKnowledgeIntake:
             return created
 
     async def version_with_content(
-        self, collection_id: uuid.UUID, family: str, sha256: str
+        self, collection_id: uuid.UUID, family: str, sha256: str | None
     ) -> uuid.UUID | None:
         async with scoped(self._engine, self._org) as conn:
             hit = await conn.execute(
@@ -399,7 +399,7 @@ class PostgresKnowledgeIntake:
                     "SELECT v.id FROM knowledge.document d "
                     "JOIN knowledge.document_version v ON v.document_id = d.id "
                     "WHERE d.org_id = :o AND d.collection_id = :c AND d.external_ref = :f "
-                    "AND v.sha256 = :s AND v.status = 'effective' "
+                    "AND (CAST(:s AS text) IS NULL OR v.sha256 = :s) AND v.status = 'effective' "
                     "AND (upper_inf(v.valid) OR upper(v.valid) > now()) "
                     "ORDER BY lower(v.valid) LIMIT 1"
                 ),

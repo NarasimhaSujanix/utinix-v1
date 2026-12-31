@@ -121,7 +121,7 @@ from utinix.lens.internal.effective import effective_dates, resolve_window
 from utinix.lens.internal.failures import FailureReason, FailureRecord, IngestionError
 from utinix.lens.internal.injection import scan_for_injection, screen_chunks
 from utinix.lens.internal.intake import IMAGE_MEDIA_TYPES, admit, check_page_limit
-from utinix.lens.internal.ladder import OcrDeps, read_pages
+from utinix.lens.internal.ladder import OcrDeps, read_pages, refusal_detail
 from utinix.lens.internal.model import (
     BlockKind,
     DocumentMeta,
@@ -621,11 +621,13 @@ async def _read_document(  # noqa: PLR0913 - what one file is read with, all but
     declared_media_type: str | None,
     extend: Callable[[float], None] = _no_extension,
     notes: ReadNotes,
-) -> tuple[ParsedDocument, tuple[TableCheck, ...]]:
+) -> tuple[ParsedDocument, tuple[TableCheck, ...], dict[int, str]]:
     """Gate, route, extract, OCR and the text-layer check: bytes in, a readable document out.
 
     The second value is the tables the ladder held (`LadderResult.held`): empty unless the
-    settings hold digit mismatches, and then the caller must not publish the document.
+    settings hold digit mismatches, and then the caller must not publish the document. The third
+    is the pages left out (`LadderResult.unread`): empty unless the settings allow that, and then
+    the caller must not publish the document before they are marked in its report.
     """
     # The gate: a hash and a scan of the whole payload, so off the event loop. Nothing has
     # been parsed yet, and nothing will be unless this returns.
@@ -659,6 +661,7 @@ async def _read_document(  # noqa: PLR0913 - what one file is read with, all but
 
     engines: tuple[str, ...] = ()
     held: tuple[TableCheck, ...] = ()
+    unread: dict[int, str] = {}
     if document.pages:
         if deps.ocr is not None and settings.ocr_seconds_per_page:
             extend(settings.ocr_seconds_per_page * len(ocr_reasons(document)))
@@ -667,12 +670,20 @@ async def _read_document(  # noqa: PLR0913 - what one file is read with, all but
                 document, payload, settings, deps.ocr, image_size=report.image_size
             )
         notes.pages_read(document, read)
-        if read.routes:
+        if read.routes or read.unread:
             document, engines, held = read.document, read.engines, read.held
+            unread = read.unread
             lap.mark("ocr", read)
         elif report.media_type in IMAGE_MEDIA_TYPES:
             raise IngestionError(FailureReason.EXTRACTION_FAILED, "needs_ocr")
-        check_text_layer(document)
+        try:
+            check_text_layer(document)
+        except IngestionError as error:
+            if not unread:
+                raise
+            # Too little is left without them: they are why, so the owner is told where to look.
+            detail, pages = refusal_detail(unread.values()), tuple(unread)
+            raise IngestionError(FailureReason.LOW_QUALITY, detail, pages=pages) from error
     if document.pictures:
         document, engines = await _with_pictures(
             deps, payload, settings, document, engines, extend=extend, notes=notes
@@ -685,7 +696,7 @@ async def _read_document(  # noqa: PLR0913 - what one file is read with, all but
         ),
     )
     lap.mark("quality", document)
-    return document, held
+    return document, held, unread
 
 
 async def _with_pictures(  # noqa: PLR0913 - one read step's inputs; see `_read_document`
@@ -731,9 +742,14 @@ def _normalized(document: ParsedDocument, lap: _Lap) -> ParsedDocument:
 
 
 async def _masked_chunks(
-    mask: MaskPort, document: ParsedDocument, settings: ProfileSettings, lap: _Lap
+    mask: MaskPort,
+    document: ParsedDocument,
+    settings: ProfileSettings,
+    lap: _Lap,
+    unread: frozenset[int] = frozenset(),
 ) -> tuple[MaskedDocument, tuple[Chunk, ...], str]:
-    """Screen, mask and chunk: the masked document, its chunks and the hash of its text."""
+    """Screen, mask and chunk: the masked document, its chunks and the hash of its text. No
+    chunk runs over a page in `unread`, whose text is missing."""
     detector = scan_for_injection(document)
     lap.mark("injection", detector)
     if detector is not None:
@@ -744,7 +760,7 @@ async def _masked_chunks(
     lap.mark("mask", masked)
 
     content_sha256 = hashlib.sha256(masked.text().encode("utf-8")).hexdigest()
-    chunks = chunk_document(masked, join_pages=settings.join_pages)
+    chunks = chunk_document(masked, join_pages=settings.join_pages, unread=unread)
     if not chunks:
         raise IngestionError(FailureReason.EMPTY_DOCUMENT, "no_chunks")
     if settings.max_chunks is not None and len(chunks) > settings.max_chunks:
@@ -755,6 +771,43 @@ async def _masked_chunks(
         for flag in chunk.flags or ():
             METRICS.lens_injection_flag(flag)
     return masked, chunks, content_sha256
+
+
+async def _keep_what_people_search(  # noqa: PLR0913 - what one reading leaves in doubt
+    deps: IngestionDeps,
+    job: IngestionJob,
+    notes: ReadNotes,
+    *,
+    findings: tuple[HeldTable, ...],
+    unread: dict[int, str],
+    hold_personal: bool,
+) -> None:
+    """Refuse a reading, of text not stored yet, that would take the place of a better one."""
+    detail = refusal_detail(unread.values())
+    if job.replaces_version is None:
+        if not unread:
+            return
+        with _dependency("dedup_lookup"):
+            published = await deps.chunks.is_published(
+                collection_id=job.collection_id, doc_family_id=document_family(job)
+            )
+        if published:
+            # A new file with pages missing would close the version people search now.
+            raise IngestionError(FailureReason.LOW_QUALITY, detail, pages=tuple(unread))
+        return
+    if findings:
+        # New numbers, and in doubt. What people search now stays; the owner sees the pages.
+        raise IngestionError(
+            FailureReason.LOW_QUALITY, "digit_mismatch", pages=_held_pages(findings)
+        )
+    if lost := notes.lost():
+        # Nor may a reading that left something out: it may be what people search for now.
+        pages = tuple(concern.page for concern in lost if concern.page is not None)
+        raise IngestionError(FailureReason.LOW_QUALITY, detail, pages=pages)
+    if hold_personal:
+        # Other text, and the collection wants personal data reviewed before it is searched.
+        # A held draft cannot replace passages in place, so what people search now stays.
+        raise IngestionError(FailureReason.PERSONAL_DATA, _PERSONAL_DATA_REVIEW)
 
 
 async def _pipeline(
@@ -768,7 +821,10 @@ async def _pipeline(
     if deps.held_store is None and settings.hold_on_digit_mismatch:
         # Nowhere to keep a held document, so a digit mismatch stays a refusal.
         settings = replace(settings, hold_on_digit_mismatch=False)
-    document, held = await _read_document(
+    if deps.reports is None:
+        # Nowhere to mark a page as missing, so a page nobody can read refuses the file.
+        settings = replace(settings, max_unread_share=0.0)
+    document, held, unread = await _read_document(
         deps,
         payload,
         settings,
@@ -798,7 +854,9 @@ async def _pipeline(
             # text-derived end gets here; `effective_to` is inclusive, so today is still in force.
             raise IngestionError(FailureReason.CORRUPT, "expired_in_text")
 
-    masked, chunks, content_sha256 = await _masked_chunks(deps.mask, document, settings, lap)
+    masked, chunks, content_sha256 = await _masked_chunks(
+        deps.mask, document, settings, lap, frozenset(unread)
+    )
 
     with _dependency("dedup_lookup"):
         match = await deps.chunks.compare(
@@ -821,22 +879,15 @@ async def _pipeline(
     refresh = match is StoredMatch.OUTDATED
     # The collection's personal-data rule (AD-KN-02): hold when Shield masked anything.
     hold_personal = job.hold_personal_data and masked.redaction_count > 0
-    if job.replaces_version is not None:
-        if findings and not refresh:
-            # New numbers, and in doubt. What people search now stays; the owner sees the pages.
-            raise IngestionError(
-                FailureReason.LOW_QUALITY, "digit_mismatch", pages=_held_pages(findings)
-            )
-        lost = notes.lost()
-        if lost and not refresh:
-            # Nor may a reading that left something out: it may be what people search for now.
-            pages = tuple(concern.page for concern in lost if concern.page is not None)
-            raise IngestionError(FailureReason.LOW_QUALITY, "ocr_quality", pages=pages)
-        if hold_personal and not refresh:
-            # Other text, and the collection wants personal data reviewed before it is searched.
-            # A held draft cannot replace passages in place, so what people search now stays.
-            raise IngestionError(FailureReason.PERSONAL_DATA, _PERSONAL_DATA_REVIEW)
-        refresh = True
+    if not refresh:
+        await _keep_what_people_search(
+            deps, job, notes, findings=findings, unread=unread, hold_personal=hold_personal
+        )
+    refresh = refresh or job.replaces_version is not None
+    if unread and deps.reports is not None and (marked := notes.report(None)) is not None:
+        # Before the passages: people must not search a file with a gap that nothing marks.
+        with _dependency("read_report"):
+            await deps.reports.save(job.job_id, marked)
     with _dependency("embed_or_store"):
         await _embed_and_store(
             deps,
@@ -1022,11 +1073,12 @@ async def read_attachment(
     to show, and trying again gives the same answer. Raises `AttachmentUnavailable` when a
     service is down.
     """
-    settings, lap = deps.settings, _Lap(None)
+    # A chat has no report to mark a missing page in, whatever its settings say.
+    settings, lap = replace(deps.settings, max_unread_share=0.0), _Lap(None)
     deadline = asyncio.timeout(settings.deadline_seconds)
     try:
         async with deadline:
-            document, held = await _read_document(
+            document, held, _ = await _read_document(
                 deps,
                 payload,
                 settings,

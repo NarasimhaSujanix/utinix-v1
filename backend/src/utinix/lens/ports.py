@@ -239,6 +239,11 @@ class ChunkStorePort(Protocol):
         """
         ...
 
+    async def is_published(self, *, collection_id: str, doc_family_id: str) -> bool:
+        """Whether the family has a version people can search now, or will: a file with pages
+        missing does not take its place."""
+        ...
+
     async def refresh(  # noqa: PLR0913 - one document's write, every argument a keyword
         self,
         *,

@@ -1315,11 +1315,11 @@ class KnowledgeIntake(Protocol):
         ...
 
     async def version_with_content(
-        self, collection_id: UUID, family: str, sha256: str
+        self, collection_id: UUID, family: str, sha256: str | None
     ) -> UUID | None:
-        """The family's version built from exactly this content: effective, and its period not
-        over. With several, the one in force now comes before one that starts later. A draft
-        never counts."""
+        """The family's version built from exactly this content (None: from any): effective, and
+        its period not over. With several, the one in force now comes before one that starts
+        later. A draft never counts."""
         ...
 
     async def stored_chunks(self, version_id: UUID) -> list[NewChunk]:

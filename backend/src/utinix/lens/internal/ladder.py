@@ -41,9 +41,13 @@ every other page keeps its native text. For each named page:
    not pass the gate and so is no evidence) the table is kept and reported as not checked
    (`LadderResult.checks`), so an unverified table is never taken for a verified one.
 
-Any failed page refuses the whole document as `low_quality`, with the page numbers in the
-failure so the owner knows where to look. Indexing the other pages would publish a document
-with holes that nobody can see from a citation.
+A few failed pages do not cost a Knowledge document the others: up to `max_unread_share` of its
+pages are left out, with whatever their useless text layer held, and named in
+`LadderResult.unread`, so the file's Read Quality report marks each one. More than that, a
+document with no other text, or a table whose digits did not agree (that page was read, and its
+numbers are in doubt) refuses the whole document as `low_quality`, with the page numbers in the
+failure so the owner knows where to look. Chat keeps no report, so there one failed page always
+refuses: a document with holes that nobody can see is never indexed.
 
 An outage (the model server is down) is not a quality verdict: it propagates as a transport
 error and the pipeline retries the job. Without an OCR port, or with none of the profile's
@@ -65,7 +69,7 @@ from typing import Final
 
 from utinix.lens.internal.crosscheck import TableCheck, cross_check_tables
 from utinix.lens.internal.docir import RUNNING_KINDS, DocBlock, DocKind, blocks_from_docir
-from utinix.lens.internal.failures import FailureReason, IngestionError
+from utinix.lens.internal.failures import MAX_FAILED_PAGES, FailureReason, IngestionError
 from utinix.lens.internal.intake import IMAGE_MEDIA_TYPES
 from utinix.lens.internal.model import Block, PageRoute, ParsedDocument
 from utinix.lens.internal.ocr import docir_blocks
@@ -89,6 +93,7 @@ DEFAULT_DPI: Final = 200
 MIN_CONTENT_CHARS: Final = 20
 """Ink (`_ink`) at which a reading that did not pass is content the page would lose, not
 noise. A short line of a real page is past it; specks and stray letters are not."""
+DIGIT_MISMATCH: Final = "digit_mismatch"
 SCRIPT_NOT_READ: Final = "script_not_read"
 """A page nothing could read, in a deployment configured for a script no engine reads (Santali,
 Manipuri). It refuses rather than passing as a blank page: the page may hold that script, and an
@@ -159,6 +164,9 @@ class LadderResult:
     held: tuple[TableCheck, ...] = ()
     """The tables whose digits did not agree, on pages the profile keeps for an owner to decide
     (`hold_on_digit_mismatch`). Not empty means the document must not be published as it is."""
+    unread: dict[int, str] = field(default_factory=dict[int, str])
+    """The pages left out because no route could read them, each with its failure code
+    (`refusal_detail`). Not empty means whoever publishes the document has to say so."""
 
 
 @dataclass(slots=True)
@@ -284,15 +292,15 @@ async def _line_reading(
     return reading[0]
 
 
-def _refusal_detail(failures: Iterable[str]) -> str:
+def refusal_detail(failures: Iterable[str]) -> str:
     """The one detail code for a document a page failed in. The most actionable reason wins when
     pages failed for different reasons: a script no engine reads is a deployment gap, not a bad
     scan, and a digit mismatch is not a generic low-quality page."""
     codes = set(failures)
     if SCRIPT_NOT_READ in codes:
         return SCRIPT_NOT_READ
-    if "digit_mismatch" in codes:
-        return "digit_mismatch"
+    if DIGIT_MISMATCH in codes:
+        return DIGIT_MISMATCH
     return "ocr_quality"
 
 
@@ -387,7 +395,7 @@ async def _climb(
             # Where the profile holds, the page reads well and only its numbers are in doubt:
             # keep the reading and the checks, so an owner can look at the tables and decide.
             outcome.held = settings.hold_on_digit_mismatch
-            outcome.failed = "" if outcome.held else "digit_mismatch"
+            outcome.failed = "" if outcome.held else DIGIT_MISMATCH
     return outcome
 
 
@@ -470,6 +478,17 @@ def _merge(document: ParsedDocument, outcomes: Sequence[PageOutcome]) -> tuple[P
     return replace(document, blocks=tuple(kept), pages=pages), dropped
 
 
+def _left_out(
+    document: ParsedDocument, outcomes: Sequence[PageOutcome], settings: ProfileSettings
+) -> dict[int, str]:
+    """The failed pages the document can do without, or none when it has to be refused."""
+    failed = {o.page: refusal_detail([o.failed]) for o in outcomes if o.failed}
+    # The blank backs of a duplex scan are no pages to be missing a share of.
+    written = len(document.pages) - sum(o.empty for o in outcomes)
+    few = min(MAX_FAILED_PAGES, settings.max_unread_share * written)
+    return {} if len(failed) > few or DIGIT_MISMATCH in failed.values() else failed
+
+
 async def read_pages(
     document: ParsedDocument,
     payload: bytes,
@@ -481,12 +500,13 @@ async def read_pages(
     """Read by OCR every page of `document` that needs it, and return the merged document.
 
     Raises `IngestionError`: `too_many_pages` when more pages need OCR than the profile reads,
-    `low_quality` when a page could not be read well by any route or its table digits did not
+    `low_quality` when more pages than the profile leaves out (`max_unread_share`) could not be
+    read well by any route, when no other page holds text, or when a page's table digits did not
     agree, `extraction_failed` when the renderer did not return the pages asked for. Transport
     errors from the OCR port propagate.
 
     Where the profile holds digit mismatches, such a page is not a failure: it is kept, and its
-    tables are returned in `held`. A page that could not be read at all still refuses.
+    tables are returned in `held`.
     """
     if deps is None:
         return LadderResult(document)
@@ -528,14 +548,19 @@ async def read_pages(
     METRICS.lens_quality_finding("ocr_page_read", len(read) - empty)
     if empty:
         METRICS.lens_quality_finding("ocr_page_empty", empty)
+    unread = _left_out(document, outcomes, settings)
+    # A page left out goes through the merge as one with no text: its own layer is dropped, and
+    # the text-layer check does not ask for the page again.
+    gaps = [PageOutcome(page, route=page_routes[page][0]) for page in unread]
+    merged, dropped = _merge(document, [*read, *gaps])
     if failed:
         METRICS.lens_quality_finding("low_ocr_confidence", len(failed))
-        detail = _refusal_detail(o.failed for o in outcomes if o.failed)
-        raise IngestionError(FailureReason.LOW_QUALITY, detail, pages=tuple(failed))
+        if not unread or merged.is_empty():
+            detail = refusal_detail(o.failed for o in outcomes if o.failed)
+            raise IngestionError(FailureReason.LOW_QUALITY, detail, pages=tuple(failed))
     held = tuple(check for o in read if o.held for check in o.checks if check.mismatch)
     if held:
         METRICS.lens_quality_finding("digit_mismatch_held", len({check.page for check in held}))
-    merged, dropped = _merge(document, read)
     return LadderResult(
         document=merged,
         routes={o.page: o.route for o in read if o.route is not None},
@@ -547,4 +572,5 @@ async def read_pages(
         engines=tuple(dict.fromkeys(o.engine for o in read if o.engine)),
         held=held,
         unsure=tuple(sorted(o.page for o in read if o.unsure)),
+        unread=unread,
     )

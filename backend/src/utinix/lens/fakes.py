@@ -243,6 +243,10 @@ class FakeChunkStore:
         same = _passages(self.writes[index].chunks) == _passages(chunks)
         return StoredMatch.CURRENT if same else StoredMatch.OUTDATED
 
+    async def is_published(self, *, collection_id: str, doc_family_id: str) -> bool:
+        family = (collection_id, doc_family_id)
+        return any((w.collection_id, w.doc_family_id) == family for w in self.writes)
+
     async def refresh(  # noqa: PLR0913 - one document's write, every argument a keyword
         self,
         *,

@@ -168,6 +168,57 @@ async def test_a_page_every_route_reads_as_empty_is_a_blank_page() -> None:
     check_text_layer(result.document)
 
 
+async def test_a_blank_page_in_a_deployment_for_an_unreadable_script_is_refused() -> None:
+    # Santali (Ol Chiki): no OCR engine reads it. A page both routes read as nothing may be a
+    # page in that script, so it is refused with a typed reason, not dropped as blank (#611).
+    ocr = FakeOcr({(VLM, 2): _text()})  # page 3 reads empty from both routes
+    deps = _deps(ocr, language_hints=("sat", "en"))
+    with pytest.raises(IngestionError) as caught:
+        await read_pages(_document(2, 3), b"pdf", KNOWLEDGE, deps)
+    assert (caught.value.reason, caught.value.detail_code) == (
+        FailureReason.LOW_QUALITY,
+        ladder.SCRIPT_NOT_READ,
+    )
+    assert caught.value.as_record().pages == (3,)
+
+
+async def test_a_blank_page_is_still_blank_when_every_configured_script_is_read() -> None:
+    # Hindi is read by the vision model, so an empty page is a genuine blank page, not a gap.
+    ocr = FakeOcr({(VLM, 2): _text()})
+    result = await read_pages(
+        _document(2, 3), b"pdf", KNOWLEDGE, _deps(ocr, language_hints=("hi", "en"))
+    )
+    assert result.empty_pages == 1
+    assert all(b.page != 3 for b in result.document.blocks)
+
+
+@pytest.mark.parametrize("number", ["12", "Page 12 of 40"])
+async def test_a_page_number_alone_does_not_hide_an_unreadable_script(number: str) -> None:
+    ocr = FakeOcr({(VLM, 2): _text(), (VLM, 3): _text(number), (LITE, 3): _line(number)})
+    with pytest.raises(IngestionError) as caught:
+        await read_pages(
+            _document(2, 3), b"pdf", KNOWLEDGE, _deps(ocr, language_hints=("sat", "en"))
+        )
+    assert caught.value.detail_code == ladder.SCRIPT_NOT_READ
+    assert caught.value.as_record().pages == (3,)
+
+
+async def test_a_script_no_engine_reads_names_the_refusal_over_a_bad_scan() -> None:
+    bad = _text("\n".join(["The licensee shall refund the deposit."] * 9))
+    ocr = FakeOcr({(VLM, 2): bad, (LITE, 2): _line(confidence=0.3)})  # page 3 reads empty
+    with pytest.raises(IngestionError) as caught:
+        await read_pages(_document(2, 3), b"pdf", KNOWLEDGE, _deps(ocr, language_hints=("sat",)))
+    assert caught.value.detail_code == ladder.SCRIPT_NOT_READ
+    assert caught.value.as_record().pages == (2, 3)
+
+
+async def test_a_blank_page_is_refused_when_the_deployed_reader_lacks_the_script() -> None:
+    ocr = FakeOcr(routes=frozenset({LITE}))  # line OCR alone cannot read Hindi
+    with pytest.raises(IngestionError) as caught:
+        await read_pages(_document(3), b"pdf", KNOWLEDGE, _deps(ocr, language_hints=("hi", "en")))
+    assert caught.value.detail_code == ladder.SCRIPT_NOT_READ
+
+
 def _badly(*lines: str) -> tuple[OcrRegion, ...]:
     """A line-OCR reading of `lines` that fails the quality gate (confidence 0.40)."""
     return tuple(

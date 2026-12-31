@@ -30,11 +30,12 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Final
 
 from utinix.lens.internal.docir import RUNNING_KINDS, DocBlock, DocKind
+from utinix.lens.internal.model import PageRoute
 
 MIN_CONFIDENCE: Final = 0.80
 MAX_GARBLED_SHARE: Final = 0.05
@@ -66,8 +67,10 @@ TABLE_SHAPE: Final = "table_shape"
 
 _TOKEN: Final = re.compile(r"\w+")
 
-# Unicode blocks of the scripts Indian utility documents are written in. Latin is always
-# expected: units, section numbers and English headings appear on every page.
+# Unicode blocks of the scripts the 22 Eighth-Schedule languages and English are written in
+# (ADR 0034). Latin is always expected: units, section numbers, English headings and romanised
+# Indic appear on every page. Ol Chiki (Santali) and Meetei Mayek (Manipuri) are listed so a
+# page in them is recognised even though no OCR engine reads them yet (see `ROUTE_SCRIPTS`).
 _SCRIPT_RANGES: Final[tuple[tuple[int, int, str], ...]] = (
     (0x0041, 0x024F, "latin"),
     (0x0600, 0x06FF, "arabic"),
@@ -80,7 +83,13 @@ _SCRIPT_RANGES: Final[tuple[tuple[int, int, str], ...]] = (
     (0x0C00, 0x0C7F, "telugu"),
     (0x0C80, 0x0CFF, "kannada"),
     (0x0D00, 0x0D7F, "malayalam"),
+    (0x1C50, 0x1C7F, "ol_chiki"),
+    (0xAAE0, 0xAAFF, "meetei_mayek"),  # Meetei Mayek Extensions
+    (0xABC0, 0xABFF, "meetei_mayek"),
 )
+# The 23 ADR-0034 codes, each mapped to the script its native text is written in. The fallback
+# languages (Bodo/Dogri/Maithili→Hindi, Konkani→Marathi, Kashmiri/Sindhi→Urdu and so on) are an
+# answer-side concern; here each code keeps its own script so a page's script check is right.
 _LANGUAGE_SCRIPT: Final[dict[str, str]] = {
     "en": "latin",
     "hi": "devanagari",
@@ -88,6 +97,9 @@ _LANGUAGE_SCRIPT: Final[dict[str, str]] = {
     "ne": "devanagari",
     "sa": "devanagari",
     "kok": "devanagari",
+    "brx": "devanagari",  # Bodo
+    "doi": "devanagari",  # Dogri
+    "mai": "devanagari",  # Maithili
     "bn": "bengali",
     "as": "bengali",
     "pa": "gurmukhi",
@@ -98,11 +110,80 @@ _LANGUAGE_SCRIPT: Final[dict[str, str]] = {
     "kn": "kannada",
     "ml": "malayalam",
     "ur": "arabic",
+    "ks": "arabic",  # Kashmiri, Perso-Arabic
+    "sd": "arabic",  # Sindhi, Perso-Arabic
+    "mni": "meetei_mayek",  # Manipuri (Meitei)
+    "sat": "ol_chiki",  # Santali
+}
+
+# A second script the language is also written in, so a page in it is not foreign. Shield's
+# registry lists the same pairs.
+_SECOND_SCRIPT: Final[dict[str, str]] = {
+    "ks": "devanagari",
+    "sd": "devanagari",
+    "mni": "bengali",
 }
 
 
 KNOWN_LANGUAGES: Final = frozenset(_LANGUAGE_SCRIPT)
-"""The language codes the script check understands."""
+"""The language codes the script check understands: the 22 Eighth-Schedule languages and
+English (ADR 0034)."""
+
+# Which script each OCR route reads well enough to index, from the accuracy run
+# (docs/lens/ocr-accuracy-synthetic.md) and the readers' documented language lists. The Lens
+# README's coverage table is the human form of this map. Line OCR (PP-OCRv5) is reliable only
+# for Latin and digits here: it gets every Devanagari and Odia character wrong. The vision model
+# (PaddleOCR-VL) reads the Indic scripts in its language list (Oriya poorly); it does not list
+# Ol Chiki (Santali) or Meetei Mayek (Manipuri), so no route reads those two.
+ROUTE_SCRIPTS: Final[dict[PageRoute, frozenset[str]]] = {
+    PageRoute.OCR_LITE: frozenset({"latin"}),
+    PageRoute.OCR_VLM: frozenset(
+        {
+            "latin",
+            "arabic",
+            "devanagari",
+            "bengali",
+            "gurmukhi",
+            "gujarati",
+            "oriya",
+            "tamil",
+            "telugu",
+            "kannada",
+            "malayalam",
+        }
+    ),
+}
+
+READABLE_SCRIPTS: Final[frozenset[str]] = frozenset(
+    script for scripts in ROUTE_SCRIPTS.values() for script in scripts
+)
+"""Every script at least one OCR route reads. Ol Chiki and Meetei Mayek are not in it."""
+
+
+def readable_scripts(routes: Iterable[PageRoute]) -> frozenset[str]:
+    """The scripts the deployed `routes` read between them."""
+    wanted = set(routes)
+    return frozenset(
+        script for route, scripts in ROUTE_SCRIPTS.items() if route in wanted for script in scripts
+    )
+
+
+def unreadable_hint_scripts(
+    language_hints: Sequence[str], routes: Iterable[PageRoute]
+) -> frozenset[str]:
+    """The scripts a deployment expects (from its language hints) that no deployed route reads.
+
+    Non-empty means the deployment is configured for a language no OCR engine can read (Santali,
+    Manipuri): a page that comes back with nothing may hold that script, so it must be refused,
+    not published as an empty page (ADR 0034). Hints with no known script, and Latin, are
+    ignored: Latin is read by every route.
+    """
+    readable = readable_scripts(routes)
+    return frozenset(
+        script
+        for hint in language_hints
+        if (script := _LANGUAGE_SCRIPT.get(hint)) is not None and script not in readable
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,6 +216,7 @@ def _foreign_share(text: str, language_hints: Sequence[str]) -> float:
     expected = {"latin"} | {
         _LANGUAGE_SCRIPT[hint] for hint in language_hints if hint in _LANGUAGE_SCRIPT
     }
+    expected |= {_SECOND_SCRIPT[hint] for hint in language_hints if hint in _SECOND_SCRIPT}
     if len(expected) == 1 and not language_hints:
         return 0.0  # nothing was said about the language: no expectation to break
     scripts = Counter(script for ch in text if (script := script_of(ch)) is not None)

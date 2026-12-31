@@ -979,6 +979,22 @@ def test_strip_s_labels_removes_internal_source_tokens() -> None:
     assert _strip_s_labels("before (S1) (S2) after") == "before after"
 
 
+def test_bracketed_source_labels_become_citation_markers_when_quoted() -> None:
+    """Spark A, 31 Dec: list answers carried "[S6]" as plain text. ``S<n>`` is
+    ``evidence[n-1]``: with a quote from it, it is the ``[n]`` marker the FSM checks and the chat
+    links; without one it is only removed, so the FSM sees the answer as it did before."""
+    quoted = frozenset({"S1", "S6"})
+    assert _strip_s_labels("Billed on average [S6].", quoted) == "Billed on average [6]."
+    assert _strip_s_labels("Two permits [S1, S3].", quoted) == "Two permits [1]."
+    assert _strip_s_labels("Racked out [S2].", quoted) == "Racked out."
+    assert _strip_s_labels("both [S1][S4] and (S5) gone", quoted) == "both [1] and gone"
+    assert _strip_s_labels("[ S6 ]", quoted) == "[6]"
+    # Without quotes every bracketed label goes; plain markers and other brackets stay.
+    assert _strip_s_labels("Racked out [S2].") == "Racked out."
+    assert _strip_s_labels("12 days a year [2]", quoted) == "12 days a year [2]"
+    assert _strip_s_labels("section [Sales] stays", quoted) == "section [Sales] stays"
+
+
 def test_strip_s_labels_edge_cases_including_whitespace_and_adjacent_tokens() -> None:
     """Adjacent labels collapse to empty; a leading label leaves no leading whitespace;
     uneven whitespace does not leak into double-spaces."""

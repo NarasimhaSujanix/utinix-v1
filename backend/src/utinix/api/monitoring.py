@@ -42,6 +42,7 @@ from utinix.vault.ports import (
     ModelCallRow,
     ShieldDecisionRow,
     SiemState,
+    TraceStore,
 )
 
 router = APIRouter()
@@ -470,8 +471,9 @@ async def _trace_request_id(request: Request) -> UUID:
 
 
 def _chat_message_id(events: Sequence[AuditRecord]) -> UUID | None:
-    """The chat message the events are about. Shield records it as its request id (#545),
-    so decisions are found by it, not by the HTTP request id the audit rows carry."""
+    """The chat message the events are about. Conduit records it on each model call (#560) and
+    Shield as its request id (#545), so both are found by it, not by the HTTP request id the
+    audit rows carry."""
     for event in events:
         if event.object_type == "chat.message" and event.object_id:
             try:
@@ -481,33 +483,52 @@ def _chat_message_id(events: Sequence[AuditRecord]) -> UUID | None:
     return None
 
 
-async def _related(
-    services: ChatServices, who: Principal, events: Sequence[AuditRecord]
-) -> tuple[list[_Step], list[str], datetime | None]:
-    """Model calls and Shield decisions for the request, and notes on what was left out."""
-    notes: list[str] = []
-    steps: list[_Step] = []
-    start = events[0].at
-    end = next((e.at for e in events if e.action in _ENDS), None)
-    store = services.traces
-    if store is None:
-        notes.append("Model calls and Shield decisions are not available on this server.")
-        return steps, notes, end
-    actor = events[0].actor_hmac
+async def _model_calls(
+    store: TraceStore,
+    who: Principal,
+    events: Sequence[AuditRecord],
+    message: UUID | None,
+    end: datetime | None,
+) -> tuple[Sequence[ModelCallRow], str | None]:
+    """The request's model calls, and a note when they are missing or not matched exactly."""
+    if not who.roles & {"platform_admin", "budget_owner", "auditor"}:
+        return [], "Your role cannot see Conduit's request log, so model calls are hidden."
+    if message is not None:
+        calls = await store.calls_for_message(who.org_id, who.roles, message)
+        if calls:
+            return calls, None
+    # Calls logged before migration 0023 name no message: match the person and the time.
+    start, actor = events[0].at, events[0].actor_hmac
     hexed = _conduit_hmac(actor) if actor else None
     if hexed is not None:
         window_end = (end or start + TRACE_OPEN) + TRACE_SLACK
         calls = await store.model_calls(
             who.org_id, who.roles, hexed, start - TRACE_SLACK, window_end
         )
-        steps += [_call_step(c) for c in calls]
-        notes.append(
-            "Model calls are matched by the same person and this answer's time window: they "
-            "carry no request id yet, so a call from another chat at the same moment can appear."
-        )
-        if not who.roles & {"platform_admin", "budget_owner", "auditor"}:
-            notes.append("Your role cannot see Conduit's request log, so model calls are hidden.")
+        if calls:
+            return calls, (
+                "Model calls are matched by the same person and this answer's time window: they "
+                "carry no message id, so a call from another chat at the same moment can appear."
+            )
+    return [], "No model calls are recorded for this request."
+
+
+async def _related(
+    services: ChatServices, who: Principal, events: Sequence[AuditRecord]
+) -> tuple[list[_Step], list[str], datetime | None]:
+    """Model calls and Shield decisions for the request, and notes on what was left out."""
+    notes: list[str] = []
+    steps: list[_Step] = []
+    end = next((e.at for e in events if e.action in _ENDS), None)
+    store = services.traces
+    if store is None:
+        notes.append("Model calls and Shield decisions are not available on this server.")
+        return steps, notes, end
     message = _chat_message_id(events)
+    calls, note = await _model_calls(store, who, events, message, end)
+    steps += [_call_step(c) for c in calls]
+    if note is not None:
+        notes.append(note)
     decisions: Sequence[ShieldDecisionRow] = []
     if message is not None:
         decisions = await store.shield_decisions(who.org_id, who.roles, message)

@@ -214,3 +214,36 @@ async def test_trace_reads_follow_rls_by_org_and_role(
     ]
     assert await store.shield_decisions(org, frozenset({"budget_owner"}), request) == []
     assert await store.shield_decisions(uuid.uuid4(), auditor, request) == []
+
+
+async def test_model_calls_are_matched_by_message_and_old_rows_by_person(
+    migrated_engine: Engine, api_engine: AsyncEngine
+) -> None:
+    """Two questions by one person within a second, and one row from before migration 0023."""
+    org, first, second = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    at = datetime.now(UTC).replace(microsecond=0)
+    rows = ((first, 0, 100), (second, 400, 200), (second, 800, 300), (None, 600, 400))
+    with migrated_engine.begin() as conn:
+        for message, offset, latency in rows:
+            conn.execute(
+                text("INSERT INTO gateway.gateway_request (request_id, org_id, started_at, route, "
+                     "alias, model, user_hmac, reserved_tokens, prompt_tokens, completion_tokens, "
+                     "latency_ms, first_token_ms, outcome, message_id) VALUES (:r, :o, :t, "
+                     "'general', 'general', 'qwen3-32b', :u, 1000, 900, 212, :l, 50, 'ok', :m)"),
+                {"r": uuid.uuid4(), "o": org, "t": at + timedelta(milliseconds=offset),
+                 "u": HMAC_HEX, "l": latency, "m": message},
+            )  # fmt: skip
+    store = vault.create_trace_store(api_engine)
+    auditor, window = frozenset({"auditor"}), (at - timedelta(seconds=5), at + timedelta(seconds=5))
+
+    async def found(message: uuid.UUID) -> list[int]:
+        return [c.latency_ms for c in await store.calls_for_message(org, auditor, message)]
+
+    assert await found(first) == [100]
+    assert await found(second) == [200, 300]
+    old = await store.model_calls(org, auditor, HMAC_HEX, *window)
+    assert [c.latency_ms for c in old] == [400], "a call that names its message is left out"
+
+    assert await store.calls_for_message(uuid.uuid4(), auditor, first) == []
+    assert await store.model_calls(uuid.uuid4(), auditor, HMAC_HEX, *window) == []
+    assert await store.calls_for_message(org, frozenset({"security_admin"}), first) == []

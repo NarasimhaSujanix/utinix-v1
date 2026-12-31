@@ -646,8 +646,9 @@ paths:
         Steps, timings and outcomes only. The question and the answer are not returned (I-1):
         a trace does not let anyone read a colleague's chat.
 
-        Model calls carry no request id yet, so they are matched by the same person and the
-        answer's time window; `notes` says so. Rows hidden from the caller's role by RLS are
+        Model calls are matched by the chat message id they carry. Older calls have none, so
+        they are matched by the same person and the answer's time window; `notes` says so when
+        that happens. Rows hidden from the caller's role by RLS are
         left out and `notes` says that too. Same roles as listAuditEvents.
       security: [{ session: [] }]
       requestBody:

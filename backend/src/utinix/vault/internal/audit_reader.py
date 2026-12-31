@@ -156,6 +156,17 @@ class PostgresAuditReader:
             return [_record(r) for r in rows]
 
 
+_CALL_COLUMNS = (
+    "started_at, alias, model, prompt_tokens, completion_tokens, "
+    "latency_ms, first_token_ms, outcome"
+)
+
+
+def _call(r: Any) -> ModelCallRow:
+    return ModelCallRow(r.started_at, r.alias, r.model, r.prompt_tokens, r.completion_tokens,
+                        r.latency_ms, r.first_token_ms, r.outcome)  # fmt: skip
+
+
 class PostgresTraceStore:
     def __init__(self, engine: AsyncEngine) -> None:
         self._engine = engine
@@ -169,6 +180,20 @@ class PostgresTraceStore:
         )
         await conn.execute(text("SET TRANSACTION READ ONLY"))
 
+    async def calls_for_message(
+        self, org_id: UUID, roles: frozenset[str], message_id: UUID
+    ) -> Sequence[ModelCallRow]:
+        async with _begin(self._engine) as conn:
+            await self._context(conn, org_id, roles)
+            rows = await conn.execute(
+                text(
+                    f"SELECT {_CALL_COLUMNS} FROM gateway.gateway_request "  # noqa: S608 - constant column list
+                    "WHERE org_id = :o AND message_id = :m ORDER BY started_at LIMIT 50"
+                ),
+                {"o": org_id, "m": message_id},
+            )
+            return [_call(r) for r in rows]
+
     async def model_calls(
         self, org_id: UUID, roles: frozenset[str], user_hmac: str, start: datetime, end: datetime
     ) -> Sequence[ModelCallRow]:
@@ -176,18 +201,13 @@ class PostgresTraceStore:
             await self._context(conn, org_id, roles)
             rows = await conn.execute(
                 text(
-                    "SELECT started_at, alias, model, prompt_tokens, completion_tokens, "
-                    "latency_ms, first_token_ms, outcome FROM gateway.gateway_request "
+                    f"SELECT {_CALL_COLUMNS} FROM gateway.gateway_request "  # noqa: S608 - constant column list
                     "WHERE org_id = :o AND user_hmac = :u AND started_at BETWEEN :a AND :b "
-                    "ORDER BY started_at LIMIT 50"
+                    "AND message_id IS NULL ORDER BY started_at LIMIT 50"
                 ),
                 {"o": org_id, "u": user_hmac, "a": start, "b": end},
             )
-            return [
-                ModelCallRow(r.started_at, r.alias, r.model, r.prompt_tokens,
-                             r.completion_tokens, r.latency_ms, r.first_token_ms, r.outcome)
-                for r in rows
-            ]  # fmt: skip
+            return [_call(r) for r in rows]
 
     async def shield_decisions(
         self, org_id: UUID, roles: frozenset[str], message_id: UUID

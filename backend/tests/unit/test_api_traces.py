@@ -64,17 +64,26 @@ async def answered(*roles: str, finished: str | None = "chat.answer.answered") -
         )  # fmt: skip
         w.reader.records.append(end)
     store = FakeTraceStore()
-    store.calls[ORG] = [
-        (conduit_hex(w, PRIYA), call_row(300, 1600)),
-        (conduit_hex(w, str(uuid4())), call_row(400, 900)),  # someone else at the same time
-        (conduit_hex(w, PRIYA), call_row(-60_000, 500)),  # the same person a minute earlier
-    ]
+    store.message_calls[(ORG, MESSAGE)] = [call_row(300, 1600)]
     store.decisions[(ORG, MESSAGE)] = [
         ShieldDecisionRow(T0 + timedelta(milliseconds=40), "ingress", "consumer_number", "mask",
                           "enforce"),
     ]  # fmt: skip
     w.chat = dataclasses.replace(w.chat, traces=store)
     return w
+
+
+def old_rows(w: World) -> FakeTraceStore:
+    """The request log as it was before calls carried a message id."""
+    store = w.chat.traces
+    assert isinstance(store, FakeTraceStore)
+    store.message_calls.clear()
+    store.calls[ORG] = [
+        (conduit_hex(w, PRIYA), call_row(300, 1600)),
+        (conduit_hex(w, str(uuid4())), call_row(400, 900)),  # someone else at the same time
+        (conduit_hex(w, PRIYA), call_row(-60_000, 500)),  # the same person a minute earlier
+    ]
+    return store
 
 
 async def find(w: World, body: object = None) -> dict[str, Any]:
@@ -106,10 +115,54 @@ async def test_an_answer_is_traced_from_audit_conduit_and_shield() -> None:
     assert "212 tokens" in answer["note"]
 
 
-async def test_only_the_askers_calls_inside_the_window_are_matched() -> None:
-    trace = await find(await answered())
+async def test_two_questions_within_a_second_show_only_their_own_calls() -> None:
+    w = await answered()
+    other = UUID(int=9)
+    w.reader.records += [
+        dataclasses.replace(r, seq=r.seq + 10, at=r.at + timedelta(milliseconds=500),
+                            request_id=uuid4(), object_id=str(other))
+        for r in w.reader.records if r.object_id == str(MESSAGE)
+    ]  # fmt: skip
+    store = w.chat.traces
+    assert isinstance(store, FakeTraceStore)
+    store.message_calls[(ORG, other)] = [call_row(700, 800), call_row(1500, 850)]
+    first, second = await find(w), await find(w, {"requestId": str(other)})
+
+    def calls(trace: dict[str, Any]) -> list[str]:
+        return [s["duration"] for s in trace["spans"] if s["label"].startswith("Conduit")]
+
+    assert calls(first) == ["1600 ms"]
+    assert calls(second) == ["800 ms", "850 ms"]
+    assert not noted(first, "same person")
+    assert not noted(second, "same person")
+
+
+async def test_an_exact_match_leaves_out_calls_with_no_message_id() -> None:
+    w = await answered()
+    store = old_rows(w)
+    store.message_calls[(ORG, MESSAGE)] = [call_row(350, 1500)]
+    trace = await find(w)
+    assert [s["duration"] for s in trace["spans"] if s["label"].startswith("Conduit")] == [
+        "1500 ms"
+    ]
+    assert not noted(trace, "same person")
+
+
+async def test_old_calls_are_matched_by_the_asker_and_the_window() -> None:
+    w = await answered()
+    old_rows(w)
+    trace = await find(w)
     assert labels(trace).count("Conduit · general") == 1
     assert noted(trace, "same person")
+
+
+async def test_an_answer_with_no_model_calls_says_so() -> None:
+    w = await answered()
+    old_rows(w).calls.clear()
+    trace = await find(w)
+    assert "Conduit · general" not in labels(trace)
+    assert noted(trace, "No model calls")
+    assert not noted(trace, "same person")
 
 
 async def test_a_trace_can_be_found_by_the_chat_message_id() -> None:
@@ -173,6 +226,8 @@ async def test_a_security_admin_sees_shield_but_not_the_request_log() -> None:
     assert "Conduit · general" not in labels(trace)
     assert "Shield (ingress)" in labels(trace)
     assert noted(trace, "cannot see Conduit")
+    assert not noted(trace, "same person")
+    assert not noted(trace, "No model calls")
 
 
 @pytest.mark.parametrize("role", ["platform_admin", "budget_owner", "knowledge_owner"])
@@ -234,5 +289,7 @@ async def test_each_trace_read_reports_an_outage_as_a_connection_error() -> None
     roles = frozenset({"auditor"})
     with pytest.raises(ConnectionError):
         await store.model_calls(ORG, roles, "ab", NOW - timedelta(minutes=1), NOW)
+    with pytest.raises(ConnectionError):
+        await store.calls_for_message(ORG, roles, MESSAGE)
     with pytest.raises(ConnectionError):
         await store.shield_decisions(ORG, roles, MESSAGE)

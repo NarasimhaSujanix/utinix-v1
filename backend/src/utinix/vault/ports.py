@@ -697,9 +697,18 @@ class TraceStore(Protocol):
     decisions are keyed by the chat message id (its `request_id` column holds that id).
     """
 
+    async def calls_for_message(
+        self, org_id: UUID, roles: frozenset[str], message_id: UUID
+    ) -> Sequence[ModelCallRow]:
+        """The calls that served one chat message, oldest first."""
+        ...
+
     async def model_calls(
         self, org_id: UUID, roles: frozenset[str], user_hmac: str, start: datetime, end: datetime
-    ) -> Sequence[ModelCallRow]: ...
+    ) -> Sequence[ModelCallRow]:
+        """One person's calls in a time window that carry no chat message id (rows from before
+        migration 0023). A call that names its message is never returned here."""
+        ...
 
     async def shield_decisions(
         self, org_id: UUID, roles: frozenset[str], message_id: UUID

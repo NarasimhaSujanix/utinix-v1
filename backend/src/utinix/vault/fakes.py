@@ -802,13 +802,28 @@ _SHIELD_READERS = frozenset({"security_admin", "auditor"})
 class FakeTraceStore:
     """Implements `TraceStore`; like RLS, a caller without a reading role sees no rows."""
 
+    # Rows with no message id, by org: (user_hmac, row).
     calls: dict[UUID, list[tuple[str, ModelCallRow]]] = field(
         default_factory=dict[UUID, list[tuple[str, ModelCallRow]]]
+    )
+    # Rows that carry a message id, by (org, message).
+    message_calls: dict[tuple[UUID, UUID], list[ModelCallRow]] = field(
+        default_factory=dict[tuple[UUID, UUID], list[ModelCallRow]]
     )
     decisions: dict[tuple[UUID, UUID], list[ShieldDecisionRow]] = field(
         default_factory=dict[tuple[UUID, UUID], list[ShieldDecisionRow]]
     )
     broken: bool = False
+
+    async def calls_for_message(
+        self, org_id: UUID, roles: frozenset[str], message_id: UUID
+    ) -> Sequence[ModelCallRow]:
+        if self.broken:
+            raise ConnectionError("database down")
+        if not roles & _CALL_READERS:
+            return []
+        rows = self.message_calls.get((org_id, message_id), [])
+        return sorted(rows, key=lambda c: c.started_at)[:50]
 
     async def model_calls(
         self, org_id: UUID, roles: frozenset[str], user_hmac: str, start: datetime, end: datetime

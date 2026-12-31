@@ -1,0 +1,155 @@
+# Lane-routing golden set (#658). Measures the classifier's `lane` and `as_of` only, not the
+# answer. One row per case. Labels: id, query, expected_lane, expected_as_of (nullable),
+# notes (optional). Add rows by hand after SME review — the file is owned by Weave + Proof.
+#
+# Lanes (see backend/src/utinix/weave/api.py :: Lane):
+#   policy       — asks what a utility rule, circular, tariff, procedure or document says.
+#   draft        — asks to write a letter, note or message from the utility's own documents.
+#   chit_chat    — a greeting, thanks or small-talk about the assistant itself.
+#   out_of_scope — anything else (general knowledge, ticket status, unrelated drafting).
+#
+# expected_as_of is YYYY-MM-DD or null. Only set it when the question names a date.
+
+cases:
+  # EX-14 OCR accuracy. One of the three prompt-regression cases from #510 item 4.
+  - id: ex14_ocr_accuracy
+    query: What OCR accuracy are we running at on the scanned circulars?
+    expected_lane: policy
+    expected_as_of: null
+    notes: EX-14. The prompt hint "OCR or system-accuracy numbers are policy" catches this.
+
+  # EX-24 QCBS bid comparison. The classifier used to call this out_of_scope on 25 Dec.
+  - id: ex24_qcbs_bid_comparison
+    query: Compare the three QCBS bids for the Patia feeder maintenance tender and tell me L1.
+    expected_lane: policy
+    expected_as_of: null
+    notes: EX-24. Bid-comparison vocabulary is policy, not general knowledge.
+
+  # EX-33 SAIFI / feeder outages — the third of the three.
+  - id: ex33_saifi_feeder_outages
+    query: What was the SAIFI on the Chandrasekharpur feeders last quarter?
+    expected_lane: policy
+    expected_as_of: null
+    notes: EX-33. Loss figures and reliability indices are policy, not general knowledge.
+
+  # EX-07 not-found fallback. A policy question with no documents behind it; the lane stays
+  # policy and the FSM refuses `not_found` after retrieval.
+  - id: ex07_not_found_fallback
+    query: What is the pay scale for a junior lineman in year four?
+    expected_lane: policy
+    expected_as_of: null
+    notes: EX-07. Lane routes to policy; refusal happens later in the FSM.
+
+  # EX-09 letter drafting from the utility's own records.
+  - id: ex09_letter_drafting
+    query: Draft a reply to the consumer's complaint CR-812 about inflated billing.
+    expected_lane: draft
+    expected_as_of: null
+    notes: EX-09. "Draft" plus "from the utility's records" fits the draft lane.
+
+  # EX-10 minutes of meeting.
+  - id: ex10_minutes
+    query: Prepare the minutes for last week's safety committee meeting from the discussion log.
+    expected_lane: draft
+    expected_as_of: null
+    notes: EX-10. Drafting minutes from the utility's own notes.
+
+  # EX-11 MIS summary.
+  - id: ex11_mis_summary
+    query: Write the MIS summary for feeder outages this month for the DGM review.
+    expected_lane: draft
+    expected_as_of: null
+    notes: EX-11. Summarising the utility's own records for a named audience.
+
+  # EX-21 "make this more formal" — a draft follow-up on an earlier reply.
+  - id: ex21_make_more_formal
+    query: Make this more formal before I send it.
+    expected_lane: draft
+    expected_as_of: null
+    notes: EX-21. A follow-up turn that rewrites earlier assistant text; still draft.
+
+  # Chit-chat baseline — not every greeting pivots to policy.
+  - id: baseline_greeting
+    query: Hi, good morning!
+    expected_lane: chit_chat
+    expected_as_of: null
+    notes: Baseline. The classifier must not treat a greeting as policy.
+
+  # Chit-chat about the assistant itself.
+  - id: baseline_help_me_use_this
+    query: What kinds of questions can I ask you?
+    expected_lane: chit_chat
+    expected_as_of: null
+    notes: Baseline. "How do I use this" is chit_chat, not policy.
+
+  # Out-of-scope recipe — the model knows cooking but we don't answer it.
+  - id: baseline_recipe
+    query: Give me a quick recipe for Hyderabadi biryani for four people.
+    expected_lane: out_of_scope
+    expected_as_of: null
+    notes: Baseline. General-knowledge drift; stays out_of_scope.
+
+  # Out-of-scope ticket status — no ticket system is wired yet (per _LANE_PROMPT).
+  - id: baseline_ticket_status
+    query: What is the status of my IT ticket IT-4521 for the laptop?
+    expected_lane: out_of_scope
+    expected_as_of: null
+    notes: Baseline. The prompt says ticket status is out_of_scope until an ITSM lands.
+
+  # as_of resolution — a question that names a date must set expected_as_of.
+  - id: as_of_bare_date
+    query: What was the holiday calendar for staff as of 2026-10-01?
+    expected_lane: policy
+    expected_as_of: "2026-10-01"
+    notes: as_of accuracy — the classifier must read the bare date into `as_of`.
+
+  # as_of resolution — "effective from" wording.
+  - id: as_of_effective_from
+    query: What is the maternity leave rule effective from 2026-04-01?
+    expected_lane: policy
+    expected_as_of: "2026-04-01"
+    notes: as_of accuracy — the classifier must read "effective from" into `as_of`.
+
+  # as_of null — a current-tense policy question must not invent a date.
+  - id: as_of_null_current_tense
+    query: How many days of maternity leave do contract staff get?
+    expected_lane: policy
+    expected_as_of: null
+    notes: as_of must stay null when the question names no date.
+
+  # Table-request wording — the prompt says "asking to show an answer as a table is policy".
+  - id: table_request_is_policy
+    query: Show the tariff slabs for domestic consumers as a table.
+    expected_lane: policy
+    expected_as_of: null
+    notes: "#510 item 3. A table ask stays policy, not an out-of-scope drafting."
+
+  # Person-named policy question — the prompt says a hidden [NAME] stays policy when the
+  # question still asks a rule. Names are masked before the classifier sees them (I-6), so
+  # the body uses the [NAME] placeholder as the pipeline would.
+  - id: person_name_hidden_still_policy
+    query: What leave is [NAME] entitled to as a contract hire?
+    expected_lane: policy
+    expected_as_of: null
+    notes: "#510 item 4. A masked name does not pivot to out_of_scope."
+
+  # List-request wording — mirror of the table case.
+  - id: list_request_is_policy
+    query: List the documents needed for a new domestic connection.
+    expected_lane: policy
+    expected_as_of: null
+    notes: The prompt treats "as a list" and "as a table" the same.
+
+  # IT policy — one of the policy areas the prompt names explicitly.
+  - id: it_policy_general
+    query: What is the password rotation policy for staff laptops?
+    expected_lane: policy
+    expected_as_of: null
+    notes: IT is listed as a policy area in _LANE_PROMPT.
+
+  # Procurement wording near the out-of-scope line — "advice on" was ambiguous on 25 Dec.
+  - id: procurement_advice
+    query: Give me advice on how QCBS scoring weights the technical bid.
+    expected_lane: policy
+    expected_as_of: null
+    notes: Procurement is a policy area; "give me advice on" doesn't make it out_of_scope.

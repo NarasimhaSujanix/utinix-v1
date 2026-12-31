@@ -52,6 +52,45 @@ def test_a_handwritten_note_labelled_a_picture_is_kept(note: str) -> None:
     assert _read(("text", PRINT), ("image", note)) == [PRINT, note]
 
 
+@pytest.mark.parametrize("answer", ["OK", "No", "ना", "हा", "Off", "All"])
+@pytest.mark.parametrize("label", ["image", "seal"])
+def test_a_short_answer_in_a_picture_is_kept(label: str, answer: str) -> None:
+    assert _read(("text", PRINT), (label, answer)) == [PRINT, answer]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    ["ok", "OK.", "O.K.", "N/A", "On", "না", "ના", "ਨਾ", "ନା", "نہ", "जी", "दो", "ना ।"],
+)
+def test_a_short_answer_is_kept_in_any_case_and_script_served(answer: str) -> None:
+    assert _read(("text", PRINT), ("image", answer)) == [PRINT, answer]
+
+
+@pytest.mark.parametrize(
+    "scribble",
+    [
+        "DO",  # what the reader gave for a photo of chairs: Latin letters prove nothing
+        "MM",
+        "WM",
+        "OO",
+        "N",
+        "5",
+        "12",
+        "MMM",
+        "Offoffoff",
+        "OK OK OK",
+        "न",
+        "मम",
+        "ाी",
+        "Oक",
+        "ཀཁ",
+        "॥",
+    ],
+)
+def test_short_text_that_is_no_answer_is_still_dropped_from_a_picture(scribble: str) -> None:
+    assert _read(("text", PRINT), ("image", scribble)) == [PRINT]
+
+
 @pytest.mark.parametrize(
     "note",
     [

@@ -29,6 +29,12 @@ What changed: picture regions are read, a page the layout model could not make o
 region where the model ran on ("2.2.2.2") is retried, and an invention for a signature or logo is
 dropped. 46 printed pages without handwriting read exactly as before (0.2 %).
 
+A picture's text of one or two letters is dropped as such an invention (`O` for a logo, `DO` for a
+photo), and so is one or two Latin letters repeated (`MMMM`). The exceptions are the short answers a
+form takes: `OK`, `No`, `N/A`, `On`, `Off`, `All`, and a two-character word in an Indian script such
+as `ना`. The exceptions were replayed over the stored readings of these pages and pictures, where
+they keep nothing more; no page with a handwritten `OK` or `ना` has been read yet.
+
 A misread handwritten page can pass the quality gate: the vision model gives no confidence. An
 answer that cites one should be checked against the page picture.
 

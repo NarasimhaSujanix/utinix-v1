@@ -440,3 +440,12 @@ class PostgresKnowledgeIntake:
                 {"i": object_id, "o": self._org},
             )
             return bool(hit.scalar_one())
+
+    async def file_name(self, object_id: uuid.UUID) -> str | None:
+        async with scoped(self._engine, self._org) as conn:
+            hit = await conn.execute(
+                sql("SELECT display_name FROM storage.stored_object WHERE id = :i AND org_id = :o"),
+                {"i": object_id, "o": self._org},
+            )
+            name = hit.scalar_one_or_none()
+            return str(name) if name else None

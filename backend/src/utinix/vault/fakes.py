@@ -2231,6 +2231,9 @@ class FakeKnowledgeIntake:
     families: dict[tuple[UUID, str], UUID] = field(default_factory=lambda: {})
     titles: dict[UUID, str] = field(default_factory=lambda: {})
     objects: set[UUID] = field(default_factory=set[UUID])  # live objects in this organisation
+    names: dict[UUID, str] = field(
+        default_factory=lambda: {}
+    )  # masked names objects were stored under
 
     async def collection(self, ref: str) -> CollectionRef | None:
         for found in self.collections.values():
@@ -2272,6 +2275,9 @@ class FakeKnowledgeIntake:
 
     async def object_exists(self, object_id: UUID) -> bool:
         return object_id in self.objects
+
+    async def file_name(self, object_id: UUID) -> str | None:
+        return self.names.get(object_id)
 
 
 @dataclass

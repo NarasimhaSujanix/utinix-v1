@@ -252,11 +252,20 @@ class Publications:
     """
 
     _claimed: dict[tuple[str, str], UUID] = field(default_factory=lambda: {})
+    _files: dict[tuple[str, str], UUID] = field(default_factory=lambda: {})
     _published: dict[tuple[str, str], tuple[UUID, UUID, bool]] = field(default_factory=lambda: {})
 
-    def claim(self, collection_id: str, family: str, job_id: UUID) -> None:
-        """The job a worker holds for this family, so the chunk store can complete it."""
+    def claim(
+        self, collection_id: str, family: str, job_id: UUID, object_id: UUID | None = None
+    ) -> None:
+        """The job a worker holds for this family, so the chunk store can complete it, and the
+        stored file it reads, whose masked name is the title of a document without a heading."""
         self._claimed[collection_id, family] = job_id
+        if object_id is not None:
+            self._files[collection_id, family] = object_id
+
+    def file_of(self, collection_id: str, family: str) -> UUID | None:
+        return self._files.get((collection_id, family))
 
     def claimed(self, collection_id: str, family: str) -> UUID | None:
         return self._claimed.get((collection_id, family))
@@ -264,6 +273,7 @@ class Publications:
     def release(self, collection_id: str, family: str) -> None:
         """Forget a claim that ended without a report (the claim was lost)."""
         self._claimed.pop((collection_id, family), None)
+        self._files.pop((collection_id, family), None)
 
     def completed(self, collection_id: str, family: str) -> bool:
         """The publish already finished the job, so a gone claim is no loss."""
@@ -283,6 +293,7 @@ class Publications:
 
     def take(self, collection_id: str, family: str) -> tuple[UUID | None, UUID | None, bool]:
         self._claimed.pop((collection_id, family), None)
+        self._files.pop((collection_id, family), None)
         return self._published.pop((collection_id, family), (None, None, False))
 
 
@@ -375,7 +386,7 @@ class VaultJobStore:
             job = replace(job, hold_personal_data=True)
         self._lost.discard(job.job_id)
         self._keys[job.job_id] = (job.collection_id, document_family(job))
-        self._publications.claim(*self._keys[job.job_id], row.id)
+        self._publications.claim(*self._keys[job.job_id], row.id, row.object_id)
         self._beats[job.job_id] = asyncio.create_task(self._beat(row.id))
         return job
 
@@ -600,7 +611,9 @@ class _FamilyWriter:
         collection = await self._intake.collection(collection_id)
         if collection is None:
             raise UnknownCollection(collection_id)
-        title = (meta.title.strip() or UNTITLED)[:_TITLE_MAX]
+        title = (meta.title.strip() or await self._file_title(collection_id, doc_family_id))[
+            :_TITLE_MAX
+        ]
         document_id = await self._intake.family_document(
             collection.id, doc_family_id, title if retitle else None
         )
@@ -618,6 +631,15 @@ class _FamilyWriter:
         if job_id is None:
             raise UnclaimedWrite  # the pipeline only writes for a job this worker claimed
         return _Version(document_id, title, start, end, new_chunks, job_id)
+
+    async def _file_title(self, collection_id: str, doc_family_id: str) -> str:
+        """A document with no heading of its own (a scan, a PDF without one) is named after its
+        file, as uploaded and masked then (I-6), without the extension; else "Untitled document".
+        The raw file name never reaches here: only the masked one Vault stored."""
+        object_id = self._publications.file_of(collection_id, doc_family_id)
+        name = None if object_id is None else await self._intake.file_name(object_id)
+        stem = _EXTENSION.sub("", " ".join((name or "").split())).strip()
+        return stem or UNTITLED
 
     def _written(
         self, collection_id: str, doc_family_id: str, written: _Version, version: UUID

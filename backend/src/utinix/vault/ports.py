@@ -1373,6 +1373,11 @@ class KnowledgeIntake(Protocol):
         missing one."""
         ...
 
+    async def file_name(self, object_id: UUID) -> str | None:
+        """The name the file was stored under, masked when it was uploaded (I-6); None when
+        the object is not in this organisation or has no name."""
+        ...
+
 
 def check_new_job(job: NewIngestionJob) -> None:
     """Shared by the Postgres queue and its fake, so both refuse the same input."""

@@ -772,6 +772,45 @@ async def test_chunk_store_passes_page_and_breadcrumb(tmp_path: Path) -> None:
     assert stored.breadcrumb == ("Policy", "3 Leave")
 
 
+@pytest.mark.parametrize(
+    ("heading", "stored_name", "title"),
+    [
+        ("", "00NIT-KIOSK 100 KVA [PHONE].pdf", "00NIT-KIOSK 100 KVA [PHONE]"),
+        ("Tariff order 2026", "scan.pdf", "Tariff order 2026"),  # its own heading wins
+        ("", None, "Untitled document"),  # no name stored: as before
+    ],
+)
+async def test_a_document_without_a_heading_is_named_after_its_masked_file(
+    tmp_path: Path, heading: str, stored_name: str | None, title: str
+) -> None:
+    """Spark A, 31 Dec: every scanned PDF showed as "Untitled document" in chat and the console."""
+    world = World(tmp_path)
+    await world.submit(doc_family_id="fam")
+    row = await world.queue.claim("w1")
+    assert row is not None
+    if stored_name is not None:
+        world.intake.names[row.object_id] = stored_name
+    publications = Publications()
+    publications.claim(str(SAFETY.id), "fam", row.id, row.object_id)
+    store = VaultChunkStore(world.chunks, world.intake, ORG, publications=publications, worker="w1")
+    chunk = StoredChunk(
+        ordinal=0,
+        text="Rule 2.",
+        breadcrumb=("Policy",),
+        page=1,
+        span=Span(0, 7),
+        embedding=Embedding(dense=(0.1,) * 1024, sparse={}),
+    )
+    await store.write(
+        collection_id=str(SAFETY.id),
+        doc_family_id="fam",
+        meta=DocumentMeta(title=heading, media_type="application/pdf"),
+        chunks=[chunk],
+        content_sha256="b" * 64,
+    )
+    assert list(world.intake.titles.values()) == [title]
+
+
 def _fits_vault(breadcrumb: tuple[str, ...]) -> bool:
     return (
         len(breadcrumb) <= MAX_BREADCRUMB_DEPTH

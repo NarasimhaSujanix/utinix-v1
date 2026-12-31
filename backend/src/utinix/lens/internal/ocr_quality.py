@@ -32,6 +32,7 @@ import unicodedata
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from itertools import pairwise
 from typing import Final
 
 from utinix.lens.internal.docir import RUNNING_KINDS, DocBlock, DocKind
@@ -50,6 +51,14 @@ MIN_CYCLE_TIMES: Final = 8
 MIN_CYCLE_RUN: Final = 40
 """A cycle of up to 20 words, back to back at least 8 times and over at least 40 words. On 276
 real pages no good one repeated a cycle even twice; the stuck one did so 409 times."""
+RUN_TAIL: Final = 240
+RUN_PERIOD: Final = 40
+RUN_COUNT: Final = 50
+"""A line that ends in 240 characters going round one cycle of up to 40, or in 50 numbers each
+one more than the last: a vision model that ran on until it was cut off, on a clean printed page
+as "2.2.2.2" and on a photo as "1 2 3" up to 1,040. The OCR service retries such a region, so
+only one that ran on every time gets here."""
+MAX_COUNTED_DIGITS: Final = 9  # a longer number is not a count, and `int` refuses a huge one
 MAX_TOKENS_SEARCHED: Final = 20_000  # a dense page has about 1,500 words
 MAX_JOINED_SHARE: Final = 0.10
 MIN_JOINED_WORD: Final = 25
@@ -86,6 +95,8 @@ _SCRIPT_RANGES: Final[tuple[tuple[int, int, str], ...]] = (
     (0x1C50, 0x1C7F, "ol_chiki"),
     (0xAAE0, 0xAAFF, "meetei_mayek"),  # Meetei Mayek Extensions
     (0xABC0, 0xABFF, "meetei_mayek"),
+    (0xFB50, 0xFDFF, "arabic"),  # Presentation Forms, as some readers write Urdu
+    (0xFE70, 0xFEFE, "arabic"),
 )
 # The 23 ADR-0034 codes, each mapped to the script its native text is written in. The fallback
 # languages (Bodo/Dogri/Maithili→Hindi, Konkani→Marathi, Kashmiri/Sindhi→Urdu and so on) are an
@@ -274,6 +285,23 @@ def _is_cyclic(tokens: Sequence[str]) -> bool:
     return False
 
 
+def _ran_on(line: str) -> bool:
+    """Whether one line ends in a run (see `RUN_TAIL`). Dot leaders are not one, and nor is a
+    column of zeros, which has a line for each."""
+    tail = line.rstrip()[-RUN_TAIL:]
+    if len(tail) < RUN_TAIL:
+        return False
+    for period in range(1, RUN_PERIOD + 1):
+        if tail[period:] == tail[:-period]:
+            return any(ch.isalnum() for ch in tail[:period])
+    last = line.split()[-RUN_COUNT - 1 : -1]  # without the last, which may be cut short
+    if len(last) < RUN_COUNT or not all(
+        word.isascii() and word.isdigit() and len(word) <= MAX_COUNTED_DIGITS for word in last
+    ):
+        return False
+    return all(int(after) == int(before) + 1 for before, after in pairwise(last))
+
+
 def _joined_share(tokens: Sequence[str]) -> float:
     """The share of the Latin letters that sit in words too long to be one word. Only Latin:
     other scripts' words split at their combining marks here, and some use no spaces."""
@@ -316,7 +344,8 @@ def judge_page(blocks: Sequence[DocBlock], *, language_hints: Sequence[str] = ()
         (
             _longest_line_run(prose_lines) >= MAX_LINE_RUN
             or _top_token_share(prose_tokens) > MAX_TOKEN_SHARE
-            or _is_cyclic(prose_tokens),
+            or _is_cyclic(prose_tokens)
+            or any(map(_ran_on, prose_lines)),
             REPETITION,
         ),
         (_joined_share(prose_tokens) > MAX_JOINED_SHARE, RUN_TOGETHER),

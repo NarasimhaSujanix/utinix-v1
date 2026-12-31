@@ -4,6 +4,7 @@
 import { delay, http, HttpResponse, type HttpHandler } from "msw";
 import type { EndpointMeta } from "../api/endpoint";
 import { endpoints } from "../api/registry";
+import { servedByMock } from "../config/capabilities";
 import type { ActionResult } from "../api/types/common";
 import { Problem, computed } from "./computed";
 import { jsonActions } from "./jsonActions";
@@ -87,7 +88,7 @@ function handler(ep: EndpointMeta): HttpHandler {
 
 // Paths without parameters first, so /admin/v1/agents/overview/summary wins over /admin/v1/agents/{agentId}/...
 export const handlers = [...endpoints]
-  // With VITE_GATEWAY_LIVE=1 the gateway pages read the real API, so no handler answers for them.
-  .filter((ep) => !(__GATEWAY_LIVE__ && ep.id.startsWith("gateway.")))
+  // With VITE_GATEWAY_LIVE=1 or VITE_GUARDRAILS_LIVE=1 those pages read the real API, so no handler answers for them.
+  .filter((ep) => servedByMock(ep.id))
   .sort((a, b) => Number(a.path.includes("{")) - Number(b.path.includes("{")))
   .map(handler);

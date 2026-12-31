@@ -1,10 +1,12 @@
 // Guardrails › Topic rails (/guardrails/topics): what each assistant may talk about and the refusal
-// it gives. Edits wait for a second admin. Data: guardrails.listTopicRails, guardrails.proposeTopicRail.
+// it gives. Edits wait for a second admin. Data: guardrails.listTopicRails, guardrails.proposeTopicRail
+// (demo only until four-eyes ChangeRequests are stored, I-9).
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import TextField from "@mui/material/TextField";
 import { useState } from "react";
 import * as api from "../../api/endpoints/guardrails";
+import { canWrite } from "../../config/capabilities";
 import { useApiQuery, useApiSend } from "../../api/hooks";
 import type { TopicRail } from "../../api/types/guardrails";
 import { Columns, Icon, Loadable, Modal, PageHeader, Panel, Section, StatusChip, Text } from "../../components";
@@ -44,7 +46,7 @@ export default function GuardrailsTopicsPage() {
               <Columns cols={2}>
                 {d.items.map((x) => (
                   <Panel key={x.id} outlined>
-                    <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}><b style={{ flex: 1 }}>{x.assistant}</b>{x.pending ? <StatusChip label="Waiting for sign-off" tone="warn" /> : null}<Button size="small" variant="outlined" startIcon={<Icon name="pencil" sx={{ fontSize: 14 }} />} onClick={() => { setOpen(x.id); }}>Edit</Button></Box>
+                    <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}><b style={{ flex: 1 }}>{x.assistant}</b>{x.pending ? <StatusChip label="Waiting for sign-off" tone="warn" /> : null}{canWrite(api.proposeTopicRail) ? <Button size="small" variant="outlined" startIcon={<Icon name="pencil" sx={{ fontSize: 14 }} />} onClick={() => { setOpen(x.id); }}>Edit</Button> : null}</Box>
                     <Lbl>Allowed topics</Lbl>
                     <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.75 }}>{x.allowed.map((t) => <StatusChip key={t} label={t} tone="ok" />)}</Box>
                     <Lbl>Blocked</Lbl>

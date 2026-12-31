@@ -1195,6 +1195,40 @@ paths:
         '401': *id001
         '403': *id002
         '503': *id003
+  /admin/v1/guardrails/pii:
+    get:
+      operationId: listPii
+      summary: The India personal-data pack and the live custom patterns (AD-SF-04)
+      description: Each identifier Shield masks, what happens to it in prompts, answers and logs, and an
+        example masked as a log masks it; then any live custom pattern (AD-SF-06). Read-only; patterns
+        change only through an approved four-eyes ChangeRequest (I-9). Needs view-dashboards.
+      responses:
+        '200': { description: The identifiers, content: { application/json: { schema: { $ref: '#/components/schemas/PiiRowList' } } } }
+        '401': *id001
+        '403': *id002
+  /admin/v1/guardrails/pii/actions/mask:
+    post:
+      operationId: maskSample
+      summary: Mask sample text as the chat path masks a question (AD-SF-05)
+      description: The built-in rules, then the live custom patterns. Nothing is stored; neither the
+        text nor the result is logged (I-1). Needs view-dashboards.
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/PiiMaskRequest' } } } }
+      responses:
+        '200': { description: The masked text and counts, content: { application/json: { schema: { $ref: '#/components/schemas/PiiMaskResult' } } } }
+        '401': *id001
+        '403': *id002
+        '422': { description: 'Not JSON with only `text` of at most 4000 characters (`validation_failed`)', content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /admin/v1/guardrails/topics:
+    get:
+      operationId: listTopicRails
+      summary: What each assistant may and may not talk about, and its refusal (AD-SF-07)
+      description: The version live in the chat path's Shield, else the starting rails admins edit from.
+        The topic rail stays off until policy turns it on. Read-only; changes need an approved
+        four-eyes ChangeRequest (I-9). Needs view-dashboards.
+      responses:
+        '200': { description: One rail per assistant, content: { application/json: { schema: { $ref: '#/components/schemas/TopicRailList' } } } }
+        '401': *id001
+        '403': *id002
   /admin/v1/monitoring/usage:
     get:
       operationId: getMonitoringUsage
@@ -2505,6 +2539,56 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/GatewayKeyRow'
+    PiiRow:
+      type: object
+      additionalProperties: false
+      description: One identifier on the Personal data page; actions are labels such as `Mask` or `Allow`.
+      required: [id, identifier, detection, inPrompts, inAnswers, inLogs, example, custom]
+      properties:
+        id: { type: string, description: "The identifier kind (`aadhaar`) or the custom pattern's id" }
+        identifier: { type: string }
+        detection: { type: string, description: How it is found; a custom pattern's regular expression }
+        inPrompts: { type: string }
+        inAnswers: { type: string }
+        inLogs: { type: string }
+        example: { type: string, description: "A made-up example, masked as a log shows it" }
+        custom: { type: boolean }
+    PiiRowList:
+      type: object
+      additionalProperties: false
+      required: [items, total]
+      properties: { items: { type: array, items: { $ref: "#/components/schemas/PiiRow" } }, total: { type: integer, minimum: 0 } }
+    PiiMaskRequest:
+      type: object
+      additionalProperties: false
+      required: [text]
+      properties: { text: { type: string, maxLength: 4000 } }
+    PiiMaskFound:
+      type: object
+      additionalProperties: false
+      required: [identifier, count]
+      properties: { identifier: { type: string }, count: { type: integer, minimum: 1 } }
+    PiiMaskResult:
+      type: object
+      additionalProperties: false
+      required: [masked, found]
+      properties: { masked: { type: string }, found: { type: array, items: { $ref: "#/components/schemas/PiiMaskFound" } } }
+    TopicRail:
+      type: object
+      additionalProperties: false
+      required: [id, assistant, allowed, blocked, refusal, pending]
+      properties:
+        id: { type: string, description: "The assistant's id" }
+        assistant: { type: string }
+        allowed: { type: array, items: { type: string } }
+        blocked: { type: array, items: { type: string } }
+        refusal: { type: string, description: The English refusal message }
+        pending: { type: boolean, description: "A change waits for sign-off; false until ChangeRequests are stored" }
+    TopicRailList:
+      type: object
+      additionalProperties: false
+      required: [items, total]
+      properties: { items: { type: array, items: { $ref: "#/components/schemas/TopicRail" } }, total: { type: integer, minimum: 0 } }
     Stat:
       type: object
       additionalProperties: false

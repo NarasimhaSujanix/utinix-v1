@@ -28,6 +28,7 @@ from utinix.api.files import FileServices
 from utinix.api.files import router as files_router
 from utinix.api.gateway_admin import GatewayAdmin
 from utinix.api.gateway_admin import build_router as build_gateway_admin_router
+from utinix.api.guardrails_admin import build_router as build_guardrails_admin_router
 from utinix.api.ingestion import JobsFor
 from utinix.api.ingestion import build_router as build_ingestion_router
 from utinix.api.knowledge import build_router as build_knowledge_router
@@ -186,6 +187,7 @@ def create_app(  # noqa: PLR0913 - keyword-only; one injectable store per group 
     /api/v1/files routes answer 503 `files_disabled` (capability off).
     `readings` is Vault's Read Quality, for the routes that show and answer it; omitted, 503.
     `gateway_admin` is what the AI gateway admin routes read (#622); omitted, they answer 503.
+    The guardrails admin routes read Shield; the Topic rails page shows `chat`'s Shield's rails.
     `collections` is Vault's store of knowledge collections, for the admin collection routes
     (AD-KN-01/02/03); omitted, they answer 503.
     `knowledge` is Vault's reader of the collections an employee may read, for the chat app's
@@ -234,6 +236,7 @@ def create_app(  # noqa: PLR0913 - keyword-only; one injectable store per group 
     app.include_router(build_read_quality_router(readings))
     app.include_router(files_router)
     app.include_router(build_gateway_admin_router(gateway_admin))
+    app.include_router(build_guardrails_admin_router(None if chat is None else chat.shield_engine))
     app.include_router(build_collections_router(collections))
     app.include_router(build_monitoring_usage_router(monitoring))
     app.include_router(build_monitoring_alerts_router(alerts))

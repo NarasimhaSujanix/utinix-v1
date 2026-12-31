@@ -1,11 +1,13 @@
 // Guardrails › Personal data (/guardrails/pii): the India personal-data pack, a masking tester and
-// custom patterns. Data: guardrails.listPii, guardrails.maskSample, guardrails.addPiiPattern.
+// custom patterns. Data: guardrails.listPii, guardrails.maskSample, guardrails.addPiiPattern (demo only
+// until four-eyes ChangeRequests are stored, I-9).
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import MenuItem from "@mui/material/MenuItem";
 import TextField from "@mui/material/TextField";
 import { useState } from "react";
 import * as api from "../../api/endpoints/guardrails";
+import { canWrite, guardrailsMock } from "../../config/capabilities";
 import { useApiQuery, useApiSend } from "../../api/hooks";
 import type { PiiMaskResult } from "../../api/types/guardrails";
 import { Callout, Columns, Icon, Loadable, Modal, PageHeader, Panel, RowTable, Section, StatusChip, Text } from "../../components";
@@ -57,7 +59,7 @@ export default function GuardrailsPiiPage() {
       <PageHeader
         title="Personal data"
         subtitle="The India personal-data pack: Indian identifiers and utility formats, masked in prompts, answers and logs."
-        actions={<><Button startIcon={<Icon name="play" fontSize="small" />} onClick={() => { setDialog("test"); }}>Test with sample text</Button><Button variant="contained" startIcon={<Icon name="plus" fontSize="small" />} onClick={() => { setDialog("add"); }}>Add custom pattern</Button></>}
+        actions={<><Button startIcon={<Icon name="play" fontSize="small" />} onClick={() => { setDialog("test"); }}>Test with sample text</Button>{canWrite(api.addPiiPattern) ? <Button variant="contained" startIcon={<Icon name="plus" fontSize="small" />} onClick={() => { setDialog("add"); }}>Add custom pattern</Button> : null}</>}
       />
       <Loadable query={q}>
         {(d) => (
@@ -74,7 +76,8 @@ export default function GuardrailsPiiPage() {
           />
         )}
       </Loadable>
-      <Callout><b>Tokenise</b> replaces a consumer number with a token before the model sees it. Only the billing connector can resolve the token, inside Relay; the model, the logs and admins never see the number, and there is no unmask path.</Callout>
+      {/* Demo wording: the real policy masks consumer numbers (Shield, AD-SF-04). */}
+      {guardrailsMock ? <Callout><b>Tokenise</b> replaces a consumer number with a token before the model sees it. Only the billing connector can resolve the token, inside Relay; the model, the logs and admins never see the number, and there is no unmask path.</Callout> : null}
       {dialog === "test" ? <MaskTest onClose={() => { setDialog(null); }} /> : null}
       {dialog === "add" ? <AddPattern onClose={() => { setDialog(null); }} /> : null}
     </Section>

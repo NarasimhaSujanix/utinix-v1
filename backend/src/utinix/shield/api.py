@@ -89,7 +89,7 @@ from utinix.shield.internal.seeded_scan import FileTarget, SeedSet, TargetReport
 from utinix.shield.internal.seeded_scan import scan as scan_for_identifiers
 from utinix.shield.internal.tier0 import mask_text
 from utinix.shield.internal.tool_rails import ToolPermissionRail
-from utinix.shield.internal.topic_rails import TopicRail, TopicRailRegistry
+from utinix.shield.internal.topic_rails import TopicRail, TopicRailRegistry, TopicRailSet
 from utinix.shield.internal.topic_seeds import TOPIC_RAIL_SEEDS, seed_topic_rails
 from utinix.shield.internal.upload_scan import scan_upload
 from utinix.shield.ports import (
@@ -241,6 +241,14 @@ def try_masking(text: str, draft: CustomPatternSet | None = None) -> MaskPreview
     errors = validate(draft) if draft else []
     preview = mask_all(text, compile_set(draft) if draft and not errors else None)
     return MaskPreview(preview.text, preview.counts, tuple(errors))
+
+
+def topic_rail_sets(registry: TopicRailRegistry | None = None) -> list[TopicRailSet]:
+    """Each assistant's topic rails now (AD-SF-07), for the console's Topic rails page: the
+    version live in ``registry`` (a ``Shield``'s ``topic_rails``), else the starting seed that
+    admins edit from. Read-only; the topic rail itself stays OFF until policy turns it on."""
+    live = [registry.get(s.assistant_id) if registry else None for s in TOPIC_RAIL_SEEDS]
+    return [c.rails if c else seed for c, seed in zip(live, TOPIC_RAIL_SEEDS, strict=True)]
 
 
 type LanguageCodeLookup = Callable[[str], Awaitable[str | LanguageGuess]]
@@ -585,6 +593,7 @@ __all__ = [
     "ShieldPorts",
     "TargetReport",
     "Tier0Masker",
+    "TopicRailSet",
     "UploadBlockReason",
     "UploadVerdict",
     "apply_pattern_change",
@@ -607,6 +616,7 @@ __all__ = [
     "seed_topic_rails",
     "summarise",
     "to_log_row",
+    "topic_rail_sets",
     "try_masking",
     "validate_policy",
 ]

@@ -15,6 +15,8 @@ export default defineConfig(({ mode }) => {
   }
   return {
     plugins: [react(), tsconfigPaths()],
+    // The browser tests run two dev servers at once (e2e/playwright.config.ts): each needs its own.
+    ...(process.env.E2E_CACHE_DIR ? { cacheDir: process.env.E2E_CACHE_DIR } : {}),
     server: {
       port: 5173,
       strictPort: true,

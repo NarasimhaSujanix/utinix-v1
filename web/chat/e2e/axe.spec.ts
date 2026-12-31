@@ -19,6 +19,39 @@ test("sign-in page has no serious axe violations", async ({ page }) => {
   expect(await seriousViolations(page)).toEqual([]);
 });
 
+test("signed-out page has no serious axe violations", async ({ page }) => {
+  await page.goto("/signed-out");
+  await expect(page.getByRole("link", { name: "Sign in again" })).toBeVisible();
+  expect(await seriousViolations(page)).toEqual([]);
+});
+
+test("sign-in page shows keyboard focus on the workspace field", async ({ page }) => {
+  await page.goto("/sign-in");
+  const field = page.getByRole("combobox", { name: "Workspace" });
+  await expect(field).toBeVisible();
+  await field.focus();
+  const outline = await field.evaluate((el) => {
+    const box = getComputedStyle(el.closest(".MuiInputBase-root") ?? el);
+    return { style: box.outlineStyle, width: parseFloat(box.outlineWidth) };
+  });
+  expect(outline.style).not.toBe("none");
+  expect(outline.width).toBeGreaterThanOrEqual(2);
+});
+
+test("sign-in page says when choosing a workspace fails", async ({ page }) => {
+  await page.goto("/sign-in");
+  await expect(page.getByRole("combobox", { name: "Workspace" })).toBeVisible(); // the list has loaded
+  // Fails in the page: the mock API's service worker would answer before a Playwright route does.
+  await page.evaluate(() => {
+    XMLHttpRequest.prototype.send = function (this: XMLHttpRequest) {
+      this.dispatchEvent(new ProgressEvent("error"));
+    };
+  });
+  await page.getByRole("button", { name: /continue with workspace sso/i }).click();
+  await expect(page.getByRole("alert")).toHaveText("That did not work. Please try again.");
+  await expect(page).toHaveURL(/\/sign-in$/);
+});
+
 for (const path of ["/", "/chats", "/settings"]) {
   test(`${path} has no serious axe violations`, async ({ page }) => {
     await signIn(page);

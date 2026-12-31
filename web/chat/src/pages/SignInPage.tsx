@@ -1,23 +1,19 @@
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import useSWR from "swr";
-import Box from "@mui/material/Box";
+import Alert from "@mui/material/Alert";
 import Button from "@mui/material/Button";
-import FormControl from "@mui/material/FormControl";
-import InputLabel from "@mui/material/InputLabel";
 import MenuItem from "@mui/material/MenuItem";
-import Paper from "@mui/material/Paper";
-import Select from "@mui/material/Select";
-import Stack from "@mui/material/Stack";
+import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
-import { Icon } from "@iconify/react";
-import { brand } from "config";
+import AuthLayout, { actionSx } from "layouts/AuthLayout";
 import { axiosInstance } from "services/axios/client";
 import type { Workspace } from "services/api/types";
 
 const SignInPage = (): JSX.Element => {
   const [picked, setPicked] = useState("");
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
   const navigate = useNavigate();
   const { data } = useSWR<Workspace[]>("/workspaces");
   const workspaces = data ?? [];
@@ -25,80 +21,63 @@ const SignInPage = (): JSX.Element => {
 
   const signIn = async (): Promise<void> => {
     setBusy(true);
+    setFailed(false);
     try {
       if (ws !== "") await axiosInstance.post(`/workspaces/${ws}:switch`);
       void navigate("/", { replace: true });
+    } catch {
+      setFailed(true);
     } finally {
       setBusy(false);
     }
   };
   return (
-    <Box
-      sx={{
-        minHeight: "100vh",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        bgcolor: "var(--color-bg)",
-        p: 3,
-      }}
-    >
-      <Paper
-        elevation={0}
-        sx={{
-          p: 5,
-          borderRadius: 4,
-          width: "100%",
-          maxWidth: 440,
-          border: "1px solid var(--color-line)",
-          bgcolor: "var(--color-surface)",
-        }}
+    <AuthLayout title="Sign in">
+      <Typography sx={{ color: "text.secondary", mb: 4 }}>
+        Use your office account. New here? Your Utinix administrator sets up your access.
+      </Typography>
+      {failed && <Alert severity="error" sx={{ mb: 3 }}>That did not work. Please try again.</Alert>}
+      {workspaces.length > 0 && (
+        <TextField
+          select
+          size="medium"
+          variant="filled"
+          label="Workspace"
+          value={ws}
+          onChange={(e) => {
+            setPicked(e.target.value);
+          }}
+          slotProps={{
+            input: {
+              disableUnderline: true,
+              // The filled field without its underline has no focus mark of its own (WCAG 2.4.7).
+              sx: {
+                borderRadius: "8px",
+                "&.Mui-focused": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: "2px" },
+              },
+            },
+          }}
+          sx={{ mb: 3 }}
+        >
+          {workspaces.map((w) => (
+            <MenuItem key={w.id} value={w.id}>{w.name}</MenuItem>
+          ))}
+        </TextField>
+      )}
+      <Button
+        variant="contained"
+        size="large"
+        fullWidth
+        disabled={busy}
+        onClick={() => void signIn()}
+        sx={actionSx}
       >
-        <Stack spacing={2.5} sx={{ alignItems: "center" }}>
-          <Box
-            sx={{
-              width: 56,
-              height: 56,
-              borderRadius: 3,
-              bgcolor: "var(--color-primary)",
-              color: "var(--color-on-primary)",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            <Icon icon="material-symbols:bolt-rounded" width={30} />
-          </Box>
-          <Typography variant="h5" sx={{ fontWeight: 700 }}>{brand.productName}</Typography>
-          <Typography variant="body2" sx={{ color: "text.secondary", textAlign: "center" }}>
-            Sign in with your workspace SSO account.
-          </Typography>
-          <FormControl fullWidth>
-            <InputLabel id="ws-label">Workspace</InputLabel>
-            <Select labelId="ws-label" label="Workspace" value={ws} onChange={(e) => {
-                setPicked(e.target.value);
-              }}>
-              {workspaces.map((w) => (
-                <MenuItem key={w.id} value={w.id}>{w.name}</MenuItem>
-              ))}
-            </Select>
-          </FormControl>
-          <Button
-            variant="contained"
-            size="large"
-            fullWidth
-            disabled={busy}
-            onClick={() => void signIn()}
-            startIcon={<Icon icon="material-symbols:key-rounded" width={18} />}
-          >
-            Continue with Workspace SSO
-          </Button>
-          <Typography variant="caption" sx={{ color: "text.secondary", textAlign: "center" }}>
-            Your profile is managed by Azure AD. Password resets happen there.
-          </Typography>
-        </Stack>
-      </Paper>
-    </Box>
+        Continue with Workspace SSO
+      </Button>
+      <Typography variant="body2" sx={{ color: "text.secondary", mt: 2 }}>
+        Your organisation manages your password. Resets happen there.
+      </Typography>
+    </AuthLayout>
   );
 };
 

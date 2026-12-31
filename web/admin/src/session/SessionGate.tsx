@@ -8,11 +8,21 @@ import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 import type { ReactNode } from "react";
 import { useLocation } from "react-router";
+// Copies: change deploy/keystone/themes/utinix/login/resources/img/sign-in-art.svg (the source)
+// and web/chat/public/favicon.svg, then copy them here.
+import art from "../assets/sign-in-art.svg";
+import mark from "../assets/utinix-mark.svg";
 import { BrandLogo } from "../components/BrandLogo";
+import { signInLayout } from "../config/capabilities";
 import { roleLabel, signInHref } from "./session";
 import { useSession } from "./SessionProvider";
 
-function Screen({ title, children }: { title: string; children: ReactNode }) {
+interface ScreenProps {
+  title: string;
+  children: ReactNode;
+}
+
+function CardScreen({ title, children }: ScreenProps) {
   return (
     <Box component="main" sx={{ minHeight: "100vh", display: "grid", placeItems: "center", px: 2, bgcolor: "background.default" }}>
       <Stack spacing={2.5} sx={{ maxWidth: 460, width: "100%", textAlign: "center", alignItems: "center" }}>
@@ -23,6 +33,59 @@ function Screen({ title, children }: { title: string; children: ReactNode }) {
     </Box>
   );
 }
+
+/** Picture on the left, the screen on the right: the layout of Keycloak's sign-in pages
+ *  (deploy/keystone/themes/utinix) and the chat app's, so the steps of a sign-in look alike. */
+export function SplitScreen({ title, children }: ScreenProps) {
+  return (
+    <Box sx={{ minHeight: "100vh", display: "flex", flexDirection: { xs: "column", md: "row" }, bgcolor: "background.default" }}>
+      <Box
+        component="header"
+        sx={{
+          width: { md: "50%" },
+          p: { xs: 3, md: 5 },
+          display: "flex",
+          flexDirection: "column",
+          alignItems: { xs: "center", md: "flex-start" },
+          borderRight: { md: 1 },
+          borderColor: { md: "divider" },
+        }}
+      >
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+          <Box component="img" src={mark} alt="" sx={{ width: 36, height: 36 }} />
+          <Typography component="span" sx={{ fontSize: 20, fontWeight: 700 }}>Utinix Admin</Typography>
+        </Box>
+        <Box component="img" src={art} alt="" sx={{ display: { xs: "none", md: "block" }, width: "76%", maxWidth: 560, m: "auto" }} />
+        <Typography sx={{ display: { xs: "none", md: "block" }, alignSelf: "center", color: "text.secondary" }}>
+          Admin console for Utinix AI
+        </Typography>
+      </Box>
+      <Box
+        component="main"
+        sx={{ width: { md: "50%" }, flex: { xs: 1, md: "none" }, p: { xs: 3, md: 5 }, display: "flex", flexDirection: "column", alignItems: "center" }}
+      >
+        <Stack
+          spacing={2.5}
+          sx={{
+            width: "100%",
+            maxWidth: 480,
+            my: "auto",
+            alignItems: "stretch",
+            // As on Keycloak's and the chat app's pages: full-width buttons, a focus ring easy to see.
+            "& .MuiButton-root": { minHeight: 44, flex: 1 },
+            "& .MuiButton-root:focus-visible": { outline: "3px solid", outlineColor: "text.primary", outlineOffset: "2px" },
+          }}
+        >
+          <Typography variant="h1" component="h1" sx={{ fontSize: 28, fontWeight: 700, lineHeight: 1.5 }}>{title}</Typography>
+          {children}
+        </Stack>
+        <Typography variant="body2" sx={{ color: "text.secondary", mt: 5 }}>Trouble signing in? Ask your IT help desk.</Typography>
+      </Box>
+    </Box>
+  );
+}
+
+const Screen = signInLayout ? SplitScreen : CardScreen;
 
 /** The sign-out status, read out when it changes. */
 function SignOutStatus() {

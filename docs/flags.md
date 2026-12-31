@@ -20,7 +20,8 @@ model weights. The worker reads both once, at start-up; any value other than `on
 stops it. See `backend/src/utinix_server/parser_registry.py` and
 [ADR 0031](adr/0031-docling-parser-licences.md).
 
-`VITE_FEATURE_SIGN_IN_LAYOUT` (`1` turns it on) shows the chat app's sign-in and signed-out pages
-in the split layout, with a picture on the left. Off, they keep the centred card. It is read when
-the app is built, so changing it needs a new build. See `web/chat/src/config.ts` and
-`web/chat/src/layouts/AuthLayout.tsx`.
+`VITE_FEATURE_SIGN_IN_LAYOUT` (`1` turns it on) shows the chat app's sign-in and signed-out pages,
+and the admin console's sign-in screens, in the split layout, with a picture on the left. Off, they
+keep the centred card. Each app reads it when it is built or its dev server starts, so changing it
+needs a new build or a restart. See `web/chat/src/config.ts`, `web/chat/src/layouts/AuthLayout.tsx`,
+`web/admin/src/config/capabilities.ts` and `web/admin/src/session/SessionGate.tsx`.

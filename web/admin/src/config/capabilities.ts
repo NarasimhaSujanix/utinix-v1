@@ -10,6 +10,10 @@ export const mocksOn: boolean = __API_MOCKS__;
  *  for those pages while every other page keeps its demo data. */
 export const gatewayMock: boolean = mocksOn && !__GATEWAY_LIVE__;
 
+/** The sign-in screens have the picture on the left, as Keycloak's and the chat app's do
+ *  (VITE_FEATURE_SIGN_IN_LAYOUT=1, docs/flags.md). Off: the centred screens. */
+export const signInLayout: boolean = __SIGN_IN_LAYOUT__;
+
 /**
  * Routes backed by real /admin/v1 endpoints, as route patterns. The first is where "/" goes. The
  * collection page is live on its overview and documents tabs only; its other tabs are not built.

@@ -10,7 +10,7 @@ import { useState, type SyntheticEvent } from "react";
 import { useSearchParams } from "react-router";
 import { createIngestion, getIngestion, isSettled, type IngestionRequest } from "../../api/live/ingestions";
 import { Columns, KeyValues, LoadError, Loading, PageHeader, Panel, Section, StatusChip, Text } from "../../components";
-import { failureText, stateLabel } from "./IngestionLabels";
+import { failureText, jobLabel } from "./IngestionLabels";
 
 const EMPTY = { collection_id: "", object_ref: "", filename: "", doc_family_id: "", effective_from: "", effective_to: "" };
 type Draft = typeof EMPTY;
@@ -48,7 +48,7 @@ function JobStatus({ jobId }: { jobId: string }) {
   return (
     <Box aria-live="polite">
       <KeyValues items={[{ label: "Job", value: j.job_id }, { label: "Collection", value: j.collection_id }, { label: "Passages stored", value: String(j.chunk_count) }]} />
-      <Box sx={{ mt: 1.5 }}><StatusChip label={stateLabel[j.state].label} tone={stateLabel[j.state].tone} /></Box>
+      <Box sx={{ mt: 1.5 }}><StatusChip {...jobLabel(j)} /></Box>
       {j.failures.map((f, i) => <Text key={i} muted>{`${failureText(f)}${f.detail_code ? ` (${f.detail_code})` : ""}`}</Text>)}
     </Box>
   );

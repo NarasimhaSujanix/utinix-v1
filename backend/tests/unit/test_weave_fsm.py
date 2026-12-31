@@ -910,6 +910,37 @@ async def test_fsm_a_blank_rewrite_leaves_the_question_as_typed() -> None:
     assert classifier.queries == [_FOLLOW_UP]
 
 
+async def test_fsm_a_rewrite_in_another_language_leaves_the_question_as_typed() -> None:
+    """#76, Spark A 31 Dec: a Hindi follow-up rewritten into English pinned the answer to English
+    and the body check refused it. A rewrite that changes the language is not used."""
+    hindi = "बिलिंग संबंधी शिकायत की पावती कितनी जल्दी दी जानी चाहिए?"
+    classifier = policy_classifier()
+    retriever = FakeRetriever(chunks=[good_chunk()])
+    ports = dataclasses.replace(
+        make_ports(classifier=classifier, retriever=retriever),
+        rewriter=FakeQueryRewriter(
+            rewrites={hindi: "How soon must a billing complaint be acknowledged?"}
+        ),
+    )
+    req = make_request(query=hindi, history=_HISTORY)
+    _ = [e async for e in run_chat_answer(request=req, ports=ports)]
+    assert classifier.queries == [hindi]
+    assert retriever.queries == [hindi]
+
+
+async def test_fsm_a_rewrite_in_the_same_language_is_used() -> None:
+    hindi = "और तीसरे बच्चे के लिए?"
+    standalone = "संविदा कर्मचारियों को तीसरे बच्चे के लिए कितना मातृत्व अवकाश मिलता है?"
+    classifier = policy_classifier()
+    ports = dataclasses.replace(
+        make_ports(classifier=classifier, retriever=FakeRetriever(chunks=[good_chunk()])),
+        rewriter=FakeQueryRewriter(rewrites={hindi: standalone}),
+    )
+    req = make_request(query=hindi, history=_HISTORY)
+    _ = [e async for e in run_chat_answer(request=req, ports=ports)]
+    assert classifier.queries == [standalone]
+
+
 async def test_fsm_the_general_reply_gets_the_message_as_typed_and_the_chat_so_far() -> None:
     """'What was my previous question?' is answered from the history, not the documents."""
     general = FakeGeneralResponder()

@@ -602,6 +602,13 @@ async def _standalone_query(*, request: ChatAnswerRequest, ports: WeavePorts) ->
         # "What was my first question?" rewritten into that question: it asks about the chat,
         # which the general reply answers from the history, so it goes as typed.
         return request.query
+    if detect_language(rewritten) != detect_language(request.query):
+        # #76: the rewriter is told to keep the language but sometimes translates (Spark A,
+        # 31 Dec: a Hindi follow-up after English turns came back in English). The answer is
+        # then pinned to English while the body check compares it with the Hindi question, so
+        # every attempt failed and the user got not_found. The question as typed goes instead:
+        # search is multilingual (bge-m3), and the answer stays in the user's language.
+        return request.query
     return rewritten
 
 

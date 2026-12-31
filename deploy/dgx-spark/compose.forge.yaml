@@ -1,0 +1,33 @@
+# The Spark's own model servers (`make forge-up`). They listen on the host's 127.0.0.1, which a
+# container cannot reach, so a relay in the host's network listens on the gateway address of the
+# internal `core` network and forwards the paths Cortex uses: the pattern of deploy/litellm.
+# Linux only (it needs the host's network).
+x-urls: &urls
+  UTINIX_CORTEX_URL_REASON: ${UTINIX_CORTEX_URL_REASON-http://172.30.28.1:28000}
+  UTINIX_CORTEX_URL_EMBED: http://172.30.28.1:28001
+  UTINIX_CORTEX_URL_RERANK: http://172.30.28.1:28002
+  UTINIX_CORTEX_URL_GUARD: http://172.30.28.1:28006
+
+services:
+  forge-relay:
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    network_mode: host
+    command: [caddy, run, --config, /etc/caddy/Caddyfile, --adapter, caddyfile]
+    environment: {XDG_DATA_HOME: /tmp, XDG_CONFIG_HOME: /tmp}
+    volumes: [./forge-relay.Caddyfile:/etc/caddy/Caddyfile:ro]
+    user: "65532:65532"
+    read_only: true
+    tmpfs: ["/tmp:size=16m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    pids_limit: 64
+    restart: unless-stopped
+    depends_on: [db]  # the network, and so 172.30.28.1, exists first
+  # Stopped before the relay, so a file being read at `down` can still be embedded.
+  api:
+    environment: *urls
+    depends_on: [forge-relay]
+  lens-worker:
+    environment: *urls
+    depends_on: [forge-relay]

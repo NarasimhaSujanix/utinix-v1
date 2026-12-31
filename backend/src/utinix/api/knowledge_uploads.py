@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections.abc import Callable
 from email.message import Message
 from email.parser import BytesHeaderParser
@@ -49,6 +50,8 @@ MAX_KNOWLEDGE_BYTES: Final = 200 * 1024 * 1024
 """Vault's cap for one object. Not a Lens limit: the Knowledge lane has none for now."""
 _FORM_OVERHEAD: Final = 64 * 1024  # boundaries and part headers
 _NAME_MAX: Final = 255
+# `safety-policy@1.pdf`: a version number, which no e-mail domain is, then the file type.
+_VERSIONED: Final = re.compile(r"(.*@\d{1,4}(?:\.\d{1,4})*)(\.[A-Za-z]{2,5})", re.DOTALL)
 _PART_HEADERS_MAX: Final = 16 * 1024
 _READ_SECONDS: Final = 900.0  # 200 MB at about 2 Mbit/s
 _AT_ONCE: Final = 2  # bodies are held in memory: two of the largest are 400 MB
@@ -136,7 +139,10 @@ def form_file(body: bytes | bytearray, boundary: bytes) -> tuple[str, bytes] | N
 
 def masked_name(filename: str) -> MaskedText:
     """The name shown to staff: masked first (I-6), then cut to the column's length."""
-    name = " ".join(shield.mask(filename).value.split())[:_NAME_MAX]
+    # With the file type on it, Shield would read a name ending in a version as an e-mail address.
+    versioned = _VERSIONED.fullmatch(filename)
+    stem, file_type = versioned.groups() if versioned else (filename, "")
+    name = " ".join((shield.mask(stem).value + file_type).split())[:_NAME_MAX]
     return MaskedText(name or "file")
 
 

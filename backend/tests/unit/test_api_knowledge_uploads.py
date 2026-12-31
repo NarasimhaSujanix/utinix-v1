@@ -117,6 +117,25 @@ async def test_a_file_the_gate_refuses_is_never_stored(
     assert not store.objects
 
 
+@pytest.mark.parametrize(
+    ("name", "shown"),
+    [
+        ("safety-ppe-policy@1.pdf", "safety-ppe-policy@1.pdf"),
+        ("tariff-order@2.10.PDF", "tariff-order@2.10.PDF"),
+        ("priya@utility.example.pdf", "[EMAIL]"),
+        ("priya@utility.example", "[EMAIL]"),
+        ("ramesh@okbank.pdf", "[EMAIL]"),
+        ("priya@utility.example policy@1.pdf", "[EMAIL] policy@1.pdf"),
+    ],
+)
+def test_a_version_after_an_at_sign_is_not_an_email(name: str, shown: str) -> None:
+    assert knowledge_uploads.masked_name(name).value == shown
+
+
+def test_a_number_after_an_at_sign_is_still_masked() -> None:
+    assert "9876543210" not in knowledge_uploads.masked_name("bill@9876543210.pdf").value
+
+
 async def test_a_name_is_masked_for_display_and_never_logged_or_echoed(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

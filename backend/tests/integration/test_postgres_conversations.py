@@ -5,6 +5,8 @@ from __future__ import annotations
 import uuid
 
 import pytest
+from sqlalchemy import Engine, text
+from sqlalchemy.exc import IntegrityError, ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from utinix.contracts.text import MaskedText
@@ -43,6 +45,58 @@ async def test_a_full_chat_round_trip(api_engine: AsyncEngine) -> None:
     assert await chats.delete(alice, chat)
     assert await chats.recent(alice) == []
     assert await chats.get(alice, chat) is None
+
+
+async def test_a_flagged_question_is_remembered_on_its_reply(
+    api_engine: AsyncEngine, migrated_engine: Engine
+) -> None:
+    """#534: the flag comes back with the reply; the question stays as typed and unmarked."""
+    chats = vault.create_chat_repository(api_engine)
+    messages = vault.create_message_repository(api_engine)
+    alice = person()
+    chat, run = await chats.create(alice), uuid.uuid4()
+    await messages.add_user_message(alice, chat, MaskedText("an insult"), request_id=run)
+    polite = AssistantReply("answered", MaskedText("How can I help?"), question_flagged=True)
+    ref = await messages.add_reply(alice, chat, polite, request_id=run)
+    await messages.add_user_message(alice, chat, MaskedText("How many leave days?"))
+    await messages.add_reply(alice, chat, AssistantReply("answered", MaskedText("30 days")))
+    history = await messages.history(alice, chat)
+    assert [m.question_flagged for m in history] == [False, True, False, False]
+    assert history[0].text == MaskedText("an insult")
+    for wanted in (ref.id, run):
+        found = await messages.find(alice, wanted)
+        assert found is not None
+        assert found.question_flagged
+    # The database itself refuses the mark on a question, and the API cannot change a stored row.
+    insert = text(
+        "INSERT INTO conversation.message (org_id, chat_id, user_id, role, text, question_flagged) "
+        "VALUES (:o, :c, :u, 'user', 'x', true)"
+    )
+    row = {"o": alice.org_id, "c": chat, "u": alice.user_id}
+    with migrated_engine.connect() as c:
+        c.execute(text("SELECT ops.set_request_context(:o, :u, '{}', '{}')"), row)
+        with pytest.raises(IntegrityError, match="message_flag_on_reply"):
+            c.execute(insert, row)
+    with pytest.raises(ProgrammingError, match="permission denied"):
+        async with api_engine.begin() as conn:
+            await conn.execute(text("UPDATE conversation.message SET question_flagged = false"))
+
+
+async def test_only_the_title_given_is_dropped(api_engine: AsyncEngine) -> None:
+    """#534: the automatic title of a flagged first message goes; a title typed since stays."""
+    chats = vault.create_chat_repository(api_engine)
+    alice, automatic = person(), MaskedText("an insult")
+    chat = await chats.create(alice, automatic)
+    assert not await chats.drop_title(person(), chat, automatic)
+    assert not await chats.drop_title(Requester(alice.org_id, uuid.uuid4()), chat, automatic)
+    assert await chats.drop_title(alice, chat, automatic)
+    assert not await chats.drop_title(alice, chat, automatic)
+    assert [c.title for c in await chats.recent(alice)] == [None]
+    assert await chats.rename(alice, chat, MaskedText("My leave"))
+    assert not await chats.drop_title(alice, chat, automatic)
+    assert [c.title for c in await chats.recent(alice)] == [MaskedText("My leave")]
+    with pytest.raises(TypeError, match="MaskedText"):
+        await chats.drop_title(alice, chat, "My leave")  # type: ignore[arg-type] - the guard under test
 
 
 async def test_other_people_and_orgs_see_nothing(api_engine: AsyncEngine) -> None:

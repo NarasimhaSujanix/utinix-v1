@@ -154,7 +154,7 @@ and `reread_document()` are owned by `utinix_held_reviewer` and add an `ops.outb
 | Table | Key columns | Notes |
 |---|---|---|
 | `chat` | `user_id`, `assistant_id`, `title` PER masked, `pinned`, `deleted_at` | |
-| `message` | `chat_id`, `user_id`, `role`, `text` PER/CPI masked, `status`, `refusal_reason`, `model`, `latency_ms`, `request_id` | monthly partitions; PK `(id, created_at)` |
+| `message` | `chat_id`, `user_id`, `role`, `text` PER/CPI masked, `status`, `refusal_reason`, `model`, `latency_ms`, `request_id`, `question_flagged` | monthly partitions; PK `(id, created_at)`; append-only, so Shield's flag on a question sits on its reply (#534) |
 | `citation` | `message_id`, `chunk_id`, `document_version_id`, `clause_id`, `quote` ORG, `ordinal` | CH-32: the verified quote |
 | `feedback` | `message_id`, `user_id`, `rating`, `reason`, `comment` PER masked, `closed_at`, `closed_by` | CH-25/26; admins read it only through `conversation.feedback_reviews()`, usage only as counts through `usage_totals()` and `usage_by()` (AD-MO-01) |
 | `user_preference` | `user_id`, `key`, `value jsonb` | SH-37 |

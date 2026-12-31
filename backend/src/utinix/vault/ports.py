@@ -784,6 +784,8 @@ class AssistantReply:
     model: str | None = None
     latency_ms: int | None = None
     first_token_ms: int | None = None
+    # Shield flagged the question as abusive, in shadow or enforced (`Verdict.flagged`, #534).
+    question_flagged: bool = False
 
     def __post_init__(self) -> None:
         if self.text is not None:
@@ -800,6 +802,7 @@ class StoredMessage:
     status: str | None
     refusal_reason: str | None
     citations: tuple[NewCitation, ...]
+    question_flagged: bool = False  # on a reply: leave this exchange out of the model's history
 
 
 class ChatRepository(Protocol):
@@ -815,6 +818,11 @@ class ChatRepository(Protocol):
     async def recent(self, who: Requester, limit: int = 50) -> list[ChatSummary]: ...
 
     async def rename(self, who: Requester, chat_id: UUID, title: MaskedText) -> bool: ...
+
+    async def drop_title(self, who: Requester, chat_id: UUID, title: MaskedText) -> bool:
+        """Leave the chat untitled if `title` is still its title (#534): the title made from a
+        first message Shield then flagged goes, and one the user has typed since stays."""
+        ...
 
     async def pin(self, who: Requester, chat_id: UUID, pinned: bool) -> bool: ...
 

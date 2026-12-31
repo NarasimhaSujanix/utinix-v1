@@ -908,6 +908,13 @@ class FakeConversations:
         require_masked(title, "chat title")
         return self._set(who, chat_id, title=title)
 
+    async def drop_title(self, who: Requester, chat_id: UUID, title: MaskedText) -> bool:
+        require_masked(title, "chat title")
+        found = await self.get(who, chat_id)
+        if found is None or found.title != title:
+            return False
+        return self._set(who, chat_id, title=None)
+
     async def pin(self, who: Requester, chat_id: UUID, pinned: bool) -> bool:
         return self._set(who, chat_id, pinned=pinned)
 
@@ -933,7 +940,8 @@ class FakeConversations:
         self, who: Requester, chat_id: UUID, reply: AssistantReply, request_id: UUID | None = None
     ) -> MessageRef:
         stored = StoredMessage(self._ref(), "assistant", reply.text, reply.status,
-                               reply.refusal_reason, tuple(reply.citations))  # fmt: skip
+                               reply.refusal_reason, tuple(reply.citations),
+                               reply.question_flagged)  # fmt: skip
         if request_id is not None:
             self.reply_requests[request_id] = stored.ref.id  # the run id the stream carried
         return self._append(who, chat_id, stored)

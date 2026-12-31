@@ -85,6 +85,16 @@ class PostgresChatRepository:
         require_masked(title, "chat title")
         return await self._update(who, chat_id, "title = :v", title.value)
 
+    async def drop_title(self, who: Requester, chat_id: UUID, title: MaskedText) -> bool:
+        require_masked(title, "chat title")
+        async with _as_user(self._engine, who) as conn:
+            result = await conn.execute(
+                sql("UPDATE conversation.chat SET title = NULL "
+                     "WHERE id = :c AND title = :t AND deleted_at IS NULL"),
+                {"c": chat_id, "t": title.value},
+            )  # fmt: skip
+            return result.rowcount == 1
+
     async def pin(self, who: Requester, chat_id: UUID, pinned: bool) -> bool:
         return await self._update(who, chat_id, "pinned = :v", pinned)
 
@@ -148,7 +158,8 @@ class PostgresMessageRepository:
             rows = (
                 await conn.execute(
                     sql(
-                        "SELECT id, created_at, role, text, status, refusal_reason "
+                        "SELECT id, created_at, role, text, status, refusal_reason, "
+                        "question_flagged "
                         "FROM conversation.message WHERE chat_id = :c "
                         "ORDER BY created_at, id LIMIT :n"
                     ),
@@ -179,6 +190,7 @@ class PostgresMessageRepository:
                 r.status,
                 r.refusal_reason,
                 tuple(by_message.get(r.id, ())),
+                r.question_flagged,
             )
             for r in rows
         ]
@@ -195,7 +207,8 @@ class PostgresMessageRepository:
             row = (
                 await conn.execute(
                     sql(
-                        "SELECT id, created_at, role, text, status, refusal_reason "
+                        "SELECT id, created_at, role, text, status, refusal_reason, "
+                        "question_flagged "
                         "FROM conversation.message "
                         "WHERE id = :m OR (request_id = :m AND role = 'assistant') "
                         "ORDER BY (id = :m) DESC LIMIT 1"
@@ -224,6 +237,7 @@ class PostgresMessageRepository:
             tuple(
                 NewCitation(c.chunk_id, c.document_version_id, c.quote, c.clause_id) for c in cites
             ),
+            row.question_flagged,
         )
 
     async def rate(
@@ -267,13 +281,16 @@ class PostgresMessageRepository:
     ) -> MessageRef:
         result = await conn.execute(
             sql("INSERT INTO conversation.message (org_id, chat_id, user_id, role, text, status, "
-                 "refusal_reason, model, latency_ms, first_token_ms, request_id) VALUES (:o, :c, "
-                 ":u, :role, :body, :st, :rr, :m, :lat, :ftt, :req) RETURNING id, created_at"),
+                 "refusal_reason, model, latency_ms, first_token_ms, request_id, question_flagged) "
+                 "VALUES (:o, :c, "
+                 ":u, :role, :body, :st, :rr, :m, :lat, :ftt, :req, :flag) "
+                 "RETURNING id, created_at"),
             {"o": who.org_id, "c": chat_id, "u": who.user_id, "role": role, "body": body,
              "st": reply.status if reply else None,
              "rr": reply.refusal_reason if reply else None,
              "m": reply.model if reply else None, "lat": reply.latency_ms if reply else None,
-             "ftt": reply.first_token_ms if reply else None, "req": request_id},
+             "ftt": reply.first_token_ms if reply else None, "req": request_id,
+             "flag": reply is not None and reply.question_flagged},
         )  # fmt: skip
         row = result.one()
         return MessageRef(row.id, row.created_at)

@@ -38,6 +38,12 @@ _CLOSE = (
     "UPDATE knowledge.{table} SET valid = tstzrange(lower(valid), :t) "
     "WHERE {key} = :id AND status = 'effective' AND (upper_inf(valid) OR upper(valid) > :t)"
 )
+_RETITLE = (
+    "UPDATE knowledge.document d SET title = :t FROM knowledge.document_version v "
+    "WHERE v.id = :v AND d.id = v.document_id AND NOT EXISTS (SELECT 1 FROM "
+    "knowledge.document_version o WHERE o.document_id = d.id AND o.status = 'effective' "
+    "AND lower(o.valid) > lower(v.valid))"
+)
 _SUPERSEDE = (
     "UPDATE knowledge.{table} SET status = 'superseded' "
     "WHERE document_version_id = :v AND status = 'effective'"
@@ -98,6 +104,7 @@ class PostgresChunkRepository:
         sha256: str,
         complete: JobCompletion,
         reread: bool = False,
+        title: str | None = None,
     ) -> None:
         async with _begin(self._engine) as conn:
             await conn.execute(
@@ -112,6 +119,8 @@ class PostgresChunkRepository:
                     text("UPDATE knowledge.document_version SET sha256 = :s WHERE id = :v"),
                     {"s": sha256, "v": version_id},
                 )
+            if title is not None:
+                await conn.execute(text(_RETITLE), {"t": title, "v": version_id})
             following = await conn.execute(
                 text(
                     "SELECT coalesce(max(ordinal), -1) + 1 FROM knowledge.chunk "

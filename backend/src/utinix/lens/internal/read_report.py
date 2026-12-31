@@ -39,6 +39,7 @@ _FAILED_PAGE: Final = {
     "digit_mismatch": Problem.TABLE_NUMBERS,
     SCRIPT_NOT_READ: Problem.SCRIPT_NOT_READ,
 }
+_MISSING: Final = {Problem.NOT_READ, Problem.SCRIPT_NOT_READ, Problem.PICTURE_NOT_READ}
 
 
 def _kind(document: ParsedDocument) -> ReadKind:
@@ -107,6 +108,11 @@ class ReadNotes:
     def pictures_read(self, result: PictureResult) -> None:
         self._pictures = result.read + result.without_text + result.lost
         self._pictures_lost, self._pictures_unsure = result.lost, result.unsure
+
+    def lost(self) -> tuple[Concern, ...]:
+        """What the reading left out: pages, and pictures (which have no page number)."""
+        pictures = [Concern(None, Problem.PICTURE_NOT_READ)] if self._pictures_lost else []
+        return tuple(c for c in [*self._concerns, *pictures] if c.problem in _MISSING)
 
     def finished(self, document: ParsedDocument) -> None:
         """The text is final. A failure from here on is not about reading the file."""

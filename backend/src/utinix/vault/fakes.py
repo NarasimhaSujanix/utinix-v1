@@ -271,6 +271,7 @@ class FakeChunkRepository:
     clock: Callable[[], datetime] = lambda: datetime.now(UTC)  # what `current_version` calls now
     version_sha256: dict[UUID, str | None] = field(default_factory=lambda: {})
     version_document: dict[UUID, UUID] = field(default_factory=lambda: {})
+    retitled: dict[UUID, str] = field(default_factory=lambda: {})  # by a re-read
     queue: FakeIngestionQueue | None = None  # finishes a job with the publish, as the SQL does
     # Held documents (migration 0022): a draft's period, every version in the order it was
     # written (the SQL's version_no), and which of them are or were in force.
@@ -357,6 +358,7 @@ class FakeChunkRepository:
         sha256: str,
         complete: JobCompletion,
         reread: bool = False,
+        title: str | None = None,
     ) -> None:
         document_id, period = self.version_document.get(version_id), self._period(version_id)
         if (
@@ -379,6 +381,8 @@ class FakeChunkRepository:
         ):
             raise ClaimLostError("the job is no longer held by this worker")
         self.version_sha256[version_id] = sha256
+        if title is not None:
+            self.retitled[document_id] = title
         self.retrieval.chunks = [
             replace(c, status="superseded")
             if c.document_version_id == version_id and c.status == "effective"
@@ -2202,12 +2206,13 @@ class FakeKnowledgeIntake:
                 return found
         return None
 
-    async def family_document(self, collection_id: UUID, family: str, title: str) -> UUID:
+    async def family_document(self, collection_id: UUID, family: str, title: str | None) -> UUID:
         if not family or len(family) > 200:  # the job column's limit
             raise ValueError("family must be 1 to 200 characters")
         document_id = self.families.setdefault((collection_id, family), uuid.uuid4())
         self.chunks.documents[document_id] = self.org_id
-        self.titles[document_id] = title
+        if title is not None:
+            self.titles[document_id] = title
         return document_id
 
     async def version_with_content(

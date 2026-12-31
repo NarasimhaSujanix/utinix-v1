@@ -347,7 +347,9 @@ class PostgresKnowledgeIntake:
             hold_personal_data=row.personal_data == "hold",
         )
 
-    async def family_document(self, collection_id: uuid.UUID, family: str, title: str) -> uuid.UUID:
+    async def family_document(
+        self, collection_id: uuid.UUID, family: str, title: str | None
+    ) -> uuid.UUID:
         if not family or len(family) > 200:  # the job column's limit
             raise ValueError("family must be 1 to 200 characters")
         async with scoped(self._engine, self._org) as conn:
@@ -368,7 +370,7 @@ class PostgresKnowledgeIntake:
             ).first()
             if found is not None:
                 await conn.execute(
-                    sql("UPDATE knowledge.document SET title = :t WHERE id = :d"),
+                    sql("UPDATE knowledge.document SET title = coalesce(:t, title) WHERE id = :d"),
                     {"t": title, "d": found.id},
                 )
                 return cast("uuid.UUID", found.id)
@@ -378,7 +380,13 @@ class PostgresKnowledgeIntake:
                     "INSERT INTO knowledge.document (id, org_id, collection_id, title, "
                     "external_ref) VALUES (:d, :o, :c, :t, :f)"
                 ),
-                {"d": created, "o": self._org, "c": collection_id, "t": title, "f": family},
+                {
+                    "d": created,
+                    "o": self._org,
+                    "c": collection_id,
+                    "t": title or family,
+                    "f": family,
+                },
             )
             return created
 

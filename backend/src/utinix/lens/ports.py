@@ -147,6 +147,9 @@ class IngestionJob:
     hold_personal_data: bool = False
     """The collection holds a document in which Shield masked anything for its owner's review
     instead of publishing it (AD-KN-02). Set by the job store when the job is claimed."""
+    replaces_version: str | None = None
+    """Set when an owner asked for a file to be read again: the version whose passages the new
+    reading replaces, whatever its text is. The version keeps its period in force."""
 
 
 @runtime_checkable
@@ -221,8 +224,10 @@ class ChunkStorePort(Protocol):
         doc_family_id: str,
         chunks: Sequence[StoredChunk],
         content_sha256: str,
+        version: str | None = None,
     ) -> StoredMatch:
-        """Compare a document with what this family already holds, before it is embedded: the
+        """Compare a document with what this family already holds, or with `version` only (the
+        one a re-read replaces: another version's text is no match), before it is embedded: the
         chunks' embeddings are empty and are not compared. `content_sha256` is of the masked
         text. A copy with no pages, no boxes or no headings at all, where the stored passages
         have them, is `CURRENT`: a plain-text copy does not replace the PDF's or Word file's.
@@ -234,7 +239,7 @@ class ChunkStorePort(Protocol):
         """
         ...
 
-    async def refresh(
+    async def refresh(  # noqa: PLR0913 - one document's write, every argument a keyword
         self,
         *,
         collection_id: str,
@@ -242,12 +247,15 @@ class ChunkStorePort(Protocol):
         meta: DocumentMeta,
         chunks: Sequence[StoredChunk],
         content_sha256: str,
+        version: str | None = None,
     ) -> None:
-        """Replace the passages of the version that holds this text (`OUTDATED`).
+        """Replace the passages of the version that holds this text (`OUTDATED`), or of
+        `version` whatever its text is (a re-read an owner asked for).
 
         The version keeps its identity and its period: the dates in `meta` are not used. If no
         version holds the text any more, nothing is written and `ConnectionError` is raised, so
-        that the retry compares again.
+        that the retry compares again. A `version` that is no longer in force is a typed
+        refusal: no retry brings it back.
         """
         ...
 

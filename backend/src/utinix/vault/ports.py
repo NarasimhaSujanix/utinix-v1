@@ -142,10 +142,12 @@ class ChunkRepository(Protocol):
         sha256: str,
         complete: JobCompletion,
         reread: bool = False,
+        title: str | None = None,
     ) -> None:
         """Give a published version new chunks of the same text, cut or labelled better. With
         `reread` the text may be another one too: an owner had the file read again, and the
-        version takes the new text's `sha256`.
+        version takes the new text's `sha256`. `title` is then the document's new title, unless
+        a later version is on file: that one's title stands.
 
         The version keeps its id, number and period in force. Its old chunks and clauses become
         `superseded` in the same transaction: retrieval stops returning them and the rows stay,
@@ -1307,8 +1309,9 @@ class KnowledgeIntake(Protocol):
         """A collection by id or by exact name."""
         ...
 
-    async def family_document(self, collection_id: UUID, family: str, title: str) -> UUID:
-        """The document a family's versions belong to, created on first use."""
+    async def family_document(self, collection_id: UUID, family: str, title: str | None) -> UUID:
+        """The document a family's versions belong to, created on first use. `title` None leaves
+        the title it has."""
         ...
 
     async def version_with_content(

@@ -235,6 +235,7 @@ def to_job(row: IngestionJobRow) -> IngestionJob:
         effective_to=row.effective_to,
         request_fingerprint=row.request_fingerprint,
         attempts=row.attempts,
+        replaces_version=None if row.replaces_version is None else str(row.replaces_version),
     )
 
 
@@ -589,12 +590,16 @@ class _FamilyWriter:
         doc_family_id: str,
         meta: DocumentMeta,
         chunks: Sequence[StoredChunk],
+        *,
+        retitle: bool = True,
     ) -> _Version:
         collection = await self._intake.collection(collection_id)
         if collection is None:
             raise UnknownCollection(collection_id)
         title = (meta.title.strip() or UNTITLED)[:_TITLE_MAX]
-        document_id = await self._intake.family_document(collection.id, doc_family_id, title)
+        document_id = await self._intake.family_document(
+            collection.id, doc_family_id, title if retitle else None
+        )
         start = self._start(meta.effective_from)
         end = self._end(meta.effective_to)
         if end is not None and end <= start:
@@ -683,22 +688,25 @@ class VaultChunkStore(_FamilyWriter):
         doc_family_id: str,
         chunks: Sequence[StoredChunk],
         content_sha256: str,
+        version: str | None = None,
     ) -> StoredMatch:
         collection = await self._intake.collection(collection_id)
         if collection is None:
             raise UnknownCollection(collection_id)
-        version = await self._intake.version_with_content(
+        found = await self._intake.version_with_content(
             collection.id, doc_family_id, content_sha256
         )
-        if version is None:
+        target = found if version is None else UUID(version)
+        if target is None:
             return StoredMatch.NEW
-        stored = await self._intake.stored_chunks(version)
+        stored = await self._intake.stored_chunks(target)
         new = _new_chunks(chunks, collection.audience)
-        same = stored == new or _poorer_copy(stored, new)
-        return StoredMatch.CURRENT if same else StoredMatch.OUTDATED
+        if stored == new or _poorer_copy(stored, new):
+            return StoredMatch.CURRENT
+        return StoredMatch.OUTDATED if found == target else StoredMatch.NEW
 
     @_stops_worker
-    async def refresh(
+    async def refresh(  # noqa: PLR0913 - one document's write, every argument a keyword
         self,
         *,
         collection_id: str,
@@ -706,24 +714,41 @@ class VaultChunkStore(_FamilyWriter):
         meta: DocumentMeta,
         chunks: Sequence[StoredChunk],
         content_sha256: str,
+        version: str | None = None,
     ) -> None:
-        version = await self._intake.version_with_content(
-            UUID(collection_id), doc_family_id, content_sha256
+        reread = version is not None
+        target = (
+            UUID(version)
+            if version is not None
+            else await self._intake.version_with_content(
+                UUID(collection_id), doc_family_id, content_sha256
+            )
         )
-        if version is None:
+        if target is None:
             raise ConnectionError("no version holds this text any more")
         undated = replace(meta, effective_from=None, effective_to=None)  # the period is kept
-        ready = await self._prepare(collection_id, doc_family_id, undated, chunks)
+        # A re-read may find its version ended: the title changes with the passages or not at all.
+        ready = await self._prepare(
+            collection_id, doc_family_id, undated, chunks, retitle=not reread
+        )
         complete = JobCompletion(ready.job_id, self._worker, len(ready.chunks))
         try:
             await self._chunks.replace_chunks(
-                self._org, version, ready.chunks, sha256=content_sha256, complete=complete
+                self._org,
+                target,
+                ready.chunks,
+                sha256=content_sha256,
+                complete=complete,
+                reread=reread,
+                title=ready.title if reread else None,
             )
         except ClaimLostError as error:
             raise ClaimLost from error
         except VersionChangedError as error:
+            if reread:  # ended while the file was read: there is nothing left to replace
+                raise IngestionError(FailureReason.CORRUPT, "version_ended") from error
             raise ConnectionError("no version holds this text any more") from error
-        self._written(collection_id, doc_family_id, ready, version)
+        self._written(collection_id, doc_family_id, ready, target)
 
 
 def _unit(value: float) -> float:

@@ -4,7 +4,7 @@ import type { AppConfig } from "types/config";
 // PATCH /me/appearance, and the next page load reads it back from GET /me/appearance.
 export const initialConfig: AppConfig = {
   themePreset: "light",
-  fontFamily: "Noto Sans",
+  fontFamily: "DM Sans",
   fontSize: 15,
   textDirection: "ltr",
   locale: "en-IN",

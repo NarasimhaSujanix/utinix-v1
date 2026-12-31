@@ -1,7 +1,9 @@
 import type { TypographyVariantsOptions as TypographyOptions } from "@mui/material/styles";
 
-export const buildTypography = (fontFamily = "Noto Sans"): TypographyOptions => ({
-  fontFamily: `"${fontFamily}", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`,
+// The chosen face first, then the shared stack (@utinix/design tokens.css): its Noto fonts draw the
+// Indian scripts that DM Sans has no letters for.
+export const buildTypography = (fontFamily = "DM Sans"): TypographyOptions => ({
+  fontFamily: `"${fontFamily}", var(--font-sans, system-ui, sans-serif)`,
   htmlFontSize: 16,
   fontSize: 14,
   fontWeightRegular: 400,

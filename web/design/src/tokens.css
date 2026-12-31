@@ -1,9 +1,11 @@
+@import "./fonts.css";
+
 /* ========================================================================
    @utinix/design — tokens v0.1
 
    Frozen per phase. Changes need both Converse owners and a lead (CODEOWNERS).
-   Fonts: self-hosted Noto (DNR-103, no Google Fonts). The actual woff2 files
-   land in a follow-up PR; until then the font stack falls back to system UI.
+   Fonts: self-hosted (DNR-103, no Google Fonts), from fonts.css: DM Sans as in
+   the prototype, then Noto for the nine Indian scripts chat answers in.
 
    Palette source: utinix-mockups/utinix-chat/css/app.css (the clickable prototype).
    Both apps (chat, admin) consume these tokens through CSS variables; MUI reads
@@ -12,8 +14,9 @@
 
 :root {
   /* type */
-  --font-sans: "Noto Sans", "Noto Sans Devanagari", "Noto Sans Bengali",
-    -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --font-sans: "DM Sans", "Noto Sans Devanagari", "Noto Sans Bengali", "Noto Sans Oriya",
+    "Noto Sans Tamil", "Noto Sans Telugu", "Noto Sans Kannada", "Noto Sans Malayalam",
+    "Noto Sans Gujarati", "Noto Sans Gurmukhi", system-ui, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
   /* neutrals (light) */

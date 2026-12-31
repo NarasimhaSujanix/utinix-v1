@@ -23,7 +23,7 @@ and which backend each screen needs. Update it in every PR that changes either.
 
 | Mockup | Console | Why |
 |---|---|---|
-| DM Sans from Google Fonts | Noto Sans, self-hosted (`@utinix/design`) | DNR-103: no Google Fonts; Noto covers Hindi and Bengali |
+| DM Sans from Google Fonts | DM Sans, self-hosted (`@utinix/design` fonts.css), then Noto for the nine Indian scripts | DNR-103: no Google Fonts; the app serves its own font files |
 | Hard-coded person "Arjun Kumar", environment menu, "Sovereign mode" chip | Shown only on mocks | I-2 and issue 54: identity comes from the session; the rest waits for Keystone and Pulse |
 | Panel shortcuts with counts (approvals, alerts, requests) | Shown on the Overview panel; counts come from the integrations and monitoring endpoints, so they show on mocks only until those are real | Same flow; the endpoints are not P0 |
 | Every screen works | Only screens on real endpoints show with mocks off | Repo rule "hidden, not mocked" (`src/config/capabilities.ts`) |

@@ -2,6 +2,23 @@
   "name": "@utinix/design",
   "private": true,
   "type": "module",
-  "exports": { "./tokens.css": "./src/tokens.css", ".": "./src/index.ts" },
-  "scripts": { "typecheck": "tsc -p tsconfig.json" }
+  "exports": {
+    "./tokens.css": "./src/tokens.css",
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@fontsource/dm-sans": "^6.0.1",
+    "@fontsource/noto-sans-bengali": "^6.0.0",
+    "@fontsource/noto-sans-devanagari": "^6.0.0",
+    "@fontsource/noto-sans-gujarati": "^6.0.0",
+    "@fontsource/noto-sans-gurmukhi": "^6.0.0",
+    "@fontsource/noto-sans-kannada": "^6.0.0",
+    "@fontsource/noto-sans-malayalam": "^6.0.0",
+    "@fontsource/noto-sans-oriya": "^6.0.0",
+    "@fontsource/noto-sans-tamil": "^6.0.0",
+    "@fontsource/noto-sans-telugu": "^6.0.0"
+  }
 }

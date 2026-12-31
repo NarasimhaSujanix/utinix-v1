@@ -51,7 +51,7 @@ export function makeTheme(mode: Mode) {
     // Sizes and shapes follow the mockup's css/app.css (.card, .btn, .bdg, .tbl, .phead).
     shape: { borderRadius: 10 },
     typography: {
-      fontFamily: 'var(--font-sans, "Noto Sans", system-ui, sans-serif)',
+      fontFamily: "var(--font-sans, system-ui, sans-serif)",
       fontSize: 14,
       h1: { fontSize: 30, fontWeight: 700, lineHeight: 1.25 },
       h2: { fontSize: 20, fontWeight: 700 },

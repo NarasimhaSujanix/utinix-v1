@@ -46,7 +46,7 @@ export const settingsStore: {
   appearance: {
     themePreset: "light",
     sidenavCollapsed: false,
-    fontFamily: "Noto Sans",
+    fontFamily: "DM Sans",
     fontSize: 15,
     enterToSend: true,
     showThinkingByDefault: false,

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
 from unittest.mock import AsyncMock
@@ -27,7 +28,13 @@ from utinix.api.app import create_app
 from utinix.api.lens_adapters import build_worker_deps
 from utinix.cortex.fakes import FakeEmbedder
 from utinix.keystone import Principal
-from utinix.lens.api import ExtractorRegistry, IngestionDeps, JobState, OcrDeps
+from utinix.lens.api import (
+    ExtractorRegistry,
+    IngestionDeps,
+    JobState,
+    OcrDeps,
+    ingest_object,
+)
 from utinix.vault.fakes import FakeReadings
 from utinix_server import main as server_main
 
@@ -52,10 +59,10 @@ class World(held.World):
         self.readings = FakeReadings(self.queue, self.chunks, self.intake)
         self.deps = self.worker(ocr or held.two_readers(agree=True))
 
-    def worker(self, ocr: OcrDeps) -> IngestionDeps:
+    def worker(self, ocr: OcrDeps, name: str = "w1") -> IngestionDeps:
         return build_worker_deps(
             org_id=held.ORG,
-            worker="w1",
+            worker=name,
             queue=self.queue,
             intake=self.intake,
             chunks=self.chunks,
@@ -256,6 +263,25 @@ async def test_an_owner_accepts_a_reading(tmp_path: Path) -> None:
     assert document["reading"]["quality"] == 66, "looked at, not read better"
     payload = {"job_id": job.job_id, "actor_id": str(held.OWNER)}
     assert world.readings.outbox == [("audit.reading_accepted", payload)]
+
+
+async def test_a_worker_that_lost_the_job_does_not_take_the_acceptance_back(world: World) -> None:
+    """Review of #738: w1's lease ran out while it read the file. w2 took the job over and
+    finished it, and the owner accepted that reading. Then w1 gets to the end of its own run."""
+    late = world.deps
+    world.deps = world.worker(held.two_readers(agree=True), "w2")
+    job = await world.ingest()
+    app, path = world.api("knowledge_owner"), f"{COLLECTIONS}/{held.TARIFFS.id}"
+    assert (await _call(app, "POST", f"{JOBS}/{job.job_id}/accept")).status_code == 204
+    (accepted,) = (await _get(app, path))["items"]
+    assert accepted["reading"]["accepted_at"]
+
+    claimed = replace(job, state=JobState.RUNNING)  # as w1 has held it since its claim
+    result = await ingest_object(late, claimed)
+
+    (document,) = (await _get(app, path))["items"]
+    assert document["reading"].get("accepted_at") == accepted["reading"]["accepted_at"]
+    assert (document, result) == (accepted, claimed)
 
 
 async def test_a_reread_takes_the_old_passages_place_only_when_it_worked(world: World) -> None:

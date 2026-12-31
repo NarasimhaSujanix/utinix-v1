@@ -447,7 +447,7 @@ class VaultJobStore:
             _log.warning("lens.job.heartbeat_failed", extra={"error.type": type(error).__name__})
 
     @_stops_worker
-    async def update(self, job: IngestionJob) -> None:
+    async def update(self, job: IngestionJob) -> bool:
         await self._stop_beat(job.job_id)
         self._lost.discard(job.job_id)
         job_id = UUID(job.job_id)
@@ -508,6 +508,7 @@ class VaultJobStore:
             raise ValueError(f"Lens reported no outcome for a job ({job.state})")
         if not held:
             _log.warning("lens.job.not_held", extra={"utinix.outcome": job.state.value})
+        return held
 
     async def list_quarantined(self, *, limit: int) -> tuple[IngestionJob, ...]:
         return tuple(to_job(row) for row in await self._queue.quarantined(limit))

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 
 import pytest
 
@@ -188,3 +189,12 @@ async def test_fake_job_store_reports_a_lost_job_as_no_longer_held() -> None:
     assert await store.still_held(job) is True
     store.lost.add("j1")
     assert await store.still_held(job) is False
+
+
+async def test_fake_job_store_records_no_outcome_for_a_lost_job() -> None:
+    """As the queue does: an outcome from a worker that no longer holds the job changes nothing."""
+    store = FakeJobStore()
+    assert await store.update(_job()) is True
+    store.lost.add("j1")
+    assert await store.update(replace(_job(), state=JobState.QUARANTINED)) is False
+    assert await store.get("j1") == _job()

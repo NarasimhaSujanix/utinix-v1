@@ -362,8 +362,11 @@ class FakeJobStore:
         job_id = self._keys.get(idempotency_key)
         return None if job_id is None else self._jobs[job_id]
 
-    async def update(self, job: IngestionJob) -> None:
+    async def update(self, job: IngestionJob) -> bool:
+        if job.job_id in self.lost:
+            return False  # as the queue: the outcome of a job this worker lost changes nothing
         self._jobs[job.job_id] = job
+        return True
 
     async def claim_pending(self) -> IngestionJob | None:
         """Hand out the next runnable job: a pending one, or a retryable failure under its cap.

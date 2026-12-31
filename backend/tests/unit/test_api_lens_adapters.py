@@ -635,6 +635,21 @@ async def test_create_rejects_unknown_object(world: World) -> None:
     assert not world.queue.jobs, "nothing is queued for an object that is not live"
 
 
+async def test_update_says_whether_the_outcome_was_recorded(world: World) -> None:
+    """A job reaped and claimed by another worker is not this one's to finish (review of #738)."""
+    await world.submit()
+    job = await world.deps.jobs.claim_pending()
+    assert job is not None
+    row_id, outcome = uuid.UUID(job.job_id), replace(job, state=JobState.SUCCEEDED)
+    world.queue.locked_by[row_id] = "w2"
+
+    assert await world.deps.jobs.update(outcome) is False
+    assert world.queue.jobs[row_id].status == "running"
+    world.queue.locked_by[row_id] = "w1"
+    assert await world.deps.jobs.update(outcome) is True
+    assert world.queue.jobs[row_id].status == "done"
+
+
 class _FlakyQueue(FakeIngestionQueue):
     """A queue whose first heartbeat raises (a database blip), then answers `answer`."""
 

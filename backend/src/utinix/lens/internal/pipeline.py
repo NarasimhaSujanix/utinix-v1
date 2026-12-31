@@ -82,7 +82,10 @@ used to escape and leave the job in RUNNING with no audit row at all.
 
 Two guards bound a job's life. Right before the store write the pipeline asks the job store
 whether this worker still holds the claim; a lost claim ends the run without a store, a job
-update or an audit row, because the job now belongs to another worker. The whole run is also
+update or an audit row, because the job now belongs to another worker. A run that ends without
+reaching the store (a refusal, or text that is stored already) learns the same from the job
+update, which says whether the outcome was recorded; when it was not, no Read Quality is saved
+and nothing is audited. The whole run is also
 under a deadline (`IngestionDeps.job_deadline_seconds`); expiry is a retryable dependency
 failure with detail code `job_deadline`. Note that a timed-out `asyncio.to_thread` parse keeps
 running in its thread until it returns: cancellation cannot stop a thread. What stops a heavy
@@ -511,6 +514,14 @@ def _stored(
     )
 
 
+async def _require_claim(deps: IngestionDeps, job: IngestionJob) -> None:
+    """End the run with `ClaimLost` unless this worker still holds the job."""
+    with _dependency("claim_check"):
+        claimed = await deps.jobs.still_held(job)
+    if not claimed:
+        raise ClaimLost
+
+
 async def _embed_and_store(  # noqa: PLR0913 - one document's write and why it may be held
     deps: IngestionDeps,
     job: IngestionJob,
@@ -537,10 +548,7 @@ async def _embed_and_store(  # noqa: PLR0913 - one document's write and why it m
     lap.mark("embed", embeddings)
     # Right before the write, after the slowest stage: a job reaped and handed to a second
     # worker must not publish a second copy of the document.
-    with _dependency("claim_check"):
-        claimed = await deps.jobs.still_held(job)
-    if not claimed:
-        raise ClaimLost
+    await _require_claim(deps, job)
     effective_from, effective_to = resolve_window(
         job.effective_from, job.effective_to, document.meta
     )
@@ -886,6 +894,9 @@ async def _pipeline(
     refresh = refresh or job.replaces_version is not None
     if unread and deps.reports is not None and (marked := notes.report(None)) is not None:
         # Before the passages: people must not search a file with a gap that nothing marks.
+        # Saving replaces the job's report and takes back its acceptance, so not for a job
+        # another worker has taken over: the report there is that worker's.
+        await _require_claim(deps, job)
         with _dependency("read_report"):
             await deps.reports.save(job.job_id, marked)
     with _dependency("embed_or_store"):
@@ -960,11 +971,17 @@ async def _save_report(
 async def _finish(
     deps: IngestionDeps, job: IngestionJob, outcome: _Outcome, notes: ReadNotes
 ) -> IngestionJob:
-    """Persist the outcome and audit it. The single exit for every path through ingestion."""
+    """Persist the outcome and audit it. The single exit for every path through ingestion.
+    Returns the job as it was claimed when the outcome was not recorded (the claim was lost)."""
     finished = replace(
         job, state=outcome.state, chunk_count=outcome.chunk_count, failure=outcome.failure
     )
-    await deps.jobs.update(finished)
+    if not await deps.jobs.update(finished):
+        # The job is another worker's now, or finished already: this outcome is not the job's.
+        # As for a claim lost before the store, nothing more is written: a report saved here
+        # would replace the newer one and take back the acceptance an owner gave it.
+        _log.warning("lens.job.claim_lost")
+        return job
     await _save_report(deps, job, outcome, notes)
     event = _AUDIT_EVENTS.get(outcome.state, "document_rejected")
     with _dependency("audit"):

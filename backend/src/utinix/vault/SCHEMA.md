@@ -178,7 +178,7 @@ and `reread_document()` are owned by `utinix_held_reviewer` and add an `ops.outb
 |---|---|
 | `change_request` | plan 03 §4.7: `kind`, `target_ref`, `diff`, `proposer_id`, `reason`, `required`, `proof_run_id`, `status`, `expires_at`, `applied_at` |
 | `change_approval` | one row per approver; a trigger rejects the proposer (I-9) |
-| `policy_value` | `key`, `scope`, `value jsonb`, `version`, `applied_cr_id`; written only by applying a ChangeRequest |
+| `policy_value` | `key`, `scope`, `value jsonb`, `version`, `applied_cr_id`; written only by applying a ChangeRequest. `shield.custom_patterns` holds the whole pattern set (#779): every version stays in its applied `change_request`, whose `diff.base_version` is the version it was edited from |
 | `shield_decision` | AD-SF-11 decision log: rule, action, request id; no content |
 | `access_request`, `access_review`, `legal_hold`, `incident`, `purpose_register`, `risk_assessment`, `consent_notice`, `control` | P1–P4 (§10 compliance records) |
 

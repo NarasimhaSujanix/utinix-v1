@@ -32,6 +32,7 @@ Factories live in `vault.api`; fakes with the same rules live in `vault.fakes`. 
 | `KnowledgeSuggestions.suggest`, `.visible`, `.decide` with `Caller` (I-2): files sent in for a collection and an owner's decision (ADR 0042); SQL decides who sends, sees and approves, never the sender (I-5) | `create_knowledge_suggestions` | `utinix_api` | API (chat Knowledge) |
 | `ChatRepository`, `MessageRepository`: text only as `MaskedText` (I-6); `Requester(org_id, user_id)` | `create_chat_repository`, `create_message_repository` (PRs #57, #58) | `utinix_api` | Weave |
 | `GatewayRequestRepository.write(record)`: Conduit's `GatewayRequestSink` | `create_gateway_request_repository` | `utinix_api` | Conduit |
+| `PolicyChanges.propose`, `.waiting`, `.approve`, `.reject` with `Caller` (I-2), `.history`, `.current(org_id, key)`: four-eyes changes to a policy value (I-9). Shield's custom patterns are the key `shield.custom_patterns` (#779) | `create_policy_changes` | `utinix_api` | Weave approvals, Shield |
 | `PolicyValueReader.read(key, scope)`: current `governance.policy_value`, read only (I-9) | `create_policy_value_reader` | `utinix_api` (SELECT only) | Policy |
 | `AuditRepository.record(event)`, `.record_tool_call(call)`: separate `utinix_audit` database, INSERT only | `create_audit_repository` | `utinix_audit_writer` | API, workers, agents |
 

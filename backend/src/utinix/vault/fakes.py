@@ -8,6 +8,7 @@ Owner: Vault (Indra).
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import re
 import secrets
@@ -16,7 +17,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Final, Literal, cast
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from utinix.contracts.text import MaskedText
 from utinix.vault.ports import (
@@ -32,6 +33,7 @@ from utinix.vault.ports import (
     KNOWLEDGE_DOCUMENTS_MAX,
     LINK_SECONDS_MAX,
     MIME,
+    POLICY_ADMINS,
     READING_OWNERS,
     REPLAY_WINDOW,
     RRF_K,
@@ -43,6 +45,7 @@ from utinix.vault.ports import (
     SUGGESTIONS_WAITING_MAX,
     TOOL_KEY,
     TRASH_DAYS,
+    AppliedPolicyChange,
     ArtifactPage,
     ArtifactVersion,
     AssistantReply,
@@ -111,6 +114,9 @@ from utinix.vault.ports import (
     OwnerInfo,
     PendingObject,
     PersonalToolPolicy,
+    PolicyChange,
+    PolicyChangeStale,
+    PolicyVersion,
     PrivacyClass,
     PublishedDocument,
     QuotaExceededError,
@@ -162,7 +168,9 @@ from utinix.vault.ports import (
     check_new_attachment,
     check_new_collection,
     check_new_job,
+    check_policy_change,
     check_step,
+    policy_change_body,
     require_aware,
     require_masked,
     validate_new_chunks,
@@ -2624,6 +2632,86 @@ class FakeConnectionStore:
         row.tokens = None
         row.info = replace(row.info, status="revoked", token_epoch=row.info.token_epoch + 1)
         return True
+
+
+@dataclass
+class FakePolicyChanges:
+    """`PolicyChanges` in memory, with the rules of migration 0009. Changes do not expire. Two
+    instances sharing `applied` act as two API processes on one database."""
+
+    applied: dict[tuple[UUID, str, str], list[PolicyVersion]] = field(default_factory=lambda: {})
+    open: dict[UUID, tuple[UUID, PolicyChange]] = field(default_factory=lambda: {})  # org, change
+    broken: bool = False
+
+    def _live(self, org_id: UUID, key: str, scope: str) -> PolicyVersion | None:
+        if self.broken:
+            raise ConnectionError("database unavailable")
+        versions = self.applied.get((org_id, key, scope))
+        return versions[-1] if versions else None
+
+    def _version(self, org_id: UUID, key: str, scope: str) -> int:
+        live = self._live(org_id, key, scope)
+        return live.version if live else 0
+
+    async def current(self, org_id: UUID, key: str, scope: str = "org") -> PolicyVersion | None:
+        return self._live(org_id, key, scope)
+
+    async def propose(  # noqa: PLR0913 - the port's signature
+        self, caller: Caller, key: str, value: object, *, base_version: int, reason: str,
+        approver_role: str, scope: str = "org",
+    ) -> PolicyChange:  # fmt: skip
+        check_policy_change(caller, key, scope, reason, approver_role)
+        stored = json.loads(policy_change_body(value))
+        live = self._version(caller.org_id, key, scope)
+        if base_version != live:
+            raise PolicyChangeStale(live)
+        assert caller.user_id is not None  # noqa: S101 - check_policy_change refused it
+        now = datetime.now(UTC)
+        change = PolicyChange(uuid4(), key, scope, stored, base_version, caller.user_id, reason,
+                              approver_role, now, now + timedelta(days=7))  # fmt: skip
+        self.open[change.id] = (caller.org_id, change)
+        return change
+
+    async def waiting(self, caller: Caller, key: str, scope: str = "org") -> Sequence[PolicyChange]:
+        live = self._version(caller.org_id, key, scope)
+        if not caller.roles & (POLICY_ADMINS | {"auditor"}):
+            return []
+        return [
+            replace(c, stale=c.base_version != live)
+            for org, c in self.open.values()
+            if (org, c.key, c.scope) == (caller.org_id, key, scope)
+        ]
+
+    def _find(self, caller: Caller, change_id: UUID) -> PolicyChange:
+        org, change = self.open.get(change_id, (None, None))
+        if change is None or org != caller.org_id or not caller.roles & POLICY_ADMINS:
+            raise LookupError("no such open change")
+        return change
+
+    async def approve(self, caller: Caller, change_id: UUID) -> AppliedPolicyChange:
+        change = self._find(caller, change_id)
+        change.check_approver(caller)
+        live = self._version(caller.org_id, change.key, change.scope)
+        if change.base_version != live:
+            raise PolicyChangeStale(live)
+        del self.open[change_id]
+        version = PolicyVersion(change.value, live + 1, change_id, datetime.now(UTC))
+        self.applied.setdefault((caller.org_id, change.key, change.scope), []).append(version)
+        return AppliedPolicyChange(version, change.proposer_id)
+
+    async def reject(self, caller: Caller, change_id: UUID) -> None:
+        change = self._find(caller, change_id)
+        if caller.user_id != change.proposer_id:
+            change.check_approver(caller)
+        del self.open[change_id]
+
+    async def history(
+        self, caller: Caller, key: str, scope: str = "org", limit: int = 5
+    ) -> Sequence[PolicyVersion]:
+        self._live(caller.org_id, key, scope)
+        if not caller.roles & (POLICY_ADMINS | {"auditor"}):
+            return []
+        return self.applied.get((caller.org_id, key, scope), [])[::-1][:limit]
 
 
 @dataclass

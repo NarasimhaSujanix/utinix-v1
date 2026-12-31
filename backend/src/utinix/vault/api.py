@@ -47,6 +47,7 @@ from utinix.vault.internal.ingestion import (
 from utinix.vault.internal.knowledge import PostgresKnowledgeReader
 from utinix.vault.internal.monitoring import PostgresMonitoringStore
 from utinix.vault.internal.objects import LocalObjectStore, S3ObjectStore, ensure_buckets, s3_client
+from utinix.vault.internal.policy_changes import PostgresPolicyChanges
 from utinix.vault.internal.policy_values import PostgresPolicyValueReader
 from utinix.vault.internal.readings import PostgresReadingReview, PostgresReadingStore
 from utinix.vault.internal.retrieval import PostgresRetrieval
@@ -82,6 +83,7 @@ from utinix.vault.ports import (
     MessageRepository,
     MonitoringStore,
     ObjectStore,
+    PolicyChanges,
     PolicyValueReader,
     ReadingReview,
     ReadingStore,
@@ -202,6 +204,12 @@ def create_shield_decision_repository(
 def create_policy_value_reader(engine: AsyncEngine, org_id: uuid.UUID) -> PolicyValueReader:
     """Read-only access to the org's current policy values (I-9). The `utinix_api` engine."""
     return PostgresPolicyValueReader(engine, org_id)
+
+
+def create_policy_changes(engine: AsyncEngine) -> PolicyChanges:
+    """Four-eyes changes to policy values, Shield's custom patterns among them (I-9, #779). The
+    `utinix_api` engine; the database checks the roles and the second admin."""
+    return PostgresPolicyChanges(engine)
 
 
 def create_gateway_request_reader(engine: AsyncEngine) -> GatewayRequestReader:

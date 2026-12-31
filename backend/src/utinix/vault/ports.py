@@ -2444,6 +2444,134 @@ PersonalToolPolicy = Literal["always", "ask", "blocked"]
 TOOL_KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}$")
 
 
+POLICY_ADMINS: Final = frozenset(
+    {"platform_admin", "security_admin", "assistant_owner", "knowledge_owner"}
+)
+MAX_POLICY_BYTES: Final = 128 * 1024  # one policy value, as JSON
+_POLICY_KEY = re.compile(r"[a-z][a-z0-9_.]{1,119}")
+_POLICY_SCOPE = re.compile(r"[a-z][a-z0-9_:.-]{0,119}")
+_JSON_NUL = re.compile(r"(?<!\\)(?:\\\\)*\\u0000")  # Postgres cannot store it
+
+
+class PolicyChangeStale(Exception):
+    """The value changed after this change was written: start again from version `live`."""
+
+    def __init__(self, live: int) -> None:
+        super().__init__(f"the live version is {live}")
+        self.live = live
+
+
+@dataclass(frozen=True, slots=True)
+class PolicyVersion:
+    """One applied version of a policy value. Versions start at 1 and go up by one."""
+
+    value: object
+    version: int
+    change_id: UUID
+    applied_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class PolicyChange:
+    """An open change waiting for a second admin. `stale` once another was applied first."""
+
+    id: UUID
+    key: str
+    scope: str
+    value: object
+    base_version: int
+    proposer_id: UUID
+    reason: str
+    approver_role: str
+    created_at: datetime
+    expires_at: datetime
+    stale: bool = False
+
+    def check_approver(self, caller: Caller) -> None:
+        """PermissionError for the proposer (I-9) or without the role asked for."""
+        if caller.user_id is None or caller.user_id == self.proposer_id:
+            raise PermissionError("the proposer cannot approve (I-9)")
+        if self.approver_role not in caller.roles:
+            raise PermissionError(f"needs the {self.approver_role} role")
+
+
+@dataclass(frozen=True, slots=True)
+class AppliedPolicyChange:
+    live: PolicyVersion
+    proposer_id: UUID
+
+
+def check_policy_change(
+    caller: Caller, key: str, scope: str, reason: str, approver_role: str
+) -> None:
+    """What the store and the fake refuse before a change is stored."""
+    if caller.user_id is None or not caller.roles & POLICY_ADMINS:
+        raise PermissionError("only an admin proposes a policy change")
+    if not _POLICY_KEY.fullmatch(key) or not _POLICY_SCOPE.fullmatch(scope):
+        raise ValueError("bad policy key or scope")
+    if approver_role not in POLICY_ADMINS:
+        raise ValueError("no such approver role")
+    if not 1 <= len(reason) <= 2000 or "\x00" in reason:
+        raise ValueError("a reason has 1 to 2000 characters")
+
+
+def policy_change_body(value: object) -> str:
+    """`value` as the JSON that is stored. ValueError (never naming the value, I-1) when it is
+    not JSON, is too large, or holds text Postgres cannot store."""
+    try:
+        body = json.dumps(value, ensure_ascii=False, allow_nan=False)
+        size = len(body.encode())
+    except (TypeError, ValueError):
+        raise ValueError("a policy value is plain JSON") from None
+    if size > MAX_POLICY_BYTES or _JSON_NUL.search(body):
+        raise ValueError("a policy value is at most 128 KiB, without NUL characters")
+    return body
+
+
+class PolicyChanges(Protocol):
+    """Four-eyes changes to a policy value in `governance` (migration 0009, I-9, #779).
+
+    One admin proposes the whole new value, another approves it, and it is live as the next
+    version. The database holds the rule too. For Shield's custom patterns the key is
+    `shield.custom_patterns` and the value the whole set, whose own `version` is `base_version`
+    plus one; validate it first, Vault does not know its shape. The value is never logged or
+    audited (I-1). An outage raises `ConnectionError`.
+    """
+
+    async def current(self, org_id: UUID, key: str, scope: str = "org") -> PolicyVersion | None:
+        """The live version, or None. Needs no person: the API reads it at start-up, and again
+        to notice a change that another process approved."""
+        ...
+
+    async def propose(  # noqa: PLR0913 - keyword-only: one change request
+        self, caller: Caller, key: str, value: object, *, base_version: int, reason: str,
+        approver_role: str, scope: str = "org",
+    ) -> PolicyChange:  # fmt: skip
+        """Store a change for 7 days. `base_version` is the version it was edited from, 0 when
+        none is live; `PolicyChangeStale` when that is no longer the live one."""
+        ...
+
+    async def waiting(self, caller: Caller, key: str, scope: str = "org") -> Sequence[PolicyChange]:
+        """Open changes, oldest first. Empty for anyone but an admin or auditor."""
+        ...
+
+    async def approve(self, caller: Caller, change_id: UUID) -> AppliedPolicyChange:
+        """Approve and apply in one transaction. PermissionError for the proposer or without the
+        role; LookupError when it is not open or not visible; `PolicyChangeStale` when another
+        change was applied first."""
+        ...
+
+    async def reject(self, caller: Caller, change_id: UUID) -> None:
+        """Refuse a change, or take back your own. Same errors as `approve`."""
+        ...
+
+    async def history(
+        self, caller: Caller, key: str, scope: str = "org", limit: int = 5
+    ) -> Sequence[PolicyVersion]:
+        """The last versions, newest first. To roll back, propose an older value again."""
+        ...
+
+
 class ToolPolicyStore(Protocol):
     """Per-tool policy for connector tools in `integration.tool_policy` (migration 0018).
 

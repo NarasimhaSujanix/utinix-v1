@@ -63,10 +63,71 @@ poor scans, so the numbers are higher than for a clean office document.
 | 20 to 50 % | Kashmiri 27.5, Telugu 27.5, Tamil 37.4, Punjabi 40.4, Kannada 47.2 |
 | over 50 % | Odia 50.5, Santali 65.1, Gujarati 77.8, Manipuri 97.0 |
 
-`altslate/indic-ocr-0.9b` (Apache-2.0) did better on the weak ones (Punjabi 9.8, Telugu 10.1,
-Manipuri 12.7, Kannada 15.1, Gujarati 19.9, Tamil 20.4) and much worse on Hindi handwriting (77.3
-against 35.0). It could be a second reader for those languages. It is not deployed: that needs a
-decision and a place on the memory budget.
+## A second reader for the weak languages (2026-12-30)
+
+`altslate/indic-ocr-0.9b` (Apache-2.0) is PaddleOCR-VL 1.6 trained further on Indian print. It is
+better at the weak scripts and worse at the rest, so the OCR service asks it only about a region of
+text the vision model is unsure of, and keeps the better of the two readings
+(`service.second_is_better`). It is **off by default**: start it with
+[`compose.indic.yaml`](../../deploy/dgx-spark/compose.indic.yaml).
+
+The choice was made on the 1,173 blocks above and half of the handwriting. These are 3,670 other
+blocks of the same benchmark, 160 a language, that it had not seen:
+
+| CER | Vision model alone | With the second reader |
+|---|---|---|
+| Manipuri | 97.2 % | 15.5 % |
+| Telugu | 39.3 % | 16.0 % |
+| Kannada | 54.4 % | 24.1 % |
+| Gujarati | 79.7 % | 37.6 % |
+| Punjabi | 52.2 % | 34.5 % |
+| Santali | 63.9 % | 52.6 % |
+| Odia | 58.9 % | 51.2 % |
+| Tamil | 17.0 % | 14.3 % |
+| Hindi | 9.0 % | 6.1 % |
+| Kashmiri | 35.8 % | 33.7 % |
+| Marathi | 5.8 % | 6.5 % |
+| the other 12 | no change (Malayalam 12.2 to 11.9 %) | |
+| **all 23** | **26.8 %** | **17.1 %** |
+
+Whole pages, through the running service with and without the second reader (138 pages, 6 a
+language, so one page moves a language a lot):
+
+| CER | Vision model alone | With the second reader |
+|---|---|---|
+| Manipuri | 99.6 % | 11.7 % |
+| Punjabi | 43.2 % | 13.4 % |
+| Kannada | 53.5 % | 27.0 % |
+| Telugu | 43.7 % | 28.3 % |
+| Gujarati | 75.7 % | 41.5 % |
+| Tamil | 24.9 % | 23.2 % |
+| Odia | 79.0 % | 79.5 % |
+| Santali | 37.5 % | 46.7 % |
+| Sanskrit | 8.2 % | 10.1 % |
+| the other 14 | within 0.6 points | |
+| **all 23** | **29.4 %** | **20.6 %** |
+
+Santali got worse on two pages that hold Santali and Bengali script in one block. Neither reader
+could read the Santali; the vision model had read the Bengali lines, and they were lost when the
+second reading was taken for the whole block. A second run of the same pages gave the same total,
+with single languages moving by up to 2 points.
+
+- **Better, not good.** Gujarati, Punjabi, Odia and Santali still have a third to a half of their
+  characters wrong. Do not quote from them without looking at the page.
+- **Handwriting and clean print do not change.** Whole pages, without and with: Hindi 33.3 and
+  33.4 %, English lines 5.4 and 5.4 %, phone photos 20.6 and 20.4 %, print 0.2 and 0.2 %. Alone
+  the second reader has 77 % of Hindi handwriting wrong. It returns Gujarati or Punjabi words for
+  it, so a reading it is not sure of itself is never kept.
+- **Cost.** English text is never sent twice; in the weak scripts nearly every region is. The model
+  took about 3 GB of a 16 GB card. A page in a weak script took about 6 s instead of 2, and a
+  page of Hindi handwriting 8 s instead of 4.5.
+- **Down is down.** With the second reader configured and not answering, pages in doubt wait and are
+  tried again, as they are for the vision model.
+
+Hindi handwriting itself was tried with this model, with Qwen3.5-4B (62 % wrong) and with seven
+changes to the picture (size, contrast, thicker strokes, margins). None beat the vision model alone.
+`bodhan-ai/indic-ocr` says it reads handwriting in 12 Indian languages. It was not tried: its
+weights are behind a licence of its own that someone has to accept first (ADR 0002).
 
 ## Limits
 
@@ -74,4 +135,5 @@ decision and a place on the memory budget.
   documents. Hindi pages were assembled from single words, with no sentence to help the reader.
 - The mixed pages were made by placing real handwriting on synthetic print.
 - No handwriting was measured in any other Indian language.
+- The second reader was measured on the same benchmark's scans, not on utility documents.
 - Speed is for this PC. The Spark's CPU and memory differ.

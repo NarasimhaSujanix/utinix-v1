@@ -31,6 +31,8 @@ Environment:
                      what an arm64 machine uses: Paddle's arm64 build took 92 s for one page
     OCR_MODELS       the folder of the weights (default /models; see ocr-weights.sha256)
     OCR_VLM_URL      the vLLM server of the vision model, e.g. http://vlm:8118/v1
+    OCR_INDIC_URL    the vLLM server of the second reader (Indic-OCR), e.g. http://indic:8118/v1.
+                     Not set: every region is read by the vision model alone
     OCR_QUEUE        pages that may wait per reader before 503 (default 32)
     OCR_PORT         default 8119
 
@@ -50,8 +52,10 @@ import re
 import sys
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.request
+from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
@@ -119,6 +123,8 @@ class Reader:
     def _work(self, picture: Any) -> dict:
         try:
             return self._predict(picture)
+        except Unavailable:
+            raise  # a second reader that is down: this page has to wait for it
         except MemoryError:
             # Out of GPU or host memory is the service's state, not this page's fault: the same
             # page reads once memory is free. As a 422 it refused good documents as unreadable.
@@ -317,13 +323,14 @@ def _layout_failed(page: dict) -> bool:
 
 def _extra(model: Callable[..., dict], picture: Any, started: float, **options: Any) -> dict | None:
     """One more reading of a page that has one, or None: too late to start, or it failed. The
-    first reading stands then. Out of memory is the service's state and goes up."""
+    first reading stands then. Out of memory, or a second reader that is down, is the service's
+    state and goes up."""
     if time.monotonic() - started > _EXTRA_SECONDS:
         log("no_time_for_another_reading")
         return None
     try:
         return model(picture, **options)
-    except MemoryError:
+    except (MemoryError, Unavailable):
         raise
     except Exception as error:  # noqa: BLE001 - logged; the page already has a reading to return
         log("another_reading_failed", error=type(error).__name__)
@@ -425,6 +432,123 @@ class Certainty:
         return {"tokens": tokens, "unsure": unsure} if tokens else None
 
 
+# ---------------------------------------------------- a second reader for the scripts of India
+
+INDIC_MODEL = "indic-ocr-0.9b"
+TEXT_PROMPT = "OCR:"  # what PaddleOCR asks of a region of text; tables and formulas differ
+WEAK_SCRIPTS = frozenset(
+    {
+        "GUJARATI", "GURMUKHI", "KANNADA", "MALAYALAM", "MEETEI", "OL", "ORIYA", "TAMIL", "TELUGU",
+    }
+)  # fmt: skip
+"""Scripts the vision model reads badly, by the first word of their characters' Unicode names."""
+SECOND_IS_BETTER = frozenset({"GURMUKHI", "ORIYA"})
+"""Of those, where the second reader is the better one though both see the same script."""
+DOUBT = -0.19  # mean token log-probability under which the vision model may be in a wrong script
+SHORT = 30  # tokens; a shorter reading is a word or two
+MADE_UP = -0.8  # under this the second reader made it up
+MADE_UP_SHORT = -0.25
+CANNOT_TAKE = frozenset({400, 413, 422})
+"""Answers about the region that was sent. Any other error is about the server: a wrong address or
+model name (404), or too much work (429), would otherwise turn the second reader off unseen."""
+
+
+def main_script(text: str) -> str:
+    """The script most letters of `text` are in; empty for a text without letters."""
+    scripts = Counter(unicodedata.name(ch, "?").split(" ")[0] for ch in text if ch.isalpha())
+    return max(scripts, key=scripts.__getitem__) if scripts else ""
+
+
+class Reading:
+    """What the choice between two answers for one region rests on."""
+
+    def __init__(self, answer: Any) -> None:
+        choice = answer.choices[0]
+        text = choice.message.content or ""
+        tokens = (choice.logprobs and choice.logprobs.content) or ()
+        self.script = main_script(text)
+        self.stuck = choice.finish_reason == "length" or ran_on(text)
+        self.tokens = len(tokens)
+        self.length = _head(text) if ran_on(text) else len(text.strip())
+        self.sure = sum(token.logprob for token in tokens) / len(tokens) if tokens else None
+
+    @property
+    def in_doubt(self) -> bool:
+        """Whether it is worth asking the second reader."""
+        if self.sure is None:
+            return False
+        return self.sure < DOUBT or self.stuck or self.script in WEAK_SCRIPTS
+
+
+def second_is_better(first: Reading, second: Reading) -> bool:
+    """Which of two readings of one region to keep, the first being `in_doubt`.
+
+    Chosen on 1,173 typed-out regions of real scans in 23 languages and half of the handwriting,
+    then measured on 3,670 other regions (docs/lens/ocr-accuracy-handwriting-languages.md). The
+    vision model takes a script it does not know for Devanagari or Latin, and doubts it. The
+    second reader does the same to handwriting, which it was not trained on: Hindi words come
+    back as Gujarati ones, so a reading it is not sure of itself is never kept.
+    """
+    if second.sure is None or (second.stuck and not first.stuck):
+        return False
+    if second.sure <= (MADE_UP_SHORT if first.tokens < SHORT else MADE_UP):
+        return False
+    if 2 * second.length < first.length:
+        return False  # a word is no reading of a paragraph, however sure the reader is of it
+    if first.script == second.script:
+        return second.script in SECOND_IS_BETTER or (first.stuck and not second.stuck)
+    if second.script in WEAK_SCRIPTS:
+        return True
+    return bool(second.script) and first.stuck and not second.stuck
+
+
+class SecondReader:
+    """Has a region of text the vision model is unsure of read again by a model made for the
+    scripts of India, and keeps the better reading.
+
+    It wraps the client's call, where the region's picture is at hand, so what PaddleOCR does
+    before and after is unchanged. Only counts are kept (I-1). When its server is down the error
+    goes on, and the page is tried again later: read without it, the page would be stored wrong
+    and nothing would show it.
+    """
+
+    def __init__(self, client: Any, model: str = INDIC_MODEL) -> None:
+        self._client, self._model = client, model
+        self._asked = self._taken = 0
+        self.down = False
+        """Whether a call failed since this was last reset. PaddleOCR may wrap the error."""
+
+    def helping(self, create: Callable[..., Any]) -> Callable[..., Any]:
+        async def ask(client: Any, **options: Any) -> Any:
+            first = await create(client, **options)
+            prompts = [part.get("text") for part in options["messages"][0]["content"]]
+            reading = Reading(first)
+            if TEXT_PROMPT not in prompts or not reading.in_doubt:
+                return first
+            self._asked += 1
+            try:
+                second = await create(self._client, **{**options, "model": self._model})
+            except Exception as error:
+                if getattr(error, "status_code", None) not in CANNOT_TAKE:
+                    self.down = True
+                    raise
+                # It answers, so it is this region it cannot take, not an outage.
+                log("second_reader_refused", status=error.status_code)
+                return first
+            if not second_is_better(reading, Reading(second)):
+                return first
+            self._taken += 1
+            return second
+
+        return ask
+
+    def take(self) -> dict[str, int]:
+        """How many regions were read again since the last call, and how many of those kept."""
+        asked, taken = self._asked, self._taken
+        self._asked = self._taken = 0
+        return {"asked": asked, "taken": taken}
+
+
 # ------------------------------------------------------------------------------ the models
 
 
@@ -500,11 +624,15 @@ def check_lite(predict: Callable[[Any], dict]) -> None:
 
 
 def build_vlm() -> Callable[[Any], dict]:
+    from openai import AsyncOpenAI
     from openai.resources.chat.completions import AsyncCompletions
     from paddleocr import PaddleOCRVL
 
-    certainty = Certainty()
-    AsyncCompletions.create = certainty.counted(AsyncCompletions.create)
+    certainty, helper, create = Certainty(), None, AsyncCompletions.create
+    if indic := os.environ.get("OCR_INDIC_URL"):
+        helper = SecondReader(AsyncOpenAI(base_url=indic, api_key="null").chat.completions)
+        create = helper.helping(create)
+    AsyncCompletions.create = certainty.counted(create)
     layout = "PP-DocLayoutV4"
     model = PaddleOCRVL(
         layout_detection_model_name=layout,
@@ -518,15 +646,43 @@ def build_vlm() -> Callable[[Any], dict]:
 
     def once(picture: Any, **options: Any) -> dict:
         certainty.take()  # what a reading that failed half-way left behind
-        page = next(iter(model.predict(picture, **options))).json["res"]
+        if helper is None:
+            page = next(iter(model.predict(picture, **options))).json["res"]
+        else:
+            page = _with_helper(helper, lambda: next(iter(model.predict(picture, **options))))
         return {**page, "certainty": certainty.take()}
 
     return lambda picture: read_page(once, picture)
 
 
+def _with_helper(helper: SecondReader, read: Callable[[], Any]) -> dict:
+    """One reading with the second reader's help. When that is down the page is tried again
+    later (503): "unreadable" would have the page left out of its document for good."""
+    helper.down = False
+    helper.take()
+    try:
+        page = read().json["res"]
+    except Exception:
+        if not helper.down:
+            raise
+        page = None
+    if helper.down:
+        log("second_reader_down")
+        raise Unavailable("second_reader")
+    if (counts := helper.take())["asked"]:
+        log("second_reader", **counts)
+    return page
+
+
 def check_vlm(predict: Callable[[Any], dict]) -> None:
-    """The vision model runs in vLLM, and so does the failure that matters: ask vLLM."""
-    root = os.environ["OCR_VLM_URL"].rstrip("/").removesuffix("/v1")
+    """The vision models run in vLLM, and so does the failure that matters: ask vLLM."""
+    _ask_health(os.environ["OCR_VLM_URL"])
+    if indic := os.environ.get("OCR_INDIC_URL"):
+        _ask_health(indic)
+
+
+def _ask_health(url: str) -> None:
+    root = url.rstrip("/").removesuffix("/v1")
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     with opener.open(f"{root}/health", timeout=5) as answer:
         if answer.status != 200:

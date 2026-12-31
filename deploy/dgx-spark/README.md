@@ -11,6 +11,7 @@ database, the upload scanner and OCR for scans and handwriting, in containers. B
 | `compose.forge.yaml` | On the Spark: use the servers `make forge-up` already runs |
 | `compose.models.yaml` | On a PC: embed, rerank and guard in containers |
 | `compose.claude.yaml` | Optional: Claude as an answer model (ADR 0030) |
+| `compose.indic.yaml` | A second OCR reader for Telugu, Kannada, Gujarati, Punjabi, Tamil, Odia, Manipuri and Santali print. Off unless added |
 | `pc.conf` | Sizes for a 16 GB card |
 | `fetch-models.sh` | Downloads the pinned OCR weights and checks their hashes |
 | `stack.py` | Start-up inside the containers: passwords, migrations, logins, first collection |
@@ -67,6 +68,19 @@ $C --profile small-answers up -d --no-deps --wait reason
 
 `$C --profile small-answers rm -sf reason && $C up -d --wait` goes back to reading documents.
 
+## With the second OCR reader
+
+For documents in the languages the OCR model reads badly
+([how badly, and what this changes](../../docs/lens/ocr-accuracy-handwriting-languages.md)):
+
+```bash
+./fetch-models.sh --with-indic
+```
+
+Then add `-f compose.indic.yaml` to the command above. It needs about 3 GB more GPU memory. It does
+nothing for handwriting. **Not on Spark A yet:** it has no entry in `deploy/cortex/catalogue.yaml`.
+Measure it, add it to the budget and run `make forge-check` first.
+
 ## With Claude
 
 Set `LITELLM_MASTER_KEY` (any long random value) and `ANTHROPIC_API_KEY` in the shell, never in a
@@ -82,6 +96,7 @@ model menu. Without the Forge servers, "Utinix Reason" still does not answer: pi
 | `UTINIX_OCR_LANGUAGES` | none | Expected languages, for example `hi,en` |
 | `UTINIX_OCR_CONCURRENCY` | 2 | Pages of one document read at once |
 | `UTINIX_VLM_KV_BYTES`, `UTINIX_VLM_GPU_FRACTION` | 2 GiB, 0.08 | The OCR model's cache, and its share of GPU memory |
+| `UTINIX_INDIC_KV_BYTES`, `UTINIX_INDIC_GPU_FRACTION` | 1 GiB, 0.05 | The same for the second OCR reader |
 | `UTINIX_OIDC_ISSUER`, `UTINIX_OIDC_CLIENT_ID`, `_SECRET`, `_REDIRECT_URI`, `UTINIX_ORG_ID` | none | Keycloak sign-in. `UTINIX_ORG_ID` is also the organisation the workers serve: set it before the first upload, because files of another organisation are not moved |
 
 **Without `UTINIX_OIDC_ISSUER` there is no sign-in:** everyone who can reach the ports is the same

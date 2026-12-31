@@ -54,6 +54,13 @@ export interface ReadQualityDocument {
   reading?: Reading;
 }
 
+/** Every key starts with "readQuality": an owner's answer makes all of them stale. */
+export const readQualityKeys = {
+  all: ["readQuality"] as const,
+  collections: ["readQuality", "collections"] as const,
+  documents: (collectionId: string) => ["readQuality", "documents", collectionId] as const,
+};
+
 export const listReadQuality = () =>
   apiFetch<{ items: ReadQualityCollection[] }>("GET", "/admin/v1/read-quality/collections");
 

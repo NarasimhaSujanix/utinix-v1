@@ -17,7 +17,7 @@ describe("live routes (#54, AD-KN-01/02/03)", () => {
   });
 
   it("makes the collections pages live", () => {
-    for (const p of ["/knowledge/collections", "/knowledge/new", "/collection/:id", "/collection/:id/overview", "/collection/:id/documents", "/collection/c-1/documents"]) {
+    for (const p of ["/knowledge/collections", "/knowledge/new", "/collection/:id", "/collection/:id/overview", "/collection/:id/documents", "/collection/c-1/documents", "/collection/:id/quality", "/collection/c-1/quality"]) {
       expect(isLive(p), p).toBe(true);
     }
   });
@@ -30,7 +30,7 @@ describe("live routes (#54, AD-KN-01/02/03)", () => {
 
   it("only lists tabs the collection page has", () => {
     const tabs = pageRoutes.map((r) => r.path).filter((p) => p.startsWith("/collection/"));
-    expect(tabs.sort()).toEqual(["/collection/:id", "/collection/:id/documents", "/collection/:id/overview"]);
+    expect(tabs.sort()).toEqual(["/collection/:id", "/collection/:id/documents", "/collection/:id/overview", "/collection/:id/quality"]);
   });
 
   it("sends / to Collections", () => {

@@ -316,6 +316,11 @@ export const pageRoutes: PageRoute[] = [
     section: "knowledge",
     Component: lazy(() => import("./knowledge/CollectionPage")),
   },
+  {
+    path: "/collection/:id/quality",
+    section: "knowledge",
+    Component: lazy(() => import("./knowledge/CollectionPage")),
+  },
   { path: "/agentrun/:id", section: "agents", Component: lazy(() => import("./agents/AgentRunPage")) },
   { path: "/agentrun/:id/overview", section: "agents", Component: lazy(() => import("./agents/AgentRunPage")) },
   { path: "/agent/:id", section: "agents", Component: lazy(() => import("./agents/AgentPage")) },

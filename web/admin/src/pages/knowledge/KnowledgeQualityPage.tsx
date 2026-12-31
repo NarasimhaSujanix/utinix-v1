@@ -1,6 +1,7 @@
 // Knowledge › Read quality (/knowledge/quality). Live: the /admin/v1/read-quality routes. How sure
 // the readers were of each file, which pages to compare with the original, and an owner's two
 // answers: accept it, or have the file read again. Counts and codes only, never document text (I-1).
+// One collection's part of it is also the Reading quality tab of that collection's page.
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import LinearProgress from "@mui/material/LinearProgress";
@@ -8,17 +9,18 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
 import {
-  acceptReading, getCollectionReadQuality, listReadQuality, rereadDocument,
+  acceptReading, getCollectionReadQuality, listReadQuality, readQualityKeys, rereadDocument,
   type ReadQualityCollection, type ReadQualityDocument,
 } from "../../api/live/readQuality";
 import type { Column } from "../../components";
 import {
-  Callout, DataTable, KeyValues, Loadable, PageHeader, Panel, RichCell, RowTable, Section, SidePanel, StatusChip, Text, useNotify,
+  Callout, DataTable, KeyValues, Loadable, PageHeader, Panel, RichCell, RowTable, Section, SidePanel, StatGrid, StatusChip, Text, useNotify,
 } from "../../components";
 import { failureText, isScanning, jobLabel } from "./IngestionLabels";
 import { byProblem, isEarlierReading, kindLabel, problemLabel, standing, titleOf, underWay } from "./ReadQualityLabels";
 
 const LIMIT = 500;
+const ABOUT = "How sure the readers were of each file, and which pages to compare with the original. A high figure means no doubt was found; it is not a measured accuracy.";
 type CollectionRow = ReadQualityCollection & { id: string };
 type DocumentRow = ReadQualityDocument & { id: string };
 
@@ -62,7 +64,7 @@ const documentColumns: Column<DocumentRow>[] = [
 function DocumentPanel({ document: d, onClose }: { document: DocumentRow; onClose: () => void }) {
   const notify = useNotify();
   const client = useQueryClient();
-  const refresh = () => client.invalidateQueries({ queryKey: ["readQuality"] });
+  const refresh = () => client.invalidateQueries({ queryKey: readQualityKeys.all });
   const failed = (e: Error) => { notify(e.message, "error"); };
   const accept = useMutation({
     mutationFn: acceptReading,
@@ -124,7 +126,7 @@ function DocumentPanel({ document: d, onClose }: { document: DocumentRow; onClos
 function Documents({ collection }: { collection: ReadQualityCollection }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const query = useQuery({
-    queryKey: ["readQuality", "documents", collection.collection_id],
+    queryKey: readQualityKeys.documents(collection.collection_id),
     queryFn: () => getCollectionReadQuality(collection.collection_id, LIMIT),
     // Files being read finish on their own: follow them until they have.
     refetchInterval: (q) => (q.state.data?.items.some((d) => underWay(d.job.state)) ? 3000 : false),
@@ -134,7 +136,7 @@ function Documents({ collection }: { collection: ReadQualityCollection }) {
   const client = useQueryClient();
   useEffect(() => {
     // Files have just finished: the collection's totals above are out of date.
-    if (!reading) void client.invalidateQueries({ queryKey: ["readQuality", "collections"] });
+    if (!reading) void client.invalidateQueries({ queryKey: readQualityKeys.collections });
   }, [reading, client]);
   const open = query.data?.items.find((d) => d.id === openId);
   return (
@@ -146,14 +148,43 @@ function Documents({ collection }: { collection: ReadQualityCollection }) {
   );
 }
 
+/**
+ * One collection's figures and documents, for the Reading quality tab of its page
+ * (/collection/:id/quality). The API has no route for one collection's totals, so they are its
+ * item in the list of all collections, which the Read quality page reads too.
+ */
+export function CollectionReadQuality({ collectionId }: { collectionId: string }) {
+  const query = useQuery({ queryKey: readQualityKeys.collections, queryFn: listReadQuality });
+  return (
+    <Loadable query={query}>
+      {({ items }) => {
+        const c = items.find((x) => x.collection_id === collectionId);
+        if (!c) return <Text muted>Read quality has no figures for this collection.</Text>;
+        return (
+          <>
+            <Text muted>{ABOUT}</Text>
+            <StatGrid stats={[
+              { label: "Read quality", value: c.quality === undefined ? "Not measured" : `${String(c.quality)}%`, tone: "pri" },
+              { label: "Pages and pictures read cleanly", value: outOf(c.clean, c.parts), tone: "ok" },
+              { label: "Tables read cleanly", value: outOf(c.tables_clean, c.tables), tone: "sec" },
+              { label: "Documents to check", value: String(c.to_check), tone: c.to_check > 0 ? "warn" : "ok" },
+            ]} />
+            <Documents collection={c} />
+          </>
+        );
+      }}
+    </Loadable>
+  );
+}
+
 export default function KnowledgeQualityPage() {
   const [params, setParams] = useSearchParams();
-  const query = useQuery({ queryKey: ["readQuality", "collections"], queryFn: listReadQuality });
+  const query = useQuery({ queryKey: readQualityKeys.collections, queryFn: listReadQuality });
   return (
     <Section>
       <PageHeader
         title="Read quality"
-        subtitle="How sure the readers were of each file, and which pages to compare with the original. A high figure means no doubt was found; it is not a measured accuracy."
+        subtitle={ABOUT}
       />
       <Loadable query={query}>
         {({ items }) => {

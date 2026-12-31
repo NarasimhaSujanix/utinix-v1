@@ -30,7 +30,8 @@ export const signInLayout: boolean = __SIGN_IN_LAYOUT__;
 
 /**
  * Routes backed by real /admin/v1 endpoints, as route patterns. The first is where "/" goes. The
- * collection page is live on its overview and documents tabs only; its other tabs are not built.
+ * collection page is live on its overview, documents and reading quality tabs only; its other
+ * tabs are not built.
  */
 const liveRoutes: readonly string[] = [
   "/knowledge/collections",
@@ -38,6 +39,7 @@ const liveRoutes: readonly string[] = [
   "/collection/:id",
   "/collection/:id/overview",
   "/collection/:id/documents",
+  "/collection/:id/quality",
   "/knowledge/ingestions",
   "/knowledge/quality",
   "/knowledge/quarantine",

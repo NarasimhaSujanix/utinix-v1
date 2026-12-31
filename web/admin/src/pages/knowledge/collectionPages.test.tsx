@@ -6,6 +6,7 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import { describe, expect, it } from "vitest";
 import { ApiError } from "../../api/client";
 import { collectionKeys, type CollectionDetail, type CollectionList, type CollectionRow, type CollectionWizard } from "../../api/live/collections";
+import { readQualityKeys, type ReadQualityCollection, type ReadQualityDocument, type Reading } from "../../api/live/readQuality";
 import { makeTheme } from "../../theme";
 import CollectionPage from "./CollectionPage";
 import KnowledgeCollectionsPage from "./KnowledgeCollectionsPage";
@@ -78,6 +79,21 @@ const detail: CollectionDetail = {
   documents: [doc(0, "Leave rules 2024.pdf", "Live"), doc(1, "Transfer policy.pdf", "Processing"), doc(2, "Old circular.pdf", "Quarantined", "encrypted"), doc(3, "HRA table.pdf", "Held")],
   syncs: [], usedBy: [], quality: { stats: [], bars: [], low: [], kinds: [], scripts: [] },
 };
+
+const figures = (over: Partial<ReadQualityCollection> = {}): ReadQualityCollection => ({
+  collection_id: "c-1", name: "HR rules and circulars", documents: 4, quality: 91, parts: 58, clean: 53, tables: 6, tables_clean: 5, to_check: 2, ...over,
+});
+
+const reading = (jobId: string, fileName: string, over: Partial<Reading>): ReadQualityDocument => ({
+  job: { job_id: jobId, collection_id: "c-1", state: "succeeded", chunk_count: 12, failures: [] }, file_name: fileName, version_no: 1, in_force: true,
+  reading: { job_id: jobId, kind: "scanned", pages: 14, quality: 100, parts: 14, clean: 14, tables: 0, tables_clean: 0, scripts: ["latin"], concerns: [], ...over },
+});
+
+/** What the two Read Quality routes answer: every collection's figures, and the documents of c-1. */
+const readQuality: [readonly unknown[], unknown][] = [
+  [readQualityKeys.collections, { items: [figures(), figures({ collection_id: "c-2", name: "Tariff orders", quality: 77, parts: 120, clean: 93, tables: 31, tables_clean: 30, to_check: 7 })] }],
+  [readQualityKeys.documents("c-1"), { items: [reading("j-1", "Leave rules 2024.pdf", { quality: 85, clean: 12, concerns: [{ page: 3, problem: "unsure" }] }), reading("j-2", "HRA table.pdf", {})] }],
+];
 
 describe("Knowledge › Collections (AD-KN-01)", () => {
   it("lists the real collections, with their figures and a way to make a new one", async () => {
@@ -253,10 +269,53 @@ describe("Knowledge › one collection (AD-KN-03, AD-KN-17)", () => {
     expect(html).toContain('href="/knowledge/quarantine"');
   });
 
-  it("hides the tabs that have no real data yet", async () => {
+  it("hides the tabs that have no real data yet, and Reading quality until the server has answered", async () => {
     const html = await render(<CollectionPage />, "/collection/:id", "/collection/c-1", [[collectionKeys.detail("c-1"), detail]]);
     expect(html).toContain("Overview");
     expect(html).toContain('href="/collection/c-1/documents"');
     for (const tab of ["Sources", "Reading quality", "Sync history", "Settings", "Used by", "Sync now"]) expect(html, tab).not.toContain(tab);
+  });
+});
+
+describe("Knowledge › one collection › Reading quality (KN-06)", () => {
+  const page = [collectionKeys.detail("c-1"), detail] as [readonly unknown[], unknown];
+
+  it("offers the tab, with how many documents to check, to a role the server lets read Read Quality", async () => {
+    const html = await render(<CollectionPage />, "/collection/:id", "/collection/c-1", [page, ...readQuality]);
+    expect(html).toContain('href="/collection/c-1/quality"');
+    expect(html).toContain("Reading quality");
+    expect(html).toContain("2 to check");
+    // The overview is still what this address shows.
+    expect(html).toContain("How it is set up");
+  });
+
+  it("shows this collection's figures and documents on the tab, and no other collection's", async () => {
+    const html = await render(<CollectionPage />, "/collection/:id/quality", "/collection/c-1/quality", [page, ...readQuality]);
+    for (const text of ["91%", "53 of 58", "5 of 6", "Documents to check", "Leave rules 2024.pdf", "85%", "Pages to check", "HRA table.pdf", "Nothing to check", "not a measured accuracy"]) {
+      expect(html, text).toContain(text);
+    }
+    for (const other of ["Tariff orders", "77%", "93 of 120", "30 of 31", "How it is set up"]) expect(html, other).not.toContain(other);
+    // The mockup's controls that have no backend are hidden, not mocked.
+    for (const fake of ["Ask for a re-scan", "Re-read as table", "By kind of document", "Labels on every passage", "Sync history"]) expect(html, fake).not.toContain(fake);
+  });
+
+  it("says so when the collection has no reading yet, instead of a figure", async () => {
+    const none = [readQualityKeys.collections, { items: [{ collection_id: "c-1", name: "HR rules and circulars", documents: 0, parts: 0, clean: 0, tables: 0, tables_clean: 0, to_check: 0 } satisfies ReadQualityCollection] }] as [readonly unknown[], unknown];
+    const html = await render(<CollectionPage />, "/collection/:id/quality", "/collection/c-1/quality", [page, none, [readQualityKeys.documents("c-1"), { items: [] }]]);
+    expect(html).toContain("Not measured");
+    expect(html).toContain("No documents in this collection yet");
+    expect(html).not.toMatch(/\d to check/);
+  });
+
+  it("hides the tab from a role the server refuses, and shows no figure at its address", async () => {
+    const refused: [readonly unknown[], Error][] = [[readQualityKeys.collections, new ApiError(403, { code: "forbidden" })]];
+    const overview = await render(<CollectionPage />, "/collection/:id", "/collection/c-1", [page], refused);
+    expect(overview).toContain('href="/collection/c-1/documents"');
+    expect(overview).not.toContain("Reading quality");
+    expect(overview).not.toContain("/collection/c-1/quality");
+    const direct = await render(<CollectionPage />, "/collection/:id/quality", "/collection/c-1/quality", [page], refused);
+    expect(direct).toContain("You do not have access to this");
+    expect(direct).not.toContain("Reading quality");
+    for (const text of ["91%", "Leave rules 2024.pdf", "How it is set up"]) expect(direct, text).not.toContain(text);
   });
 });

@@ -8,6 +8,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { INTAKE_ACCEPT, addFileToCollection, collectionKeys, type DocumentStatus } from "../../api/live/collections";
 import type { IngestionAccepted } from "../../api/live/ingestions";
+import { readQualityKeys } from "../../api/live/readQuality";
 import type { SourceKind } from "../../api/types/knowledge";
 import { Icon, StatusChip, Text } from "../../components";
 import { toneColors, type Tone } from "../../theme";
@@ -112,7 +113,8 @@ export function useCollectionUploads() {
       if (batch) setItems((all) => [...batch, ...all]);
       else setItems((all) => all.map((u) => (u.key === key ? { ...u, ...change } : u)));
     });
-    await client.invalidateQueries({ queryKey: collectionKeys.all });
+    // The new files are documents of the collection and readings on its Reading quality tab.
+    await Promise.all([client.invalidateQueries({ queryKey: collectionKeys.all }), client.invalidateQueries({ queryKey: readQualityKeys.all })]);
     return ok;
   };
   const busy = items.some((u) => u.state === "waiting" || u.state === "uploading");

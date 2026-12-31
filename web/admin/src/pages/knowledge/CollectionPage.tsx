@@ -1,11 +1,13 @@
-// Knowledge › one collection (/collection/:id, /collection/:id/overview, /collection/:id/documents).
+// Knowledge › one collection (/collection/:id and its tabs: overview, documents, quality).
 // Live: GET /admin/v1/collections/{collectionId} (AD-KN-03), and adding files from the browser,
 // POST /admin/v1/uploads then POST /admin/v1/ingestions per file (AD-KN-17). While any document is
 // still being read the page asks again every few seconds, and stops once none is. The overview
 // shows the settings the wizard stored. A collection that sets the effective date per file asks
-// for one date for each batch of files uploaded here. Sources and
-// syncs, reading quality, assistants using it and settings are not built yet, so their tabs are
-// hidden, not mocked (web/AGENTS.md).
+// for one date for each batch of files uploaded here. The Reading quality tab is this collection's
+// part of Knowledge › Read quality (KN-06), from the same /admin/v1/read-quality routes. The
+// server decides who may read those: the tab shows once it has answered, and a refusal hides it.
+// Sources and syncs, assistants using it and settings are not built yet, so their tabs are hidden,
+// not mocked (web/AGENTS.md).
 import Box from "@mui/material/Box";
 import Link from "@mui/material/Link";
 import TextField from "@mui/material/TextField";
@@ -15,9 +17,12 @@ import { Link as RouterLink, useLocation, useParams } from "react-router";
 import Alert from "@mui/material/Alert";
 import Button from "@mui/material/Button";
 import { PER_FILE_DATE, PROCESSING_POLL_MS, anyProcessing, collectionKeys, getCollection, type CollectionDetail, type CollectionDoc } from "../../api/live/collections";
+import { listReadQuality, readQualityKeys } from "../../api/live/readQuality";
+import { isLive } from "../../config/capabilities";
 import type { Column } from "../../components";
 import { Crumbs, KeyValues, Loadable, PageHeader, PageTabs, Panel, RowTable, Section, SegmentFilter, Split, StatGrid, StatusChip, Text } from "../../components";
 import { reasonText } from "./IngestionLabels";
+import { CollectionReadQuality } from "./KnowledgeQualityPage";
 import { DOC_STATUSES, FilePickButton, UploadList, docStatus, docStatusTone, reviewPath, useCollectionUploads } from "./collectionParts";
 
 type DocRow = CollectionDoc & { id: string };
@@ -112,7 +117,11 @@ function Overview({ c }: { c: CollectionDetail }) {
   );
 }
 
-const TABS = ["overview", "documents"] as const;
+const TABS = ["overview", "documents", "quality"] as const;
+
+/** The Reading quality tab, saying how many documents have pages nobody has looked at yet. */
+const qualityTab = (base: string, toCheck: number) =>
+  ({ label: "Reading quality", to: `${base}/quality`, ...(toCheck > 0 ? { badge: `${String(toCheck)} to check` } : {}) });
 
 /** Files waiting for the one effective date a per-file collection needs before they upload. */
 function DateForBatch({ count, onCancel, onAdd }: { count: number; onCancel: () => void; onAdd: (date: string) => void }) {
@@ -138,6 +147,7 @@ export default function CollectionPage() {
     queryFn: () => getCollection(id),
     refetchInterval: (query) => (query.state.data && anyProcessing(query.state.data) ? PROCESSING_POLL_MS : false),
   });
+  const readQuality = useQuery({ queryKey: readQualityKeys.collections, queryFn: listReadQuality, enabled: isLive("/collection/:id/quality") });
   const uploads = useCollectionUploads();
   const [waiting, setWaiting] = useState<File[]>([]);
   const base = `/collection/${encodeURIComponent(id)}`;
@@ -169,8 +179,9 @@ export default function CollectionPage() {
             <PageTabs tabs={[
               { label: "Overview", to: `${base}/overview` },
               { label: "Documents", to: `${base}/documents`, badge: String(c.documents.length) },
+              ...(readQuality.isSuccess ? [qualityTab(base, readQuality.data.items.find((x) => x.collection_id === c.id)?.to_check ?? 0)] : []),
             ]} />
-            {tab === "overview" ? <Overview c={c} /> : <Documents c={c} />}
+            {tab === "overview" ? <Overview c={c} /> : tab === "documents" ? <Documents c={c} /> : <CollectionReadQuality collectionId={c.id} />}
           </>
         )}
       </Loadable>

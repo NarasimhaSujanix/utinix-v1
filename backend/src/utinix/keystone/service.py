@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from utinix.keystone.access import (
+    CONSOLE,
     WORKSPACE,
     Level,
     level_from_acr,
@@ -130,6 +131,11 @@ class Keystone:
         }
         if required >= Level.PHISHING_RESISTANT:
             params["max_age"] = "0"  # prove it now: no earlier sign-in at the provider counts
+        if app == CONSOLE:
+            # The provider's session belongs to whoever last signed in to the chat in this
+            # browser. Reusing it put an employee (hr-staff) into the console's second-factor
+            # set-up on Spark A, 31 Dec. The console always asks who is signing in.
+            params["prompt"] = "login"
         query = urllib.parse.urlencode(params)
         endpoint = await self._oidc.authorization_endpoint()
         return SignInStart(f"{endpoint}?{query}", login.seal(self.config.state_key))

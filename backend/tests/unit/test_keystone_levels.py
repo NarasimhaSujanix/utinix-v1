@@ -50,6 +50,18 @@ async def test_the_workspace_asks_for_a_password_and_the_console_for_a_second_fa
     assert "max_age" not in asked(chat)
 
 
+async def test_the_console_always_asks_who_is_signing_in() -> None:
+    """The chat's provider session must not carry an employee into the console's sign-in."""
+    _, _, keystone = setup()
+    async with client(keystone) as http:
+        chat = await start(http)
+        console = await start(http, app="console")
+        stepped_up = await start(http, app="console", level="phr")
+    assert "prompt" not in asked(chat)
+    assert asked(console)["prompt"] == ["login"]
+    assert asked(stepped_up)["prompt"] == ["login"]
+
+
 async def test_the_workspace_takes_a_password_only_sign_in() -> None:
     provider, store, keystone = setup()
     async with client(keystone) as http:

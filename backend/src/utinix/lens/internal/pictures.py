@@ -115,6 +115,7 @@ async def read_pictures(
     if deps is None or deps.pictures is None or not ocr_routes(settings, deps):
         return PictureResult(bare, skipped=skipped, needs_ocr=len(wanted))
 
+    pictures, deps = deps.pictures, deps.for_document()
     chosen = _within_count(wanted, settings.max_ocr_pages)
     # A table whose numbers disagree is left out here, whatever the lane does with a page.
     strict = replace(settings, hold_on_digit_mismatch=False)
@@ -128,7 +129,7 @@ async def read_pictures(
         sent += len(batch)
         ids = [ref.media for ref in batch]
         try:
-            images = await deps.pictures.read(payload, ids)
+            images = await pictures.read(payload, ids)
         except IngestionError:
             unread += len(batch)  # a picture the file cannot give is that picture's loss
             continue

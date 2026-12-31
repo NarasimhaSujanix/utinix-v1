@@ -17,6 +17,11 @@ every other page keeps its native text. For each named page:
    passes and holds more; otherwise the small one stands, because a divider page really does
    hold only a number, and a second reader's noise is no evidence against it. Where the page
    has one route only, a small reading of a page with a full text layer is a failure.
+   So is a reading line OCR was unsure of in places (`has_unsure_lines`): that is handwriting,
+   Hindi or a formula among the print. The vision model's reading is taken if it passes and
+   holds at least half of what line OCR was sure of: a few words are no reading of a page of
+   print. The page has a reading already, so a vision model that is down or slow costs it
+   nothing: it stands, and `SECOND_OPINION_SECONDS` bounds the wait over the whole document.
 4. When no route's reading passes, the ink on the readings decides (`MIN_CONTENT_CHARS`):
    the characters that are neither whitespace nor punctuation. A reading with that much ink
    is content, and the page is a failed page whatever the other route said: keeping it as
@@ -52,6 +57,7 @@ function's locals and are never logged; findings are page numbers, routes, count
 from __future__ import annotations
 
 import asyncio
+import time
 import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -65,7 +71,9 @@ from utinix.lens.internal.model import Block, PageRoute, ParsedDocument
 from utinix.lens.internal.ocr import docir_blocks
 from utinix.lens.internal.ocr_quality import (
     KNOWN_LANGUAGES,
+    SURE_LINE,
     OcrVerdict,
+    has_unsure_lines,
     judge_page,
     unreadable_hint_scripts,
 )
@@ -85,10 +93,21 @@ SCRIPT_NOT_READ: Final = "script_not_read"
 Manipuri). It refuses rather than passing as a blank page: the page may hold that script, and an
 owner must see the gap, not a silent hole (ADR 0034)."""
 
+SECOND_OPINION_SECONDS: Final = 20.0
+"""What a document's pages may together wait for the vision model when line OCR has already read
+them. Chat's 60 s deadline is final, so without a bound a long scan would lose every page."""
+
 _BAD_REPLY: Final = (ValueError, OverflowError, RecursionError)
 """What reading a hostile reply can raise, from the adapter that parses it to the checks that
 judge it. `OcrReplyError` is a ValueError. Transport errors and cancellation are not here."""
 _NO_BOX: Final = (0.0, 0.0, 0.0, 0.0)
+
+
+@dataclass(slots=True)
+class SecondOpinions:
+    """The time one document has left for reading again pages that already have a reading."""
+
+    seconds: float = SECOND_OPINION_SECONDS
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,6 +126,8 @@ class OcrDeps:
     readers and used by the script check; empty turns that check off."""
     pictures: PictureReadPort | None = None
     """Gives the pictures embedded in a slide deck or a Word file. None leaves them unread."""
+    second: SecondOpinions | None = None
+    """One document's own, set by whoever reads it (`for_document`)."""
 
     def __post_init__(self) -> None:
         if not 72 <= self.dpi <= 600 or not 1 <= self.concurrency <= MAX_CONCURRENCY:
@@ -114,6 +135,10 @@ class OcrDeps:
         if not KNOWN_LANGUAGES.issuperset(self.language_hints):
             # "hindi" for "hi" would leave only Latin expected, and fail every Hindi page.
             raise ValueError("ocr deps: an unknown language code")
+
+    def for_document(self) -> OcrDeps:
+        """These, with the time for second opinions one document gets."""
+        return replace(self, second=SecondOpinions())
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,16 +190,46 @@ async def _read(
         return None  # the error may quote the reply: it is dropped here, never chained (I-1)
 
 
-def _ink(blocks: Sequence[DocBlock]) -> int:
-    """How much a reading holds: its characters that are neither whitespace nor punctuation
-    (Unicode P*, which includes the underscores of a ruled form). Running headers and footers
-    are not counted: they are dropped from the page anyway."""
+async def _read_again(
+    deps: OcrDeps, image: PageImage, route: PageRoute
+) -> tuple[OcrPage, tuple[DocBlock, ...], OcrVerdict] | None:
+    """`_read` for a page that already has a reading: None when the document's time for this is
+    up or the reader is down, so the page keeps what it has. After an outage no other page of
+    the document waits for that reader."""
+    second = deps.second or SecondOpinions()
+    if second.seconds > 0:
+        started = time.monotonic()
+        try:
+            async with asyncio.timeout(second.seconds):
+                return await _read(deps, image, route)
+        except OSError:  # OcrUnavailable and TimeoutError are; cancellation is not
+            second.seconds = 0.0
+        finally:
+            second.seconds -= time.monotonic() - started
+    METRICS.lens_quality_finding("second_opinion_missed")
+    return None
+
+
+def _ink_of(text: str) -> int:
+    """The characters that are neither whitespace nor punctuation (Unicode P*, which includes
+    the underscores of a ruled form)."""
     return sum(
-        1
-        for block in blocks
-        if block.kind not in RUNNING_KINDS
-        for char in block.text
-        if not char.isspace() and not unicodedata.category(char).startswith("P")
+        not char.isspace() and not unicodedata.category(char).startswith("P") for char in text
+    )
+
+
+def _ink(blocks: Sequence[DocBlock]) -> int:
+    """How much a reading holds. Running headers and footers are not counted: they are dropped
+    from the page anyway."""
+    return sum(_ink_of(block.text) for block in blocks if block.kind not in RUNNING_KINDS)
+
+
+def _sure_ink(page: OcrPage) -> int:
+    """How much of a page line OCR was sure of. Its guesses at handwriting are left out."""
+    return sum(
+        _ink_of(region.content)
+        for region in page.regions
+        if region.confidence is not None and region.confidence >= SURE_LINE
     )
 
 
@@ -254,6 +309,13 @@ def _blank_or_refuse(
         outcome.route, outcome.empty, outcome.engine = blank, True, seen[blank].engine
 
 
+def _why_unread(unread: str, ink: Mapping[PageRoute, int], native_chars: int) -> str:
+    """Why a page no reading was taken for failed; empty when it may be a blank page."""
+    if unread or not ink:
+        return unread or "ocr_bad_reply"
+    return "text_layer_not_read" if native_chars >= MIN_CONTENT_CHARS else ""
+
+
 async def _climb(
     deps: OcrDeps,
     settings: ProfileSettings,
@@ -267,10 +329,13 @@ async def _climb(
     ink: dict[PageRoute, int] = {}  # of each reading that was not taken
     unread = ""  # why a reading that holds content did not pass
     small: PageOutcome | None = None  # a reading that passed with almost nothing in it
+    unsure: PageOutcome | None = None  # one that passed and was a guess in places
+    sure = 0  # the ink on the lines of `unsure` that were no guess
     for attempt, route in enumerate(routes):
         outcome.escalated = attempt > 0
         _stop_if_cancelled()
-        reading = await _read(deps, image, route)
+        read = _read if unsure is None else _read_again
+        reading = await read(deps, image, route)
         if reading is None:
             continue
         page, blocks, verdict = reading
@@ -282,9 +347,14 @@ async def _climb(
                     outcome, route=route, blocks=blocks, score=verdict.score, engine=page.engine
                 )
                 continue
+            if unsure is not None and 2 * _ink(blocks) < sure:
+                continue  # it left out most of the print line OCR was sure of
             outcome.route, outcome.blocks, outcome.score = route, blocks, verdict.score
             outcome.engine = page.engine
-            break
+            if route is routes[-1] or not has_unsure_lines(r.confidence for r in page.regions):
+                break
+            unsure, outcome, sure = outcome, PageOutcome(image.page), _sure_ink(page)
+            continue
         ink[route] = _ink(blocks)
         if ink[route] >= MIN_CONTENT_CHARS:
             # "Empty" to the gate is no words; marks with no words in them are still content.
@@ -294,14 +364,11 @@ async def _climb(
     confirmed = (
         len(routes) > 1 or native_chars < THIN_LAYER_CHARS
     ) and not unreadable_hint_scripts(deps.language_hints, deps.ocr.routes)
-    if outcome.route is None and small is not None and confirmed:
-        outcome = small
     if outcome.route is None:
-        if unread or not ink:
-            outcome.failed = unread or "ocr_bad_reply"
-        elif native_chars >= MIN_CONTENT_CHARS:
-            outcome.failed = "text_layer_not_read"
-        else:
+        outcome = unsure or (small if confirmed else None) or outcome
+    if outcome.route is None:
+        outcome.failed = _why_unread(unread, ink, native_chars)
+        if not outcome.failed:
             _blank_or_refuse(outcome, deps, ink, seen)
         return outcome
     if _wants_cross_check(settings, outcome):
@@ -426,6 +493,7 @@ async def read_pages(
         return LadderResult(document)
     if settings.max_ocr_pages is not None and len(pages) > settings.max_ocr_pages:
         raise IngestionError(FailureReason.TOO_MANY_PAGES, "ocr_page_cap_exceeded")
+    deps = deps.for_document()
 
     native_chars = {facts.page: facts.text_chars for facts in document.pages}
     outcomes: list[PageOutcome] = []

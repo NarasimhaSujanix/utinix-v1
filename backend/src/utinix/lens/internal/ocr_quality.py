@@ -39,6 +39,8 @@ from utinix.lens.internal.docir import RUNNING_KINDS, DocBlock, DocKind
 from utinix.lens.internal.model import PageRoute
 
 MIN_CONFIDENCE: Final = 0.80
+SURE_LINE: Final = 0.90
+MAX_UNSURE_SHARE: Final = 0.10
 MAX_GARBLED_SHARE: Final = 0.05
 MAX_FOREIGN_SHARE: Final = 0.30
 MIN_LETTERS_FOR_SCRIPT: Final = 40
@@ -140,12 +142,12 @@ KNOWN_LANGUAGES: Final = frozenset(_LANGUAGE_SCRIPT)
 """The language codes the script check understands: the 22 Eighth-Schedule languages and
 English (ADR 0034)."""
 
-# Which script each OCR route reads well enough to index, from the accuracy run
-# (docs/lens/ocr-accuracy-synthetic.md) and the readers' documented language lists. The Lens
-# README's coverage table is the human form of this map. Line OCR (PP-OCRv5) is reliable only
-# for Latin and digits here: it gets every Devanagari and Odia character wrong. The vision model
-# (PaddleOCR-VL) reads the Indic scripts in its language list (Oriya poorly); it does not list
-# Ol Chiki (Santali) or Meetei Mayek (Manipuri), so no route reads those two.
+# Which scripts each OCR route returns text for, so that a page it reads as empty can be taken for
+# blank. It does not say how well: the vision model returns Gujarati, Kannada, Gurmukhi, Tamil,
+# Telugu and Oriya with a quarter to three quarters of the characters wrong
+# (docs/lens/ocr-accuracy-handwriting-languages.md and the README's coverage table). Line OCR is
+# reliable only for Latin and digits. No route's language list has Ol Chiki (Santali) or Meetei
+# Mayek (Manipuri).
 ROUTE_SCRIPTS: Final[dict[PageRoute, frozenset[str]]] = {
     PageRoute.OCR_LITE: frozenset({"latin"}),
     PageRoute.OCR_VLM: frozenset(
@@ -316,6 +318,15 @@ def _confidence(blocks: Sequence[DocBlock]) -> float | None:
     scored = [(len(b.text), b.confidence) for b in blocks if b.confidence is not None]
     total = sum(weight for weight, _ in scored)
     return sum(weight * score for weight, score in scored) / total if total else None
+
+
+def has_unsure_lines(scores: Iterable[float | None]) -> bool:
+    """Whether line OCR was guessing at part of a page: more than a tenth of its lines score
+    under 0.90. Its mean over the page hides that, since the print around a handwritten note is
+    read well. On 46 printed English pages at most a twentieth of the lines were unsure; on
+    every page with handwriting, Hindi or formulas at least an eighth were."""
+    known = [score for score in scores if score is not None]
+    return sum(score < SURE_LINE for score in known) > MAX_UNSURE_SHARE * len(known)
 
 
 def judge_page(blocks: Sequence[DocBlock], *, language_hints: Sequence[str] = ()) -> OcrVerdict:

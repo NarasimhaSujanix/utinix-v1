@@ -69,6 +69,12 @@ CHAT_FILE_OUTCOMES = frozenset({"ready", "failed", "quarantined", "released"})
 # Lanes whose question may fall back to the chat's own file when the utility's documents have
 # nothing (ADR 0035, amendment of 30 Dec).
 USER_FILE_FALLBACK_LANES = frozenset({"policy", "draft"})
+# I-4 fail-closed lane-promotion guard (#512): a mis-routed OUT_OF_SCOPE question whose policy
+# retrieval exceeds the sufficiency threshold is answered as POLICY instead of refused. Today
+# only ``out_of_scope → policy`` is defined; the labels stay open for future promotions
+# (``out_of_scope → draft`` or ``chit_chat → policy``).
+LANE_PROMOTED_FROM = frozenset({"out_of_scope"})
+LANE_PROMOTED_TO = frozenset({"policy"})
 
 _LATENCY = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 1.5, 2.5, 5.0, 10.0, 30.0, 60.0)
 _PARSE = (0.05, 0.25, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0, 900.0)
@@ -250,6 +256,12 @@ class Metrics:
             ["lane"],
             registry=r,
         )
+        self.lane_promoted = Counter(
+            "utinix_weave_lane_promoted",
+            "Questions the I-4 fail-closed guard promoted to a grounded lane (#512)",
+            ["from_lane", "to_lane"],
+            registry=r,
+        )
         self.file_flow = Gauge(
             "utinix_file_flow_info",
             "The file flow and object store this process runs with (value 1)",
@@ -292,6 +304,9 @@ class Metrics:
             self.chat_file_read.labels(outcome)
         for lane in USER_FILE_FALLBACK_LANES:
             self.user_file_fallbacks.labels(lane)
+        for from_lane in LANE_PROMOTED_FROM:
+            for to_lane in LANE_PROMOTED_TO:
+                self.lane_promoted.labels(from_lane, to_lane)
 
     def http_request(self, route: str, method: str, status: int, seconds: float) -> None:
         r, m = label(route), label(method, METHODS)
@@ -344,6 +359,12 @@ class Metrics:
     def user_file_fallback(self, lane: str) -> None:
         """A question in ``lane`` that took the chat's own file after the documents had nothing."""
         self.user_file_fallbacks.labels(label(lane, USER_FILE_FALLBACK_LANES)).inc()
+
+    def lane_promoted_hit(self, from_lane: str, to_lane: str) -> None:
+        """The I-4 fail-closed guard moved a question from ``from_lane`` to ``to_lane`` (#512)."""
+        self.lane_promoted.labels(
+            label(from_lane, LANE_PROMOTED_FROM), label(to_lane, LANE_PROMOTED_TO)
+        ).inc()
 
     def file_flow_info(self, flow: str, store: str) -> None:
         self.file_flow.labels(label(flow, FILE_FLOWS), label(store, STORES)).set(1)

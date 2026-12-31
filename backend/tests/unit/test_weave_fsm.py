@@ -22,6 +22,7 @@ from tests.unit._asserts import (
     policy_classifier,
     tokens_for,
 )
+from utinix.pulse import METRICS
 from utinix.weave.api import (
     Answered,
     Citation,
@@ -608,6 +609,7 @@ async def test_fsm_out_of_scope_refuses_when_trial_retrieval_finds_nothing() -> 
         audit=FakeAuditSink(),
     )
     req = make_request()
+    before = _lane_promoted("out_of_scope", "policy")
 
     events = [e async for e in run_chat_answer(request=req, ports=ports)]
 
@@ -615,6 +617,8 @@ async def test_fsm_out_of_scope_refuses_when_trial_retrieval_finds_nothing() -> 
     # The trial retrieval ran once; a second one is not paid.
     assert counting.calls == 1
     assert isinstance(events[-1], MessageCompleted)
+    # #657: a question that stays out_of_scope is not counted as promoted.
+    assert _lane_promoted("out_of_scope", "policy") == pytest.approx(before)
 
 
 async def test_fsm_chit_chat_refuses_without_retrieval() -> None:
@@ -677,6 +681,7 @@ async def test_fsm_out_of_scope_falls_through_to_general_when_trial_below_thresh
         general=general,
     )
     req = make_request()
+    before = _lane_promoted("out_of_scope", "policy")
 
     events = [e async for e in run_chat_answer(request=req, ports=ports)]
 
@@ -685,6 +690,8 @@ async def test_fsm_out_of_scope_falls_through_to_general_when_trial_below_thresh
     assert not any(isinstance(e, CitationEvent) for e in events)
     assert counting.calls == 1  # trial only; no policy retrieval after fall-through
     assert general.queries == [req.query]
+    # #657: falling through to general chat is not a promotion either.
+    assert _lane_promoted("out_of_scope", "policy") == pytest.approx(before)
 
 
 async def test_fsm_out_of_scope_promotes_to_policy_when_trial_is_sufficient() -> None:
@@ -713,6 +720,55 @@ async def test_fsm_out_of_scope_promotes_to_policy_when_trial_is_sufficient() ->
     assert any(isinstance(e, CitationEvent) for e in events)
     assert counting.calls == 1  # trial reused; no second policy retrieval
     assert general.queries == []  # general chat never saw the question
+
+
+def _lane_promoted(from_lane: str, to_lane: str) -> float:
+    value = METRICS.registry.get_sample_value(
+        "utinix_weave_lane_promoted_total",
+        {"from_lane": from_lane, "to_lane": to_lane},
+    )
+    return value or 0.0
+
+
+async def test_fsm_lane_promoted_counter_bumps_once_when_the_guard_promotes() -> None:
+    """#657: the I-4 fail-closed guard's promotion is pinned by a content-free counter so a
+    classifier regression or prompt change that pushes questions into OUT_OF_SCOPE is visible
+    without reading content. Labels are lane enums only (I-1)."""
+    before = _lane_promoted("out_of_scope", "policy")
+    ports = dataclasses.replace(
+        make_ports(
+            classifier=FakeLaneClassifier(decision=LaneDecision(lane=Lane.OUT_OF_SCOPE)),
+            generator=FakeGenerator(
+                token_batches=[tokens_for('{"verdict": ...}')], outputs=[good_output()]
+            ),
+        ),
+        retriever=_CountingRetriever(chunks=[good_chunk(score=0.9)]),
+        general=FakeGeneralResponder(),
+    )
+
+    events = [e async for e in run_chat_answer(request=make_request(), ports=ports)]
+
+    assert_answered(events)
+    assert _lane_promoted("out_of_scope", "policy") == pytest.approx(before + 1)
+
+
+async def test_fsm_lane_promoted_counter_does_not_bump_on_a_policy_passthrough() -> None:
+    """A question that never left POLICY must not bump the promotion counter."""
+    before = _lane_promoted("out_of_scope", "policy")
+    ports = dataclasses.replace(
+        make_ports(
+            classifier=policy_classifier(),
+            retriever=FakeRetriever(chunks=[good_chunk()]),
+            generator=FakeGenerator(
+                token_batches=[tokens_for('{"verdict": ...}')], outputs=[good_output()]
+            ),
+        ),
+    )
+
+    events = [e async for e in run_chat_answer(request=make_request(), ports=ports)]
+
+    assert_answered(events)
+    assert _lane_promoted("out_of_scope", "policy") == pytest.approx(before)
 
 
 async def test_fsm_an_empty_general_reply_is_refused_out_of_scope() -> None:

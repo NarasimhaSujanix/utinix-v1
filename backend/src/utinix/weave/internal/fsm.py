@@ -141,6 +141,10 @@ async def run_chat_answer(  # noqa: PLR0911, PLR0912, PLR0915 - state transition
                     request=request, ports=ports, query=query, lane=Lane.POLICY, as_of=as_of
                 )
                 if _retrieval_is_sufficient(trial, request.sufficiency_threshold):
+                    # #512 / #657: pin how often the guard actually promotes, so a classifier
+                    # regression or a prompt change that pushes questions into OUT_OF_SCOPE is
+                    # visible without reading content — labels are lane enums only (I-1).
+                    METRICS.lane_promoted_hit(Lane.OUT_OF_SCOPE.value, Lane.POLICY.value)
                     lane = Lane.POLICY
                     evidence_from_guard = trial
             # The Lens file flow (ADR 0035): in a chat with a ready file, a general or

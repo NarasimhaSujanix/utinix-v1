@@ -90,6 +90,13 @@ blocks of the same benchmark, 160 a language, that it had not seen:
 | the other 12 | no change (Malayalam 12.2 to 11.9 %) | |
 | **all 23** | **26.8 %** | **17.1 %** |
 
+Review then added one rule: a second reading less than half as long as the first is refused. The
+stored readings of the same 3,670 blocks were put through the rules as they are on main (2026-12-31;
+no model was run): all 23 come to 17.2 %, and the second reader is asked about 42 % of the blocks.
+The new rule refused 8 second readings: 1 rightly, 5 wrongly, 2 with the same number of errors
+either way. Four languages moved: Odia 51.2 to 52.9 %, Santali 52.6 to 53.5 %, Telugu 16.0 to
+16.3 %, Punjabi 34.5 to 33.5 %.
+
 Whole pages, through the running service with and without the second reader (138 pages, 6 a
 language, so one page moves a language a lot):
 

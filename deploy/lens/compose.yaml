@@ -7,7 +7,8 @@
 #
 # Page pictures and the text read from them are personal data not yet masked (I-6), and the OCR
 # service has no login: the `ocr` network has no way out and no way in. Settings and the memory
-# they need are in README.md. This is not on the Spark A budget sheet: see there before use.
+# they need are in README.md. The Spark A budget sheet has OCR as `lens_ocr` (17 GiB, GPU fraction
+# 0.08); the fraction here defaults to 0.70, for a 16 GB card: see README.md before use on the Spark.
 name: utinix-lens
 
 x-hardened: &hardened

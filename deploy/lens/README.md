@@ -15,9 +15,11 @@ refused as `needs_ocr`, as before.
 | `worker.Dockerfile` | The Lens worker with every parser; x86-64 and arm64 |
 | `ocr-weights.sha256` | The pinned weights; `ocr-weights-onnx.sha256` is the set for ONNX Runtime ([dgx-spark](../dgx-spark/README.md)), `ocr-weights-indic.sha256` the optional second reader's, `docling-weights.sha256` is Docling's |
 
-**Not on the Spark A budget sheet.** `deploy/cortex/catalogue.yaml` has no entry for these two
-models, and the sheet has no room for them today. Do not start this on Spark A until the lead and
-Cortex add an entry and `make forge-check` passes. On a development machine it runs as below.
+**On the Spark A budget sheet as `lens_ocr`.** `deploy/cortex/catalogue.yaml` budgets 17 GiB and a
+GPU memory fraction of 0.08 for the OCR model server and the OCR service together. This stack's own
+default fraction is 0.70, sized for a 16 GB card: on Spark A set `UTINIX_VLM_GPU_FRACTION=0.08`, and
+ask the lead before starting it, as for [`deploy/dgx-spark`](../dgx-spark/README.md). On a
+development machine it runs as below.
 
 ## Start
 

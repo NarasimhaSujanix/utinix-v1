@@ -44,10 +44,11 @@ const collection = (over: Partial<KnowledgeItem> = {}): KnowledgeItem => ({
 });
 
 // The page as the real backend serves it (VITE_REAL_CHAT=1): what a reader of the collection sees.
-const render = async (tab: string, k: KnowledgeItem): Promise<string> => {
+// With `real` false it is the mock build, where documents are added and replaced straight away.
+const render = async (tab: string, k: KnowledgeItem, real = true): Promise<string> => {
   vi.resetModules();
   vi.stubEnv("VITE_FEATURE_MOCK", "1");
-  vi.stubEnv("VITE_REAL_CHAT", "1");
+  vi.stubEnv("VITE_REAL_CHAT", real ? "1" : "0");
   const { default: KnowledgeDetailPage } = await import("./KnowledgeDetailPage");
   return renderToStaticMarkup(
     <MemoryRouter initialEntries={[`/knowledge/${ID}${tab}`]}>
@@ -106,7 +107,6 @@ describe("Read Quality on the real backend", () => {
     expect(row(html, "Faded schedule.pdf")).toContain("3 places were hard to read");
     expect(html).not.toContain("Accepted scan.pdf");
     expect(html).not.toContain("Clean order.pdf");
-    expect(html).not.toContain("Upload a better scan");
   });
 
   it("says one place in the singular", async () => {
@@ -131,12 +131,53 @@ describe("Read Quality on the real backend", () => {
   it("does not tell a reader to replace scans, and has no empty actions column", async () => {
     const html = await render("/quality", collection());
     expect(html).not.toContain("replace poor scans");
-    expect(html).not.toContain("Actions");
+    const noneToCheck = await render("/quality", collection({ docs: [doc("Clean order.pdf", { quality: 100 })] }));
+    expect(noneToCheck).not.toContain("Actions");
   });
 
   it("says so when the figures cover only the documents listed", async () => {
     const html = await render("/quality", collection({ count: 1501 }));
     expect(html).toContain("These figures cover the newest 4 of 1501 documents.");
     expect(await render("/quality", collection({ count: 4 }))).not.toContain("These figures cover");
+  });
+});
+
+// Nobody publishes into a collection alone (ADR 0042): a better scan is sent in for the owners.
+describe("A better scan from Reading quality", () => {
+  const SCAN = "Upload a better scan";
+
+  it("offers it on a document that needs a look, to anyone who may send a file in", async () => {
+    const html = await render("/quality", collection());
+    expect(row(html, "Faded schedule.pdf")).toContain(SCAN);
+    expect(html).toContain('aria-label="Upload a better scan of Faded schedule.pdf"');
+    expect(html).toContain("send the owners a better scan");
+    expect(html).toContain("Actions");
+  });
+
+  it("offers it to an owner too: another owner approves", async () => {
+    expect(row(await render("/quality", collection({ role: "owner" })), "Faded schedule.pdf")).toContain(SCAN);
+  });
+
+  it("offers nothing to someone who cannot open the collection", async () => {
+    const html = await render("/quality", collection({ role: "none", noAccess: true }));
+    expect(html).toContain("is restricted");
+    expect(html).not.toContain(SCAN);
+  });
+
+  it("leaves the mock build as it was: a reader there gets no action", async () => {
+    const html = await render("/quality", collection(), false);
+    expect(row(html, "Faded schedule.pdf")).toContain("3 places were hard to read");
+    expect(html).not.toContain(SCAN);
+    expect(html).not.toContain("Actions");
+    expect(html).not.toContain("send the owners");
+  });
+
+  it("offers nothing on a document with no concerns", async () => {
+    const html = await render("/quality", collection());
+    expect(html.split(`${SCAN} of `)).toHaveLength(2); // one document to look at, one action
+    for (const fine of ["Clean order.pdf", "Accepted scan.pdf", "Old circular.pdf"]) expect(html).not.toContain(fine);
+    const allFine = await render("/quality", collection({ docs: [doc("Clean order.pdf", { quality: 100, toCheck: 0 })] }));
+    expect(allFine).not.toContain(SCAN);
+    expect(allFine).not.toContain("send the owners");
   });
 });

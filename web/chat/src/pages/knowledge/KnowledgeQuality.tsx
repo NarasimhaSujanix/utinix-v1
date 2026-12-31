@@ -21,6 +21,8 @@ export interface KnowledgeQualityProps {
   total?: number | undefined;
   canEdit: boolean;
   onReplace: (doc: KnowledgeDocItem) => void;
+  /** Opens sending a file in for the owners to review (ADR 0042). Left out where that is not offered. */
+  onSendScan?: ((doc: KnowledgeDocItem) => void) | undefined;
 }
 
 const Kpi = ({ tone, icon, value, label }: { tone: "ok" | "secondary" | "warn"; icon: string; value: string; label: string }): JSX.Element => (
@@ -47,7 +49,9 @@ const needsALook = (d: KnowledgeDocItem): boolean =>
   (d.toCheck ?? 0) > 0 ||
   (knowledgeEdits && ((d.quality ?? 100) < 95 || (d.status === "live" && d.reason !== undefined && d.reason.startsWith("p"))));
 
-const KnowledgeQuality = ({ pagesCleanPct, tablesPct, docs, total, canEdit, onReplace }: KnowledgeQualityProps): JSX.Element => {
+const KnowledgeQuality = ({ pagesCleanPct, tablesPct, docs, total, canEdit, onReplace, onSendScan }: KnowledgeQualityProps): JSX.Element => {
+  // An editor of the mock API replaces the document straight away. Anyone else sends the owners a file.
+  const act = canEdit ? onReplace : onSendScan;
   const low = docs.filter((d) => d.status !== "processing" && needsALook(d));
   const live = docs.filter((d) => d.status === "live").length;
   // Nothing was measured: a count of zero would read as "all fine".
@@ -55,7 +59,7 @@ const KnowledgeQuality = ({ pagesCleanPct, tablesPct, docs, total, canEdit, onRe
   return (
     <Stack spacing={3}>
       <Typography sx={{ color: "text.secondary" }}>
-        Lens reads every document as it&apos;s added. This shows how cleanly it could read them{canEdit ? ", so you can replace poor scans." : "."}
+        Lens reads every document as it&apos;s added. This shows how cleanly it could read them{canEdit ? ", so you can replace poor scans." : act !== undefined && low.length > 0 ? ", so you can send the owners a better scan." : "."}
         {unknown && " No reading is known for these documents yet."}
         {total !== undefined && total > live && ` These figures cover the newest ${String(live)} of ${String(total)} documents.`}
       </Typography>
@@ -71,7 +75,7 @@ const KnowledgeQuality = ({ pagesCleanPct, tablesPct, docs, total, canEdit, onRe
               <TableRow>
                 <TableCell sx={{ width: "40%" }}>Document</TableCell>
                 <TableCell>Problem</TableCell>
-                {canEdit && <TableCell align="right"><span style={{ position: "absolute", left: -9999 }}>Actions</span></TableCell>}
+                {act !== undefined && <TableCell align="right"><span style={{ position: "absolute", left: -9999 }}>Actions</span></TableCell>}
               </TableRow>
             </TableHead>
             <TableBody>
@@ -79,9 +83,9 @@ const KnowledgeQuality = ({ pagesCleanPct, tablesPct, docs, total, canEdit, onRe
                 <TableRow key={d.id}>
                   <TableCell>{d.name}</TableCell>
                   <TableCell>{d.reason ?? (d.toCheck === undefined ? "Some pages hard to read" : places(d.toCheck))}</TableCell>
-                  {canEdit && (
+                  {act !== undefined && (
                     <TableCell align="right">
-                      <Button size="small" onClick={() => { onReplace(d); }} startIcon={<Icon icon="material-symbols:upload-rounded" width={16} />}>
+                      <Button size="small" onClick={() => { act(d); }} aria-label={canEdit ? undefined : `Upload a better scan of ${d.name}`} startIcon={<Icon icon="material-symbols:upload-rounded" width={16} />}>
                         Upload a better scan
                       </Button>
                     </TableCell>

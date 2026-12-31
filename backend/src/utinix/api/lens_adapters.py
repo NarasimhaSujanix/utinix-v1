@@ -136,7 +136,7 @@ _SEGMENT_MAX: Final = MAX_BREADCRUMB_CHARS // 4
 _CLIPPED: Final = "\u2026"
 # Waiting for a virus scan: look again after this, and give up (a typed `scan_timeout`
 # failure that counts as an attempt) once the job is older than the limit.
-SCAN_RECHECK: Final = timedelta(seconds=30)
+SCAN_RECHECK: Final = timedelta(seconds=5)
 SCAN_WAIT_LIMIT: Final = timedelta(minutes=30)
 
 

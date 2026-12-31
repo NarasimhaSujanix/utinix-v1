@@ -1092,6 +1092,24 @@ async def test_a_pending_object_waits_without_using_up_attempts(world: World) ->
     assert done.chunk_count > 0
 
 
+async def test_a_document_is_read_seconds_after_its_scan_not_half_a_minute(world: World) -> None:
+    # The console asks for the ingestion right after the upload, so the first look nearly always
+    # comes before the scan, which takes about a second. Someone is watching the screen.
+    now = datetime(2026, 12, 22, tzinfo=UTC)
+    world.queue.clock = lambda: now
+    queued = await world.submit()
+    object_id = uuid.UUID(queued.object_ref)
+    world.objects.status[object_id] = "pending"
+    await run_pending_job(world.deps)
+    await world.objects.record_verdict(
+        object_id, "clean", move_to="ut-documents", engine="clamav:test"
+    )
+    now += timedelta(seconds=5)
+    done = await run_pending_job(world.deps)
+    assert done is not None
+    assert done.state is JobState.SUCCEEDED
+
+
 async def test_a_scan_that_never_finishes_ends_as_a_typed_timeout(world: World) -> None:
     now = datetime(2026, 12, 22, tzinfo=UTC)
     world.queue.clock = lambda: now
